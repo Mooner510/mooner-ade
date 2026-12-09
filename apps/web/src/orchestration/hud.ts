@@ -8,7 +8,7 @@
 // view, and there was at least one pointer or key input after the answer was finished. This file holds the times only, so it is tested on its own and the
 // stage plugin (plugin API v5) gets the same phases through its bridge.
 
-export const HUD_HOLD_MS = 5_000, HUD_FADE_MS = 10_000, HUD_DISMISS_MS = 600;
+export const HUD_HOLD_MS = 5_000, HUD_FADE_MS = 3_000, HUD_DISMISS_MS = 600;
 export type HudPhase = 'live' | 'hold' | 'fade' | 'gone';
 // One exchange: `key` is the user's message (a new message starts a new exchange), `done` the orchestrator's turn is over, `seenAt` when the finished
 // answer was first seen (null until then), `heldAt` when a pointer or focus last left it (restarts the hold), `dismissedAt` when a click outside put it away.

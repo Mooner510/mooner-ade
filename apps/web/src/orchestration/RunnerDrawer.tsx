@@ -30,12 +30,6 @@ export const RunnerDrawer = memo(function RunnerDrawer({ orchId, runner, hub, ac
     void api('orch/runner/view', { id: orchId, runner: runner.id }).then(() => { if (live) setReady(true); }, cause => { if (live) { report(cause); onClose(); } });
     return () => { live = false; void api('orch/runner/rest', { id: orchId, runner: runner.id }).catch(() => {}); };
   }, [orchId, runner.id]);
-  useEffect(() => {
-    if (!active || leaving) return;
-    const onKey = (event: KeyboardEvent) => { if (event.key === 'Escape' && !event.defaultPrevented && !event.isComposing) { event.preventDefault(); onClose(); } };
-    document.addEventListener('keydown', onKey);
-    return () => document.removeEventListener('keydown', onKey);
-  }, [active, leaving, onClose]);
   return <><div className="orch-drawer-backdrop" aria-hidden="true" data-leaving={leaving || undefined} onClick={onClose} />
   <aside className="orch-drawer" role="complementary" aria-label={`러너 ${runner.title}`} data-agent={runner.agent} data-leaving={leaving || undefined} inert={leaving || undefined}>
     <header className="orch-pane-head">

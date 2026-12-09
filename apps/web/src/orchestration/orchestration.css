@@ -58,15 +58,14 @@
 @media (prefers-reduced-transparency: reduce), (prefers-contrast: more) { .orch-body::before { display: none; } }
 .orch-main { grid-area: main; min-height: 0; min-width: 0; display: flex; flex-direction: column; }
 .orch-talk { grid-area: dock; min-width: 0; }
-/* The composer and the stream above it stay in front on every screen, over a task or runner window too (those sit at z-index 5 in the same box); the
-   whole-conversation sheet has its own layers, so this is only while it is closed. */
+/* The collapsed dock's stream stays above task and runner details. */
 .orch-body:not([data-history]) .orch-talk { z-index: 6; }
 .orch-chat { min-width: 0; display: flex; }
 .orch-chat[hidden] { display: none; }
 .orch-chat > .chat-pane { flex: 1; min-width: 0; border: 0; border-radius: 0; }
 /* The conversation is part of this screen, not a tab: no tab tools, no provider switch (an orchestrator's agent is chosen when it is made). */
 .chat-pane[data-embed] > .pane-tools, .chat-pane[data-embed] .chat-providers { display: none; }
-/* No box of its own, no containment: the pane is as tall as its dock, and its conversation can leave it for the sheet (below). */
+/* Before the conversation opens, the chat pane only hosts its dock and the latest exchange. */
 .orch-talk .chat-pane[data-embed=orchestrator] { position: static; container-type: normal; isolation: auto; overflow: visible; background: transparent; }
 .orch-talk .orch-chat > .terminal-pane.chat-pane, .orch-talk .orch-chat > .terminal-pane.chat-pane.focused[data-agent-state] { border: 0; box-shadow: none; }
 /* The conversation is not on the screen until the one line opens it; no start screen, no jump button, no CLI update offer here. */
@@ -74,25 +73,31 @@
 .orch-talk .chat-pane[data-embed=orchestrator] .chat-jump, .orch-talk .chat-pane[data-embed=orchestrator] .chat-update, .orch-talk .chat-pane[data-embed=orchestrator] .chat-dock::before { display: none; }
 .orch-talk .chat-pane[data-embed=orchestrator] .chat-status-slot { grid-template-rows: 1fr; opacity: 1; }
 
-/* ---- the conversation sheet: the chat's own thread, moved over the right side of the screen while it is open (시안 5, 아래 시트·옆 서랍) ---- */
-.orch-scrim { position: absolute; inset: 0; z-index: 40; background: rgb(0 0 0 / .5); }
-:root[data-scheme=light] .orch-scrim { background: rgb(20 24 31 / .42); }
-.orch-history-head { position: absolute; z-index: 42; right: 0; top: 0; width: min(440px, 100%); height: 40px; display: flex; align-items: center; gap: 6px; padding: 0 6px 0 14px; border-left: 1px solid var(--border); border-bottom: 1px solid var(--border); background: var(--surface); }
-.orch-history-head h3 { flex: 1; margin: 0; font-size: 13px; font-weight: 600; }
-.orch-body[data-history] .orch-talk .chat-pane[data-embed=orchestrator] .chat-scroll { display: block; position: absolute; z-index: 41; right: 0; top: 40px; bottom: 0; width: min(440px, 100%); border-left: 1px solid var(--border); background: var(--surface); box-shadow: var(--shadow); scrollbar-gutter: auto; }
+/* The open conversation gives the thread and its composer a column of their own. Drawers stay in the board's grid area. */
+.orch-body[data-history] { grid-template: "main dock" minmax(0, 1fr) / minmax(0, 1fr) clamp(320px, 42%, 560px); }
+.orch-body[data-history] > .orch-talk { min-height: 0; display: flex; flex-direction: column; border-inline-start: 1px solid var(--border); background: var(--surface); }
+.orch-history-head { flex: none; min-height: 40px; display: flex; align-items: center; gap: 6px; padding: 0 8px 0 16px; border-bottom: 1px solid var(--border); }
+.orch-history-head h3 { flex: 1; min-width: 0; margin: 0; font-size: 13px; font-weight: 600; }
+.orch-body[data-history] .orch-chat { flex: 1; min-height: 0; }
+.orch-body[data-history] .orch-talk .chat-pane[data-embed=orchestrator] { position: relative; container-type: size; isolation: isolate; overflow: hidden; }
+.orch-body[data-history] .orch-talk .chat-pane[data-embed=orchestrator] .chat-scroll { display: block; }
+.orch-body[data-history] .orch-talk .chat-pane[data-embed=orchestrator] .chat-jump { display: grid; }
 .orch-body[data-history] .orch-talk .chat-pane[data-embed=orchestrator] .chat-thread { padding: 14px 16px 18px; }
-@container orch (max-width: 640px) {
-  .orch-history-head { left: 0; width: auto; top: 18%; border-left: 0; border-radius: 10px 10px 0 0; border-top: 1px solid var(--border); }
-  .orch-body[data-history] .orch-talk .chat-pane[data-embed=orchestrator] .chat-scroll { left: 0; width: auto; top: calc(18% + 40px); border-left: 0; box-shadow: none; }
+@container orch (max-width: 699px) {
+  .orch-body[data-history] { grid-template: "main" minmax(0, 1fr) "dock" minmax(0, 1fr) / minmax(0, 1fr); }
+  .orch-body[data-history] > .orch-talk { border-inline-start: 0; border-top: 1px solid var(--border); }
 }
 
 /* ---- the stream above the composer (HudStream.tsx, hud.ts): the last exchange, as words on a windscreen. No box: a soft blur under the text that fades out
    at its top edge; clicks pass through everywhere but the text. Seen, it holds, then fades (the animation is started where the fade stands). ---- */
+@property --orch-hud-opacity { syntax: '<number>'; inherits: true; initial-value: 1; }
 .orch-dock-top { position: relative; height: 0; }
 .orch-hud { position: absolute; z-index: 5; left: 0; right: 0; bottom: 4px; display: flex; justify-content: center; padding: 0 20px; pointer-events: none; }
 .orch-hud-in { pointer-events: auto; width: 100%; max-width: var(--chat-width, 820px); max-height: min(32vh, 280px); overflow-y: auto; overscroll-behavior: contain; display: flex; flex-direction: column; gap: 6px; padding: 18px 14px 8px;
   /* As light as it can be and still read: a faint veil and a small blur, the words held by a halo of the background colour rather than a box. */
   background: color-mix(in srgb, var(--bg) 28%, transparent); -webkit-backdrop-filter: blur(3px); backdrop-filter: blur(3px); border-radius: 10px; text-shadow: 0 0 2px var(--bg), 0 0 8px var(--bg);
+  /* The filtered element fades as a whole. Fading its parent would hide the board from its backdrop filter. */
+  opacity: var(--orch-hud-opacity, 1);
   -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 18px); mask-image: linear-gradient(to bottom, transparent 0, #000 18px); scrollbar-width: thin; }
 .orch-hud-mine { display: flex; align-items: baseline; gap: 8px; margin: 0; min-width: 0; color: var(--muted); font-size: 12.5px; }
 .orch-hud-text { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -105,7 +110,7 @@
 .orch-hud-more { align-self: flex-start; height: 22px; padding: 0 6px; margin-left: -6px; border-radius: 5px; color: var(--muted); font-size: 12px; }
 .orch-hud-more:hover { color: var(--fg); }
 .orch-hud[data-phase=fade] { animation-name: orch-hud-fade; animation-timing-function: linear; animation-fill-mode: forwards; }
-@keyframes orch-hud-fade { from { opacity: 1; } to { opacity: 0; } }
+@keyframes orch-hud-fade { from { --orch-hud-opacity: 1; } to { --orch-hud-opacity: 0; } }
 @media (prefers-reduced-motion: reduce) { .orch-hud-wait i { animation: none; } }
 
 /* ---- the chips: the cost on the chat status line (the line itself is any chat's), the orchestrator's state in the top bar; each opens its window ---- */
@@ -123,7 +128,7 @@
 :is(.chat-statusbar, .orch-topbar, .orch-mhead) .orch-chip b { font-weight: 600; color: var(--fg); }
 .orch-chip .orch-chip-sub, .orch-chip .orch-chip-k { color: var(--muted); }
 .orch-chip-run b { color: var(--ask); }
-@container orch (max-width: 640px) { .orch-chip-run .orch-chip-sub, .orch-chip-talk > span { display: none; } }
+@container orch (max-width: 640px) { .orch-chip-run .orch-chip-sub { display: none; } }
 .orch-sdot { flex: none; display: inline-grid; place-items: center; width: 12px; height: 12px; border-radius: 50%; font-size: 8px; font-weight: 700; line-height: 1; font-style: normal; }
 .orch-sdot.ask { background: var(--ask); color: var(--bg); }
 .orch-sdot.ask::after { content: "?"; }
@@ -460,6 +465,9 @@ dialog.orch-config { width: min(620px, 94vw); padding: 14px 0 0; }
   .orch-mhead { flex: none; height: calc(48px + env(safe-area-inset-top, 0px)); display: flex; align-items: center; gap: 6px; padding: env(safe-area-inset-top, 0px) max(6px, var(--win-edge, 0px)) 0 max(6px, var(--win-left, 0px)); border-bottom: 1px solid var(--border); background: var(--bg); }
   .orch-mhead .bar-icon { width: 34px; height: 34px; }
   .orch-mhead-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 15px; font-weight: 600; }
+  .orch-body[data-history] { grid-template: "dock" minmax(0, 1fr) / minmax(0, 1fr); }
+  .orch-body[data-history] > :is(.orch-main, .orch-drawer, .orch-drawer-backdrop) { display: none; }
+  .orch-body[data-history] > .orch-talk { border: 0; }
   .orch-drawer-backdrop { display: none; }
   /* A runner's conversation covers the screen. */
   .orch-drawer { inset: 0; width: 100%; min-width: 0; border: 0; border-radius: 0; box-shadow: none; }

@@ -55,9 +55,7 @@ test('the board uses the whole width above the dock: no centred reading column, 
   assert.match(view, /'--chat-font': `\$\{settings\.chatFontSize\}px`/);
 });
 
-// 7차 시안: the board ends where the dock begins (one row each), the conversation is not on the screen until the one line opens it in a sheet,
-// and there is no status bar under the dock or tab between the board and the conversation on a phone.
-test('the dock sits under the board and the conversation only opens in a sheet', async () => {
+test('the collapsed dock sits under the board and the open conversation has its own pane', async () => {
   const { readFileSync, existsSync } = await import('node:fs');
   const view = readFileSync(new URL('../apps/web/src/orchestration/OrchestrationView.tsx', import.meta.url), 'utf8');
   const css = readFileSync(new URL('../apps/web/src/orchestration/orchestration.css', import.meta.url), 'utf8');
@@ -65,9 +63,12 @@ test('the dock sits under the board and the conversation only opens in a sheet',
   assert.match(css, /\.orch-talk \{[^\n]*grid-area: dock/);
   assert.doesNotMatch(css, /data-float|data-mpane|data-engaged|orch-mtabs|orch-dock-h/, 'nothing floats over the board');
   assert.match(css, /\.orch-talk \.chat-pane\[data-embed=orchestrator\] \.chat-scroll, [^{]*\{ display: none; \}/, 'the conversation is hidden by default');
-  assert.match(css, /\.orch-body\[data-history\] \.orch-talk \.chat-pane\[data-embed=orchestrator\] \.chat-scroll \{ display: block; position: absolute;/);
+  assert.match(css, /\.orch-body\[data-history\] \{ grid-template: "main dock"/);
+  assert.match(css, /\.orch-body\[data-history\] \.orch-talk \.chat-pane\[data-embed=orchestrator\] \.chat-scroll \{ display: block; \}/);
+  assert.match(css, /\.orch-body\[data-history\] \{ grid-template: "dock"/);
   assert.match(view, /data-history=\{history \|\| undefined\}/);
-  assert.match(view, /<h3>오케스트레이터와의 대화<\/h3>/);
+  assert.match(view, /<h3[^>]*>오케스트레이터와의 대화<\/h3>/);
+  assert.doesNotMatch(view, /orch-scrim|role=\{history \? 'dialog'/);
   assert.doesNotMatch(view, /StatusLine'|data-float|data-mpane|orch-mtabs/);
   // The fixed bottom bar (usage per account, as the ADE mode shows) stays under the dock.
   assert.match(view, /<OrchStatusBar orch={current}/);

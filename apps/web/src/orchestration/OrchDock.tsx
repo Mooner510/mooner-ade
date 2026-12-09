@@ -154,6 +154,6 @@ export function receiptWords(receipt: Receipt) {
 }
 
 // The status line's button for the conversation: it opens the whole exchange with the orchestrator.
-export const HistoryChip = memo(function HistoryChip({ open, onClick }: { open: boolean; onClick(): void }) {
-  return <button type="button" className="stat orch-chip orch-chip-talk" aria-label="오케스트레이터와의 대화 열기" aria-expanded={open} onClick={onClick}><Icon name="chat" size={14} /><span>대화</span></button>;
+export const HistoryChip = memo(function HistoryChip({ open, controls, onClick }: { open: boolean; controls: string; onClick(): void }) {
+  return <button type="button" className="stat orch-chip orch-chip-talk" aria-label={open ? '오케스트레이터와의 대화 닫기' : '오케스트레이터와의 대화 열기'} aria-expanded={open} aria-controls={controls} onClick={onClick}><Icon name="chat" size={14} /><span>대화</span></button>;
 });

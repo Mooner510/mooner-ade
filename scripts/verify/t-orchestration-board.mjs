@@ -1,5 +1,5 @@
 // The board of the orchestration mode (docs/ORCHESTRATOR.md): every piece of work as a topic card, a task in full beside them (opened from its topic),
-// the conversation stream over the board (the last exchange, kept until seen, then 5s and a 10s fade), the status bar, a runner's conversation read in a
+// the conversation stream over the board (the last exchange, kept until seen, then 5s and a 3s fade), the status bar, a runner's conversation read in a
 // drawer, and taking a runner out into a tab of its project ("ADE 모드에서 직접 말하기").
 // The shared session has no built-in plugins, so no agent can call task_upsert in it: the tasks and the runners are written into the
 // orchestrator's ledger (and a runner's conversation into its chat's events) and the session's server is restarted to read them.
@@ -108,7 +108,7 @@ try {
   check('B1 with tasks the topic cards are the whole screen, the conversation floats over it', await waitFor(`document.querySelector('.orch:not([hidden]) .orch-body[data-board] > .orch-main .tp-board .tp-blk') && document.querySelector('.orch:not([hidden]) .orch-body > .orch-talk .chat-pane')`, 10000));
   if (!results.at(-1)) { await c.shot('orchestration-board-fail'); console.log('screen', await c.ev(`return document.querySelector('.orch')?.innerText.slice(0, 400)`)); throw new Error('the board is not shown'); }
   // First, before any input reaches the page (an input while the answer is in view is the user seeing it):
-  // ---- the conversation stream (HudStream.tsx, hud.ts): the last exchange over the board, kept until seen, then 5s and a 10s fade ----
+  // ---- the conversation stream (HudStream.tsx, hud.ts): the last exchange over the board, kept until seen, then 5s and a 3s fade ----
   const box = s => c.ev(`const r = document.querySelector('.orch:not([hidden]) ' + ${JSON.stringify(s)}).getBoundingClientRect(); return { x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.width), h: Math.round(r.height) }`);
   const move = (x, y) => c.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y });
   const phase = () => c.ev(`return document.querySelector('.orch:not([hidden]) .orch-hud')?.dataset.phase ?? 'gone'`);
@@ -129,8 +129,8 @@ try {
   check('L7 while the pointer is on it, it stays in full', await phase(), 'live');
   await move(body.x + 60, body.y + 60); await sleep(5600);
   check('L8 5 seconds after the pointer left it fades', await phase(), 'fade');
-  await sleep(10500);
-  check('L9 10 seconds of fading later it is gone', await phase(), 'gone');
+  await sleep(3000);
+  check('L9 3 seconds of fading later it is gone', await phase(), 'gone');
   await c.clickSel('.orch:not([hidden]) .orch-chip-talk').catch(() => {});
   check('L10 the conversation in full opens from the 대화 button, and Esc puts it away', await waitFor(`document.querySelector('.orch:not([hidden]) .orch-body[data-history]')`, 3000) && (await c.key('Escape', 'Escape'), await sleep(400), !await has('.orch:not([hidden]) .orch-body[data-history]')), true);
   // A task opens from its topic: the topic's 작업 tab, its row, 작업 보기 (finished ones are behind the 끝난 작업 line).
@@ -185,6 +185,20 @@ try {
   // The composer under the drawer stays usable: what is at its centre is the composer, not the drawer or its backdrop (a click there used to close the drawer).
   check('R2b the orchestrator\'s composer is not covered by the drawer or its backdrop', await c.ev(`const dock = document.querySelector('.orch:not([hidden]) .orch-chat:not([hidden]) .chat-dock'); if (!dock) return 'no dock'; const r = dock.getBoundingClientRect(); const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height - 12); return !!hit && dock.contains(hit);`));
   check('R2c the drawer and its backdrop stop above the composer', await c.ev(`const dock = document.querySelector('.orch:not([hidden]) .orch-chat:not([hidden]) .chat-dock').getBoundingClientRect(), drawer = document.querySelector('.orch-drawer').getBoundingClientRect(), back = document.querySelector('.orch-drawer-backdrop').getBoundingClientRect(); return drawer.bottom <= dock.top + 1 && back.bottom <= dock.top + 1 ? true : [drawer.bottom, back.bottom, dock.top, dock.height, getComputedStyle(document.querySelector('.orch-body')).getPropertyValue('--orch-dock-h'), document.querySelector('.orch-body').getBoundingClientRect().bottom].join(' ');`));
+  await c.clickSel('.orch:not([hidden]) .orch-chip-talk');
+  const openedChat = '.orch:not([hidden]) .orch-body[data-history] .orch-chat:not([hidden])';
+  check('R2d an open conversation keeps its history and an interactive composer beside the runner', await c.ev(`
+    const chat = document.querySelector(${JSON.stringify(openedChat)}), drawer = document.querySelector('.orch-drawer');
+    if (!chat || !drawer) return false;
+    const history = chat.querySelector('.chat-scroll'), field = chat.querySelector('textarea'), rect = field.getBoundingClientRect();
+    return history.clientHeight > 0 && history.getBoundingClientRect().top < rect.top && drawer.getBoundingClientRect().right <= chat.getBoundingClientRect().left && document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2) === field;
+  `));
+  const draft = '러너 기록을 보면서 쓰는 후속 질문';
+  await c.clickSel(`${openedChat} textarea`); await c.type(draft);
+  await c.clickSel('.orch-history-x');
+  await c.clickSel('.orch:not([hidden]) .orch-chip-talk');
+  check('R2e folding and reopening the conversation keeps the draft and the runner', await c.ev(`return [document.querySelector(${JSON.stringify(`${openedChat} textarea`)})?.value, !!document.querySelector('.orch-drawer')]`), [draft, true]);
+  await c.clickSel('.orch-history-x');
   await c.shot('orchestration-board-runner');
   await c.key('Escape', 'Escape');
   check('R3 Esc closes it', await waitFor(`!document.querySelector('.orch-drawer')`, 3000));

@@ -66,7 +66,7 @@ test('the dock line, the status line and the cost split', async t => {
       answered: hud(exchange({ answer: '**로그인**을 러너에게 맡겼어요', done: true }), '「로그인」'),
       gone: hud(exchange({ answer: '끝', done: true, seenAt: 1, heldAt: null })),
     };
-    export const chip = renderToStaticMarkup(<HistoryChip open={false} onClick={() => {}} />);
+    export const chip = renderToStaticMarkup(<HistoryChip open={false} controls="orch-talk" onClick={() => {}} />);
     export const spend = [spendWords({ lastHour: 0.42, usual: 3, hours: 5 }), spendWords({ lastHour: 0, usual: null, hours: 0 }), spendWords(null)];
     const group = { costUsd: 4.5, ownCostUsd: 1.5, runnersCostUsd: 3, runners: 2, tokens: { input: 1000, output: 500, cacheRead: 9000, cacheCreate: 0 },
       models: [{ agent: 'claude', model: 'claude-opus-5-5', tokens: { input: 1000, output: 500, cacheRead: 9000, cacheCreate: 0 }, costUsd: 4.5 }] };
@@ -100,7 +100,7 @@ test('the dock line, the status line and the cost split', async t => {
   assert.equal(toasts.gone, '');
   // It goes by itself once the message has been taken; one nothing has answered yet stays until the cap.
   // The conversation is one button on the status line.
-  assert.match(chip, /<button[^>]*class="stat orch-chip orch-chip-talk"[^>]*aria-label="오케스트레이터와의 대화 열기"[^>]*aria-expanded="false"/);
+  assert.match(chip, /<button[^>]*class="stat orch-chip orch-chip-talk"[^>]*aria-label="오케스트레이터와의 대화 열기"[^>]*aria-expanded="false"[^>]*aria-controls="orch-talk"/);
 
   // The routes of the last message: from the tools' answers (else what was asked), only after it, a failed call not counted.
   assert.deepEqual(routed, { from: 'orch', text: '「로그인」에 맡겼어요', routes: [{ tool: 'send', runner: 'r1', task: 'k1' }, { tool: 'start', runner: 'r2', task: 'k2' }] });

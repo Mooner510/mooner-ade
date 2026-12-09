@@ -1,5 +1,5 @@
 // The orchestration screen's conversation stream (apps/web/src/orchestration/hud.ts): an answer the user has not seen never goes; a seen one holds 5 s,
-// fades over 10 s and is gone; pointing at it holds it again; more words after it was seen make it unseen again; the user's last exchange comes from the thread.
+// fades over 3 s and is gone; pointing at it holds it again; more words after it was seen make it unseen again; the user's last exchange comes from the thread.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
@@ -21,7 +21,7 @@ async function load(t) {
 test('an unseen answer stays; a seen one holds, fades and goes', async t => {
   const { hudView, hudNext, hudSeen, hudLeft, HUD_HOLD_MS, HUD_FADE_MS } = await load(t);
   assert.equal(HUD_HOLD_MS, 5000);
-  assert.equal(HUD_FADE_MS, 10000);
+  assert.equal(HUD_FADE_MS, 3000);
   const said = { key: 'u1', mine: '로그인 고쳐 줘', answer: '' };
   let item = hudNext(null, said, true);
   assert.deepEqual(hudView(item, 0), { phase: 'live', opacity: 1, until: null });
@@ -31,20 +31,20 @@ test('an unseen answer stays; a seen one holds, fades and goes', async t => {
   assert.equal(item.done, true);
   // Done but not seen: it never starts to go, however long it waits.
   assert.equal(hudView(item, 10 ** 9).phase, 'live');
-  // Seen at 1000: holds until 6000, fades until 16000, then gone.
+  // Seen at 1000: holds until 6000, fades until 9000, then gone.
   item = hudSeen(item, 1000);
   assert.deepEqual(hudView(item, 1000), { phase: 'hold', opacity: 1, until: 6000 });
   assert.equal(hudView(item, 5999).phase, 'hold');
-  const half = hudView(item, 11000);
+  const half = hudView(item, 7500);
   assert.equal(half.phase, 'fade');
   assert.equal(half.opacity, 0.5);
-  assert.equal(half.until, 16000);
-  assert.deepEqual(hudView(item, 16000), { phase: 'gone', opacity: 0, until: null });
+  assert.equal(half.until, 9000);
+  assert.deepEqual(hudView(item, 9000), { phase: 'gone', opacity: 0, until: null });
   // A later look does not push it out; pointing at it holds it, and leaving starts the hold again.
-  assert.equal(hudSeen(item, 9000), item);
-  assert.equal(hudView(item, 12000, true).phase, 'live');
-  const left = hudLeft(item, 12000);
-  assert.deepEqual(hudView(left, 12000), { phase: 'hold', opacity: 1, until: 17000 });
+  assert.equal(hudSeen(item, 7500), item);
+  assert.equal(hudView(item, 8000, true).phase, 'live');
+  const left = hudLeft(item, 8000);
+  assert.deepEqual(hudView(left, 8000), { phase: 'hold', opacity: 1, until: 13000 });
   // Unseen, leaving does nothing.
   const fresh = hudNext(null, { key: 'u2', mine: 'a', answer: 'b' }, false);
   assert.equal(hudLeft(fresh, 5), fresh);
