@@ -443,6 +443,12 @@ test('a task the orchestrator is taking up an answer about is in progress until 
   assert.deepEqual(await r.inbox.follow(id, 'task-other'), { marked: true });
   assert.deepEqual(await r.inbox.follow(id, 'nope'), { marked: false });
   assert.deepEqual([...await r.inbox.following(id, await tasks())], ['task-other']);
+  // The user then writes something that is about no task: the orchestrator works on it, and no finished task shows as in progress.
+  r.inbox.onChatEvent('home', r.entry.chatId, { kind: 'result', status: 'success' }); await r.settled(); r.tick(10);
+  r.orchChat.work(); r.tick(1000);
+  assert.equal((await r.inbox.following(id, await tasks())).size, 0, 'an unrelated turn marks no finished task');
+  r.orchChat.rest(); r.tick(10);
+  await r.inbox.follow(id, 'task-other'); r.tick(10);
   // An orchestrator that never answers does not keep it in progress for ever.
   r.tick(FOLLOW_MS + 1);
   assert.equal((await r.inbox.following(id, await tasks())).size, 0);
