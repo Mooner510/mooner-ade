@@ -1831,17 +1831,19 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
   // Interactive UIs in a reply (ade-ui blocks) reach this chat through window events carrying the chat id. `ade.send` goes out like a typed message
   // (queued as a follow-up only while this agent is in a turn, so it never steers a running turn; a subagent running on its own does not count).
   // `ade.prefill` only fills the composer. The ref keeps the listener on fresh state.
-  const fromUi = useRef<(kind: 'send' | 'prefill', message: string, replace?: boolean, form?: string) => void | Promise<void>>(() => {});
-  fromUi.current = async (kind, message, replace, form) => {
+  // `sent`: a screen that hides its card once its words are sent (orchestration cards) is told whether this chat took them.
+  const fromUi = useRef<(kind: 'send' | 'prefill', message: string, replace?: boolean, form?: string, sent?: (ok: boolean) => void) => void | Promise<void>>(() => {});
+  fromUi.current = async (kind, message, replace, form, sent) => {
     // replace: a form writes the whole next message, so it overwrites the box instead of appending under what was already typed.
-    if (kind === 'prefill') { setText(current => replace || !current.trim() ? message : `${current}\n${message}`); box.current?.focus(); return; }
-    if (!view.ready) return;
-    if (!await confirmSend(message)) return;
+    if (kind === 'prefill') { setText(current => replace || !current.trim() ? message : `${current}\n${message}`); box.current?.focus(); sent?.(true); return; }
+    if (!view.ready) { sent?.(false); return; }
+    if (!await confirmSend(message)) { sent?.(false); return; }
     const queued = busy || queue.length > 0 || queueSending;
     // A form's answer goes out once while it is on its way (ui-sent.ts): a second click or submit of the same choice is dropped here too.
-    if (form && !beginUiSend(id, form, message, queued)) return;
+    if (form && !beginUiSend(id, form, message, queued)) { sent?.(false); return; }
     if (queued) setQueue(items => [...items, { text: message, images: [] }]);
     else void transmit(message, []);
+    sent?.(true);
   };
   // The state of the answers sent from forms follows the chat: queued -> working -> done, or freed when the user cancels the queued message.
   useEffect(() => {
@@ -1851,7 +1853,7 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
     return () => window.clearTimeout(timer);
   }, [id, busy, queue, queueSending]);
   useEffect(() => {
-    const on = (kind: 'send' | 'prefill') => (event: Event) => { const { chatId, text: message, replace, form } = (event as CustomEvent<{ chatId: string; text: string; replace?: boolean; form?: string }>).detail; if (chatId === id) fromUi.current(kind, message, replace, form); };
+    const on = (kind: 'send' | 'prefill') => (event: Event) => { const detail = (event as CustomEvent<{ chatId: string; text: string; replace?: boolean; form?: string; claimed?: boolean; sent?(ok: boolean): void }>).detail, { chatId, text: message, replace, form } = detail; if (chatId === id) { detail.claimed = true; fromUi.current(kind, message, replace, form, detail.sent); } };
     const send = on('send'), prefill = on('prefill');
     window.addEventListener('ade:ui-send', send); window.addEventListener('ade:ui-prefill', prefill);
     return () => { window.removeEventListener('ade:ui-send', send); window.removeEventListener('ade:ui-prefill', prefill); };

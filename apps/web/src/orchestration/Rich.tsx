@@ -1,6 +1,6 @@
 // The parts a card or a report holds besides its one-line title (orchestration/rich.js): chips that open a page, a report or a task in place, the few numbers
 // that decide it, a command to copy, and pictures of a report drawn inside the card. Each one is the same on a question, a thing to do, a result and a report.
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { DiffLayoutChoice, Settings } from '../Editor';
 import { Icon } from '../Icon';
 import { ReportBlocks } from './ReportBlocks';
@@ -44,17 +44,38 @@ export function Evidence({ board, orch, evidence, settings, onDiffLayout }: { bo
 
 // A line of text for the user's own words, the same on a question, a problem, a new result and one already checked: what is written goes with the thing it is about,
 // through the button that says what it is for (answer, ask, have it done again). Enter sends with the first one and Shift+Enter breaks the line, as in the chat (Ctrl/Cmd+Enter sends when the chat's send key is set so); a composing Enter never sends.
-export type ReplyAction = { label: string; title?: string; kind?: 'pri' | 'rec'; run(text: string): void };
-export function Reply({ label, placeholder, actions, sendKey = 'enter' }: { label: string; placeholder: string; actions: ReplyAction[]; sendKey?: 'enter' | 'mod-enter' }) {
-  const [text, setText] = useState(''), [sent, setSent] = useState('');
-  const go = (action: ReplyAction) => { const value = text.trim(); if (!value) return; action.run(value); setText(''); setSent(action.label); };
+// A card goes the moment its words are sent, so the line may be gone before the send is known to have worked: `run` may return a promise, and when it fails
+// the words are kept under `draft` and written back when the card comes back (or here, while it still stands), so nothing typed is lost.
+export type ReplyAction = { label: string; title?: string; kind?: 'pri' | 'rec'; run(text: string): void | Promise<unknown> };
+const drafts = new Map<string, string>();
+export const keepDraft = (key: string, text: string) => { drafts.set(key, text); if (drafts.size > 50) drafts.delete(drafts.keys().next().value!); };
+export function Reply({ label, placeholder, actions, draft, sendKey = 'enter' }: { label: string; placeholder: string; actions: ReplyAction[]; draft?: string; sendKey?: 'enter' | 'mod-enter' }) {
+  const [text, setText] = useState(() => (draft ? drafts.get(draft) : undefined) ?? ''), [sent, setSent] = useState(''), [failed, setFailed] = useState(false);
+  const alive = useRef(true);
+  // The kept words are taken once they are on the line (an initializer may run twice, so it does not take them).
+  useEffect(() => { alive.current = true; if (draft) drafts.delete(draft); return () => { alive.current = false; }; }, [draft]);
+  const go = (action: ReplyAction) => {
+    const value = text.trim(); if (!value) return;
+    let result: void | Promise<unknown>;
+    try { result = action.run(value); } catch { result = Promise.reject(new Error('send failed')); }
+    // The words are kept from the moment they are sent: the card may be back (with a new line to write in) before the failure is known here.
+    const later = Boolean(result && typeof (result as Promise<unknown>).then === 'function');
+    if (draft && later) keepDraft(draft, value);
+    setText(''); setSent(action.label); setFailed(false);
+    if (later) void (result as Promise<unknown>).then(ok => ok, () => false).then(ok => {
+      if (ok !== false) { if (draft) drafts.delete(draft); return; }
+      if (draft) keepDraft(draft, value);
+      if (alive.current) { setText(current => current || value); setSent(''); setFailed(true); }
+    });
+  };
   return <form className="tp-reply" onSubmit={event => { event.preventDefault(); if (actions[0]) go(actions[0]); }}>
-    <textarea value={text} rows={1} aria-label={label} placeholder={placeholder} onChange={event => { setText(event.target.value); setSent(''); }} onKeyDown={event => { if (event.key === 'Enter' && !event.nativeEvent.isComposing && actions[0] && (sendKey === 'mod-enter' ? event.ctrlKey || event.metaKey : !event.shiftKey && !event.altKey)) { event.preventDefault(); go(actions[0]); } }} />
+    <textarea value={text} rows={1} aria-label={label} placeholder={placeholder} onChange={event => { setText(event.target.value); setSent(''); setFailed(false); }} onKeyDown={event => { if (event.key === 'Enter' && !event.nativeEvent.isComposing && actions[0] && (sendKey === 'mod-enter' ? event.ctrlKey || event.metaKey : !event.shiftKey && !event.altKey)) { event.preventDefault(); go(actions[0]); } }} />
     <span className="tp-reply-acts">{actions.map(action => <button key={action.label} type="button" className={`tp-btn${action.kind ? ` ${action.kind}` : ''}`} title={action.title} disabled={!text.trim()} onClick={() => go(action)}>{action.label}</button>)}</span>
     {sent && <small role="status" className="tp-reply-sent">보냈어요 ({sent})</small>}
+    {failed && <small role="alert" className="tp-reply-sent" data-failed="">보내지 못했어요. 쓴 글은 그대로 두었어요</small>}
   </form>;
 }
 
 // What the user says about a result goes to the orchestrator as their own message, with the work it is about named, so the orchestrator knows which result is meant.
-export const speak = (orch: Pick<Orchestrator, 'chatId'>, text: string) => window.dispatchEvent(new CustomEvent('ade:ui-send', { detail: { chatId: orch.chatId, text } }));
+export { speak } from './speak';
 export const aboutTask = (task: { id: string; title: string }) => `「${task.title}」 결과(작업 ${task.id.slice(0, 8)})`;
