@@ -11,7 +11,7 @@ import { money } from './Board';
 import { PopChip } from './OrchDock';
 import type { InboxApi } from './Inbox';
 import { ReportBlocks } from './ReportBlocks';
-import { TurnList } from './Decisions';
+import { TurnList, useFolds } from './Decisions';
 import { Now, SubSum, TaskGroups, TopicChips } from './TopicParts';
 import { nowOf } from './TopicBoard';
 import { useCoverPin, useTopicMedia, type LaterApi, type MediaItem, type useSeen } from './topics-data';
@@ -67,16 +67,15 @@ export const TopicView = memo(function TopicView({ orch, board, topic, tab, sett
   const brief = useMemo(() => parseBrief(topic.record?.understanding ?? ''), [topic.record?.understanding]);
   const media = useTopicMedia(orch.id, board, topic, true), { pinned, pin } = useCoverPin(orch.id, topic.id);
   const cover = media.find(item => item.key === pinned) ?? media[0], coverBy = media.some(item => item.key === pinned) ? 'user' as const : 'auto' as const;
-  const [picked, setOpen] = useState<string | null>(focus ?? null);
-  useEffect(() => { if (focus) setOpen(focus); }, [focus]);
-  const live = topic.turns.filter(turn => !turn.later), fallback = live[0] && (live[0].t === 'ask' || live[0].t === 'problem') ? live[0].key : undefined;
+  // Every card that waits is open (Decisions.tsx useFolds); a notice that was clicked opens its card even if it was checked or put off.
+  const folds = useFolds(), unfold = folds.set;
+  useEffect(() => { if (focus) unfold(focus, true); }, [focus, unfold]);
+  const live = topic.turns.filter(turn => !turn.later);
   const finished = topic.subs.filter(sub => sub.task && sub.state === 'done'), freshIds = new Set(topic.fresh.map(task => task.id));
   const results: Turn[] = [...topic.fresh.map(task => ({ key: `res:${task.id}`, t: 'review' as const, topicId: topic.id, since: task.closedAt ?? task.updatedAt, task, later: false })),
     ...finished.filter(sub => !freshIds.has(sub.task!.id)).map(sub => ({ key: `res:${sub.task!.id}`, t: 'review' as const, topicId: topic.id, since: sub.task!.closedAt ?? sub.task!.updatedAt, task: sub.task!, later: false, done: true }))];
   // The definition: the first line of the understanding; before any, what was asked.
   const newResults = results.filter(turn => !turn.done), checkedResults = results.filter(turn => turn.done);
-  // The card the user opened, while it is there; once answered or gone, the first one opens again.
-  const open = picked && ![...topic.turns, ...results].some(turn => turn.key === picked) ? null : picked;
   const def = brief.def || `${topic.title} 일을 맡아 처리해요.`, counts = { tk: topic.subs.length, rs: results.length + media.length };
   // A result is new until the user checks it (확인하고 치우기 on its card, or all of them at once): looking at the tab is not checking.
   const keys = (event: KeyboardEvent) => {
@@ -107,7 +106,7 @@ export const TopicView = memo(function TopicView({ orch, board, topic, tab, sett
     <div className="tp-panel" id="tp-panel" role="tabpanel" aria-labelledby={`tp-tab-${tab}`} tabIndex={0}>
       {tab === 'ov' && <Overview topic={topic} brief={brief} cover={cover} coverBy={coverBy} orch={orch} settings={settings} onDiffLayout={onDiffLayout} home={home} onTab={onTab} />}
       {tab === 'turn' && <section className="tp-sec" aria-label="확인 필요">
-        {topic.turns.length ? <TurnList {...deck} turns={topic.turns} open={open} fallback={fallback} onOpen={setOpen} /> : <p className="tp-calm">확인할 것이 없어요. 결정이 필요하거나 일이 막히거나 끝나면 여기에 올라와요.</p>}</section>}
+        {topic.turns.length ? <TurnList {...deck} turns={topic.turns} folds={folds} /> : <p className="tp-calm">확인할 것이 없어요. 결정이 필요하거나 일이 막히거나 끝나면 여기에 올라와요.</p>}</section>}
       {tab === 'tk' && <div className="tp-col">
         {/* The order the orchestrator set (## Next of the overview). None written: it says so, no order is made up from the tasks. */}
         <section className="tp-sec" aria-label="다음에 할 일"><h3>다음에 할 일</h3>
@@ -117,9 +116,9 @@ export const TopicView = memo(function TopicView({ orch, board, topic, tab, sett
       {tab === 'rs' && <div className="tp-col">
         {/* New results sit here until they are checked; checked ones go to their own folded place below (nothing is deleted, and each can be opened again). */}
         <section className="tp-sec" aria-label="새 결과"><h3>새 결과 {newResults.length > 0 && <small>{newResults.length}</small>}<span className="tp-all">{board.reports.length > 0 && <button type="button" className="tp-btn ghost" onClick={onReports}>보고서 모두 보기</button>}{newResults.length > 1 && <button type="button" className="tp-btn ghost" onClick={onSeen}>모두 확인함</button>}</span></h3>
-          {newResults.length ? <TurnList {...deck} turns={newResults} open={open} fallback={newResults[0].key} onOpen={setOpen} /> : <p className="tp-calm">{checkedResults.length ? '새 결과는 모두 확인했어요.' : '아직 끝난 결과가 없어요.'}</p>}</section>
+          {newResults.length ? <TurnList {...deck} turns={newResults} folds={folds} /> : <p className="tp-calm">{checkedResults.length ? '새 결과는 모두 확인했어요.' : '아직 끝난 결과가 없어요.'}</p>}</section>
         {checkedResults.length > 0 && <details className="tp-sec tp-checked" aria-label="확인한 결과"><summary><h3>확인한 결과 <small>{checkedResults.length}</small></h3></summary>
-          <TurnList {...deck} turns={checkedResults} open={open} onOpen={setOpen} />
+          <TurnList {...deck} turns={checkedResults} folds={folds} />
           <div className="tp-closed-foot"><PurgeButton orch={orch} ids={checkedResults.flatMap(turn => turn.task ? [turn.task.id] : [])} label="확인한 결과 모두 지우기" /></div></details>}
         <section className="tp-sec" aria-label="그림과 영상"><h3>그림과 영상</h3>
           {media.length ? <ul className="tp-gal">{media.map(item => <li key={item.key} className="tp-gitem"><figure className="tp-fig"><Figure orch={orch} item={item} settings={settings} onDiffLayout={onDiffLayout} home={home} /><figcaption><small>{source(item)}</small></figcaption></figure>

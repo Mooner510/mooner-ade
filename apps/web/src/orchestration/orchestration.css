@@ -50,8 +50,17 @@
 /* The board on top and the dock under it (7차 시안): the board ends where the dock begins, nothing covers it. The dock is the orchestrator's chat
    (ChatPane `embed`) with only its dock showing: the status line and the composer, with no background of their own (the board stays visible around them); a toast after a send floats above. */
 .orch-body { position: relative; isolation: isolate; flex: 1; min-height: 0; min-width: 0; display: grid; grid-template: "main" minmax(0, 1fr) "dock" auto / minmax(0, 1fr); }
+/* A soft light behind the screen (as ADE's empty tab has), so the space between the cards is not a flat black: the accent from the top corner, a violet
+   one low behind the composer. Faint enough that the cards and words stay the point; none in a high-contrast or reduced-transparency setting. */
+.orch-body::before { content: ""; position: absolute; inset: 0; z-index: -1; pointer-events: none;
+  background: radial-gradient(ellipse 60% 50% at 85% -5%, color-mix(in srgb, var(--accent) 16%, transparent), transparent 70%), radial-gradient(ellipse 60% 50% at 10% 100%, color-mix(in srgb, #a78bfa 14%, transparent), transparent 70%), radial-gradient(ellipse 50% 40% at 55% 105%, color-mix(in srgb, #a78bfa 12%, transparent), transparent 70%); }
+:root[data-scheme=light] .orch-body::before { opacity: .7; }
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more) { .orch-body::before { display: none; } }
 .orch-main { grid-area: main; min-height: 0; min-width: 0; display: flex; flex-direction: column; }
 .orch-talk { grid-area: dock; min-width: 0; }
+/* The composer and the stream above it stay in front on every screen, over a task or runner window too (those sit at z-index 5 in the same box); the
+   whole-conversation sheet has its own layers, so this is only while it is closed. */
+.orch-body:not([data-history]) .orch-talk { z-index: 6; }
 .orch-chat { min-width: 0; display: flex; }
 .orch-chat[hidden] { display: none; }
 .orch-chat > .chat-pane { flex: 1; min-width: 0; border: 0; border-radius: 0; }
@@ -81,8 +90,9 @@
    at its top edge; clicks pass through everywhere but the text. Seen, it holds, then fades (the animation is started where the fade stands). ---- */
 .orch-dock-top { position: relative; height: 0; }
 .orch-hud { position: absolute; z-index: 5; left: 0; right: 0; bottom: 4px; display: flex; justify-content: center; padding: 0 20px; pointer-events: none; }
-.orch-hud-in { pointer-events: auto; width: 100%; max-width: var(--chat-width, 820px); max-height: min(42vh, 360px); overflow-y: auto; overscroll-behavior: contain; display: flex; flex-direction: column; gap: 6px; padding: 18px 14px 8px;
-  background: color-mix(in srgb, var(--bg) 84%, transparent); -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px); border-radius: 10px;
+.orch-hud-in { pointer-events: auto; width: 100%; max-width: var(--chat-width, 820px); max-height: min(32vh, 280px); overflow-y: auto; overscroll-behavior: contain; display: flex; flex-direction: column; gap: 6px; padding: 18px 14px 8px;
+  /* As light as it can be and still read: a faint veil and a small blur, the words held by a halo of the background colour rather than a box. */
+  background: color-mix(in srgb, var(--bg) 28%, transparent); -webkit-backdrop-filter: blur(3px); backdrop-filter: blur(3px); border-radius: 10px; text-shadow: 0 0 2px var(--bg), 0 0 8px var(--bg);
   -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 18px); mask-image: linear-gradient(to bottom, transparent 0, #000 18px); scrollbar-width: thin; }
 .orch-hud-mine { display: flex; align-items: baseline; gap: 8px; margin: 0; min-width: 0; color: var(--muted); font-size: 12.5px; }
 .orch-hud-text { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

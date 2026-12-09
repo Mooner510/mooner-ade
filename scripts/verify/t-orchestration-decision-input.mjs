@@ -110,34 +110,38 @@ try {
 
   const O = '.orch:not([hidden])', TAG = process.env.SHOT_TAG || 'after', P = '.tp-panel';
   await c.ev(`window.__ans = []; const f = window.fetch; window.fetch = (u, o) => { if (String(u).includes('orch/ask/answer')) window.__ans.push(JSON.parse(o.body)); return f(u, o); }; return 1`);
-  const scrollTail = () => c.ev(`const r = [...document.querySelectorAll('${P} .tp-qcard .tp-reply')].filter(e => e.getClientRects().length).pop(); r?.scrollIntoView({ block: 'end' }); return 1`);
+  const scrollTail = () => c.ev(`const r = [...document.querySelectorAll('${P} .tp-qcard[data-probe] .tp-reply')].filter(e => e.getClientRects().length).pop(); r?.scrollIntoView({ block: 'end' }); return 1`);
   const dshot = async name => { await scrollTail(); await shot(name); };
   const answers = async () => (await c.ev(`return window.__ans.map(a => a.answers ?? a.answer ?? a)`));
-  const card = async title => { await clickIn(`${P} .tp-line`, title); return waitFor(`[...document.querySelectorAll('${P} .tp-qcard .tp-dec-q')].some(e => e.textContent.includes(${JSON.stringify(title)}))`, 5000); };
+  // Every card is open as it comes (several at once): the one a step works on is marked, and the steps look only inside it. A line (one put off) opens first.
+  const card = async title => {
+    await clickIn(`${P} .tp-line`, title).catch(() => false);
+    return waitFor(`(() => { const q = [...document.querySelectorAll('${P} .tp-qcard')].find(e => e.querySelector('.tp-dec-q')?.textContent.includes(${JSON.stringify(title)})); if (!q) return false; document.querySelectorAll('[data-probe]').forEach(e => e.removeAttribute('data-probe')); q.setAttribute('data-probe', ''); return true; })()`, 5000);
+  };
   const rowInfo = title => c.ev(`const q = [...document.querySelectorAll('${P} .tp-qcard')].find(e => e.querySelector('.tp-dec-q')?.textContent.includes(${JSON.stringify(title)})); return [...q.querySelectorAll('.tp-opt')].map(r => [r.getAttribute('role'), r.getAttribute('aria-checked'), r.tabIndex, r.querySelectorAll('button').length])`);
   await clickIn(`${O} .tp-bname`, 'UI 재설계').catch(() => {});
   // ---- the choice rows ----
   await card('확인할 화면 고르기');
   check('M1 several choices: each row is a checkbox the whole row, no button inside it', await rowInfo('확인할 화면 고르기'), [['checkbox', 'false', 0, 0], ['checkbox', 'false', 0, 0], ['checkbox', 'false', 0, 0]]);
   await dshot(`dec-${TAG}-multi-empty`);
-  await clickIn(`${P} .tp-opt`, '목록'); await clickIn(`${P} .tp-opt`, '로그인'); await clickIn(`${P} .tp-opt`, '목록');
+  await clickIn(`${P} [data-probe] .tp-opt`, '목록'); await clickIn(`${P} [data-probe] .tp-opt`, '로그인'); await clickIn(`${P} [data-probe] .tp-opt`, '목록');
   check('M2 clicking the row ticks it, clicking again unticks it', (await rowInfo('확인할 화면 고르기')).map(r => r[1]), ['false', 'true', 'false']);
-  await c.ev(`[...document.querySelectorAll('${P} .tp-opt')].find(r => r.textContent.includes('설정')).focus(); return 1`); await c.key(' ', 'Space', 0, ' '); await sleep(300);
+  await c.ev(`[...document.querySelectorAll('${P} [data-probe] .tp-opt')].find(r => r.textContent.includes('설정')).focus(); return 1`); await c.key(' ', 'Space', 0, ' '); await sleep(300);
   check('M3 Space on a focused row ticks it', (await rowInfo('확인할 화면 고르기')).map(r => r[1]), ['false', 'true', 'true']);
   await dshot(`dec-${TAG}-multi-ticked`);
-  await clickIn(`${P} .tp-btn`, '2개 보내기');
+  await clickIn(`${P} [data-probe] .tp-btn`, '2개 보내기');
   check('M4 the send button sends the ticked ones', (await answers()).at(-1), ['로그인', '설정']);
   await card('시작 메시지 순서 바꾸기');
   check('S1 one choice: each row is a button the whole row, no button inside it', await rowInfo('시작 메시지 순서 바꾸기'), [['button', null, 0, 0], ['button', null, 0, 0]]);
-  await scrollTail(); await c.ev(`const r = [...document.querySelectorAll('${P} .tp-opt')][1]; const b = r.getBoundingClientRect(); window.__hover = [b.x + b.width / 2, b.y + b.height / 2]; return 1`);
+  await scrollTail(); await c.ev(`const r = [...document.querySelectorAll('${P} [data-probe] .tp-opt')][1]; const b = r.getBoundingClientRect(); window.__hover = [b.x + b.width / 2, b.y + b.height / 2]; return 1`);
   await c.send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...(await c.ev(`return { x: window.__hover[0], y: window.__hover[1] }`)) });
   await dshot(`dec-${TAG}-rows-hover`);
-  await c.key('Shift', 'ShiftLeft', 8); await c.ev(`[...document.querySelectorAll('${P} .tp-opt')][0].focus(); return 1`);
+  await c.key('Shift', 'ShiftLeft', 8); await c.ev(`[...document.querySelectorAll('${P} [data-probe] .tp-opt')][0].focus(); return 1`);
   check('S2 the focused row shows a focus ring', await c.ev(`const r = document.activeElement; return getComputedStyle(r).outlineStyle !== 'none' || r.matches(':focus-visible')`));
   await dshot(`dec-${TAG}-rows-focus`);
   await c.key('Enter', 'Enter', 0, '\r'); await sleep(400);
   check('S3 Enter on a focused row answers with it', (await answers()).at(-1), ['바꾸기']);
-  await card('목록 화면 확인 결과'); await clickIn(`${P} .tp-opt`, '안 나와요');
+  await card('목록 화면 확인 결과'); await clickIn(`${P} [data-probe] .tp-opt`, '안 나와요');
   check('S4 a mouse click on the row answers with it', (await answers()).at(-1), ['안 나와요']);
   // ---- the four boxes ----
   const reply = async (name, sel) => {
@@ -154,9 +158,9 @@ try {
     await c.key('Enter', 'Enter', 0, '\r'); await sleep(400);
     check(`${name} 3 Enter sends it and empties the box`, [(await answers()).length + (await c.ev(`return window.__sent.length`)) === sent0 + 1, await c.ev(`return document.querySelector(${JSON.stringify(box)})?.value ?? ''`)], [true, '']);
   };
-  await card('배포 브랜치 정하기'); await reply('question', `${P} .tp-qcard[data-t=ask]`);
+  await card('배포 브랜치 정하기'); await reply('question', `${P} .tp-qcard[data-probe]`);
   check('Q the answer is the typed words with the line break', (await answers()).at(-1), ['가\n나']);
-  await card('푸시 인증 로그인하기'); await reply('action', `${P} .tp-qcard[data-k=action]`);
+  await card('푸시 인증 로그인하기'); await reply('action', `${P} .tp-qcard[data-probe]`);
   await clickIn('.tp-tabs button', '결과물'); await c.ev(`document.querySelector('${P} [aria-label="새 결과"] .tp-line[data-t=review]')?.click(); return 1`); await sleep(300);
   await reply('result', `${P} .tp-qcard[data-t=review]`);
   console.log('(problem card: shares the same Reply component, not seeded here)');

@@ -2,7 +2,7 @@
 // A card says what it is about (the task, the runner and its project), the question or what happened, and what each button does; its buttons are the base
 // buttons, the one the card is for filled (by what it does, not by where it sits), at most three, the rest behind "…". It says how long it has waited.
 // What belongs to no topic (an orchestrator's own question) sits above the cards in the same shape.
-import { memo, useId, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react';
+import { memo, useCallback, useId, useMemo, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react';
 import { api, basename } from '../api';
 import { can } from '../transport';
 import { ApprovalCard, CwdContext } from '../ChatPane';
@@ -174,7 +174,8 @@ export const TurnCard = memo(function TurnCard(props: CardProps) {
     <h4 className="tp-dec-q">{request.q}</h4>
     {ask.question && <p className="tp-dec-why">{ask.question}</p>}
     {ask.kind === 'rule' && ask.rule && <div className="tp-rule">{ask.rule.op !== 'add' && <p data-old={ask.rule.op === 'edit' || undefined}>{ask.rule.before || '(이미 없는 규칙)'}</p>}{ask.rule.op !== 'remove' && <p>{ask.rule.text}</p>}<small>반영하면 모든 오케스트레이터가 따라요. 설정의 오케스트레이션에서 되돌릴 수 있어요.</small></div>}
-    {request.raw && <details className="tp-dec-raw"><summary><Icon name="chevronRight" size={12} />경로</summary><code className="tp-code">{request.raw}</code></details>}
+    {/* The folder is one line: shown, not folded behind a click. */}
+    {request.raw && <p className="tp-path" title={request.raw}><Icon name="folder" size={12} /><span>{`\u200E${request.raw}\u200E`}</span></p>}
     {acts(allow ? [{ label: request.yes, main: true, run: () => answer(['allow']) }, { label: request.no, run: () => answer(['deny']) }] : [], null)}{fold}
   </article>;
   // What a card holds besides its title (orchestration/rich.js): one line of why, the numbers, pictures of a report, links, the background behind a press.
@@ -241,13 +242,22 @@ function TurnLine({ board, inbox, turn, topicName, onOpen }: { board: Board; inb
 
 // A list of turns: the open one as a card, the rest as lines; what was put off for later under its own small heading.
 // `open`: the key opened by the user ('' when they folded it, null when they did nothing: then `fallback` is open).
-export const TurnList = memo(function TurnList(props: DeckProps & { turns: Turn[]; open: string | null; fallback?: string; topics?: Topic[]; onOpen(key: string): void }) {
-  const { turns, open, fallback, topics, onOpen, ...deck } = props;
+// Which cards are open: every one that waits is open as it comes (no click to read what is asked); one the user put off ("나중에 보기") or already checked
+// (a result marked 확인함) is a line. The user's own fold or unfold of a card wins while the screen is up.
+export type Folds = { isOpen(turn: Turn): boolean; set(key: string, open: boolean): void };
+export function useFolds(): Folds {
+  const [chosen, setChosen] = useState<Record<string, boolean>>({});
+  // `set` keeps its identity, so a screen may run it from an effect.
+  const set = useCallback((key: string, open: boolean) => setChosen(now => now[key] === open ? now : { ...now, [key]: open }), []);
+  return useMemo<Folds>(() => ({ isOpen: turn => chosen[turn.key] ?? (!turn.later && !turn.done), set }), [chosen, set]);
+}
+export const TurnList = memo(function TurnList(props: DeckProps & { turns: Turn[]; folds: Folds; topics?: Topic[] }) {
+  const { turns, folds, topics, ...deck } = props;
   if (!turns.length) return null;
-  const shown = open === null ? fallback : open, live = turns.filter(turn => !turn.later), put = turns.filter(turn => turn.later);
+  const live = turns.filter(turn => !turn.later), put = turns.filter(turn => turn.later);
   const name = (turn: Turn) => topics ? topics.find(topic => topic.id === turn.topicId)?.title : undefined;
-  const one = (turn: Turn) => turn.key === shown
-    ? <TurnCard key={turn.key} {...deck} turn={turn} topicName={name(turn)} onFold={() => onOpen('')} />
-    : <TurnLine key={turn.key} board={deck.board} inbox={deck.inbox} turn={turn} topicName={name(turn)} onOpen={() => onOpen(turn.key)} />;
+  const one = (turn: Turn) => folds.isOpen(turn)
+    ? <TurnCard key={turn.key} {...deck} turn={turn} topicName={name(turn)} onFold={() => folds.set(turn.key, false)} />
+    : <TurnLine key={turn.key} board={deck.board} inbox={deck.inbox} turn={turn} topicName={name(turn)} onOpen={() => folds.set(turn.key, true)} />;
   return <div className="tp-qlist">{live.map(one)}{put.length > 0 && <><span className="tp-qlater">나중에 볼 것 {put.length}</span>{put.map(one)}</>}</div>;
 });

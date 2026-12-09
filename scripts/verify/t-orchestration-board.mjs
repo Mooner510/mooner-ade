@@ -131,7 +131,7 @@ try {
   check('L8 5 seconds after the pointer left it fades', await phase(), 'fade');
   await sleep(10500);
   check('L9 10 seconds of fading later it is gone', await phase(), 'gone');
-  await c.clickSel('.orch:not([hidden]) .orch-chip, .orch:not([hidden]) button', '대화').catch(() => {});
+  await c.clickSel('.orch:not([hidden]) .orch-chip-talk').catch(() => {});
   check('L10 the conversation in full opens from the 대화 button, and Esc puts it away', await waitFor(`document.querySelector('.orch:not([hidden]) .orch-body[data-history]')`, 3000) && (await c.key('Escape', 'Escape'), await sleep(400), !await has('.orch:not([hidden]) .orch-body[data-history]')), true);
   // A task opens from its topic: the topic's 작업 tab, its row, 작업 보기 (finished ones are behind the 끝난 작업 line).
   const allView = async () => { if (await has('.orch:not([hidden]) .tp-view')) await clickIn('.tp-view .tp-back', '전체'); await waitFor(`document.querySelector('.orch:not([hidden]) .tp-board')`, 5000); };
@@ -147,7 +147,7 @@ try {
   const cardTexts = (title, selector) => c.ev(`const card = document.querySelector('.orch:not([hidden]) .tp-blk[aria-label="${title}"]'); return card ? [...card.querySelectorAll('${selector}')].map(e => { const copy = e.cloneNode(true); copy.querySelectorAll('.icon').forEach(i => i.remove()); return copy.textContent.replace(/\s+/g, ' ').trim(); }) : null`);
   check('B5 every piece of work is the same card; the settled ones (a runner that reported done, a finished task) fold under 끝난 대주제', await c.ev(`return [[...document.querySelectorAll('.orch:not([hidden]) .tp-blocks .tp-blk')].map(e => e.getAttribute('aria-label')).sort(), [...document.querySelectorAll('.orch:not([hidden]) .tp-tidy .tp-tidy-row .tp-bt')].map(e => e.textContent)]`), [['결제 화면 조사', '문서 러너'], ['로그인 버튼 정렬', '쉬는 러너', '의존성 올리기']]);
   check('B5b a task with no topic record is a card like any other: no word that it is not in a topic yet, its work counted behind one line', [await c.ev(`return !/대주제로 묶이기 전/.test(document.querySelector('.orch:not([hidden]) .tp-board').textContent)`), await cardTexts('결제 화면 조사', '.tp-subsum')], [true, ['작업 1대기1']]);
-  await c.ev(`document.querySelectorAll('.orch:not([hidden]) .tp-subsum').forEach(b => b.click()); return 1`);
+  // A card's work shows under its count line without a click.
   check('B6 a runner on no task is a topic of its own, shown with its runner; a task with no runner is a line of its own', [await cardTexts('문서 러너', '.tp-runner-t'), await cardTexts('결제 화면 조사', '.tp-tr .tp-j-name, .tp-tr b')], [['문서 러너'], ['결제 화면 조사']]);
   await c.shot('orchestration-board');
   await openTask('로그인 버튼 정렬', '로그인 버튼 정렬');

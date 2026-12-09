@@ -266,7 +266,7 @@ export const OrchestrationView = memo(function OrchestrationView({ active, hub, 
       <div ref={talk} className="orch-talk" data-agent={current?.agent} role={history ? 'dialog' : undefined} aria-label={history ? '오케스트레이터와의 대화' : undefined}>
         {list.filter(item => shown.includes(item.id)).map(item => <OrchChat key={item.id} item={item} shown={item.id === current?.id} focused={active && item.id === current?.id && !runner} visible={active && item.id === current?.id} ctx={ctx} topic={item.id === current?.id ? topicNow?.title : undefined} heard={heard} />)}
       </div>
-      {slots.top && current && !history && createPortal(<HudStream item={shownHud} where={where} active={active && !panel} onChange={changeHud} onOpen={openHistory} />, slots.top)}
+      {slots.top && current && !history && createPortal(<HudStream item={shownHud} where={where} active={active} onChange={changeHud} onOpen={openHistory} />, slots.top)}
       {slots.lead && current && createPortal(<HistoryChip open={history} onClick={history ? closeHistory : openHistory} />, slots.lead)}
       {showPanel?.kind === 'runner' && current && <RunnerDrawer key={showPanel.runner.id} orchId={current.id} runner={showPanel.runner} hub={hub} active={active} settings={settings} onSettingsChange={setAll} onOpenSettings={onOpenSettings} pick={pick} report={report} onOpenInAde={openInAde} onClose={closeDetail} leaving={!panel} />}
       {showPanel && showPanel.kind !== 'runner' && board && <>

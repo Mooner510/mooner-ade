@@ -108,6 +108,9 @@ button.tp-gc:hover, button.tp-gc[aria-expanded=true] { background: var(--hover);
 .tp-dec-raw ul { margin: 6px 0 0; padding-left: 16px; }
 .tp-dec-md { margin-top: 4px; padding: 6px 10px; border-left: 2px solid var(--border); font-size: 13px; line-height: 1.6; }
 .tp-code { display: block; max-width: 100%; padding: 6px 8px; border-radius: 6px; background: var(--surface); border: 1px solid var(--border); font: 12px/1.5 var(--mono); overflow-wrap: anywhere; white-space: pre-wrap; }
+/* A folder a card is about: one quiet line, the start of a long path cut (the end, the folder's name, is what matters). */
+.tp-path { display: flex; align-items: center; gap: 6px; margin: 0; min-width: 0; color: var(--muted); font-size: 12px; }
+.tp-path > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; text-align: left; }
 .tp-dec-acts { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 .tp-later { margin-left: auto; }
 .tp-rule { display: grid; gap: 4px; padding: 6px 10px; border-radius: 6px; background: var(--surface); border: 1px solid var(--border); font-size: 13px; }
