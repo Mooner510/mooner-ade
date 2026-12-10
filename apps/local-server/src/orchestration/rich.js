@@ -4,7 +4,7 @@
 // Pure checks: nothing here reads the ledger. A link to a report or a task is an id; the screen shows no chip for one that is gone.
 import { fault } from '../files.js';
 
-export const RICH = { title: 80, summary: 140, result: 200, label: 40, links: 6, facts: 6, evidence: 4, steps: 6, then: 6, note: 600, command: 200 };
+export const RICH = { title: 80, summary: 140, result: 200, label: 40, links: 6, facts: 6, evidence: 4, steps: 6, then: 6, note: 600, command: 200, points: 4, point: 160 };
 const TONES = ['ok', 'warn', 'err', 'info'], ID = /^[\w-]{4,64}$/;
 
 // A one-line text: refused when it is longer than `max`, with what to do about it.
@@ -58,6 +58,16 @@ export function evidence(value, name = 'evidence') {
   return { report: value.report, blocks: [...new Set(blocks)] };
 }
 
+// What a decision must hold for the user to decide from the card alone: the card is read without opening anything else. A question with choices that comes with
+// no grounds at all (no summary, no detail, no numbers, no pictures) is refused, and so is a text that sends the user to a report instead of showing it: the link
+// stays a help, the blocks that decide go into `evidence`. Returns the reason to refuse, or '' when the card is enough.
+const POINTS = /보고서|리포트|\breport\b|아티팩트|artifact|스크린샷|screenshot|전·후 화면|before and after/i;
+export function cardGap({ decision, summary, detail, facts, evidence, prose, reports }) {
+  if (decision && !summary && !detail && !facts?.length && !evidence) return 'A question with choices must hold what decides it, or the user has to go and look: give "summary" (one line of what hangs on it) and "detail" (what changed, what was checked and what was not, what each choice costs), or "facts" or "evidence".';
+  if (reports > 0 && !evidence && POINTS.test(prose ?? '')) return 'Your text sends the user to a report. Show it instead: put the blocks that decide this into "evidence" { report, blocks } (the report_block numbers of the pictures, the diff or the numbers) and say in a sentence what they show. A link alone does not stand in for the content.';
+  return '';
+}
+
 // steps of a thing the user does: [{ text, command? }], and what follows once it is done.
 export function doSteps(value) {
   if (value === undefined || value === null) return [];
@@ -73,6 +83,24 @@ export function thenList(value) {
   if (!Array.isArray(value) || value.length > RICH.then) throw fault('INVALID_INPUT', `"then" must list up to ${RICH.then} short phrases of what happens after.`);
   return value.map(item => line(item, 'then', RICH.label));
 }
+// What a finished result tells the user beside its summary (task_done, task_upsert): `check`, what the user should look at to accept it (each a short line
+// saying what and where; [] when there is nothing for them to look at), and `unverified`, what the worker could not check or did not do. The result's card and
+// its line show these, so the user knows without opening anything whether to clear it or look closer.
+export function points(value, name) {
+  if (value === undefined || value === null) return undefined;
+  if (!Array.isArray(value) || value.length > RICH.points) throw fault('INVALID_INPUT', `"${name}" must list up to ${RICH.points} short lines (or [] for none).`);
+  return value.map(item => line(item, name, RICH.point, 'the report'));
+}
+export function outcome(args) {
+  const check = points(args.check, 'check'), unverified = points(args.unverified, 'unverified'), shown = evidence(args.evidence);
+  return { ...(check && { check }), ...(unverified?.length && { unverified }), ...(shown && { evidence: shown }) };
+}
+// What a closing result must hold: what to check (or [] for nothing), and when its summary sends the user to a report, the blocks that show it (cardGap).
+export function resultGap({ check, summary, evidence: shown, reports }) {
+  if (check === undefined) return 'A finished result must say what the user should check: give "check", a list of up to 4 short lines of what to look at and where (a screen, a pull request, a command and what it shows), or [] when there is nothing for them to look at. Put what you could not verify or did not do in "unverified", not in the summary.';
+  return cardGap({ prose: summary, reports, evidence: shown });
+}
+
 export function note(value) {
   if (value === undefined || value === null || value === '') return undefined;
   if (typeof value !== 'string' || value.length > RICH.note) throw fault('INVALID_INPUT', `"note" must be text of up to ${RICH.note} characters.`);

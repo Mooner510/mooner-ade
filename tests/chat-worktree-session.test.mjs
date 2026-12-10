@@ -130,6 +130,24 @@ test('a resumed Claude that reports another folder (a worktree it entered itself
   await assert.rejects(w.session.leaveWorktree(), { code: 'AGENT_WORKTREE' });
 });
 
+test('/clear leaves a worktree the agent entered itself: the screen folder and the worktree badge go back to the project, so the question is not asked again', { timeout: 60_000 }, async t => {
+  const root = await realpath(await mkdtemp(path.join(os.tmpdir(), 'ade-wtclear-')));
+  t.after(() => rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }));
+  const repo = path.join(root, 'r'); await mkdir(repo);
+  await git(repo, 'init', '-q', '-b', 'main'); await git(repo, 'config', 'user.name', 't'); await git(repo, 'config', 'user.email', 't@example.invalid');
+  await git(repo, 'commit', '-q', '--allow-empty', '-m', 'init');
+  const own = path.join(repo, '.claude', 'worktrees', 'feature');
+  await git(repo, 'worktree', 'add', '-q', '-b', 'worktree-feature', own);
+  const w = await world(t, { ADE_TEST_REPORT_CWD: own });
+  await w.session.send('hello'); await until(() => w.session.state().status === 'idle');
+  await until(async () => (await w.session.refreshWorktree())?.inside === true);
+  assert.ok(samePath(w.session.state().cwd, own));
+  await w.session.reset();
+  assert.ok(samePath(w.session.state().cwd, w.repo), 'the screen folder is the project again');
+  assert.equal(w.session.worktreeInfo(), null, 'a new conversation is not inside the worktree it left');
+  assert.ok(await exists(own), 'the worktree itself is not touched');
+});
+
 test('Claude reporting a different cwd outside any chat worktree does not announce an exit', { timeout: 60_000 }, async t => {
   const w = await world(t);
   const subfolder = path.join(w.repo, 'subfolder');

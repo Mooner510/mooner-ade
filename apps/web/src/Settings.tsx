@@ -23,7 +23,7 @@ import { graphColor, javaHash } from './git-graph';
 import { usageMeterCatalog, type UsageProvider } from './usage-meters';
 import { accentChoices } from './Setup';
 import { trustLabel } from './mcp-trust';
-import { countdownPositionOptions, updatesBridge, type CountdownPosition } from './AppUpdate';
+import { countdownPositionOptions, updatesBridge, useUpdatePrefs, type CountdownPosition, type PreBuildStatus } from './AppUpdate';
 import { ApiError, call, remoteClient } from './transport';
 import { setSwipeOpenChoice, useMobile, useSwipeOpenChoice } from './mobile';
 import { Advanced, Group, Row, lookHover, queryHit, settingsQuery } from './settings-rows';
@@ -31,7 +31,7 @@ import { OrchestrationSection } from './orchestration/OrchSettings';
 import { orchSettingsHere } from './orchestration/remote';
 export { lookHover };
 
-type Desktop = { setZoom(percent: number): void; appInfo(): Promise<{ version: string; dev?: boolean }>; checkUpdate(): Promise<string>; getBetaUpdates(): Promise<boolean>; setBetaUpdates(beta: boolean): Promise<boolean>; getSystemCa(): Promise<boolean>; setSystemCa(on: boolean): Promise<boolean>; getLoginStart(): Promise<boolean | null>; setLoginStart(on: boolean): Promise<boolean | null> };
+type Desktop = { setZoom(percent: number): void; appInfo(): Promise<{ version: string; dev?: boolean }>; checkUpdate(): Promise<string>; getSystemCa(): Promise<boolean>; setSystemCa(on: boolean): Promise<boolean>; getLoginStart(): Promise<boolean | null>; setLoginStart(on: boolean): Promise<boolean | null> };
 const desktop = () => (window as unknown as { adeDesktop?: Partial<Desktop> }).adeDesktop;
 
 // Whether feedback can be sent right now: the remote-access plugin reports the login it would submit with.
@@ -77,10 +77,11 @@ function RemoteUpdates() {
   };
   useEffect(load, []);
   const run = (key: string, task: () => Promise<void>) => { setWorking(key); setNote(''); void task().catch((error: Error) => setNote(error.message)).finally(() => setWorking('')); };
+  // The PC answers as soon as the install starts; the download, the countdown and the restart then show over this screen (AppUpdate.tsx).
   const updateApp = (force: boolean) => run('app', async () => {
-    const result = await call<{ busy: boolean; version: string; reasons?: string }>('app/update', { force });
+    const result = await call<{ busy: boolean; version: string; reasons?: string; started?: boolean }>('app/update', { force });
     setReasons(result.busy ? result.reasons ?? '' : '');
-    if (!result.busy) setNote(`v${result.version}을 설치하고 PC의 앱을 다시 시작합니다. 잠시 뒤 다시 연결됩니다.`);
+    if (!result.busy) setNote(`v${result.version} 버전을 내려받고 있습니다. 설치가 끝나면 30초 뒤 PC의 앱을 다시 시작합니다.`);
   });
   const next = pc?.staged ?? pc?.latest;
   return <>
@@ -104,38 +105,47 @@ function RemoteUpdates() {
         }
       })}>{working === plugin.id ? '업데이트 중…' : '업데이트'}</button>}
     </Row>)}
+    {/* Plugins the PC could not check are not "up to date": one line with the PC's reason (e.g. its Hub list could not be read). */}
+    {(() => { const unchecked = plugins.filter(plugin => !plugin.available && plugin.status === 'error' && plugin.error); return unchecked.length > 0 && <Row title="플러그인 업데이트" hint={unchecked[0].error!}><span>{unchecked.map(plugin => plugin.name).join(', ')} 확인 못 함</span></Row>; })()}
   </>;
 }
 
+// One-time "pre-beta 받기" under the beta setting: master built by hand, installed like an update. Only on the PC itself; enabled when a build newer than this app exists.
+const preReason = (pre: PreBuildStatus | null) => !pre ? '확인 중…' : pre.state === 'available' ? `v${pre.version} 빌드를 받을 수 있습니다.` : pre.state === 'none' ? '받을 pre-beta 빌드가 없습니다.' : pre.state === 'older' ? `받을 빌드(v${pre.version})가 이 앱보다 새롭지 않습니다.` : pre.state === 'unsupported' ? '설치된 앱에서만 쓸 수 있습니다.' : `확인하지 못했습니다${pre.message ? `: ${pre.message}` : ''}`;
+function PreBuildRow() {
+  const bridge = updatesBridge();
+  const [pre, setPre] = useState<PreBuildStatus | null>(null), [busy, setBusy] = useState(false);
+  const look = () => { void bridge?.preBuildStatus?.().then(setPre, () => setPre({ state: 'error', version: null, current: '' })); };
+  useEffect(look, []); // eslint-disable-line react-hooks/exhaustive-deps
+  if (!bridge?.preBuildStatus || !bridge.installPreBuild) return null;
+  return <Row title="pre-beta 받기" hint={`${preReason(pre)} 아직 확인하지 않은 master 빌드입니다. 서명이 없고, 데이터 형식이 앞서 바뀔 수 있으며, 되돌리려면 정식 버전을 다시 설치해야 합니다. 한 번만 적용하고 이후에는 원래 채널로 돌아갑니다.`}>
+    <button type="button" disabled={busy || pre?.state !== 'available'} onClick={() => { setBusy(true); void bridge.installPreBuild!().finally(() => { setBusy(false); look(); }); }}><Icon name="download" />{busy ? '받는 중…' : '받기'}</button>
+  </Row>;
+}
+
 function AboutSettings() {
-  const [version, setVersion] = useState(''), [checking, setChecking] = useState(false), [beta, setBeta] = useState<boolean | null>(null), [systemCa, setSystemCa] = useState<boolean | null>(null), [loginStart, setLoginStart] = useState<boolean | null>(null);
-  const [autoDownload, setAutoDownload] = useState<boolean | null>(null), [savingDownload, setSavingDownload] = useState(false);
-  const [countdownPosition, setCountdownPosition] = useState<CountdownPosition | null>(null), [savingPosition, setSavingPosition] = useState(false);
+  const [version, setVersion] = useState(''), [checking, setChecking] = useState(false), [systemCa, setSystemCa] = useState<boolean | null>(null), [loginStart, setLoginStart] = useState<boolean | null>(null);
   const hubState = usePluginsState();
-  useEffect(() => { void desktop()?.appInfo?.().then(info => { setVersion(info.dev ? `${info.version} (dev)` : info.version); }, () => {}); void desktop()?.getBetaUpdates?.().then(setBeta, () => {}); void desktop()?.getSystemCa?.().then(setSystemCa, () => {}); void desktop()?.getLoginStart?.().then(setLoginStart, () => {}); }, []);
-  const updates = updatesBridge();
-  useEffect(() => {
-    void updates?.getAutoDownload().then(setAutoDownload, () => {});
-    void updates?.getCountdownPosition?.().then(setCountdownPosition, () => {});
-  }, [updates]);
+  useEffect(() => { void desktop()?.appInfo?.().then(info => { setVersion(info.dev ? `${info.version} (dev)` : info.version); }, () => {}); void desktop()?.getSystemCa?.().then(setSystemCa, () => {}); void desktop()?.getLoginStart?.().then(setLoginStart, () => {}); }, []);
+  // The PC's update settings: the same rows here and on a remote device (`app/update-prefs`), which changes them on the PC.
+  const { prefs, editable, saving, change } = useUpdatePrefs();
   const canCheck = typeof desktop()?.checkUpdate === 'function';
+  const locked = !editable || saving;
   return <>
-    {!isRemote && <Row title="현재 버전" hint="새 버전은 자동으로 확인하며, 찾으면 종료할 때 또는 바로 설치할 수 있습니다."><span>{version || '—'}</span></Row>}
-    {updates && autoDownload !== null && <Row title="업데이트 자동 다운로드" hint="새 버전을 먼저 내려받고 적용할 시점을 묻습니다. 끄면 내려받기 전에 묻습니다.">
-      <input type="checkbox" role="switch" aria-label="업데이트 자동 다운로드" checked={autoDownload} disabled={savingDownload} onChange={event => {
-        setSavingDownload(true);
-        void updates.setAutoDownload(event.target.checked).then(setAutoDownload, () => {}).finally(() => setSavingDownload(false));
-      }} />
+    {!isRemote && <Row title="현재 버전"><span>{version || '—'}</span></Row>}
+    {isRemote && can('app/update-status') && <RemoteUpdates />}
+    {prefs && <Row title="새 업데이트 감지" hint="새 버전이 나오면 알리고 지금 업데이트할지 묻습니다.">
+      <input type="checkbox" role="switch" aria-label="새 업데이트 감지" checked={prefs.detect} disabled={locked} onChange={event => change({ detect: event.target.checked })} />
     </Row>}
-    {updates && countdownPosition && <Row title="업데이트 카운트다운 위치" hint="업데이트로 다시 시작할 때 카운트다운을 표시할 위치입니다.">
-      <Dropdown label="업데이트 카운트다운 위치" value={countdownPosition} options={countdownPositionOptions} locked={savingPosition ? '저장 중…' : undefined} onChange={value => {
-        if (savingPosition) return;
-        setSavingPosition(true);
-        void updates.setCountdownPosition(value as CountdownPosition).then(setCountdownPosition, () => {}).finally(() => setSavingPosition(false));
-      }} />
+    {prefs && <Row title="자동 업데이트" hint={`새 버전을 묻지 않고 받아서 설치합니다. 진행 중인 작업이 끝나면 30초 뒤 다시 시작합니다.${prefs.detect ? '' : ' 새 업데이트 감지를 켜야 쓸 수 있습니다.'}`}>
+      <input type="checkbox" role="switch" aria-label="자동 업데이트" checked={prefs.detect && prefs.auto} disabled={locked || !prefs.detect} onChange={event => change({ auto: event.target.checked })} />
     </Row>}
-    {beta !== null && <Row title="베타 업데이트 받기" hint="정식 버전이 아닌 개발 버전도 받습니다. 정식 버전보다 불안정할 수 있습니다.">
-      <input type="checkbox" role="switch" aria-label="베타 업데이트 받기" checked={beta} onChange={event => { const next = event.target.checked; setBeta(next); void desktop()!.setBetaUpdates!(next).then(setBeta, () => setBeta(!next)); }} />
+    {prefs && <Row title="베타 업데이트 받기" hint="정식 버전이 아닌 개발 버전도 받습니다. 정식 버전보다 불안정할 수 있습니다.">
+      <input type="checkbox" role="switch" aria-label="베타 업데이트 받기" checked={prefs.beta} disabled={locked} onChange={event => change({ beta: event.target.checked })} />
+    </Row>}
+    {!isRemote && <PreBuildRow />}
+    {prefs && <Row title="업데이트 카운트다운 위치" hint="업데이트로 다시 시작하기 전 카운트다운을 표시할 위치입니다.">
+      <Dropdown label="업데이트 카운트다운 위치" value={prefs.countdownPosition} options={countdownPositionOptions} locked={!editable ? 'PC에서 바꿀 수 있습니다' : saving ? '저장 중…' : undefined} onChange={value => change({ countdownPosition: value as CountdownPosition })} />
     </Row>}
     {loginStart !== null && <Row title="PC 시작 시 자동 실행" hint="이 PC에 로그인하면 무너에이드가 저절로 켜집니다. 로그인하기 전에는 켜지지 않으며, 관리자 권한이나 비밀번호는 필요 없습니다.">
       <input type="checkbox" role="switch" aria-label="PC 시작 시 자동 실행" checked={loginStart} onChange={event => { const next = event.target.checked; setLoginStart(next); void desktop()!.setLoginStart!(next).then(setLoginStart, () => setLoginStart(!next)); }} />
@@ -143,10 +153,9 @@ function AboutSettings() {
     {systemCa !== null && <Row title="시스템 인증서 신뢰" hint="회사 등 HTTPS를 검사하는 네트워크에서 Hub에 연결하지 못할 때(‘fetch failed’) 켭니다. Hub로 가는 모든 연결(로그인, 마켓, 플러그인, 피드백)이 운영체제가 신뢰하는 인증서를 함께 신뢰하며, 바꾸면 앱을 다시 시작해야 적용됩니다.">
       <input type="checkbox" role="switch" aria-label="시스템 인증서 신뢰" checked={systemCa} onChange={event => { const next = event.target.checked; setSystemCa(next); void desktop()!.setSystemCa!(next).then(setSystemCa, () => setSystemCa(!next)); }} />
     </Row>}
-    {canCheck && <Row title="업데이트 확인" hint="GitHub 최신 릴리스와 비교하고, 새 버전이 있으면 설치 여부를 묻습니다.">
+    {canCheck && <Row title="업데이트 확인" hint="GitHub 최신 릴리스와 비교하고, 새 버전이 있으면 지금 업데이트할지 묻습니다.">
       <button type="button" disabled={checking} onClick={() => { setChecking(true); void desktop()!.checkUpdate!().finally(() => { setChecking(false); }); }}><Icon name="refresh" />{checking ? '확인 중…' : '지금 확인'}</button>
     </Row>}
-    {isRemote && can('app/update-status') && <RemoteUpdates />}
     <HubSignIn hub={hubState?.hub} bridge={pluginsBridge()} />
   </>;
 }
@@ -754,7 +763,7 @@ export function SettingsModal({ settings, onChange, onClose, initialSection, ini
   const number = (key: 'fontSize' | 'terminalFontSize' | 'scrollback' | 'sidebarWidth' | 'diffRefresh' | 'lineHeight' | 'cacheWarn' | 'cacheSendWarnMinutes' | 'idleCompactMinK' | 'usageRefresh' | 'letterSpacing' | 'scrollSensitivity' | 'minimumContrast' | 'diffContextLines' | 'systemRefresh' | 'reviewWidth' | 'chatFontSize' | 'chatComposerMax' | 'uiZoom' | 'diffComputeMs' | 'schedKeepRuns' | 'schedKeepOutputKB', min: number, max: number, step = 1) =>
     <input type="number" min={min} max={max} step={step} value={settings[key]} onChange={event => { const value = Number(event.target.value); if (Number.isFinite(value) && value >= min && value <= max && (step < 1 || Number.isInteger(value))) set(key, value as never); }} />;
   const swipeOpen = useSwipeOpenChoice();
-  const toggle = (key: 'dimInactivePanes' | 'cursorBlink' | 'copyOnSelect' | 'notifyDone' | 'notifyApproval' | 'notifySound' | 'notifyLooking' | 'cacheTimer' | 'cacheSendWarn' | 'idleCompact' | 'tips' | 'followUpQueue' | 'interactiveUi' | 'worktreeGuide' | 'artifactAlways' | 'usageColors' | 'claudeSession' | 'rightClickPaste' | 'optionAsMeta' | 'confirmClose' | 'boldBright' | 'terminalGpu' | 'diffIgnoreWhitespace' | 'diffFoldUnchanged' | 'clock12h' | 'clockSeconds' | 'chatToolsOpen' | 'chatAutoScroll' | 'chatSmoothStream' | 'sidebarCompact' | 'animateInBackground' | 'confirmCloseChat' | 'confirmCloseProject' | 'treeGitColors' | 'feedbackAgentTool' | 'feedbackAiContext' | 'chatDarker') =>
+  const toggle = (key: 'dimInactivePanes' | 'cursorBlink' | 'copyOnSelect' | 'notifyDone' | 'notifyApproval' | 'notifySound' | 'notifyLooking' | 'cacheTimer' | 'schedRepeatSuggest' | 'cacheColdWarn' | 'cacheSendWarn' | 'idleCompact' | 'tips' | 'followUpQueue' | 'interactiveUi' | 'worktreeGuide' | 'artifactAlways' | 'usageColors' | 'claudeSession' | 'rightClickPaste' | 'optionAsMeta' | 'confirmClose' | 'boldBright' | 'terminalGpu' | 'diffIgnoreWhitespace' | 'diffFoldUnchanged' | 'clock12h' | 'clockSeconds' | 'chatToolsOpen' | 'chatAutoScroll' | 'chatSmoothStream' | 'sidebarCompact' | 'animateInBackground' | 'confirmCloseChat' | 'confirmCloseProject' | 'treeGitColors' | 'feedbackAgentTool' | 'feedbackAiContext' | 'chatDarker') =>
     <input type="checkbox" role="switch" checked={settings[key]} onChange={event => set(key, event.target.checked as never)} />;
   // Switch on = the agent is not in the list (shown / alerting).
   const inList = (key: 'agentsOff' | 'agentsMuted', agent: string, label: string) =>
@@ -850,7 +859,8 @@ export function SettingsModal({ settings, onChange, onClose, initialSection, ini
       <h4 className="setting-group">프롬프트 캐시/입력</h4>
       <Row title="프롬프트 캐시 타이머" hint="터미널/채팅 헤더에 캐시가 식기까지 남은 시간을 표시합니다. 사이드바에는 곧 식을 때와 식은 뒤에만 시간을 표시하고, 평소에는 불꽃 아이콘만 둡니다.">{toggle('cacheTimer')}</Row>
       {settings.cacheTimer && <Row title="식기 전 경고 시점" hint="남은 시간이 이 비율 이하이면 노란색(곧 식음)으로 바뀝니다. (5–50%)">{number('cacheWarn', 5, 50)}</Row>}
-      <Row title="캐시 만료 시 전송 경고" hint="캐시가 식었거나 곧 식을 때 메시지를 보내려 하면 먼저 확인합니다. 후속 대기열의 자동 전송에도 적용됩니다.">{toggle('cacheSendWarn')}</Row>
+      <Row title="캐시가 식은 뒤 전송 경고" hint="캐시가 이미 식은 채로 메시지를 보내려 하면 먼저 확인합니다. 대화 전체가 캐시 없이 다시 처리됩니다. 후속 대기열의 자동 전송에도 적용됩니다.">{toggle('cacheColdWarn')}</Row>
+      <Row title="곧 식을 때도 경고" hint="캐시가 식기 직전에 보내려 할 때도 확인합니다. 자주 뜰 수 있어 기본은 꺼짐입니다.">{toggle('cacheSendWarn')}</Row>
       {settings.cacheSendWarn && <Row title="경고 기준 남은 시간(분)" hint="1시간 캐시의 남은 시간이 이 값 이하이면 경고합니다. 5분 캐시는 식은 뒤에만 경고합니다. (1–60분)">{number('cacheSendWarnMinutes', 1, 60)}</Row>}
       <Row title="캐시 만료 전 자동 Compact (채팅)" hint="1시간 캐시의 채팅이 쉬는 동안 캐시가 식기 직전에 /compact를 한 번 실행해, 돌아왔을 때 요약만 새로 기록되게 합니다. 요약은 세부 내용을 잃고, 돌아오지 않아도 사용량을 씁니다. 5분 캐시는 제외, 오케스트레이터 채팅은 이 설정과 상관없이 항상 켜집니다. 채팅마다 /idlecompact로 바꿀 수 있습니다. 터미널은 Claude Code가 직접 합니다.">{toggle('idleCompact')}</Row>
       {settings.idleCompact && <Row title="자동 Compact 기준(k 토큰)" hint="컨텍스트가 이 크기 이상일 때만 합니다. 기본 200k, 최소 100k. (100–1000)">{number('idleCompactMinK', 100, 1000)}</Row>}
@@ -1119,6 +1129,9 @@ export function SettingsModal({ settings, onChange, onClose, initialSection, ini
         </SectionFrame>}
         {shown('orchestration') && <SectionFrame label="오케스트레이션" searching={searching}><OrchestrationSection settings={settings} onChange={onChange} /></SectionFrame>}
         {shown('scheduler') && <SectionFrame label="스케줄러" searching={searching}>
+          <Group title="제안">
+            <Row title="반복 명령 등록 제안" hint="채팅에서 오래 걸리는 같은 명령을 세 번 이상 돌렸을 때 대화 끝에 Command로 등록할지 묻는 카드를 보입니다. 기본은 꺼짐입니다.">{toggle('schedRepeatSuggest')}</Row>
+          </Group>
           <Group title="실행 기록">
             <Row title="보관 개수" hint="Command마다 최근 실행을 이만큼 남깁니다. 넘는 기록은 출력과 함께 지웁니다. (20–5000)">{number('schedKeepRuns', 20, 5000, 10)}</Row>
             <Row title="실행당 출력" hint="한 실행의 출력을 이만큼 남깁니다. 넘으면 앞뒤 절반씩 남기고 가운데를 줄입니다. KB 단위 (64–16384)">{number('schedKeepOutputKB', 64, 16384, 64)}</Row>

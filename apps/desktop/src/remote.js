@@ -11,7 +11,7 @@ import path from 'node:path';
 import { readSystemClipboard, writeSystemClipboard } from './clipboard-share.js';
 import { createBridge, remoteRequestAllowed } from './remote-bridge.js';
 import { createRemoteClient } from './remote-link.js';
-import { createPeerLinks } from './remote-peer-links.js';
+import { createPeerLinks, UPDATE_PLUGIN } from './remote-peer-links.js';
 import { createRemoteStore } from './remote-store.js';
 import { createUiProxy } from './remote-ui-proxy.js';
 
@@ -29,6 +29,9 @@ function peerMarker(file) {
     write(value) { const temporary = `${file}.${process.pid}.tmp`; fs.writeFileSync(temporary, JSON.stringify(value)); fs.renameSync(temporary, file); }
   };
 }
+const MESSAGE_ONLY_DETAIL = '화면은 열 수 없습니다. 두 PC의 AI 에이전트가 메시지와 작은 텍스트 파일을 주고받는 연결은 창 없이 이어집니다. 화면을 다시 쓰려면 그 PC의 설정 → 플러그인 → 원격 접속에서 이 PC의 권한을 제어로 바꾸세요.';
+// changed: that PC has just made this one message-only (seen on connecting); otherwise it was paired so.
+const messageOnly = (changed = false) => Object.assign(new Error(`${changed ? '그 PC에서 이 PC를 메시지 전용으로 바꿨습니다.' : '이 PC는 에이전트 메시지 전용으로 연결되어 있습니다.'} ${MESSAGE_ONLY_DETAIL}`), { code: 'MESSAGE_ONLY' });
 const hostLabel = hostId => `h${createHash('sha256').update(hostId).digest('hex').slice(0, 24)}`;
 const b64url = value => Buffer.from(JSON.stringify(value), 'utf8').toString('base64url');
 
@@ -103,7 +106,7 @@ export function setupRemote({ userData, getWindow, trusted, iconPath, background
       try {
         await link.whenOpen();
         if (link.hello?.scope !== 'control') throw Object.assign(new Error('제어 권한으로 연결해야 메시지 연결을 켤 수 있습니다.'), { code: 'FORBIDDEN' });
-        if (!link.hello.api?.includes('bus/keep')) throw Object.assign(new Error('그 PC의 원격 접속 플러그인을 업데이트하세요.'), { code: 'UPDATE' });
+        if (!link.hello.api?.includes('bus/keep')) throw Object.assign(new Error(UPDATE_PLUGIN), { code: 'UPDATE' });
         await link.call('bus/keep', { on: true }, 15_000);
       } finally { if (link !== shown) link.close(); }
       remote.setBus(id, true);
@@ -128,12 +131,41 @@ export function setupRemote({ userData, getWindow, trusted, iconPath, background
     const host = remote.pairedHost(hostId);
     if (!host) throw Object.assign(new Error('페어링하지 않은 PC입니다.'), { code: 'NOT_PAIRED' });
     // A message-only PC has no screen to open: only its agents' chats are reachable, and its link runs by itself.
-    if (host.scope === 'peer') throw Object.assign(new Error('이 PC는 에이전트 메시지 전용으로 연결되어 있어 화면을 열 수 없습니다. 화면을 쓰려면 연결을 해제하고 전체 접속을 요청하세요.'), { code: 'MESSAGE_ONLY' });
+    if (host.scope === 'peer') throw messageOnly();
     const label = hostLabel(hostId), origin = `${SCHEME}://${label}`;
-    let window = null, bridge = null, ended = false;
+    let window = null, bridge = null, ended = false, proxy = null, shown = '';
+    // What the page was loaded with: the PC's UI files (manifest version) and what the PC allows (hello). After the PC restarts (an update) and the
+    // link comes back, a different one reloads the window, so it runs the PC's new UI without being closed and opened again.
+    const screenKey = (version, hello) => JSON.stringify([version, hello?.scope, hello?.api ?? [], hello?.messages ?? [], hello?.features ?? [], hello?.host?.version ?? '']);
+    const pageUrl = (entry, version, hello) => `${origin}${entry}?v=${encodeURIComponent(version)}#remote=${b64url({ scope: hello.scope, api: hello.api ?? [], messages: hello.messages ?? [], features: hello.features ?? [], host: hello.host })}`;
+    let refreshing = null;
+    const refreshScreen = () => {
+      if (refreshing || !proxy || !window || window.isDestroyed()) return;
+      refreshing = (async () => {
+        const { entry, version } = await proxy.prepare();
+        const hello = link.hello;
+        if (!hello || !window || window.isDestroyed() || screenKey(version, hello) === shown) return;
+        shown = screenKey(version, hello);
+        await window.loadURL(pageUrl(entry, version, hello));
+      })().catch(error => console.warn(`원격 화면을 새로 불러오지 못했습니다: ${error.message}`)).finally(() => { refreshing = null; });
+    };
+    // That PC's person changed what it gives this one (its 원격 접속 settings) while the window was open: the session came back with the new scope.
+    // The pairing follows it. Message only has no screen: the window closes and says why, and the message link comes up by itself (remote-peer-links.js).
+    // true when the window is closing for it.
+    const followScope = () => {
+      const given = link.hello?.scope;
+      if (!window || window.isDestroyed() || ended || !remote.setScope(hostId, given)) return false;
+      peerLinks.sync({ force: true });
+      if (given !== 'peer') return false;
+      ended = true;
+      link.close();   // the page loaded for control would only ask what that PC now refuses
+      void dialog.showMessageBox(window, { type: 'info', buttons: ['확인'], title: '무너에이드', message: `${host.name}에서 이 PC를 메시지 전용으로 바꿨습니다`, detail: MESSAGE_ONLY_DETAIL })
+        .then(() => { if (!window.isDestroyed()) window.close(); });
+      return true;
+    };
     const post = value => { if (window && !window.isDestroyed()) window.webContents.send('ade:remote-bridge:message', JSON.stringify(value)); };
     const link = remote.link(hostId, {
-      state: value => { bridge?.onState(value); onLinks(); },
+      state: value => { bridge?.onState(value); onLinks(); if (value && !followScope()) refreshScreen(); },
       message: value => bridge?.onMessage(value),
       // The other PC sent its clipboard. It lands on this PC's clipboard; the window only says that it arrived.
       clipboard: clip => {
@@ -156,9 +188,13 @@ export function setupRemote({ userData, getWindow, trusted, iconPath, background
     });
     try {
       await link.whenOpen();
-      const proxy = createUiProxy({ link, cacheDir: path.join(userData, 'remote-ui'), origin });
-      const { entry } = await proxy.prepare();
+      // Paired with view or control, but that PC has made this one message-only since: the pairing follows, and there is no screen to open.
+      if (link.hello?.scope === 'peer') { if (remote.setScope(hostId, 'peer')) peerLinks.sync({ force: true }); throw messageOnly(true); }
+      if (remote.setScope(hostId, link.hello?.scope)) peerLinks.sync({ force: true });
+      proxy = createUiProxy({ link, cacheDir: path.join(userData, 'remote-ui'), origin });
+      const { entry, version } = await proxy.prepare();
       const hello = link.hello;
+      shown = screenKey(version, hello);
 
       // A session of its own per PC: its page storage, its permissions, its protocol. Nothing but the page protocol may leave it.
       const partition = session.fromPartition(`persist:ade-remote-${label}`);
@@ -201,7 +237,7 @@ export function setupRemote({ userData, getWindow, trusted, iconPath, background
       window.webContents.on('will-navigate', guard);
       window.webContents.on('will-redirect', guard);
       window.on('closed', () => { ended = true; byContents.delete(contentsId); if (windows.get(hostId)?.window === window) windows.delete(hostId); link.close(); onLinks(); });
-      await window.loadURL(`${origin}${entry}#remote=${b64url({ scope: hello.scope, api: hello.api ?? [], messages: hello.messages ?? [], features: hello.features ?? [], host: hello.host })}`);
+      await window.loadURL(pageUrl(entry, version, hello));
       return { reused: false };
     } catch (error) {
       ended = true;
@@ -216,8 +252,11 @@ export function setupRemote({ userData, getWindow, trusted, iconPath, background
   // The windows' links (control) and the background links of the message-only PCs. `scope` is what the PC gave this one, from its own hello: the bus
   // trusts what a controlling PC quotes of its user and does not trust it from a message-only one.
   const windowLinks = () => [...windows].filter(([, { link }]) => link.open && link.hello?.scope === 'control' && link.hello.features?.includes('bus')).map(([hostId]) => ({ id: hostId, name: remote.pairedHost(hostId)?.name ?? '', scope: 'control' }));
-  const busLinks = () => { const open = windowLinks(); return [...open, ...peerLinks.open().filter(item => !open.some(other => other.id === item.id))]; };
+  // A PC that has both (a control pairing that keeps a message link, with its window open) is reached over its message link: that PC answers the
+  // link with message only either way, so the bus sees one scope for it, and its switch in the agent bus settings does not flip with the window.
+  const busLinks = () => { const kept = peerLinks.open(); return [...kept, ...windowLinks().filter(item => !kept.some(other => other.id === item.id))]; };
   function busCall(hostId, action, input) {
+    if (peerLinks.open().some(item => item.id === hostId)) return peerLinks.call(hostId, action, input, 30_000);
     const entry = windows.get(hostId);
     if (entry && windowLinks().some(item => item.id === hostId)) return entry.link.call(`bus/${action}`, input, 30_000);
     return peerLinks.call(hostId, action, input, 30_000);

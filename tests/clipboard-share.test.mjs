@@ -226,3 +226,26 @@ test('a copied picture is told apart by its encoded bytes, never decoded into pi
   assert.equal(staged.length, before + 1, 'a new picture is');
   assert.equal(decoded, 0, 'no picture was decoded to compare it');
 });
+
+// Electron 44's main-process clipboard is the web's: readText, read and has answer with a Promise, and readBuffer, readImage and availableFormats
+// are gone. Its Promise once reached the hash ('The "data" argument must be … Received an instance of Promise'), and since refresh runs from the
+// plugin manager's change notice, every plugin update and check failed while a device was connected. Now it reads as an empty clipboard.
+test('an Electron 44 clipboard (Promises, no readBuffer) never throws out of auto-detect', async () => {
+  const clipboard = { readText: async () => '복사한 글', read: async () => [], has: async () => false, writeText: async () => {}, write: async () => {}, clear: async () => {} };
+  const staged = [], sent = [];
+  let tick = null;
+  const sync = createClipboardSync({
+    clipboard, platform: 'win32', file: '/settings.json',
+    fsApi: { readFileSync: () => JSON.stringify({ auto: true, instant: true }), writeFileSync: () => {}, mkdirSync: () => {}, statSync: () => ({ size: 1, isDirectory: () => false }) },
+    send: clip => sent.push(clip), stage: item => staged.push(item), hostRunning: () => true,
+    timers: { set: fn => { tick = fn; return { unref() {} }; }, clear: () => { tick = null; } },
+  });
+  assert.doesNotThrow(() => sync.refresh());
+  assert.ok(tick, 'the watch is on');
+  assert.doesNotThrow(() => tick());
+  assert.equal(sync.state().staged, null);
+  assert.deepEqual(sent, []);
+  for (const platform of ['win32', 'darwin', 'linux']) assert.deepEqual(readFilePaths(clipboard, platform), []);
+  assert.equal(readSystemClipboard(clipboard), null);
+  await new Promise(resolve => setImmediate(resolve));
+});

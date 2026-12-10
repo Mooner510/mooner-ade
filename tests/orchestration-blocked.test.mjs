@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { BLOCKED } from '../apps/local-server/src/orchestration/ledger.js';
-import { NEGLECT } from '../apps/local-server/src/orchestration/blocked.js';
+import { NEGLECT, STUCK } from '../apps/local-server/src/orchestration/blocked.js';
 import { QUEUE } from '../apps/local-server/src/orchestration/queue.js';
 import { toolsFor } from '../apps/local-server/src/orchestration/tools.js';
 import { ORCHESTRATOR_PROMPT, RUNNER_PROMPT } from '../apps/local-server/src/chat-prompt.js';
@@ -34,7 +34,7 @@ test('blocked_on: the tools say it, the kinds are checked, and it goes with stat
   const id = await made(r);
   for (const wrong of [{ kind: 'sleeping', what: 'x' }, { kind: 'user_action' }, { kind: 'user_action', what: '' }, { kind: 'until_time', what: 'x' }, { kind: 'until_time', what: 'x', recheck_at: 'soon' },
     { kind: 'until_time', what: 'x', recheck_at: iso(r.now() - HOUR) }, { kind: 'user_action', what: 'x', recheck_at: iso(r.now() + HOUR) }, { kind: 'external', what: 'x', recheck_at: iso(r.now() + (QUEUE.maxDays + 1) * 24 * HOUR) },
-    { kind: 'user_decision', what: 'x', options: ['only one'] }, 'text', [], 7]) await assert.rejects(r.call('task_upsert', { task: id, blocked_on: wrong }), { code: 'INVALID_INPUT' }, JSON.stringify(wrong));
+    { kind: 'user_decision', summary: '근거 한 줄', what: 'x', options: ['only one'] }, 'text', [], 7]) await assert.rejects(r.call('task_upsert', { task: id, blocked_on: wrong }), { code: 'INVALID_INPUT' }, JSON.stringify(wrong));
   await assert.rejects(r.call('task_upsert', { task: id, status: 'active', blocked_on: { kind: 'user_action', what: 'x' } }), { code: 'INVALID_INPUT' }, 'waiting is what it means');
   assert.equal((await task(r, id)).blockedOn, undefined, 'nothing was kept of a refused one');
 
@@ -114,7 +114,7 @@ test('user_action: a card in 확인 필요 with a done button; the click ends th
 test('user_decision: a question card with the choices, and the answer reaches the orchestrator', async t => {
   const r = await orchRig(t);
   const id = await made(r, '배포 방식');
-  await r.call('task_upsert', { task: id, blocked_on: { kind: 'user_decision', what: '어느 브랜치로 올릴까요?', options: [{ label: 'develop', description: '권장' }, { label: 'main' }] } });
+  await r.call('task_upsert', { task: id, blocked_on: { kind: 'user_decision', summary: '근거 한 줄', what: '어느 브랜치로 올릴까요?', options: [{ label: 'develop', description: '권장' }, { label: 'main' }] } });
   const [card] = await asks(r);
   assert.deepEqual([card.kind, card.task, card.options.map(option => option.label)], ['question', '배포 방식', ['develop', 'main']]);
   await r.route('orch/ask/answer', { id: r.entry.id, ask: card.id, answer: ['develop'] });
@@ -127,7 +127,7 @@ test('a runner\'s task_done: done with blocked_on leaves the task open on its re
   const start = await r.call('runner_start', { project: r.allowed, task: '초안', new_task: { title: '공지 초안', steps: ['쓰기', '승인'] } });
   const runner = await r.runnerCall(r, start.runner);
   r.changes.length = 0;
-  await runner('task_done', { status: 'done', summary: '초안을 만들었습니다. 승인만 남았습니다.', blocked_on: { kind: 'user_decision', what: '초안 승인' } });
+  await runner('task_done', { check: [], status: 'done', summary: '초안을 만들었습니다. 승인만 남았습니다.', blocked_on: { kind: 'user_decision', summary: '근거 한 줄', what: '초안 승인' } });
   const open = await task(r, start.task);
   assert.deepEqual([open.status, open.blockedOn.kind, open.blockedOn.what, open.closedAt], ['waiting', 'user_decision', '초안 승인', undefined], 'not closed as done');
   assert.equal((await asks(r)).length, 1, 'the card follows');
@@ -143,13 +143,13 @@ test('a runner\'s task_done: done with blocked_on leaves the task open on its re
 
   // Done without it closes, as before.
   const plain = await r.call('runner_start', { project: r.allowed, task: '다른 일', new_task: { title: '다른 일' } });
-  await (await r.runnerCall(r, plain.runner))('task_done', { status: 'done', summary: '끝' });
+  await (await r.runnerCall(r, plain.runner))('task_done', { check: [], status: 'done', summary: '끝' });
   assert.equal((await task(r, plain.task)).status, 'done');
 
   // Blocked without a reason waits as an error: open, with the summary as the reason, and the old "blocked" notice.
   const stuck = await r.call('runner_start', { project: r.allowed, task: '막힐 일', new_task: { title: '막힐 일' } });
   r.changes.length = 0;
-  await (await r.runnerCall(r, stuck.runner))('task_done', { status: 'blocked', summary: '테스트 계정이 없습니다.' });
+  await (await r.runnerCall(r, stuck.runner))('task_done', { check: [], status: 'blocked', summary: '테스트 계정이 없습니다.' });
   const waiting = await task(r, stuck.task);
   assert.deepEqual([waiting.status, waiting.blockedOn.kind, waiting.blockedOn.what], ['waiting', 'error', '테스트 계정이 없습니다.']);
   assert.deepEqual(notices(r).map(event => [event.kind, event.reason]), [['failed', 'blocked']]);
@@ -158,19 +158,19 @@ test('a runner\'s task_done: done with blocked_on leaves the task open on its re
   // Blocked on the user: one card, not a card and a "blocked" notice.
   const needs = await r.call('runner_start', { project: r.allowed, task: '키 필요', new_task: { title: '키 필요' } });
   r.changes.length = 0;
-  await (await r.runnerCall(r, needs.runner))('task_done', { status: 'blocked', summary: '토큰이 필요합니다.', blocked_on: { kind: 'user_action', what: '토큰을 입력' } });
+  await (await r.runnerCall(r, needs.runner))('task_done', { check: [], status: 'blocked', summary: '토큰이 필요합니다.', blocked_on: { kind: 'user_action', what: '토큰을 입력' } });
   assert.deepEqual(notices(r).map(event => [event.kind, event.reason]), [['needs', 'action']]);
   assert.equal((await task(r, needs.task)).blockedOn.kind, 'user_action');
   // Blocked on a time or someone's answer: a plain wait, so no "runner blocked" failure notice either.
   for (const kind of ['until_time', 'external']) {
     const plain = await r.call('runner_start', { project: r.allowed, task: kind, new_task: { title: kind } });
     r.changes.length = 0;
-    await (await r.runnerCall(r, plain.runner))('task_done', { status: 'blocked', summary: '기다립니다.', blocked_on: { kind, what: '대기', ...(kind === 'until_time' ? { recheck_at: new Date(r.now() + 3_600_000).toISOString() } : {}) } });
+    await (await r.runnerCall(r, plain.runner))('task_done', { check: [], status: 'blocked', summary: '기다립니다.', blocked_on: { kind, what: '대기', ...(kind === 'until_time' ? { recheck_at: new Date(r.now() + 3_600_000).toISOString() } : {}) } });
     assert.deepEqual(notices(r).filter(event => event.kind === 'failed'), [], kind);
     assert.equal((await task(r, plain.task)).blockedOn.kind, kind);
   }
   // failed takes none; the orchestrator is told what ADE did.
-  await assert.rejects((await r.runnerCall(r, needs.runner))('task_done', { status: 'failed', summary: 'x', blocked_on: { kind: 'error', what: 'x' } }), { code: 'INVALID_INPUT' });
+  await assert.rejects((await r.runnerCall(r, needs.runner))('task_done', { check: [], status: 'failed', summary: 'x', blocked_on: { kind: 'error', what: 'x' } }), { code: 'INVALID_INPUT' });
   r.runners.onChatEvent('p-allowed', needs.runner, { kind: 'result', status: 'success', costUsd: 0.1, seq: 1, at: r.now() });
   await r.settled(); await r.fire();
   assert.match(told(r), /is now on waiting on the board \(user_action: "토큰을 입력"\), not closed\. The user sees it as a card with a "done" button/);
@@ -180,7 +180,7 @@ test('a task with several runners is not put on waiting by one of them', async t
   const r = await orchRig(t);
   const one = await r.call('runner_start', { project: r.allowed, task: '앞단', new_task: { title: '둘이서' } });
   const two = await r.call('runner_start', { project: r.allowed, task: '뒷단', task_id: one.task });
-  const answer = await (await r.runnerCall(r, one.runner))('task_done', { status: 'done', summary: '앞단 끝', blocked_on: { kind: 'user_decision', what: '승인' } });
+  const answer = await (await r.runnerCall(r, one.runner))('task_done', { check: [], status: 'done', summary: '앞단 끝', blocked_on: { kind: 'user_decision', summary: '근거 한 줄', what: '승인' } });
   assert.match(answer.note, /other runners/);
   assert.deepEqual([(await task(r, one.task)).status, (await task(r, one.task)).blockedOn], ['active', undefined]);
   assert.equal(two.runner.length > 0, true);
@@ -303,7 +303,8 @@ test('a recheck is ADE\'s own job: it does not count against the orchestrator\'s
 
 test('a task that waits for nothing for a long time is marked as neglected and its orchestrator is told once', async t => {
   const r = await orchRig(t);
-  const lost = await made(r, '잊힌 작업'), reasoned = await made(r, '이유 있는 작업'), fresh = await made(r, '방금 멈춘 작업'), active = await made(r, '진행 중');
+  const lost = await made(r, '잊힌 작업'), reasoned = await made(r, '이유 있는 작업'), fresh = await made(r, '방금 멈춘 작업');
+  const active = (await r.call('runner_start', { project: r.allowed, task: '진행', new_task: { title: '진행 중' } })).task;
   // Waiting with no reason is refused when it is asked for; an old ledger may still hold one.
   await assert.rejects(r.call('task_upsert', { task: lost, status: 'waiting' }), { code: 'INVALID_INPUT' });
   await r.store.mutate(r.entry.id, ledger => { ledger.tasks.find(item => item.id === lost).status = 'waiting'; });
@@ -324,11 +325,40 @@ test('a task that waits for nothing for a long time is marked as neglected and i
   assert.equal((await task(r, lost)).neglectedAt, undefined);
 });
 
+test('a stop nobody dealt with (an error wait, a failed report of a runner) is asked of the user after STUCK.minutes, once: retry or close', async t => {
+  const r = await orchRig(t);
+  // 1. a runner's blocked report with no reason waits as an error
+  const a = await r.call('runner_start', { project: r.allowed, task: '막힐 일', new_task: { title: '막힐 일' } });
+  await (await r.runnerCall(r, a.runner))('task_done', { check: [], status: 'blocked', summary: '테스트 계정이 없습니다.' });
+  // 2. a runner's failed report: the task stays open
+  const b = await r.call('runner_start', { project: r.allowed, task: '실패할 일', new_task: { title: '실패할 일' } });
+  await (await r.runnerCall(r, b.runner))('task_done', { check: [], status: 'failed', summary: '빌드가 깨졌습니다.' });
+  assert.equal((await task(r, b.task)).status, 'active');
+  await r.blocked.sweep();
+  assert.equal((await asks(r)).length, 0, 'not yet: the orchestrator has time to deal with it');
+  r.tick(STUCK.minutes * MINUTE + MINUTE);
+  await r.blocked.sweep();
+  const cards = await asks(r);
+  assert.equal(cards.length, 2, 'one card each');
+  for (const card of cards) assert.deepEqual(card.options.map(option => option.label), ['다시 시도', '닫기']);
+  assert.equal((await task(r, a.task)).blockedOn.kind, 'user_decision');
+  assert.equal((await task(r, b.task)).blockedOn.kind, 'user_decision');
+  // asked once: a second sweep adds nothing, and an answer does not bring the same failed report back as a new card
+  await r.blocked.sweep();
+  assert.equal((await asks(r)).length, 2);
+  const card = cards.find(item => item.taskId === b.task);
+  await r.route('orch/ask/answer', { id: r.entry.id, ask: card.id, answer: ['다시 시도'] });
+  assert.equal((await task(r, b.task)).status, 'active');
+  r.tick(HOUR);
+  await r.blocked.sweep();
+  assert.equal((await asks(r)).filter(item => item.taskId === b.task).length, 0, 'the report was asked about once');
+});
+
 test('a runner put on a task that waits for someone else goes on with it; one that waits for the user keeps its wait and card', async t => {
   const r = await orchRig(t);
   const id = await made(r, '이어갈 일'), asked = await made(r, '묻는 일');
   await r.call('task_upsert', { task: id, blocked_on: { kind: 'external', what: '답장' } });
-  await r.call('task_upsert', { task: asked, blocked_on: { kind: 'user_decision', what: '진행할까요?' } });
+  await r.call('task_upsert', { task: asked, blocked_on: { kind: 'user_decision', summary: '근거 한 줄', what: '진행할까요?' } });
   assert.equal((await asks(r)).length, 1);
   const go = await r.call('runner_start', { project: r.allowed, task: '이어서', task_id: id });
   assert.equal(go.task, id);
@@ -342,7 +372,7 @@ test('a runner that blocked its own task on the user keeps the wait and its card
   const r = await orchRig(t);
   const start = await r.call('runner_start', { project: r.allowed, task: '배포', new_task: { title: '배포' } });
   const id = start.task;
-  await (await r.runnerCall(r, start.runner))('task_done', { status: 'blocked', summary: 'GitHub 로그인 만료', blocked_on: { kind: 'user_action', what: 'GitHub 로그인을 다시 해 주세요' } });
+  await (await r.runnerCall(r, start.runner))('task_done', { check: [], status: 'blocked', summary: 'GitHub 로그인 만료', blocked_on: { kind: 'user_action', what: 'GitHub 로그인을 다시 해 주세요' } });
   assert.equal((await asks(r)).length, 1);
   await r.call('runner_send', { runner: start.runner, message: '이어서', task_id: id });
   assert.deepEqual([(await task(r, id)).status, (await task(r, id)).blockedOn?.kind], ['waiting', 'user_action']);
@@ -352,7 +382,7 @@ test('a runner that blocked its own task on the user keeps the wait and its card
 test('user_action with outcomes as options is a question card with those choices; without them it is a thing to do with a box for words', async t => {
   const r = await orchRig(t);
   const id = await made(r);
-  await r.call('task_upsert', { task: id, blocked_on: { kind: 'user_action', what: '목록 화면 확인', options: [{ label: '잘 나와요' }, { label: '안 나와요' }] } });
+  await r.call('task_upsert', { task: id, blocked_on: { kind: 'user_action', what: '목록 화면 확인', summary: '근거 한 줄', options: [{ label: '잘 나와요' }, { label: '안 나와요' }] } });
   const [card] = await asks(r);
   assert.equal(card.kind, 'question');
   assert.deepEqual(card.options.map(option => option.label), ['잘 나와요', '안 나와요']);
@@ -384,9 +414,73 @@ test('a runner that finishes the work of a task that waited for the user closes 
   const r = await orchRig(t);
   const start = await r.call('runner_start', { project: r.allowed, task: '배포', new_task: { title: '배포' } });
   const mine = await r.runnerCall(r, start.runner);
-  await mine('task_done', { status: 'blocked', summary: '로그인 만료', blocked_on: { kind: 'user_action', what: '로그인' } });
+  await mine('task_done', { check: [], status: 'blocked', summary: '로그인 만료', blocked_on: { kind: 'user_action', what: '로그인' } });
   assert.equal((await asks(r)).length, 1);
-  await mine('task_done', { status: 'done', summary: '끝냈어요' });
+  await mine('task_done', { check: [], status: 'done', summary: '끝냈어요' });
   assert.equal((await task(r, start.task)).status, 'done');
   assert.deepEqual(await asks(r), [], 'no card is left for a task that is over');
+});
+
+test('a decision card holds what decides it: detail, numbers and pictures come through a task\'s wait, and a text that sends the user to a report is refused', async t => {
+  const r = await orchRig(t);
+  const id = await made(r, '병합 결정');
+  const wait = { kind: 'user_decision', what: 'PR #7을 병합할까요?', options: [{ label: '병합 (권장)', description: 'master에 병합' }, { label: '보류' }] };
+  await assert.rejects(r.call('task_upsert', { task: id, blocked_on: wait }), { code: 'INVALID_INPUT', message: /must hold what decides it/ }, 'choices and nothing to decide from');
+  const grounds = { summary: '화면은 확인했고 원격은 못 봤어요', detail: '앞단 수정입니다. 원격 기기 화면은 확인하지 못했습니다.', facts: [{ label: '검사', value: '22/22' }] };
+  await r.call('task_upsert', { task: id, blocked_on: { ...wait, ...grounds } });
+  const [card] = await asks(r);
+  assert.deepEqual([card.summary, card.detail, card.facts], [grounds.summary, grounds.detail, grounds.facts], 'the card carries them');
+  assert.deepEqual(card.options.map(option => [option.label, option.recommended === true, option.description]), [['병합', true, 'master에 병합'], ['보류', false, undefined]], '"(권장)" in the words is the recommended flag');
+  // The task has a report: words that send the user to it need its blocks in the card.
+  await r.store.mutate(r.entry.id, ledger => { ledger.tasks.find(item => item.id === id).reportIds = ['rep-12345678']; });
+  await assert.rejects(r.call('task_upsert', { task: id, blocked_on: { ...wait, ...grounds, detail: '전·후 화면은 보고서에 있습니다.' } }), { code: 'INVALID_INPUT', message: /Your text sends the user to a report/ });
+  await r.call('task_upsert', { task: id, blocked_on: { ...wait, ...grounds, detail: '전·후 화면은 보고서에 있습니다.', evidence: { report: 'rep-12345678', blocks: [2, 3] } } });
+  assert.deepEqual((await asks(r))[0].evidence, { report: 'rep-12345678', blocks: [2, 3] });
+});
+
+test('a runner put on another task leaves its open task with nobody: the tool result says so at once, and the sweep marks it and tells the orchestrator once', async t => {
+  const r = await orchRig(t);
+  const first = await r.call('runner_start', { project: r.allowed, task: '되돌리기', new_task: { title: '작업 한 층으로 되돌리기', steps: ['시안'] } });
+  // Seen in a real ledger: the orchestrator sent the working runner a new_task; the first task stayed active with no runner, shown as waiting with no reason.
+  const moved = await r.call('runner_send', { runner: first.runner, message: '이것도 해 줘', new_task: { title: '쪼개기 기준 점검' } });
+  assert.deepEqual(moved.left_without_runner, [{ task: first.task, title: '작업 한 층으로 되돌리기', status: 'active' }]);
+  assert.match(moved.left_note, /"작업 한 층으로 되돌리기" is still open with no runner now: .*close it .*or put a runner on it/);
+  assert.deepEqual((await task(r, first.task)).runnerIds, []);
+  // A move that leaves nothing open behind says nothing.
+  const again = await r.call('runner_send', { runner: first.runner, message: '계속', task_id: moved.task });
+  assert.equal(again.left_without_runner, undefined);
+  // Not yet: a task that just lost its runner may get one in the same turn.
+  r.tick(NEGLECT.idleMinutes * MINUTE - MINUTE);
+  await r.blocked.sweep(); await r.fire();
+  assert.equal((await task(r, first.task)).neglectedAt, undefined);
+  const sent = r.chat.sent.length;
+  r.tick(MINUTE);
+  await r.blocked.sweep(); await r.fire();
+  assert.equal((await task(r, first.task)).neglectedAt, r.now());
+  assert.equal((await task(r, moved.task)).neglectedAt, undefined, 'the task its runner went to is not');
+  assert.match(told(r), /the task "작업 한 층으로 되돌리기" has been open for 30 minutes with no runner on it.*close it/);
+  const after = r.chat.sent.length;
+  assert.ok(after > sent);
+  r.tick(HOUR);
+  await r.blocked.sweep(); await r.fire();
+  assert.equal(r.chat.sent.length, after, 'told once');
+  // Closing it (or anything the orchestrator does to it) clears the mark.
+  await r.call('task_upsert', { task: first.task, status: 'cancelled', summary: '쪼개기 기준 점검으로 옮김' });
+  assert.equal((await task(r, first.task)).neglectedAt, undefined);
+});
+
+test('a runner that stopped blocked and is told to go on works on its task again: the task is active, not left showing the stop', async t => {
+  const r = await orchRig(t);
+  const start = await r.call('runner_start', { project: r.allowed, task: '막힐 일', new_task: { title: '막힐 일' } });
+  await (await r.runnerCall(r, start.runner))('task_done', { check: [], status: 'blocked', summary: '테스트 계정이 없습니다.' });
+  assert.equal((await task(r, start.task)).status, 'waiting');
+  const sent = await r.call('runner_send', { runner: start.runner, message: '계정은 test@example.com 을 써. 계속해.' });
+  assert.equal(sent.task, start.task);
+  const now = await task(r, start.task);
+  assert.deepEqual([now.status, now.blockedOn], ['active', undefined]);
+  // A wait for the user is not ended this way: the user's card ends it.
+  const asked = await r.call('runner_start', { project: r.allowed, task: '물을 일', new_task: { title: '물을 일' } });
+  await (await r.runnerCall(r, asked.runner))('task_done', { check: [], status: 'done', summary: '초안 완료, 승인 대기', blocked_on: { kind: 'user_decision', summary: '근거 한 줄', what: '초안 승인' } });
+  await r.call('runner_send', { runner: asked.runner, message: '기다리는 동안 오타만 고쳐 줘' });
+  assert.equal((await task(r, asked.task)).blockedOn.kind, 'user_decision');
 });

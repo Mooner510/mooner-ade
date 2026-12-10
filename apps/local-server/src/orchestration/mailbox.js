@@ -59,8 +59,9 @@ export function createMailbox({ store, host, now = Date.now, newId = randomUUID,
     for (const item of taken) {
       disarm(item.id);
       await store.journal(orchId, { kind: 'amend_read', runner: item.runner, mail: item.id, impact: item.impact, via, waitedMs: at - item.at });
-      if (via === 'steer' || via === 'stop') await store.journal(orchId, { kind: 'steer', runner: item.runner, why: via === 'stop' ? 'amend-stop' : 'amend-late' });
     }
+    // What went into the running turn went in at once: one break-in, however many items it carried.
+    if (taken.length && (via === 'steer' || via === 'stop')) await store.journal(orchId, { kind: 'steer', runner: taken[0].runner, why: via === 'stop' ? 'amend-stop' : 'amend-late', ...(taken.length > 1 && { items: taken.length }) });
     return taken;
   }
   const api = {

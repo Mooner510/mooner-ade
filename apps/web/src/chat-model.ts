@@ -23,7 +23,7 @@ export type PlanHandoff = { agent: ChatAgent; model: string; effort?: string };
 export type OrchSuggest = { candidates: { chatId: string; title: string; status: string }[]; orchestrators?: { id: string; title: string; here: boolean }[]; orchId?: string; orchTitle?: string };
 export type ChatState = {
   agent?: ChatAgent; capabilities?: ChatCapabilities;
-  status: 'idle' | 'working' | 'attention' | 'closed'; model: string | null; effort: string | null; worktree: boolean; worktreeStarting?: boolean; addDirs: string[]; permissionMode: string; autoPlan?: boolean; planHandoff?: PlanHandoff | null; sandbox?: string | null; network?: boolean; runEverything?: boolean; configuring?: boolean; restartPending?: boolean; sessionId: string | null; costUsd: number | null; turns: number; durationMs: number;
+  status: 'idle' | 'working' | 'attention' | 'closed'; model: string | null; effort: string | null; worktree: boolean; worktreeStarting?: boolean; addDirs: string[]; permissionMode: string; autoPlan?: boolean; planHandoff?: PlanHandoff | null; chrome?: boolean; sandbox?: string | null; network?: boolean; runEverything?: boolean; configuring?: boolean; restartPending?: boolean; sessionId: string | null; costUsd: number | null; turns: number; durationMs: number;
   contextTokens: number | null; contextWindow: number | null; contextUsageSource?: 'acp' | 'store'; autoCompact?: AutoCompact | null; tokens: Tokens; slashCommands: string[]; commandInfo?: { name: string; description: string; hint?: string }[]; tools: string[]; pending: number; error: string | null; recoverable?: boolean; startedAt: number;
   segmentTitles?: ChatSegmentTitles; chatTitle?: string;
   // The orchestration mode (docs/ORCHESTRATOR.md): its role, `adopted` when the user handed this chat over, and ADE's proposal to hand it over.
@@ -650,8 +650,9 @@ export const contextGauge = (state: Pick<ChatState, 'contextTokens' | 'model' | 
 export const contextPercent = (state: Parameters<typeof contextGauge>[0]) => contextGauge(state).percent;
 // Each model family has its own color (CSS variables --model-*, defined per theme in style.css); unknown models stay uncolored.
 export const modelFamilies = ['mythos', 'fable', 'opus', 'sonnet', 'haiku', 'astra', 'sol', 'terra', 'luna'];
+export const modelFamily = (model: string | null | undefined) => (model && /(?:^|[^a-z])(mythos|fable|opus|sonnet|haiku|astra|sol|terra|luna)(?![a-z])/i.exec(model)?.[1].toLowerCase()) || undefined;
 export const modelColor = (model: string | null | undefined) => {
-  const family = model && /(?:^|[^a-z])(mythos|fable|opus|sonnet|haiku|astra|sol|terra|luna)(?![a-z])/i.exec(model)?.[1].toLowerCase();
+  const family = modelFamily(model);
   return family ? `var(--model-${family})` : undefined;
 };
 // Cursor groups Composer, Auto and Grok as First Party; Grok's provider remains xAI.
@@ -918,7 +919,7 @@ export function withSettingChange(items: Item[], change: SettingsChange, key: st
 // ---- subagents (Claude's Agent/Task calls) ----
 export const isAgentTool = (name: string) => name === 'Agent' || name === 'Task';
 export type TaskInfo = { description?: string; agentType?: string; background?: boolean; activity?: string; lastTool?: string; status?: string; report?: string; tokens?: number; toolUses?: number; durationMs?: number; startedAt?: number; endedAt?: number; taskId?: string; alias?: string };
-export type AgentStatus = 'running' | 'done' | 'error' | 'stopped';
+export type AgentStatus = 'starting' | 'running' | 'done' | 'error' | 'stopped' | 'unknown';
 export type SubAgent = { id: string; type: string; description: string; prompt: string; background: boolean; status: AgentStatus; startedAt?: number; endedAt?: number; durationMs?: number;
   tokens?: number; model?: string; effort?: string; toolCount: number; now: string; report: string; items: AssistantItem[]; job?: true };
 type ToolUse = Extract<Block, { type: 'tool_use' }>;
@@ -933,6 +934,7 @@ export function agentsOf(items: Item[], results: ChatView['results'], tasks: Cha
   const agents: SubAgent[] = [];
   const sources = activeTaskCalls?.length ? [...items, ...activeTaskCalls] : items;
   const seen = new Set<string>();
+  const turnEdge = busy ? lastIndexWhere(items, item => item.kind === 'user' || item.kind === 'divider' || (item.kind === 'assistant' && Boolean(item.done))) : items.length;
   for (const [index, item] of sources.entries()) {
     if (item.kind !== 'assistant') continue;
     for (const block of item.blocks) {
@@ -940,9 +942,12 @@ export function agentsOf(items: Item[], results: ChatView['results'], tasks: Cha
       if (index >= items.length && (!liveTasks?.includes(block.id) || seen.has(block.id))) continue;
       seen.add(block.id);
       const input = block.input ?? {}, task = tasks[block.id], result = results[block.id], kids = children.get(block.id) ?? [];
+      const starting = !task && item.fresh && index > turnEdge && index < items.length;
+      const backgroundStatus = (): AgentStatus => liveTasks?.includes(block.id) ? 'running' : starting ? 'starting'
+        : task ? (liveTasks === undefined ? 'unknown' : 'stopped') : result ? 'done' : 'unknown';
       if (isJobTool(block)) {
         const command = String(input.command ?? ''), status: AgentStatus = task?.status ? (task.status === 'completed' ? 'done' : task.status === 'failed' ? 'error' : 'stopped')
-          : result?.isError ? 'error' : task ? (liveTasks ? (liveTasks.includes(block.id) ? 'running' : 'stopped') : 'running') : busy ? 'running' : 'done';
+          : result?.isError ? 'error' : backgroundStatus();
         agents.push({ id: block.id, job: true, type: block.name === 'Monitor' ? 'Monitor' : '백그라운드 셸', description: String(task?.description || input.description || command), prompt: command ? `\`\`\`${block.name === 'PowerShell' ? 'powershell' : 'shell'}\n${command}\n\`\`\`` : '',
           background: true, status, startedAt: task?.startedAt, endedAt: task?.endedAt, durationMs: task?.durationMs, toolCount: 0, now: status === 'running' ? task?.activity || command : '', report: task?.report || '', items: [] });
         continue;
@@ -954,7 +959,7 @@ export function agentsOf(items: Item[], results: ChatView['results'], tasks: Cha
       let status: AgentStatus;
       if (task?.status) status = task.status === 'completed' ? 'done' : task.status === 'failed' ? 'error' : 'stopped';
       else if (result?.isError) status = 'error';
-      else if (background) status = task ? (liveTasks ? (liveTasks.includes(block.id) ? 'running' : 'stopped') : 'running') : busy ? 'running' : 'done';
+      else if (background) status = backgroundStatus();
       else status = result ? 'done' : busy ? 'running' : 'stopped';
       agents.push({
         id: block.id, type: String(task?.agentType || input.subagent_type || 'general-purpose'), description: String(task?.description || input.description || ''), prompt: String(input.prompt ?? ''), background, status,
@@ -1022,7 +1027,10 @@ export const displayCost = (confirmed: number, live = 0) => `${live > 0 ? '≈' 
 // One name for what a tool is called in the UI (internal ones read as what they do).
 // The server handoff wait (mooner server): the agent has left a script for the user to run with sudo and waits for the run. That is a request to the
 // user, so it is drawn as a card of its own (HandoffWaitCard) with the line to run, never folded away under "과정" or into a bundle.
-export const isHandoffWait = (name: string) => /^mcp__.+__handoff_wait$/.test(name);
+// Claude and Codex name it `mcp__<server>__handoff_wait`; Cursor drops the prefix (`<server>__handoff_wait`) and wraps the arguments in `tool_input`.
+export const isHandoffWait = (name: string) => /^(?:mcp__)?[^\s]+__handoff_wait$/.test(name);
+// The tool's own arguments: Cursor puts them under `tool_input`, the others pass them as the input.
+export const handoffArgs = (input: Record<string, unknown>): Record<string, unknown> => input.tool_input && typeof input.tool_input === 'object' ? input.tool_input as Record<string, unknown> : input;
 // The line the user runs: the script lives at /home/ai/handoff/<name>.sh (names are lowercase letters, digits and "-"); anything else is not shown as a command.
 export const handoffRunLine = (name: unknown) => typeof name === 'string' && /^[a-z0-9][a-z0-9-]{1,48}$/.test(name) ? `sudo bash /home/ai/handoff/${name}.sh` : null;
 const isMessageTool = (name: string, input: any) => (name === 'SendMessage' || name === 'mcp__agent_bus__send_message') && typeof input?.message === 'string' && (typeof input.to === 'string' || Array.isArray(input.to));

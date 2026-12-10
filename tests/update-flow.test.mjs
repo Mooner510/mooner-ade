@@ -10,13 +10,13 @@ import path from 'node:path';
 
 // The real updater (apps/desktop/src/updater.js, Windows paths) against a fake GitHub: which release it offers, which zip it takes, and that every way a
 // download can go wrong leaves the installed app and the temp folder as they were. `electron` is a stand-in (fixtures/electron-hooks.mjs), prompts are
-// answered by the test. Only "종료할 때 업데이트" is used to stage a package, so the helper that replaces the files is never started here
+// answered by the test. Only the automatic update with work running (it downloads, then waits for the work) stages a package, so the helper that replaces the files is never started here
 // (scripts/verify/t-update-win.mjs runs that part for real).
 const windows = process.platform === 'win32';
 const skip = !windows;
 const ASSET = 'MoonerADE-win32-x64.zip', APP_ASSET = 'MoonerADE-win32-x64-app.zip', MANIFEST = 'MoonerADE-win32-x64.json';
 const SHELL = 'a'.repeat(64), OTHER_SHELL = 'b'.repeat(64);
-const PROMPT_NOW = '지금 업데이트', PROMPT_ON_QUIT = '종료할 때 업데이트', PROMPT_LATER = '나중에';
+const PROMPT_NOW = '지금 업데이트', PROMPT_LATER = '나중에', GO_AHEAD = '중단하고 업데이트';
 
 let sandbox = '', scratch = '', zips = null, counter = 0;
 const realExecPath = process.execPath, savedWarn = console.warn, saved = { TEMP: process.env.TEMP, TMP: process.env.TMP, ADE_UPDATE_URL: process.env.ADE_UPDATE_URL };
@@ -111,11 +111,13 @@ async function setup(t, { current, beta = false, releases, shell = SHELL, answer
   const electron = globalThis.__adeElectron = { version: current, appPath, messages: [], errors: [], quits: 0, onMessage: options => answer(options, electron, github) };
   process.env.ADE_UPDATE_URL = github.url;
   const updater = await import(`../apps/desktop/src/updater.js?case=${id}`);
-  const check = (extra = {}) => updater.checkForUpdate({ repo: 'Mooner510/mooner-ade', asset: ASSET, window: null, beta, manual: false, autoDownload: false, getBusy, beforeRestart: () => {}, ...extra });
+  const check = (extra = {}) => updater.checkForUpdate({ repo: 'Mooner510/mooner-ade', asset: ASSET, window: null, beta, manual: false, auto: false, getBusy, beforeRestart: () => {}, ...extra });
   const tree = () => fs.readdirSync(root, { recursive: true }).sort().map(name => { const file = path.join(root, name); return `${name}:${fs.statSync(file).isFile() ? sha(fs.readFileSync(file)) : 'dir'}`; });
   return { check, github, electron, updater, root, before: tree(), tree };
 }
 const button = label => options => options.buttons.indexOf(label);
+// "지금 업데이트", then "중단하고 업데이트" when the work running is listed: what a download that is meant to fail is started with.
+const nowAndGoAhead = options => options.buttons.includes(PROMPT_NOW) ? options.buttons.indexOf(PROMPT_NOW) : options.buttons.indexOf(GO_AHEAD);
 const prompts = electron => electron.messages.filter(options => options.buttons?.includes(PROMPT_LATER));
 const updateDirs = () => fs.readdirSync(scratch).filter(name => name.startsWith('mooner-update-'));
 const zipRequests = github => github.requests.filter(url => url.startsWith('/assets/') && url.endsWith('.zip'));
@@ -198,13 +200,12 @@ test('a release whose zips are not uploaded yet is not offered (the workflow pub
 
 // ---- which zip --------------------------------------------------------------------------------------------------------------------------------------------
 
-// Takes the update on quit and returns what was fetched; the staged update is dropped again from the settings button.
+// Stages the update (automatic update, work running) and returns what was fetched; the staged update is dropped again.
 async function fetchedFor(t, options) {
-  const ctx = await setup(t, { current: '0.5.12', answer: button(PROMPT_ON_QUIT), ...options });
-  assert.equal(await ctx.check(), 'staged');
+  const ctx = await setup(t, { current: '0.5.12', ...options });
+  assert.equal(await ctx.check({ auto: true }), 'staged');
   const fetched = zipRequests(ctx.github).map(url => url.split('/').pop()), manifestAsked = ctx.github.requests.some(url => url.endsWith(MANIFEST));
-  ctx.electron.onMessage = button('받지 않기');
-  assert.equal(await ctx.check({ manual: true }), 'declined');
+  ctx.updater.discardPendingUpdate();
   assert.deepEqual(updateDirs(), [], 'dropping the staged update removes its scratch folder');
   return { fetched, manifestAsked, ctx };
 }
@@ -227,7 +228,7 @@ test('the app-only zip is taken when the manifest names the installed shell, the
 
 // The download goes wrong in the given way: an error box, no restart, nothing left in the temp folder, the install folder untouched and nothing staged.
 async function failsCleanly(t, label, releases, { prepare, expect = /업데이트하지 못했습니다/, shell = null } = {}) {
-  const ctx = await setup(t, { current: '0.5.12', releases, answer: button(PROMPT_ON_QUIT), shell });
+  const ctx = await setup(t, { current: '0.5.12', releases, answer: nowAndGoAhead, shell });
   const restore = prepare?.(ctx);
   try { assert.equal(await ctx.check(), 'error', label); } finally { restore?.(); }
   assert.equal(ctx.electron.errors.length, 1, `${label}: one error box`);
@@ -244,11 +245,9 @@ test('a download whose sha256 differs from the release is refused', { skip }, as
   const ctx = await failsCleanly(t, 'sha256', [release('v0.6.0', { files: { [ASSET]: { body, serve: bad } } })], { expect: /해시가 릴리스와 다릅니다/ });
   // The same session recovers once the release is fixed (the lock of "one check at a time" was let go). The timer waits ten minutes after a failure, the settings button does not.
   ctx.github.releases[0].files[ASSET].serve = undefined;
-  ctx.electron.onMessage = button(PROMPT_ON_QUIT);
   assert.equal(await ctx.check(), 'error', 'the timer is held back for now');
-  assert.equal(await ctx.check({ manual: true }), 'staged');
-  ctx.electron.onMessage = button('받지 않기');
-  assert.equal(await ctx.check({ manual: true }), 'declined');
+  ctx.electron.onMessage = button(PROMPT_LATER);
+  assert.equal(await ctx.check({ manual: true }), 'declined', 'the settings button asks again');
 });
 
 test('HTTP errors, a dropped connection and a vanished server leave the app alone', { skip }, async t => {
@@ -325,21 +324,20 @@ test('a second check while one runs does nothing, and an update taken on quit is
   assert.deepEqual([first, second].sort(), ['declined', 'updating']);
   assert.equal(prompts(slow.electron).length, 1);
 
-  const ctx = await setup(t, { current: '0.5.12', releases: [release('v0.6.0')], answer: button(PROMPT_ON_QUIT) });
-  assert.equal(await ctx.check(), 'staged');
+  const ctx = await setup(t, { current: '0.5.12', releases: [release('v0.6.0')] });
+  assert.equal(await ctx.check({ auto: true }), 'staged');
   assert.equal(updateDirs().length, 1, 'the package waits on disk');
-  assert.match(ctx.electron.messages.at(-1).message, /v0\.6\.0을 받아 두었습니다/);
+  assert.equal(ctx.updater.stagedUpdateVersion(), '0.6.0', 'it is installed on quit if the work never ends');
   const requests = ctx.github.requests.length;
-  assert.equal(await ctx.check(), 'staged', 'the timer does not offer it again');
+  assert.equal(await ctx.check({ auto: true }), 'staged', 'the timer does not offer it again');
   assert.equal(ctx.github.requests.length, requests, 'and makes no request at all');
-  assert.equal(prompts(ctx.electron).length, 1);
-  ctx.electron.onMessage = button('종료할 때까지 대기');
+  assert.equal(prompts(ctx.electron).length, 0);
+  ctx.electron.onMessage = button(PROMPT_LATER);
   assert.equal(await ctx.check({ manual: true }), 'staged');
-  assert.equal(updateDirs().length, 1, 'waiting keeps the package');
-  ctx.electron.onMessage = button('받지 않기');
-  assert.equal(await ctx.check({ manual: true }), 'declined');
+  assert.deepEqual(prompts(ctx.electron).at(-1).buttons, [PROMPT_NOW, PROMPT_LATER]);
+  assert.equal(updateDirs().length, 1, 'later keeps the package');
+  ctx.updater.discardPendingUpdate();
   assert.deepEqual(updateDirs(), []);
-  assert.equal(await ctx.check(), 'declined', 'a dropped update is not offered again by the timer');
   assert.equal(await ctx.updater.applyStagedUpdate(), false);
 });
 
@@ -348,9 +346,9 @@ test('"지금 업데이트" with work running asks first, and "취소" leaves ev
   const ctx = await setup(t, { current: '0.5.12', releases: [release('v0.6.0')], getBusy: async () => busy, answer: options => options.buttons.includes(PROMPT_NOW) ? options.buttons.indexOf(PROMPT_NOW) : options.buttons.indexOf('취소') });
   assert.equal(await ctx.check(), 'declined');
   const [prompt, confirm] = ctx.electron.messages;
-  assert.equal(prompt.type, 'warning');
-  assert.match(prompt.detail, /Claude가 작업 중/);
+  assert.deepEqual(prompt.buttons, [PROMPT_NOW, PROMPT_LATER]);
   assert.match(confirm.message, /중단해도 괜찮습니까/);
+  assert.match(confirm.detail, /Claude가 작업 중/);
   assert.deepEqual(zipRequests(ctx.github), [], 'nothing was fetched before the answer');
   assert.equal(ctx.electron.quits, 0);
   assert.deepEqual(ctx.tree(), ctx.before);
@@ -358,7 +356,7 @@ test('"지금 업데이트" with work running asks first, and "취소" leaves ev
 
 test('an install folder the helper could not write to is reported before anything is downloaded', { skip }, async t => {
   for (const [label, release_] of [['app-only', release('v0.6.0')], ['full', release('v0.6.0', { shell: OTHER_SHELL })]]) {
-    const ctx = await setup(t, { current: '0.5.12', releases: [release_], answer: button(PROMPT_ON_QUIT) });
+    const ctx = await setup(t, { current: '0.5.12', releases: [release_], answer: nowAndGoAhead });
     // The folder the new files would go into is gone: what a folder without write access looks like to the probe, which cannot create a file in it.
     fs.rmSync(label === 'full' ? ctx.root : path.join(ctx.root, 'resources', 'app'), { recursive: true });
     assert.equal(await ctx.check(), 'error', label);
@@ -377,7 +375,7 @@ test('an update that keeps failing is asked about less and less, then left alone
   const clock = { now: Date.UTC(2026, 10, 20) }, minutes = count => count * 60_000;
   t.mock.method(Date, 'now', () => clock.now);
   const body = zips.full, bad = Buffer.from(body); bad[bad.length - 1] ^= 0xff;
-  const ctx = await setup(t, { current: '0.5.12', releases: [release('v0.6.0', { files: { [ASSET]: { body, serve: bad } } })], answer: button(PROMPT_ON_QUIT), shell: null });
+  const ctx = await setup(t, { current: '0.5.12', releases: [release('v0.6.0', { files: { [ASSET]: { body, serve: bad } } })], answer: nowAndGoAhead, shell: null });
   const state = () => [prompts(ctx.electron).length, ctx.electron.errors.length, zipRequests(ctx.github).length];
   const later = async (after, extra) => { clock.now += minutes(after); return ctx.check(extra); };
 
@@ -402,14 +400,12 @@ test('an update that keeps failing is asked about less and less, then left alone
   assert.equal(await later(60), 'error');
   assert.deepEqual(state(), [4, 4, 4], 'the manual attempt did not bring the timer back');
 
-  // A newer release is another version: asked at once, and this one downloads.
+  // A newer release is another version: taken at once (here by the automatic update, which waits for the work), and this one downloads.
   ctx.github.releases.unshift(release('v0.6.1'));
-  assert.equal(await later(1), 'staged');
-  assert.match(prompts(ctx.electron).at(-1).message, /0\.6\.1/);
-  assert.deepEqual(state(), [5, 4, 5]);
+  assert.equal(await later(1, { auto: true }), 'staged');
+  assert.deepEqual(state(), [4, 4, 5]);
   assert.equal(ctx.updater.stagedUpdateVersion(), '0.6.1', 'the quit question is worded after the update that is waiting');
-  ctx.electron.onMessage = button('받지 않기');
-  assert.equal(await ctx.check({ manual: true }), 'declined');
+  ctx.updater.discardPendingUpdate();
   assert.equal(ctx.updater.stagedUpdateVersion(), null);
   assert.deepEqual(updateDirs(), []);
 });
@@ -431,40 +427,66 @@ test('a check that finds nothing new, or a version turned down, does not touch a
   assert.ok(fallback.github.requests.some(url => url.startsWith('/repos/')), 'the API answers when the web page cannot');
 });
 
-test('with nothing an update would cut off, the prompt says updating now is uninterrupted and does not offer waiting for the quit', { skip }, async t => {
-  const ctx = await setup(t, { current: '0.5.12', releases: [release('v0.6.0')], getBusy: async () => ({ busy: false, reasons: [], keepsTerminals: true, keepsChats: true }), answer: button(PROMPT_LATER) });
-  assert.equal(await ctx.check(), 'declined');
-  const [prompt] = ctx.electron.messages;
-  assert.deepEqual(prompt.buttons, [PROMPT_NOW, PROMPT_LATER]);
-  assert.equal(prompt.defaultId, 1);
-  assert.match(prompt.detail, /무중단/);
-  assert.doesNotMatch(prompt.detail, /종료할 때/);
+test('the prompt offers only 지금 업데이트 and 나중에, with 나중에 as the default, whatever is running', { skip }, async t => {
+  for (const getBusy of [async () => ({ busy: false, reasons: [], keepsTerminals: true, keepsChats: true }), undefined]) {
+    const ctx = await setup(t, { current: '0.5.12', releases: [release('v0.6.0')], ...getBusy && { getBusy }, answer: button(PROMPT_LATER) });
+    assert.equal(await ctx.check(), 'declined');
+    const [prompt] = ctx.electron.messages;
+    assert.deepEqual(prompt.buttons, [PROMPT_NOW, PROMPT_LATER]);
+    assert.equal(prompt.defaultId, 1);
+    assert.match(prompt.detail, /끊기지 않습니다/);
+    assert.equal(ctx.electron.messages.length, 1, 'nothing more is asked after 나중에');
+  }
 });
 
-test('with work an update would cut off, all three buttons stay and the work is listed', { skip }, async t => {
-  const ctx = await setup(t, { current: '0.5.12', releases: [release('v0.6.0')], answer: button(PROMPT_LATER) });
-  assert.equal(await ctx.check(), 'declined');
-  const [prompt] = ctx.electron.messages;
-  assert.deepEqual(prompt.buttons, [PROMPT_ON_QUIT, PROMPT_NOW, PROMPT_LATER]);
-  assert.match(prompt.detail, /중단됩니다[\s\S]*Claude가 작업 중/);
-});
-
-test('automatic download prepares the update before asking and Later does not apply it on quit', { skip }, async t => {
-  const ctx = await setup(t, {
-    current: '0.5.12', releases: [release('v0.6.0')], getBusy: async () => ({ busy: false, reasons: [] }),
-    answer: (options, _electron, github) => {
-      assert.deepEqual(zipRequests(github), [`/assets/v0.6.0/${APP_ASSET}`], 'the prompt follows the download');
-      assert.deepEqual(options.buttons, [PROMPT_ON_QUIT, PROMPT_NOW, PROMPT_LATER]);
-      return button(PROMPT_LATER)(options);
-    },
-  });
-  assert.equal(await ctx.check({ autoDownload: undefined }), 'staged', 'automatic download is enabled by default');
-  assert.deepEqual(ctx.updater.updateStatus(), { kind: 'ready', version: '0.6.0', onQuit: false });
-  assert.equal(await ctx.updater.applyStagedUpdate(), false);
-  assert.equal(ctx.electron.quits, 0);
+test('the automatic update downloads without asking and waits for running work; detection off looks for nothing', { skip }, async t => {
+  const ctx = await setup(t, { current: '0.5.12', releases: [release('v0.6.0')] });
+  assert.equal(await ctx.check({ auto: true }), 'staged');
+  assert.equal(ctx.electron.messages.length, 0, 'no prompt');
+  assert.deepEqual(zipRequests(ctx.github), [`/assets/v0.6.0/${APP_ASSET}`]);
+  assert.deepEqual(ctx.updater.updateStatus(), { kind: 'ready', version: '0.6.0', onQuit: true });
+  assert.equal(ctx.electron.quits, 0, 'work is running: no restart yet');
   assert.deepEqual(ctx.tree(), ctx.before);
-  assert.equal(await ctx.check(), 'staged');
-  assert.equal(zipRequests(ctx.github).length, 1);
   ctx.updater.discardPendingUpdate();
   assert.deepEqual(updateDirs(), []);
+  const off = await setup(t, { current: '0.5.12', releases: [release('v0.6.0')] });
+  assert.equal(await off.check({ detect: false, auto: true }), 'off');
+  assert.deepEqual(off.github.requests, []);
+  assert.equal(await off.check({ detect: false, manual: true }), 'declined', 'the settings button still looks (and is answered 나중에)');
+});
+
+// ---- pre-beta build (settings "pre-beta 받기"): master built by hand, one release tagged pre-<beta>.pre.<run> ----
+const PRE = 'pre-0.7.0-beta24.pre.57';
+const preTarget = { repo: 'Mooner510/mooner-ade', asset: ASSET };
+const preInstall = (ctx, extra = {}) => ctx.updater.installPreBuild({ ...preTarget, window: null, getBusy: async () => ({ busy: false, reasons: [] }), beforeRestart: () => {}, ...extra });
+
+test('pre-beta: neither channel, background or manual, ever offers the pre build', { skip }, async t => {
+  for (const [beta, current] of [[false, '0.6.9'], [true, '0.7.0-beta24']]) {
+    const ctx = await setup(t, { current, beta, releases: [release(PRE), release('v0.7.0-beta24'), release('v0.6.9')], answer: button('확인') });
+    assert.equal(await ctx.check(), 'latest');
+    assert.equal(await ctx.check({ manual: true }), 'latest');
+    assert.deepEqual(zipRequests(ctx.github), []);
+  }
+});
+
+test('pre-beta: the status says available only for a build newer than the app, and none when nothing is published', { skip }, async t => {
+  let ctx = await setup(t, { current: '0.7.0-beta24', releases: [release('v0.7.0-beta24'), release(PRE)] });
+  assert.deepEqual(await ctx.updater.preBuildStatus(preTarget), { state: 'available', version: '0.7.0-beta24.pre.57', current: '0.7.0-beta24' });
+  ctx = await setup(t, { current: '0.7.0-beta24.pre.57', releases: [release('v0.7.0-beta24'), release(PRE)] });
+  assert.equal((await ctx.updater.preBuildStatus(preTarget)).state, 'older', 'the same build again');
+  ctx = await setup(t, { current: '0.7.0-beta25', releases: [release('v0.7.0-beta25'), release(PRE)] });
+  assert.equal((await ctx.updater.preBuildStatus(preTarget)).state, 'older', 'the next beta is already past it');
+  ctx = await setup(t, { current: '0.7.0-beta24', releases: [release('v0.7.0-beta24')] });
+  assert.deepEqual(await ctx.updater.preBuildStatus(preTarget), { state: 'none', version: null, current: '0.7.0-beta24' });
+});
+
+test('pre-beta: the button asks first, downloads nothing on "나중에", and says so when there is nothing to take', { skip }, async t => {
+  let ctx = await setup(t, { current: '0.7.0-beta24', releases: [release('v0.7.0-beta24'), release(PRE)], answer: button(PROMPT_LATER) });
+  assert.equal(await preInstall(ctx), 'declined');
+  const [prompt] = prompts(ctx.electron);
+  assert.match(prompt.message, /^새 pre-beta 빌드 0\.7\.0-beta24\.pre\.57을 사용할 수 있습니다\.$/);
+  assert.deepEqual(zipRequests(ctx.github), []);
+  ctx = await setup(t, { current: '0.7.0-beta24', releases: [release('v0.7.0-beta24')], answer: button('확인') });
+  assert.equal(await preInstall(ctx), 'latest');
+  assert.match(ctx.electron.messages[0].message, /받을 pre-beta 빌드가 없습니다/);
 });

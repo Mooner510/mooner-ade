@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { agentsOf, planSections, autoDenial, emptyPick, isResultText, pickOption, pickOther, processGroups, toolRuns, isHandoffWait, handoffRunLine, questionAnswers, questionsAnswered, toolSummary, toolLabel, artifactsOf, classifyArtifactUrl, awaitingTools, approvalAgents, keepAgents, enqueueSendNow } from '../apps/web/src/chat-model.ts';
+import { agentsOf, planSections, autoDenial, emptyPick, isResultText, pickOption, pickOther, processGroups, toolRuns, isHandoffWait, handoffArgs, handoffRunLine, questionAnswers, questionsAnswered, toolSummary, toolLabel, artifactsOf, classifyArtifactUrl, awaitingTools, approvalAgents, keepAgents, enqueueSendNow } from '../apps/web/src/chat-model.ts';
 import { contextEnds, contextWindow, contextGauge, contextPercent, contextReported, cursorSettingName, effortLabel, effortLevel, emptyView, fillFormat, fromReplay, cursorModelGroups, isChatSlashCommand, isCursorEffort, isCursorSwitch, modelDisplayName, modelAppearance, modelProvider, modelColor, modelQuickDefaults, modelQuickRows, modelRows, cvpActive, modelValue, parseChatSlashCommand, parseContextSetting, partialToolInput, permissionLabel, permissionModeColor, reduce, ro, settingsLine, shortModel, withSettingChange, hasStarted, turnAllowsMessageActions, turnDoneParts, turnTokenRows } from '../apps/web/src/chat-model.ts';
 
 const tool = id => ({ type: 'tool_use', id, name: 'Bash', input: {} }), say = text => ({ type: 'text', text });
@@ -21,6 +21,10 @@ test('a server handoff wait is a card of its own: never folded under 과정 or b
   const name = 'mcp__mooner_server__handoff_wait', wait = { ...tool('wait'), name, input: { name: 'install-clone-switch' } };
   assert.equal(isHandoffWait(name), true);
   assert.equal(isHandoffWait('mcp__mooner_server__handoff_write'), false);
+  assert.equal(isHandoffWait('mooner_server__handoff_wait'), true, 'Cursor drops the mcp__ prefix');
+  assert.equal(isHandoffWait('mooner_server__handoff_write'), false);
+  assert.deepEqual(handoffArgs({ tool_name: 'x', tool_input: { name: 'a-b' } }), { name: 'a-b' });
+  assert.deepEqual(handoffArgs({ name: 'a-b' }), { name: 'a-b' });
   assert.equal(shapeOf(flow(T('t1'), { block: wait, sub: false }, '아직 실행되지 않았습니다.')), 'PRR');
   const turn = flow(T('a'), T('b'), T('c'), { block: wait, sub: false }, T('d'), T('e'), T('f'), '끝.');
   assert.deepEqual(toolRuns(turn, processGroups(turn).groups).map(run => [run.start, run.end, run.tools]), [[0, 3, 3], [4, 7, 3]], 'the wait splits the bundles instead of hiding inside one');
@@ -880,8 +884,16 @@ test('a Monitor or background shell is tracked as a job until the CLI reports it
     { type: 'tool_use', id: 'b2', name: 'Bash', input: { command: 'ls' } },
   ] }];
   const results = { m1: { content: 'Monitor started', isError: false }, b1: { content: 'running in background', isError: false }, b2: { content: 'a', isError: false } };
-  const running = agentsOf(items, results, { m1: { description: 'ping three times' }, b1: {} }, true);
+  const running = agentsOf(items, results, { m1: { description: 'ping three times' }, b1: {} }, true, ['m1', 'b1']);
   assert.deepEqual(running.map(job => [job.id, job.type, job.status, job.job]), [['m1', 'Monitor', 'running', true], ['b1', '백그라운드 셸', 'running', true]], 'a plain shell call is no job');
+  const resumed = agentsOf(items, results, {}, true, []);
+  assert.deepEqual(resumed.map(job => job.status), ['done', 'done'], 'a new turn cannot revive calls from an imported transcript');
+  const started = { m1: { startedAt: 1 }, b1: { startedAt: 1 } };
+  assert.deepEqual(agentsOf(items, results, started, true, []).map(job => job.status), ['stopped', 'stopped']);
+  assert.deepEqual(agentsOf(items, results, started, true).map(job => job.status), ['unknown', 'unknown'], 'a legacy view lacks the live list');
+  const fresh = items.map(item => ({ ...item, fresh: true }));
+  assert.deepEqual(agentsOf(fresh, {}, {}, true, []).map(job => job.status), ['starting', 'starting'], 'tool call arrived before task_started');
+  assert.deepEqual(agentsOf([...fresh, { kind: 'user', key: 'next' }], results, {}, true, []).map(job => job.status), ['done', 'done'], 'a previous turn does not keep showing starting');
   const ended = agentsOf(items, results, { m1: { status: 'completed', report: 'stream ended' }, b1: { status: 'failed' } }, false);
   assert.deepEqual(ended.map(job => job.status), ['done', 'error']);
   assert.match(ended[0].prompt, /ping -n 3/);

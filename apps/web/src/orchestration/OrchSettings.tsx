@@ -16,6 +16,7 @@ import { Icon, IconButton } from '../Icon';
 import { EffortSelect, fitEffort, ModelSelect, type AgentModels } from '../ModelSelect';
 import { Advanced, Group, Row } from '../settings-rows';
 import { Dropdown, Modal } from '../views';
+import { KEEP_CHOICES, keepWord } from './Closed';
 import { LTR } from './digest';
 import { RulesGroup } from './Rules';
 import type { ContextMode, FinishPolicy, OrchestrationSettings } from './settings';
@@ -30,8 +31,8 @@ const POLICIES: { value: FinishPolicy; label: string; hint: string }[] = [
 ];
 // How the context work applies (docs/ORCHESTRATOR.md, "우편함과 맥락 스위치"). A project can say otherwise in its own panel.
 export const CONTEXT_MODES: { value: ContextMode; label: string; hint: string }[] = [
-  { value: 'off', label: '끔', hint: '예전 방식 그대로입니다. 일하는 러너에게 보낸 말은 바로 끼어들고, 러너는 주제의 맥락 없이 시작합니다' },
-  { value: 'auto', label: '자동', hint: '일하는 러너에게는 우편함으로 전하고, 새 러너는 주제의 맥락에서 시작하며, 이어 쓸지 새로 띄울지 조언합니다' },
+  { value: 'off', label: '끔', hint: '예전 방식 그대로입니다. 일하는 러너에게 보낸 말은 바로 끼어들고, 러너는 작업의 맥락 없이 시작합니다' },
+  { value: 'auto', label: '자동', hint: '일하는 러너에게는 우편함으로 전하고, 새 러너는 작업의 맥락에서 시작하며, 이어 쓸지 새로 띄울지 조언합니다' },
   { value: 'pack', label: '묶음', hint: '자동에 더해, 새로 띄우는 편이 싼 러너에게 이유 없이 이어 보내는 것을 막고 같은 폴더의 세션은 차례로 돌립니다' }
 ];
 const WINDOW_OPTIONS = [{ value: '', label: '없음' }, { value: 'session', label: '5시간' }, { value: 'weekly', label: '주간' }];
@@ -90,6 +91,10 @@ function RunnerRows({ value, onChange }: { value: OrchestrationSettings['runners
     <Row title="동시에 일하는 러너" hint={`한 오케스트레이터가 한 번에 맡길 수 있는 러너 수입니다. 넘치는 일은 자리가 날 때까지 기다립니다. (1~${BOUNDS.maxActive})`}><Num label="동시에 일하는 러너" unit="개" value={value.maxActive} min={1} max={BOUNDS.maxActive} onCommit={maxActive => onChange({ ...value, maxActive })} /></Row>
     <Row title="쉬는 러너 정리" hint={`이 기간 동안 다시 쓰지 않은 러너는 보드에서 내립니다. 대화는 남습니다. (1~${BOUNDS.keepDays})`}><Num label="쉬는 러너 정리" unit="일 뒤" value={value.keepDays} min={1} max={BOUNDS.keepDays} onCommit={keepDays => onChange({ ...value, keepDays })} /></Row>
   </>;
+}
+// The one choice about finished work: it leaves the board's sight at once; this is how long it then waits before it is removed for good.
+function TaskRows({ value, onChange }: { value: OrchestrationSettings['tasks']; onChange(value: OrchestrationSettings['tasks']): void }) {
+  return <Row title="끝난 작업을 지우기까지" hint="끝난 작업은 보드에서 바로 '끝난 작업'으로 접힙니다. 이 기간이 지나면 보고서와 함께 저절로 완전히 지워지고, 그 전에는 보드에서 직접 지울 수 있습니다."><Pick label="끝난 작업을 지우기까지" value={String(value.keepDays)} options={KEEP_CHOICES.includes(value.keepDays) ? KEEP_CHOICES.map(days => ({ value: String(days), label: keepWord(days) })) : [...KEEP_CHOICES, value.keepDays].sort((a, b) => a - b).map(days => ({ value: String(days), label: keepWord(days) }))} onChange={days => onChange({ keepDays: Number(days) })} /></Row>;
 }
 function CompactRows({ value, onChange }: { value: OrchestrationSettings['compact']; onChange(value: OrchestrationSettings['compact']): void }) {
   return <>
@@ -201,8 +206,9 @@ export function OrchestrationSection({ settings, onChange }: { settings: Setting
       })}
     </Group>
     <Group title="러너"><RunnerRows value={value.runners} onChange={runners => set({ runners })} /></Group>
+    <Group title="끝난 작업"><TaskRows value={value.tasks} onChange={tasks => set({ tasks })} /></Group>
     <Group title="맥락 묶음">
-      <p className="setting-note">러너가 주제의 맥락에서 시작하고, 서로의 끼어들기를 우편함으로 막고, 오케스트레이터가 쉬면 가벼운 새 세션으로 이어 가게 합니다. 프로젝트마다 따로 정할 수 있습니다(대시보드의 프로젝트 칸).</p>
+      <p className="setting-note">러너가 작업의 맥락에서 시작하고, 서로의 끼어들기를 우편함으로 막고, 오케스트레이터가 쉬면 가벼운 새 세션으로 이어 가게 합니다. 프로젝트마다 따로 정할 수 있습니다(대시보드의 프로젝트 칸).</p>
       <Row title="맥락 묶음" hint={CONTEXT_MODES.find(item => item.value === value.contextMode)?.hint}><Pick label="맥락 묶음" value={value.contextMode} options={CONTEXT_MODES} onChange={contextMode => set({ contextMode: contextMode as ContextMode })} /></Row>
     </Group>
     <Group title="개발 폴더">
@@ -210,7 +216,7 @@ export function OrchestrationSection({ settings, onChange }: { settings: Setting
       <FolderRows folders={value.devFolders} max={BOUNDS.devFolders} addLabel="폴더 추가" pickTitle="개발 폴더 선택" onChange={devFolders => set({ devFolders, devFoldersSet: true })} report={report} />
     </Group>
     <Group title="지식 저장소">
-      <p className="setting-note">내가 모아 둔 자료 폴더와 그 안을 찾는 명령입니다. 설계·재설계·낯선 분야의 일은 러너가 만들기 전에 여기서 먼저 찾아봅니다. 비워 두면 쓰지 않습니다.</p>
+      <p className="setting-note">내가 모아 둔 자료 폴더와 그 안을 찾는 명령입니다. 설계, 재설계, 낯선 분야의 일은 러너가 만들기 전에 여기서 먼저 찾아봅니다. 비워 두면 쓰지 않습니다.</p>
       <Row title="폴더" hint="자료가 있는 폴더의 절대 경로"><Line label="지식 저장소 폴더" value={value.knowledge.folder} maxLength={1024} placeholder="C:/Users/me/archive" onCommit={folder => set({ knowledge: { ...value.knowledge, folder: folder.trim() } })} /></Row>
       <Row title="찾는 명령" hint="그 폴더에서 실행합니다. 과제를 넣을 자리는 따옴표로 둡니다."><Line label="지식 저장소 찾는 명령" value={value.knowledge.command} maxLength={300} placeholder={"python C:/Users/me/archive/tools/archive.py brief '<과제 한 문장>'"} onCommit={command => set({ knowledge: { ...value.knowledge, command: command.trim() } })} /></Row>
     </Group>
@@ -265,7 +271,7 @@ function LimitRows({ value, onChange }: { value: GroupLimit | undefined; onChang
   </>;
 }
 
-type Part = 'commit' | 'runners' | 'compact';
+type Part = 'commit' | 'runners' | 'compact' | 'tasks';
 export function OrchConfigDialog({ orch, defaults, onClose }: { orch: Orchestrator; defaults: OrchestrationSettings; onClose(): void }) {
   const [config, setConfig] = useState<OrchConfig>(orch.config), [error, setError] = useState(''), report = (cause: unknown) => setError(errorText(cause));
   // Shown at once, then replaced by what the server kept; a refused change puts the saved value back.
@@ -297,6 +303,7 @@ export function OrchConfigDialog({ orch, defaults, onClose }: { orch: Orchestrat
       </Group>
       {own('commit', '마무리', value => <FinishRows value={value as OrchestrationSettings['commit']} onChange={commit => save({ commit })} />)}
       {own('runners', '러너', value => <RunnerRows value={value as OrchestrationSettings['runners']} onChange={runners => save({ runners })} />)}
+      {own('tasks', '끝난 작업', value => <TaskRows value={value as OrchestrationSettings['tasks']} onChange={tasks => save({ tasks })} />)}
       <Group title="사용 한도">
         <p className="setting-note">이 오케스트레이터와 러너 전체에 겁니다. 닿으면 러너가 멈추고 알려 줍니다.</p>
         <LimitRows value={config.limit} onChange={limit => save({ limit })} />

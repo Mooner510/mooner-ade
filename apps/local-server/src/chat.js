@@ -45,7 +45,7 @@ import { createTurnSnapshots, isTurnShell, turnFileActivity } from './chat-snaps
 import { noteBusy, soloTurn } from './usage-turns.js';
 import { createChatWorktree, detectWorktree, moveClaudeSession, moveNote, readOwnWorktree, samePath, worktreeStatus, writeOwnWorktree } from './chat-worktree.js';
 // The mooner server's handoff_wait tool, whatever the MCP server is named in the chat (chat-model.ts isHandoffWait).
-const HANDOFF_WAIT = /^mcp__.+__handoff_wait$/;
+const HANDOFF_WAIT = /^(?:mcp__)?[^\s]+__handoff_wait$/;
 
 const ID = /^[a-zA-Z0-9-]{1,128}$/;
 const MAX_LINE = 8 * 1024 * 1024, KEEP_EVENTS = 4000, IDLE_MS = 10 * 60_000, CURSOR_IDLE_MS = 30 * 60_000, STALE_TASK_MS = 2 * 60 * 60_000;
@@ -179,7 +179,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
   } catch (error) { if (error.code !== 'ENOENT') throw error; }
   events = hideIdleExitErrors(events.slice(-KEEP_EVENTS), agent); // older versions stored the idle stop's exit code as an error (chat-exit.js); the log keeps it, the chat does not show it
 
-  const state = { agent, capabilities: chatCapabilities(agent), status: 'idle', model: meta.model ?? null, effort: meta.effort ?? null, worktree: meta.worktree === true, addDirs: meta.addDirs, permissionMode: meta.permissionMode ?? 'default', sandbox: meta.sandbox ?? null, network: meta.network === true, runEverything: meta.runEverything === true, autoPlan: meta.autoPlan === true, planHandoff: cleanPlanHandoff(meta.planHandoff), sessionId: meta.sessionId ?? null, costUsd: claudeUsage ? Math.max(meta.costBase, claudeUsage.segmentCost()) : null, turns: 0, durationMs: 0,
+  const state = { agent, capabilities: chatCapabilities(agent), status: 'idle', model: meta.model ?? null, effort: meta.effort ?? null, worktree: meta.worktree === true, addDirs: meta.addDirs, permissionMode: meta.permissionMode ?? 'default', sandbox: meta.sandbox ?? null, network: meta.network === true, runEverything: meta.runEverything === true, autoPlan: meta.autoPlan === true, planHandoff: cleanPlanHandoff(meta.planHandoff), chrome: agent === 'claude' && meta.chrome === true, sessionId: meta.sessionId ?? null, costUsd: claudeUsage ? Math.max(meta.costBase, claudeUsage.segmentCost()) : null, turns: 0, durationMs: 0,
     contextTokens: 0, contextWindow: null, autoCompact: null, tokens: zero(), slashCommands: [], commandInfo: [], tools: [], pending: 0, error: null, startedAt: Date.now(),
     segmentTitles: { custom: '', ai: '', agent: '' }, chatTitle: '', turnStartedAt: null, liveTasks: [], ...(meta.role && { role: meta.role, orch: meta.orch, ...(meta.adopted && { adopted: true }) }) }; // liveTasks: subagents (Agent call ids) running in the current child
   // apiKey: this chat's CLI runs on an API key (Settings > AI 툴, or the user's own environment), not the CLI login. The UI then shows "API Usage"
@@ -387,6 +387,8 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
   let lastTaskActivity = Date.now(); // the last start/end of a background task; see dropStaleTasks
   const foregroundTasks = new Set(); // Agent/Bash calls the turn is blocked on (not backgrounded): a silent turn is not idle while one runs
   const taskIds = new Map(), approvals = new Map(), controls = new Map(), steers = new Map(); // steers: uuid -> { text, images, previews } sent into a running turn, not yet taken in by it
+  const taskRuns = new Map(); // canonical tool use id -> the CLI's run ID
+  let backgroundSnapshot = new Map(); // CLI task ID -> run ID (null on older reporters)
   void refreshAutoCompact(); // after `child` and `controls` exist: the refresh looks at both
   const subTools = new Set(); // tool calls a subagent made; their results are not this conversation's turn
   let cursorAcpUsageAt = 0, cursorStorePoll = null, cursorStoreUntil = 0, cursorSummaryCount = null, cursorManualCompact = false;
@@ -427,7 +429,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
     const since = kept.findLastIndex(event => event.kind === 'divider');
     state.chatTitle = resolveChatTitle(state.segmentTitles, segmentUserEvents(kept, since));
   };
-  const snapshotMeta = () => ({ configValues: meta.configValues, agent, cwd, worktreePath: meta.worktreePath, configDir: meta.configDir, resumeAt: meta.resumeAt, fork: meta.fork || undefined, sessionId: state.sessionId ?? undefined, model: meta.model, lastModel: state.model ?? undefined, effort: meta.effort, worktree: meta.worktree, addDirs: meta.addDirs, permissionMode: meta.permissionMode, prePlanMode: meta.prePlanMode, sandbox: meta.sandbox ?? undefined, network: meta.network || undefined, runEverything: meta.runEverything || undefined, autoPlan: meta.autoPlan || undefined, planHandoff: meta.planHandoff || undefined, interactiveUi: meta.interactiveUi, fileLinks: meta.fileLinks || undefined, mediaBlocks: meta.mediaBlocks || undefined, colorChips: meta.colorChips || undefined, worktreeGuide: meta.worktreeGuide || undefined, leanContext: meta.leanContext || undefined, sessionAllow: meta.sessionAllow?.length ? meta.sessionAllow : undefined, allowTools: meta.allowTools?.length ? meta.allowTools : undefined, apiCostAdopted: meta.apiCostAdopted || undefined, artifact: meta.artifact || undefined, costBase: typeof state.costUsd === 'number' ? state.costUsd : meta.costBase, auth: meta.auth, lastAuth: meta.lastAuth, account: meta.account, lastAccount: meta.lastAccount, apiCostUsd: meta.apiCostUsd || undefined, limit: meta.limit, idleCompact: typeof meta.idleCompact === 'boolean' ? meta.idleCompact : undefined, compactWindow: Number.isFinite(meta.compactWindow) ? meta.compactWindow : undefined, cliCompact: meta.cliCompact || undefined, writeGuard: Array.isArray(meta.writeGuard) && meta.writeGuard.length ? meta.writeGuard : undefined, worktreeBase: meta.worktreeBase || undefined, busTag: meta.busTag, role: meta.role, orch: meta.orch, adopted: meta.adopted || undefined, tagIn: meta.tagIn, tagSent: meta.tagSent || undefined, packPrompt: meta.packPrompt || undefined, primerDue: meta.primerDue || undefined, title: state.chatTitle }); // the file keeps the running total, so a crash or kill keeps the cost
+  const snapshotMeta = () => ({ configValues: meta.configValues, agent, cwd, worktreePath: meta.worktreePath, configDir: meta.configDir, resumeAt: meta.resumeAt, fork: meta.fork || undefined, sessionId: state.sessionId ?? undefined, model: meta.model, lastModel: state.model ?? undefined, effort: meta.effort, worktree: meta.worktree, addDirs: meta.addDirs, permissionMode: meta.permissionMode, prePlanMode: meta.prePlanMode, sandbox: meta.sandbox ?? undefined, network: meta.network || undefined, runEverything: meta.runEverything || undefined, autoPlan: meta.autoPlan || undefined, planHandoff: meta.planHandoff || undefined, interactiveUi: meta.interactiveUi, fileLinks: meta.fileLinks || undefined, mediaBlocks: meta.mediaBlocks || undefined, colorChips: meta.colorChips || undefined, worktreeGuide: meta.worktreeGuide || undefined, leanContext: meta.leanContext || undefined, sessionAllow: meta.sessionAllow?.length ? meta.sessionAllow : undefined, allowTools: meta.allowTools?.length ? meta.allowTools : undefined, apiCostAdopted: meta.apiCostAdopted || undefined, artifact: meta.artifact || undefined, chrome: meta.chrome || undefined, costBase: typeof state.costUsd === 'number' ? state.costUsd : meta.costBase, auth: meta.auth, lastAuth: meta.lastAuth, account: meta.account, lastAccount: meta.lastAccount, apiCostUsd: meta.apiCostUsd || undefined, limit: meta.limit, idleCompact: typeof meta.idleCompact === 'boolean' ? meta.idleCompact : undefined, compactWindow: Number.isFinite(meta.compactWindow) ? meta.compactWindow : undefined, cliCompact: meta.cliCompact || undefined, writeGuard: Array.isArray(meta.writeGuard) && meta.writeGuard.length ? meta.writeGuard : undefined, worktreeBase: meta.worktreeBase || undefined, busTag: meta.busTag, role: meta.role, orch: meta.orch, adopted: meta.adopted || undefined, tagIn: meta.tagIn, tagSent: meta.tagSent || undefined, packPrompt: meta.packPrompt || undefined, primerDue: meta.primerDue || undefined, title: state.chatTitle }); // the file keeps the running total, so a crash or kill keeps the cost
   // Most calls (every send, every child close) find nothing changed: identical content is not written again. A failed write is forgotten so the next call retries.
   let lastMeta = null;
   const saveMeta = () => {
@@ -549,7 +551,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
     const stale = Date.now() - lastTaskActivity >= STALE_TASK_MS;
     const idle = !stale && agent === 'claude' && !protocol && proc.pid ? !(await claudeBusy(configDirOf(), proc.pid).catch(() => ({ busy: true }))).busy : false;
     if (child !== proc || turnOpen || approvals.size) return;
-    if (stale || idle) { state.liveTasks = []; foregroundTasks.clear(); taskIds.clear(); publishSoon(); }
+    if (stale || idle) { state.liveTasks = []; foregroundTasks.clear(); taskIds.clear(); taskRuns.clear(); backgroundSnapshot.clear(); publishSoon(); }
     setStatus();
   }
   const handoffCalls = new Set(); // handoff_wait calls still waiting (fold)
@@ -884,8 +886,25 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
         return;
       }
       if (event.kind === 'task_gone') {
-        const toolUseId = taskAlias.get(event.toolUseId) ?? event.toolUseId;
-        if (state.liveTasks.includes(toolUseId)) handleEvent({ kind: 'task', phase: 'end', toolUseId, status: event.status, report: '' });
+        const toolUseId = taskCall(event);
+        if (state.liveTasks.includes(toolUseId)) handleEvent({ ...event, kind: 'task', phase: 'end', report: '' });
+        return;
+      }
+      if (event.kind === 'background_tasks') {
+        const present = new Map(event.tasks);
+        // A frame that names an earlier run is stale. An omission is meaningful only after this run has appeared in a snapshot.
+        for (const [toolUseId, taskId] of taskIds) {
+          const run = taskRuns.get(toolUseId), listed = present.get(taskId);
+          if (run && listed && listed < run) return;
+        }
+        const previous = backgroundSnapshot;
+        backgroundSnapshot = present;
+        for (const [toolUseId, taskId] of taskIds) {
+          const run = taskRuns.get(toolUseId) ?? null;
+          if (present.get(taskId) === run) foregroundTasks.delete(toolUseId);
+          else if (!present.has(taskId) && previous.get(taskId) === run && !foregroundTasks.has(toolUseId))
+            handleEvent({ kind: 'task', phase: 'end', toolUseId, runId: run, status: 'stopped', report: '' });
+        }
         return;
       }
       eventCount += 1;
@@ -959,7 +978,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
         if (!protocol && event.phase === 'compacting') { compacting = event.active === true; if (reopened) armQuiet(); }
         emit(event, { store: false }); return;
       }
-      if (event.kind === 'task') canonTask(event);
+      if (event.kind === 'task' && !canonTask(event)) return;
       if (event.kind === 'task' && event.phase !== 'progress') { trackTask(event); publishSoon(); }
       if (event.kind === 'raw' || (event.kind === 'task' && event.phase === 'progress')) { emit(event, { store: false }); return; } // progress ticks often: live only
       // The CLI may print the same command output both in its echo and as a message of its own: it is shown once.
@@ -1115,13 +1134,30 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
   // SendMessage to a finished subagent resumes it: the CLI starts a task keyed by that SendMessage call but with the same task_id. Everything the pane
   // knows (card, tracker row, stop) hangs on the original Agent call, so the resumed run's events are renamed to it.
   const taskOwner = new Map(), taskAlias = new Map(); // task_id -> first call id; resume call id -> original call id
+  const taskCall = event => {
+    const owner = taskOwner.get(event.taskId);
+    return event.phase !== 'start' && taskIds.has(owner) ? owner : taskAlias.get(event.toolUseId) ?? event.toolUseId;
+  };
   const canonTask = event => {
+    const call = taskCall(event), current = taskRuns.get(taskOwner.get(event.taskId) ?? call);
+    if (!call) return false;
+    if (event.runId && current && (event.phase === 'start' ? event.runId <= current : event.runId !== current)) return false;
+    if (!event.toolUseId && !event.runId && current) return false;
     if (event.phase === 'start' && event.taskId) { const first = taskOwner.get(event.taskId); if (first && first !== event.toolUseId) taskAlias.set(event.toolUseId, first); else taskOwner.set(event.taskId, event.toolUseId); }
-    event.toolUseId = taskAlias.get(event.toolUseId) ?? event.toolUseId;
+    event.toolUseId = taskCall(event);
+    return true;
   };
   // A subagent counts as running only while the child that started it lives: after a crash or an ADE restart nothing reports its end.
   const trackTask = event => { if (typeof event.toolUseId !== 'string' || !event.toolUseId) return; // nothing could ever end a task without an id
-    lastTaskActivity = Date.now(); const live = new Set(state.liveTasks); if (event.phase === 'start') { live.add(event.toolUseId); if (event.background !== true) foregroundTasks.add(event.toolUseId); if (event.taskId) taskIds.set(event.toolUseId, event.taskId); } else { live.delete(event.toolUseId); foregroundTasks.delete(event.toolUseId); taskIds.delete(event.toolUseId); } state.liveTasks = [...live];
+    lastTaskActivity = Date.now(); const live = new Set(state.liveTasks), id = event.toolUseId;
+    if (event.phase === 'start') {
+      live.add(id);
+      if (event.background === true || backgroundSnapshot.get(event.taskId) === (event.runId ?? null)) foregroundTasks.delete(id);
+      else foregroundTasks.add(id);
+      if (event.taskId) taskIds.set(id, event.taskId);
+      if (event.runId) taskRuns.set(id, event.runId); else taskRuns.delete(id);
+    } else { live.delete(id); foregroundTasks.delete(id); taskIds.delete(id); taskRuns.delete(id); }
+    state.liveTasks = [...live];
     // The last background task ended without a turn of its own: the pending restart or the idle countdown can go on now.
     if (event.phase !== 'start' && !live.size) { if (restartAfterTurn && quiet()) restart(); else setStatus(); }
   };
@@ -1146,7 +1182,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
   const takePrimer = async () => {
     if (!meta.primerDue) return '';
     meta.primerDue = undefined;
-    try { return typeof primer === 'function' ? String(await primer(meta.orch, { tag: meta.busTag }) ?? '') : ''; } catch { return ''; }
+    try { return typeof primer === 'function' ? String(await primer(meta.orch, { tag: meta.busTag, ...(meta.role === 'runner' && { runnerChat: id }) }) ?? '') : ''; } catch { return ''; }
   };
   function refreshWorktree({ announce = false } = {}) {
     worktreeChain = worktreeChain.catch(() => {}).then(async () => {
@@ -1224,7 +1260,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
   function restartWhenQuiet() { if (quiet()) restart(); else { restartAfterTurn = true; state.restartPending = true; } }
   // Ends the child on purpose (restart, handoff, close). child is nulled first, so its close handler returns early: the subagents/tasks it took with it are
   // dropped here, or `quiet()` stays false (no idle kill, stale task UI).
-  function dropChild() { const proc = child; child = null; protocol?.dispose(); protocol = null; state.liveTasks = []; taskIds.clear(); foregroundTasks.clear(); subTools.clear(); subLive.clear(); liveCost?.attach(false); killAgentTree(proc); return proc; }
+  function dropChild() { const proc = child; child = null; protocol?.dispose(); protocol = null; state.liveTasks = []; taskIds.clear(); taskRuns.clear(); backgroundSnapshot.clear(); foregroundTasks.clear(); subTools.clear(); subLive.clear(); liveCost?.attach(false); killAgentTree(proc); return proc; }
   // --effort is a startup flag: a running child is replaced (the next message resumes the session) once it is not mid-turn.
   function restart() {
     restartAfterTurn = false; state.restartPending = false;
@@ -1255,7 +1291,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
       guardRoots: Array.isArray(meta.writeGuard) && meta.writeGuard.length ? [...meta.writeGuard, meta.worktreePath ?? cwd, ...(meta.addDirs ?? [])] : undefined }) : {};
     // A lean chat (claude-lean.js) on Windows with Git Bash starts without the PowerShell tool, unless the user set that choice themselves.
     const lean = agent === 'claude' && meta.leanContext ? await leanClaudeEnv({ env: { ...process.env, ...envNow() }, shells: shellsNow(), configDir: meta.configDir, cwd: meta.worktreePath ?? cwd }) : {};
-    const args = [...argsOf(executableArgs, accountArg()), ...(agent === 'claude' ? buildClaudeArgs({ sessionId: meta.sessionId, model: meta.model, effort: meta.effort, worktree: meta.worktree, addDirs: meta.addDirs, permissionMode: meta.permissionMode, resumeAt: meta.resumeAt, fork: meta.fork, ...extra }) : agent === 'codex' ? ['app-server'] : agent === 'grok' ? ['agent', 'stdio'] : [...(meta.sandbox ? ['--sandbox', meta.sandbox] : []), 'acp'])];
+    const args = [...argsOf(executableArgs, accountArg()), ...(agent === 'claude' ? buildClaudeArgs({ sessionId: meta.sessionId, model: meta.model, effort: meta.effort, worktree: meta.worktree, addDirs: meta.addDirs, permissionMode: meta.permissionMode, resumeAt: meta.resumeAt, fork: meta.fork, chrome: meta.chrome === true, ...extra }) : agent === 'codex' ? ['app-server'] : agent === 'grok' ? ['agent', 'stdio'] : [...(meta.sandbox ? ['--sandbox', meta.sandbox] : []), 'acp'])];
     if (agent !== 'claude') protocol = createChatProtocol(agent, { write, emit: handleEvent, trusted,
       // Cursor and Grok Build read the instructions with each message, so the bus rules and a runner's role go there too. Seen without them: a Cursor
       // runner answered its orchestrator over the bus twice (both failed), a rule only the runner prompt gives.
@@ -1332,7 +1368,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
   }
   function attach(proc, savedCost) {
     if (agent === 'claude') { procCost = savedCost ?? { last: null, fresh: !meta.sessionId || meta.fork === true || costMoved }; costMoved = false; }
-    child = proc; state.liveTasks = []; taskIds.clear(); foregroundTasks.clear(); subTools.clear(); // a replaced child took its subagents with it
+    child = proc; state.liveTasks = []; taskIds.clear(); taskRuns.clear(); backgroundSnapshot.clear(); foregroundTasks.clear(); subTools.clear(); // a replaced child took its subagents with it
     let buffer = '', stderr = '';
     const decoder = new StringDecoder('utf8');
     proc.stdout.on('data', chunk => {
@@ -1483,7 +1519,13 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
     for (const event of saved.approvals ?? []) approvals.set(event.requestId, event);
     for (const [uuid, item] of saved.steers ?? []) steers.set(uuid, item);
     for (const [toolUseId, taskId] of saved.taskIds ?? []) taskIds.set(toolUseId, taskId);
+    for (const [toolUseId, runId] of saved.taskRuns ?? []) taskRuns.set(toolUseId, runId);
     state.liveTasks = saved.liveTasks ?? []; lastTaskActivity = Date.now();
+    // Older handoffs kept only call IDs. An unknown call can still be in the foreground.
+    const foreground = saved.foregroundTasks ?? state.liveTasks.filter(id => events.findLast(event => event.kind === 'task' && event.phase === 'start' && event.toolUseId === id)?.background !== true);
+    for (const id of foreground) foregroundTasks.add(id);
+    backgroundSnapshot = new Map(saved.backgroundSnapshot ?? [...taskIds].filter(([id]) => !foregroundTasks.has(id)).map(([, taskId]) => [taskId, null]));
+    for (const [toolUseId, taskId] of taskIds) taskOwner.set(taskId, toolUseId);
     if (reopened) noteBackgroundActivity({ kind: 'message' });
     if (agent === 'cursor') startCursorStorePoll();
     setStatus();
@@ -1508,7 +1550,8 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
       if (!proc?.detach || !proc.pid) return this.close();
       const saved = { v: 1, procKey: proc.key, ack: proc.lastLine, turnOpen, turnStartedAt: state.turnStartedAt, reopened, turnSeq, inflight, restartAfterTurn, lastCommandOutput,
         ...(claudeUsage && { procCost, streamIds: [...streamIds], subLive: [...subLive], turnUsage, turnDone, liveId, outputFinal, liveCost: liveCost.snapshot() }),
-        approvals: [...approvals.values()], steers: [...steers], taskIds: [...taskIds], liveTasks: state.liveTasks, protocol: protocol?.snapshot() };
+        approvals: [...approvals.values()], steers: [...steers], taskIds: [...taskIds], taskRuns: [...taskRuns], backgroundSnapshot: [...backgroundSnapshot],
+        liveTasks: state.liveTasks, foregroundTasks: [...foregroundTasks], protocol: protocol?.snapshot() };
       proc.detach();
       closed = true; child = null; protocol = null; unsubscribeSpend?.();
       clearTimeout(idleTimer); clearTimeout(activityTimer); clearTimeout(publishTimer); clearTimeout(cacheLater); clearInterval(limitTimer); stopIdleCompact(); stopCursorStorePoll();
@@ -1684,6 +1727,16 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
     adopted: () => meta.adopted === true,
     // The orchestrator's group figures (orchestration/group.js): its own and its runners' cost and tokens, shown in its status line.
     setGroup(value) { if (meta.role !== 'orchestrator') return; groupView = value ?? null; publishSoon(); },
+    // Claude in Chrome for this chat (`claude --chrome`): a launch flag, so the child is replaced when the turn ends (at once when idle) and the next message resumes the same session.
+    async setChrome(on) {
+      live();
+      if (agent !== 'claude') throw fault('CHAT_UNSUPPORTED', 'Chrome 연동은 Claude 채팅에서만 쓸 수 있습니다.', 409);
+      if (typeof on !== 'boolean') throw fault('INVALID_INPUT', 'Chrome 설정을 확인하세요.');
+      if (on === (meta.chrome === true)) return;
+      meta.chrome = on || undefined; state.chrome = on;
+      if (child) restartWhenQuiet();
+      await saveMeta(); publish();
+    },
     // Plan mode's two helpers (chat-plan.js): `autoPlan` approves each plan by itself, `planHandoff` ({ agent, model, effort? } or null) names the model that builds an approved plan in a chat of its own.
     async setPlanFlow({ autoPlan, planHandoff }) {
       live();
@@ -1894,13 +1947,13 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
     // Ends one background task (shell, Monitor, subagent) on its own, without interrupting the turn. toolUseId is the Agent/Bash/Monitor call that started it.
     async stopTask(toolUseId) {
       live();
-      const taskId = taskIds.get(toolUseId);
-      if (!child || !taskId) throw fault('CHAT_TASK', '이 작업을 찾을 수 없습니다. 이미 끝났을 수 있습니다.', 404);
+      const proc = child, taskId = taskIds.get(toolUseId), run = taskRuns.get(toolUseId);
+      if (!proc || !taskId) throw fault('CHAT_TASK', '이 작업을 찾을 수 없습니다. 이미 끝났을 수 있습니다.', 404);
       const response = await control({ subtype: 'stop_task', task_id: taskId });
-      if (response?.subtype === 'error') throw fault('CHAT_TASK', `작업을 중단하지 못했습니다: ${response.error}`, 409);
       if (!response) throw fault('CHAT_TASK', '작업을 중단하지 못했습니다. 응답이 없습니다.', 504);
-      // The CLI normally reports the end itself; if it did not, say so here so the row does not keep spinning.
-      if (state.liveTasks.includes(toolUseId)) handleEvent({ kind: 'task', phase: 'end', toolUseId, status: 'stopped', report: '' });
+      if (response.subtype === 'error' && !/^No task found with ID\b/i.test(response.error)) throw fault('CHAT_TASK', `작업을 중단하지 못했습니다: ${response.error}`, 409);
+      // Both a successful stop and the CLI no longer having this task mean its row should stop spinning.
+      if (child === proc && taskIds.get(toolUseId) === taskId && taskRuns.get(toolUseId) === run) handleEvent({ kind: 'task', phase: 'end', toolUseId, status: 'stopped', report: '' });
     },
     // `sendSteers` (Esc while steering messages wait): stop the work, then send those messages right away as the next turn instead of handing them back to the input box.
     async interrupt({ sendSteers = false } = {}) {
@@ -2276,14 +2329,18 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
       // A new conversation is the same as a new tab: it starts in the project itself (the worktree it was moved into may be finished, merged or already removed,
       // and a start in a missing folder fails), and the chat lets go of the worktree it kept. The worktree itself, its branch and its changes are not touched:
       // it stays on disk and the worktree list shows it as left over, to merge or clean up. The start screen offers "start in a worktree" again.
-      const left = cwd, moved = !samePath(left, projectCwd) || Boolean(meta.worktreePath), own = await readOwnWorktree(root);
+      // state.cwd can be a worktree while cwd is not: the agent went in on its own (Claude's EnterWorktree, or a resumed CLI that reports another folder) and only the
+      // screen's folder followed. It is brought back too, else the worktree is still detected from it and "start a new conversation" keeps asking about it.
+      // A runner's session ADE swapped goes on with the same work in the same place: its worktree stays (orchestration/runners.js thinSessions).
+      const keepPlace = swap && meta.role === 'runner';
+      const left = state.cwd && !samePath(state.cwd, projectCwd) ? state.cwd : cwd, moved = !keepPlace && (!samePath(left, projectCwd) || Boolean(meta.worktreePath)), own = keepPlace ? null : await readOwnWorktree(root);
       if (moved) { cwd = state.cwd = projectCwd; meta.worktreePath = undefined; }
       if (own) await writeOwnWorktree(root, null);
-      meta.worktree = state.worktree = false;
+      if (!keepPlace) meta.worktree = state.worktree = false;
       // The line about the worktree ends the old conversation (above the divider): anything below the divider would hide the start screen of the new one.
       if (own) emit({ kind: 'worktree', phase: 'remove', path: own.path, ...(own.branch && { branch: own.branch }), by: 'user' });
       else if (moved) emit({ kind: 'worktree', phase: 'exit', path: projectCwd, from: left, by: 'user' });
-      if (swap && meta.role === 'orchestrator' && typeof primer === 'function') meta.primerDue = true; else meta.primerDue = undefined;
+      if (swap && (meta.role === 'orchestrator' || meta.role === 'runner') && typeof primer === 'function') meta.primerDue = true; else meta.primerDue = undefined;
       emit({ kind: 'divider', reason: swap ? 'swap' : 'clear', ...(claudeUsage && { previousCostUsd }) });
       await saveMeta(); setStatus();
       if (moved || own) await refreshWorktree();

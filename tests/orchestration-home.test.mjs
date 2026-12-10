@@ -243,7 +243,7 @@ test('what waits on the user: a runner\'s approval and questions are gathered fo
   assert.equal(await needs(), 0);
 
   // The runner asks the user; the answer is the user's own message in the runner's conversation.
-  const asked = await toolAs(runner, 'ask_user', { question: '테스트 계정을 써도 되나요?', options: [{ label: '예', description: '권장' }, { label: '아니오' }] });
+  const asked = await toolAs(runner, 'ask_user', { question: '테스트 계정을 써도 되나요?', summary: '근거 한 줄', options: [{ label: '예', description: '권장' }, { label: '아니오' }] });
   await assert.rejects(toolAs({ projectId: runner.projectId, chatId: 'not-a-runner' }, 'ask_user', { question: '?' }), { code: 'FORBIDDEN' });
   const list = await server.api('orch/inbox', { id: made.id });
   assert.deepEqual(list.asks.map(item => [item.id, item.from.kind, item.from.title, item.question, item.options.length]), [[asked.ask, 'runner', '빌드', '테스트 계정을 써도 되나요?', 2]]);
@@ -255,7 +255,7 @@ test('what waits on the user: a runner\'s approval and questions are gathered fo
   assert.equal(await needs(), 0);
 
   // The orchestrator's own question, closed without an answer: it is told so by ADE.
-  const own = await toolAs(orchestrator, 'ask_user', { question: '배포 시각을 정해 주세요' });
+  const own = await toolAs(orchestrator, 'ask_user', { question: '배포 시각을 정해 주세요', task: 'none' });
   assert.equal(await needs(), 1);
   await server.api('orch/ask/dismiss', { id: made.id, ask: own.ask });
   const told = await wait(async () => (await server.api('chat/open', { projectId: homeId, id: made.chatId })).events.find(event => event.kind === 'user' && event.text?.includes('closed your question')), 'the orchestrator is told');
@@ -296,6 +296,8 @@ test('the user\'s standing rules: the window edits them, an orchestrator reads t
   assert.equal((await stranger('orch/rules')).error.code, 'FORBIDDEN');
   // A device marking reports read reaches the server (orch/seen is in the contract), with the fields it sends.
   assert.ok(!(await remote('orch/seen', { id: made.id, reports: ['r1'], tasks: [], all: false })).error);
+  assert.deepEqual((await remote('orch/topics', { id: made.id })).value, { topics: [] });
+  assert.ok((await remote('orch/efficiency', { id: made.id })).value?.sessions);
   assert.equal((await stranger('orch/rules/set', { op: 'add', text: 'x' })).error.code, 'FORBIDDEN');
 
   await first.stop();

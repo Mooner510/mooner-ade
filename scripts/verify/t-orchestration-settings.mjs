@@ -62,7 +62,7 @@ try {
 
   // ---- the settings window ----
   // The mode's own way in: the button beside "새 오케스트레이터" opens the settings window at this section.
-  await c.clickSel('.projects-head button[aria-label="설정"]');
+  await c.clickSel('button[aria-label="설정"]');
   check('G0 the sidebar\'s settings button opens the window at the section', await waitFor(`document.querySelector('.settings-nav button[aria-pressed=true]')`, 15000) && await c.ev(`return document.querySelector('.settings-nav button[aria-pressed=true]').textContent.includes('오케스트레이션')`));
   check('G1 the settings window lists the section after 채팅', await waitFor(`document.querySelector('.settings-nav')`, 15000) && await c.ev(`const words = el => { const copy = el.cloneNode(true); copy.querySelectorAll('.icon, i').forEach(icon => icon.remove()); return copy.textContent.trim(); }; const all = [...document.querySelectorAll('.settings-nav button')].map(words), at = all.indexOf('채팅'); return all.slice(at, at + 2)`), ['채팅', '오케스트레이션']);
   await press(`[...document.querySelectorAll('.settings-nav button')].find(b => b.textContent.includes('오케스트레이션'))`);

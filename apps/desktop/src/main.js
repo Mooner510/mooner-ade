@@ -21,9 +21,9 @@ import { CHECK_PLUGIN_STORAGE, initializeSecureStorage, REPAIR_KEYCHAIN } from '
 import { createKeychainApproval } from './keychain-approval.js';
 import { createKeychainGuide } from './keychain-guide.js';
 import { clearRendezvous, markHostCopy, newEndpoint, prepareHostCopy, processAlive, readRendezvous, sweepHostCopies, writeRendezvous } from './pty-host-files.js';
-import { describeReasons, normalizeReport, QUIT_CANCEL, QUIT_KEEP, quitPrompt, unknownReport } from './update-policy.js';
+import { describeReasons, isPrerelease, normalizeReport, QUIT_CANCEL, QUIT_KEEP, quitPrompt, unknownReport } from './update-policy.js';
 import { bundledNodePath } from './installed-build.js';
-import { applyDownloadedUpdate, applyStagedUpdate, checkForUpdate, discardPendingUpdate, remoteUpdate, remoteUpdateStatus, stagedUpdateVersion, sweepStaleUpdates, updateRestartPending, updateStatus, UPDATE_CHECK_INTERVAL_MS } from './updater.js';
+import { applyDownloadedUpdate, applyStagedUpdate, checkForUpdate, clearRemoteStatusCache, discardPendingUpdate, installPreBuild, onUpdateStatus, preBuildStatus, remoteUpdate, remoteUpdateStatus, stagedUpdateVersion, sweepStaleUpdates, updateRestartPending, updateStatus, UPDATE_CHECK_INTERVAL_MS } from './updater.js';
 import { confirmMacRemoteRestart, MAC_UPDATE_WORK } from './update-mac.js';
 
 // Keep the existing profile when changing the displayed product name. ADE_USER_DATA_DIR gives a copy of the app started from a shell
@@ -49,6 +49,8 @@ let server = null, origin = '', quitting = false, restarting = false, mainWindow
 let updateWork = process.platform === 'darwin' ? process.env[MAC_UPDATE_WORK] : undefined;
 delete process.env[MAC_UPDATE_WORK];
 let remoteOnline = false, confirmUpdateTimer;
+// Whether remote access is up (its plugin runs and reaches the Hub): an update of such a PC keeps the previous version unless it comes back.
+let remoteRunning = false;
 function checkRemoteRestart() {
   clearTimeout(confirmUpdateTimer);
   if (!updateWork || !remoteOnline || !server?.connected || !mainWindow || mainWindow.isDestroyed()) return;
@@ -478,20 +480,33 @@ ipcMain.on('ade:changelog-set', (event, key, value) => {
 // Update preferences belong to the desktop process and must survive a change of the local server's origin.
 const channelFile = path.join(app.getPath('userData'), 'update-channel.json');
 const isCountdownPosition = value => typeof value === 'string' && /^(top|middle|bottom)-(left|center|right)$/.test(value);
+// `detect`: look for new versions (a prompt with 지금 업데이트 / 나중에). `auto`: take them without asking (only with `detect`). `beta`: the
+// prerelease channel; unset, it follows the version running now, so a beta install keeps getting betas (every release may be a prerelease
+// for weeks, and a stable-channel beta would hear only of the older stable version).
 const readUpdatePreferences = () => {
   let saved;
   try { saved = JSON.parse(fs.readFileSync(channelFile, 'utf8')); } catch { /* use defaults */ }
-  return { beta: saved?.beta === true, autoDownload: saved?.autoDownload !== false, countdownPosition: isCountdownPosition(saved?.countdownPosition) ? saved.countdownPosition : 'middle-center' };
+  return { beta: typeof saved?.beta === 'boolean' ? saved.beta : isPrerelease(app.getVersion()), detect: saved?.detect !== false, auto: saved?.auto === true,
+    countdownPosition: isCountdownPosition(saved?.countdownPosition) ? saved.countdownPosition : 'middle-center' };
 };
-const updatePreference = (key, value) => {
-  fs.writeFileSync(`${channelFile}.tmp`, JSON.stringify({ ...readUpdatePreferences(), [key]: value }));
+// A partial change from the settings page or a remote device; anything not understood is left as it was.
+const setUpdatePreferences = patch => {
+  const next = { ...readUpdatePreferences() };
+  for (const key of ['beta', 'detect', 'auto']) if (typeof patch?.[key] === 'boolean') next[key] = patch[key];
+  if (isCountdownPosition(patch?.countdownPosition)) next.countdownPosition = patch.countdownPosition;
+  fs.writeFileSync(`${channelFile}.tmp`, JSON.stringify(next));
   fs.renameSync(`${channelFile}.tmp`, channelFile);
-  return value;
+  clearRemoteStatusCache();
+  // Turning detection (or the automatic update) on looks at once rather than at the next 10-minute round.
+  if (!dev && next.detect && (patch?.detect === true || patch?.auto === true || typeof patch?.beta === 'boolean')) setTimeout(() => void checkForUpdate(updateTarget()).catch(error => console.warn(`업데이트 확인 실패: ${error.message}`)), 1000);
+  return next;
 };
 const updateTarget = (manual = false) => {
-  const { beta, autoDownload } = readUpdatePreferences();
-  return { repo: 'Mooner510/mooner-ade', asset: `MoonerADE-${process.platform}-${process.arch}.zip`, window: mainWindow, manual, beta, autoDownload, getBusy: serverBusy,
-    getCountdownPosition: () => readUpdatePreferences().countdownPosition, beforeRestart: () => { keepTerminalsOnQuit = true; } };
+  const { beta, detect, auto } = readUpdatePreferences();
+  return { repo: 'Mooner510/mooner-ade', asset: `MoonerADE-${process.platform}-${process.arch}.zip`, window: mainWindow, manual, beta, detect, auto, getBusy: serverBusy,
+    getCountdownPosition: () => readUpdatePreferences().countdownPosition, beforeRestart: () => { keepTerminalsOnQuit = true; },
+    // A PC reached remotely keeps its previous version unless remote access comes back after the restart (macOS, update-mac.js).
+    remoteGuard: () => remoteRunning };
 };
 const fromMainWindow = event => event.sender === mainWindow?.webContents && event.senderFrame === event.sender.mainFrame && sameOrigin(event.senderFrame?.url ?? '');
 // Tabs that need the user: window title count from the page, taskbar flash and dot (Windows) or Dock badge (macOS) from here.
@@ -525,17 +540,28 @@ ipcMain.handle('ade:move-dropped-files', (event, input) => {
   });
 });
 ipcMain.handle('ade:app-info', () => ({ version: appVersion, dev }));
-ipcMain.handle('ade:get-beta-updates', () => readUpdatePreferences().beta);
-ipcMain.handle('ade:set-beta-updates', (event, beta) => fromMainWindow(event) ? updatePreference('beta', beta === true) : readUpdatePreferences().beta);
-ipcMain.handle('ade:get-auto-download-updates', () => readUpdatePreferences().autoDownload);
-ipcMain.handle('ade:set-auto-download-updates', (event, enabled) => fromMainWindow(event) ? updatePreference('autoDownload', enabled === true) : readUpdatePreferences().autoDownload);
-ipcMain.handle('ade:get-update-countdown-position', () => readUpdatePreferences().countdownPosition);
-ipcMain.handle('ade:set-update-countdown-position', (event, position) => fromMainWindow(event) && isCountdownPosition(position) ? updatePreference('countdownPosition', position) : readUpdatePreferences().countdownPosition);
+// The update's progress, countdown and restart go to the local server too, which tells every window and remote device (`app/update`).
+// Download progress moves several times a second: remote devices (often on mobile data) get it at most once a second; every other status at once.
+let updateRelayedAt = 0;
+onUpdateStatus(state => {
+  const now = Date.now();
+  if (state?.kind === 'progress' && state.fraction !== null && now - updateRelayedAt < 1000) return;
+  updateRelayedAt = now;
+  if (server?.connected) server.send({ type: 'app/update-state', state }, () => {});
+});
+ipcMain.handle('ade:get-update-prefs', () => readUpdatePreferences());
+ipcMain.handle('ade:set-update-prefs', (event, patch) => fromMainWindow(event) ? setUpdatePreferences(patch) : readUpdatePreferences());
 ipcMain.handle('ade:check-update', event => fromMainWindow(event) && checkForUpdate(updateTarget(true)));
+// "pre-beta 받기" (settings): whether a pre-beta build is there, and installing it once. Never from a remote device (the plugin API is frozen).
+ipcMain.handle('ade:pre-build-status', event => fromMainWindow(event) ? preBuildStatus(updateTarget()).catch(error => ({ state: 'error', version: null, current: app.getVersion(), message: error?.message ?? String(error) })) : null);
+ipcMain.handle('ade:install-pre-build', event => fromMainWindow(event) && installPreBuild(updateTarget(true)));
 ipcMain.handle('ade:update-status', event => fromMainWindow(event) ? updateStatus() : null);
 // A remote device (through the remote-access plugin) checks and installs this app's update without a dialog here (updater.js remoteUpdate).
 const remoteAppAction = async (action, input, { apiVersion, pluginId }) => {
   if (action === 'app/update-status') return remoteUpdateStatus(updateTarget());
+  // The same update settings as the PC's own settings page (detection, automatic update, beta, countdown position).
+  if (action === 'app/update-prefs') return readUpdatePreferences();
+  if (action === 'app/update-prefs/set') return setUpdatePreferences(input);
   // Only the remote-access plugin: whether the person is at this PC is not for every plugin to know.
   if (action === 'app/activity') {
     if (pluginId !== 'mooner-remote') throw Object.assign(new Error('이 플러그인에서는 쓸 수 없는 요청입니다.'), { code: 'UNSUPPORTED' });
@@ -624,7 +650,7 @@ if (storageCheck) {
       const systemCa = setupSystemCa({ trusted: event => sameOrigin(event.senderFrame?.url ?? ''), userData: app.getPath('userData'), nodeBinary, getWindow: () => mainWindow });
       systemCaEnabled = systemCa.enabled;
       try { plugins = setupPlugins({ systemCa: systemCa.enabled, userData: app.getPath('userData'), nodeBinary, terminalNode: ptyHostInfo?.node ?? nodeBinary, version: appVersion, getServer: () => server, getWindow: () => mainWindow, trusted: event => sameOrigin(event.senderFrame?.url ?? ''), appActions: remoteAppAction, secureStorage,
-        onRemoteHealth: updateWork ? online => { if (remoteOnline !== online) { remoteOnline = online; checkRemoteRestart(); } } : undefined,
+        onRemoteHealth: online => { remoteRunning = online; if (updateWork && remoteOnline !== online) { remoteOnline = online; checkRemoteRestart(); } },
         // The PCs this app is connected to (remote.js) that the agent bus may reach; `remote` is made after the plugins, so it is looked up when asked.
         remoteLinks: { list: () => remote?.busLinks() ?? [], call: (hostId, action, input) => remote ? remote.busCall(hostId, action, input) : Promise.reject(Object.assign(new Error('원격 접속을 쓸 수 없습니다.'), { code: 'NOT_CONNECTED' })) } }); }
       catch (error) { console.warn(`플러그인을 불러오지 못했습니다: ${error.message}`); }

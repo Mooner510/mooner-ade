@@ -21,7 +21,15 @@ function sampleOf(bytes) {
 const RAW_IMAGE = { darwin: ['public.png', 'public.tiff'], win32: ['PNG'], linux: ['image/png'] };
 // A Windows path (copied on this PC or read from a test) is named with the Windows rules whatever OS runs this code.
 const nameOf = file => (/^([A-Za-z]:|\\)/.test(file) ? path.win32 : path).basename(file);
-const safe = (read, fallback) => { try { return read() ?? fallback; } catch { return fallback; } };
+// Electron 44's clipboard is the web's (readText, read and has answer with a Promise; readBuffer, readImage and availableFormats are gone).
+// A Promise is no value this look can use: it counts as nothing (its answer is dropped) instead of reaching a hash, which threw.
+const safe = (read, fallback) => {
+  try {
+    const value = read();
+    if (typeof value?.then === 'function') { value.then(() => {}, () => {}); return fallback; }
+    return value ?? fallback;
+  } catch { return fallback; }
+};
 
 // Absolute paths of copied files, or []. Windows exposes the first file as `FileNameW`; macOS a file URL; Linux a URI list.
 export function readFilePaths(clipboard, platform = process.platform) {
@@ -58,7 +66,11 @@ export function createClipboardSync({ clipboard, platform = process.platform, fs
   // Cheap enough to run every tick: the clip itself is only read (and encoded) when this changes. Electron gives no change counter, so a
   // picture is told apart by a sample of the bytes the copying app put there (PNG, usually); only when there are none is it decoded into
   // pixels, which for a screenshot is tens of MB a second.
+  // Never throws: it runs from the plugin manager's change notice (refresh), where a throw failed the install or check that changed something.
   function look() {
+    try { return lookNow(); } catch { return { sig: '', files: [] }; }
+  }
+  function lookNow() {
     const files = readFilePaths(clipboard, platform);
     if (files.length) return { sig: `f:${files.join('|')}`, files };
     const formats = safe(() => clipboard.availableFormats(), []);
@@ -75,7 +87,7 @@ export function createClipboardSync({ clipboard, platform = process.platform, fs
       }
     }
     const text = safe(() => clipboard.readText(), '');
-    return text ? { sig: `t:${sha(text)}`, files: [] } : { sig: '', files: [] };
+    return typeof text === 'string' && text ?{ sig: `t:${sha(text)}`, files: [] } : { sig: '', files: [] };
   }
 
   function build(files) {

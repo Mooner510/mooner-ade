@@ -30,7 +30,7 @@ export const ProjectList = memo(function ProjectList({ board, selected, onSelect
 
 // The project's own say on the context rules, or none: the app-wide setting (설정 > 오케스트레이션) decides then.
 type ProjectMode = ContextMode | 'inherit';
-const MODES: { id: ProjectMode; label: string; tip: string }[] = [{ id: 'inherit', label: '전체 설정', tip: '설정 > 오케스트레이션의 맥락 묶음을 따릅니다' }, { id: 'off', label: '끔', tip: '예전 방식 그대로: 주제의 맥락 없이 시작하고, 일하는 러너에게 보낸 말은 바로 끼어듭니다' }, { id: 'auto', label: '자동', tip: '우편함, 주제의 맥락, 이어 쓸지 새로 띄울지 조언' }, { id: 'pack', label: '묶음', tip: '자동에 더해 새로 띄울 러너를 이유 없이 이어 보내지 못하게 하고 같은 폴더는 차례로 돌립니다' }];
+const MODES: { id: ProjectMode; label: string; tip: string }[] = [{ id: 'inherit', label: '전체 설정', tip: '설정 > 오케스트레이션의 맥락 묶음을 따릅니다' }, { id: 'off', label: '끔', tip: '예전 방식 그대로: 작업의 맥락 없이 시작하고, 일하는 러너에게 보낸 말은 바로 끼어듭니다' }, { id: 'auto', label: '자동', tip: '우편함, 작업의 맥락, 이어 쓸지 새로 띄울지 조언' }, { id: 'pack', label: '묶음', tip: '자동에 더해 새로 띄울 러너를 이유 없이 이어 보내지 못하게 하고 같은 폴더는 차례로 돌립니다' }];
 type Saved = { root: string; notes: string; worktree: Rule; contextMode?: ProjectMode };
 export const ProjectDetail = memo(function ProjectDetail({ board, project, onClose, report }: { board: Board; project: BoardProject; onClose(): void; report(cause: unknown): void }) {
   const [saved, setSaved] = useState<Saved | null>(null), [draft, setDraft] = useState<string | null>(null), [busy, setBusy] = useState(false), turn = useRef(0);

@@ -13,7 +13,6 @@
 //     member(projectId, chatId)          -> { role: 'orchestrator' | 'runner', orchId } for a chat of the orchestration mode, else null
 //     allowed(orchId, runner, folder)    -> whether the runner may work in that folder (its project, its worktree, the orchestrator's projects)
 //     note(orchId, runnerId, line)       a line for the orchestrator's next notice (wake.js)
-//     notice(orchId, { by, notice })     a card for the user (inbox.js)
 //     changed()                          tells the windows
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -171,8 +170,7 @@ export function createClaims({ root, store, host, now = Date.now, newId = random
         const name = `runner ${runner.id.slice(0, 8)} "${clip(runner.title, 60)}"`, shown = list => list.slice(0, CLAIMS.named).map(item => path.relative(event.top, item));
         const lines = [];
         if (!await host.allowed(member.orchId, runner, event.top)) {
-          lines.push(`changed ${files.length} file${files.length === 1 ? '' : 's'} in ${event.top}, which is outside your projects (${shown(files).join(', ')}${files.length > CLAIMS.named ? ', …' : ''}). The user was told. Find out why, and have it undone unless the user wanted it.`);
-          await host.notice(member.orchId, { by: runner.id, notice: { type: 'outside', folder: event.top, files: shown(files), count: files.length } });
+          lines.push(`changed ${files.length} file${files.length === 1 ? '' : 's'} in ${event.top}, which is outside your projects (${shown(files).join(', ')}${files.length > CLAIMS.named ? ', …' : ''}). Find out why, and have it undone unless the user wanted it; ask the user (ask_user) only if that needs their say.`);
         }
         const list = await all(), byHolder = new Map();
         for (const item of files) {
@@ -181,8 +179,7 @@ export function createClaims({ root, store, host, now = Date.now, newId = random
         }
         for (const { claim, files: hit } of byHolder.values()) {
           const who = await holder(claim);
-          lines.push(`changed ${hit.length} file${hit.length === 1 ? '' : 's'} that ${describe(who)} holds a claim on (${shown(hit).join(', ')}${hit.length > CLAIMS.named ? ', …' : ''}). The user was told. Check both runners' work for a conflict before either goes on.`);
-          await host.notice(member.orchId, { by: runner.id, notice: { type: 'claimed', folder: event.top, files: shown(hit), count: hit.length, holder: who.runner, ...(claim.orchId !== member.orchId && who.orchestrator && { orchestrator: who.orchestrator }) } });
+          lines.push(`changed ${hit.length} file${hit.length === 1 ? '' : 's'} that ${describe(who)} holds a claim on (${shown(hit).join(', ')}${hit.length > CLAIMS.named ? ', …' : ''}). Check both runners' work for a conflict before either goes on; ask the user (ask_user) only if that needs their say.`);
         }
         if (lines.length) host.note(member.orchId, `${runner.id}\0files`, `${name} ${lines.join(' It also ')}`);
       })().catch(() => {});

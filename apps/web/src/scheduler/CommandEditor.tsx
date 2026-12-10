@@ -175,6 +175,15 @@ function ChatFields({ value, onChange, global }: { value: NonNullable<Command['c
   </>;
 }
 
+// Where a stored Command sits: the top list or inside another Command. Not into itself, its own sub-commands, or past the depth limit.
+const MAX_DEPTH = 8;
+function PlaceField({ command, value, onChange }: { command: Command; value: string; onChange(parentId: string): void }) {
+  const tree = useScheduler(false).state?.commands ?? [], flat = flattenCommands(tree);
+  const own = flattenCommands([command]), inside = new Set(own.map(item => item.command.id)), height = Math.max(...own.map(item => item.depth));
+  const options = [{ value: '', label: '맨 위' }, ...flat.filter(item => !inside.has(item.command.id) && item.depth + 1 + height < MAX_DEPTH).map(item => ({ value: item.command.id, label: `${'  '.repeat(item.depth)}${item.command.name}` }))];
+  return <Row title="위치" hint="맨 위 목록이나 다른 Command 안. 안에 둔 하위 Command도 함께 옮깁니다."><Dropdown label="위치" value={value} options={options} onChange={onChange} /></Row>;
+}
+
 // The graph is edited in its own full-window editor; the form shows it small, with how big it is.
 function WorkflowFields({ draft, parentId, onChange }: { draft: Draft; parentId?: string; onChange(workflow: NonNullable<Command['workflow']>): void }) {
   const [open, setOpen] = useState(false), mobile = useMobile(), tree = useScheduler(false).state?.commands ?? [];
@@ -192,6 +201,8 @@ type Props = { command: Command | null; kind?: SchedKind; projects: string[]; de
 export function CommandEditor({ command, kind, projects, defaultRoot, parentId, onClose, onSaved }: Props) {
   const [draft, setDraft] = useState<Draft | null>(() => command ? structuredClone(command) : kind ? blankCommand(kind, defaultRoot) : null);
   const [error, setError] = useState(''), [saving, setSaving] = useState(false), [invalid, setInvalid] = useState('');
+  const tree = useScheduler(false).state?.commands ?? [], currentParent = command ? flattenCommands(tree).find(item => item.command.id === command.id)?.parent?.id ?? '' : '';
+  const [place, setPlace] = useState<string | null>(null), parentNow = place ?? currentParent;
   const set = (change: Partial<Draft>) => setDraft(previous => previous && { ...previous, ...change });
   const title = command ? `${command.name} 편집` : '새 Command';
   let body: ReactNode;
@@ -203,6 +214,7 @@ export function CommandEditor({ command, kind, projects, defaultRoot, parentId, 
       <Group>
         <Row title="이름" hint={`비우면 "${KIND_LABEL[draft.kind]}"`}><input type="text" aria-label="이름" maxLength={60} value={draft.name} autoFocus={!command} placeholder={NAME_EXAMPLE[draft.kind]} onChange={event => set({ name: event.target.value })} /></Row>
         <Row title="범위" hint="프로젝트 Command는 그 프로젝트가 열려 있을 때 버튼이 보입니다."><Dropdown label="범위" value={scopeValue} options={[{ value: '', label: '전역' }, ...scopeRoots.map(root => ({ value: root, label: basename(root), hint: root }))]} onChange={root => set({ scope: root ? { type: 'project', root } : { type: 'global' } })} /></Row>
+        {command && <PlaceField command={command} value={parentNow} onChange={setPlace} />}
         <Row title="설명"><input type="text" className="sched-wide" aria-label="설명" maxLength={300} value={draft.description} onChange={event => set({ description: event.target.value })} /></Row>
         <Row title="AI 참고 사항" hint="고치는 AI 에이전트가 읽습니다. 만든 이유, 요청한 날짜, 바꾸면 안 되는 것"><span /></Row>
         <textarea className="sched-code sched-notes" aria-label="AI 참고 사항" rows={3} maxLength={4000} value={draft.notes ?? ''} placeholder="예: 2026-12-07 인수인계 건을 놓치지 않으려고 만듦. 읽기 전용 조회만 할 것." onChange={event => set({ notes: event.target.value })} />
@@ -253,7 +265,7 @@ export function CommandEditor({ command, kind, projects, defaultRoot, parentId, 
       // Sub-commands are saved on their own. Sending this form's copy would replace them with whatever was loaded when the editor opened.
       const { children, ...body } = draft;
       void children;
-      const { command: saved } = await schedCall<{ command: Command }>('sched/command/upsert', { command: { ...body, name: body.name.trim() || KIND_LABEL[body.kind], ...(!command && parentId ? { parentId } : {}) } });
+      const { command: saved } = await schedCall<{ command: Command }>('sched/command/upsert', { command: { ...body, name: body.name.trim() || KIND_LABEL[body.kind], ...(!command && parentId ? { parentId } : {}), ...(command && place !== null && place !== currentParent ? { parentId: place } : {}) } });
       onSaved?.(saved); onClose();
     }
     catch (cause) { setError(errorText(cause)); }

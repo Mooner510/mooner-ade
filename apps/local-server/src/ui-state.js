@@ -1,7 +1,7 @@
 import { fault, serial } from './files.js';
 import { validMcpTrust } from './mcp-trust.js';
 import { validMinK } from './chat-idle-compact.js';
-import { validOrchestrationSettings } from './orchestration/settings.js';
+import { validOrchestrationSettings, agentKnowledge } from './orchestration/settings.js';
 
 // Typed into the agent's launch line, so a newline or other control character would run a second command.
 export const validAgentArgs = value => typeof value === 'string' && value.length <= 512 && !/[\x00-\x1f\x7f]/.test(value);
@@ -10,7 +10,7 @@ function validateSettings(settings, invalid) {
   if (!settings || typeof settings !== 'object' || Array.isArray(settings) || JSON.stringify(settings).length > 32768) invalid();
   if (settings.theme !== undefined && (typeof settings.theme !== 'string' || !/^[a-z][a-z0-9-]{0,23}$/.test(settings.theme))) invalid();
   for (const name of ['fontSize', 'terminalFontSize']) if (settings[name] !== undefined && !(Number.isInteger(settings[name]) && settings[name] >= 1 && settings[name] <= 72)) invalid();
-  for (const name of ['wordWrap', 'dimInactivePanes', 'cursorBlink', 'copyOnSelect', 'notifyDone', 'notifyApproval', 'notifySound', 'soundVolumeExtended', 'wakatime', 'wakatimeAiSync', 'usageColors', 'claudeSession', 'notifyLooking', 'cacheTimer', 'cacheSendWarn', 'tips', 'followUpQueue', 'interactiveUi', 'worktreeGuide', 'artifactAlways', 'rightClickPaste', 'optionAsMeta', 'confirmClose', 'boldBright', 'terminalGpu', 'diffIgnoreWhitespace', 'diffFoldUnchanged', 'clock12h', 'clockSeconds', 'onboarded', 'chatTipPending', 'chatToolsOpen', 'chatAutoScroll', 'chatSmoothStream', 'sidebarCompact', 'animateInBackground', 'confirmCloseChat', 'confirmCloseProject', 'chatPermissionAutoSet', 'feedbackAgentTool', 'feedbackAiContext', 'chatDarker', 'idleCompact', 'treeGitColors']) if (settings[name] !== undefined && typeof settings[name] !== 'boolean') invalid();
+  for (const name of ['wordWrap', 'dimInactivePanes', 'cursorBlink', 'copyOnSelect', 'notifyDone', 'notifyApproval', 'notifySound', 'soundVolumeExtended', 'wakatime', 'wakatimeAiSync', 'usageColors', 'claudeSession', 'notifyLooking', 'cacheTimer', 'schedRepeatSuggest', 'cacheColdWarn', 'coldWarnSet', 'cacheSendWarn', 'tips', 'followUpQueue', 'interactiveUi', 'worktreeGuide', 'artifactAlways', 'rightClickPaste', 'optionAsMeta', 'confirmClose', 'boldBright', 'terminalGpu', 'diffIgnoreWhitespace', 'diffFoldUnchanged', 'clock12h', 'clockSeconds', 'onboarded', 'chatTipPending', 'chatToolsOpen', 'chatAutoScroll', 'chatSmoothStream', 'sidebarCompact', 'animateInBackground', 'confirmCloseChat', 'confirmCloseProject', 'chatPermissionAutoSet', 'feedbackAgentTool', 'feedbackAiContext', 'chatDarker', 'idleCompact', 'treeGitColors']) if (settings[name] !== undefined && typeof settings[name] !== 'boolean') invalid();
   for (const name of ['attentionBadge', 'hapticFeedback']) if (settings[name] !== undefined && typeof settings[name] !== 'boolean') invalid();
   // 채팅 › 입력: an ADE copy pasted into a chat becomes a file reference.
   if (settings.chatPasteRefs !== undefined && typeof settings.chatPasteRefs !== 'boolean') invalid();
@@ -197,6 +197,14 @@ export function patchSettings(current, patch) {
   if (!patch || typeof patch !== 'object' || Array.isArray(patch) || !Object.keys(patch).length || Object.keys(patch).length > 32) throw fault('INVALID_INPUT', '바꿀 설정을 1~32개 주세요.');
   const changed = {};
   for (const [key, value] of Object.entries(patch)) {
+    // The one door in the locked `orchestration` settings: the knowledge store (folder and search command). Everything else there (permissions, trust, runner
+    // counts, budgets) stays refused. The command is text runners are told to run, so agentKnowledge() narrows it (no chaining, an existing folder).
+    if (key === 'orchestration.knowledge') {
+      const clean = agentKnowledge(value);
+      if (!clean || !current.orchestration || typeof current.orchestration !== 'object') throw fault('INVALID_INPUT', 'orchestration.knowledge는 { folder: 존재하는 절대 경로, command: 한 줄 명령(; & | < > ` $( 없이) } 이어야 합니다.');
+      changed.orchestration = { ...current.orchestration, knowledge: clean };
+      continue;
+    }
     if (SETTINGS_LOCKED.has(key)) throw fault('SETTING_LOCKED', `${key}는 보안 설정이라 바꿀 수 없습니다. 사용자가 설정 화면에서 직접 바꿔야 합니다.`, 403);
     if (!Object.hasOwn(current, key)) throw fault('NOT_FOUND', `알 수 없는 설정입니다: ${key}`, 404);
     if (value === null || typeof value !== typeof current[key] || Array.isArray(value) !== Array.isArray(current[key])) throw fault('INVALID_INPUT', `${key}의 값 형식이 지금 값과 다릅니다.`);

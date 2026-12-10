@@ -87,6 +87,25 @@ test('every release, a beta too, needs its changelog entry, and an empty entry d
   assert.match(stable.tags(), /refs\/tags\/v0\.6\.0$/m);
 });
 
+test('a release with Hub-only PRs is refused until the entry names the Hub note', t => {
+  const hubOnly = repository(t, { entries: [{ ...changelog[0], hubOnly: [574, 576] }] });
+  const refused = hubOnly.release();
+  assert.notEqual(refused.status, 0);
+  assert.match(refused.stderr, /#574, #576 are Hub-only.*no "hubNote"/s);
+  assert.equal(hubOnly.tags(), '', 'no tag without the Hub note');
+
+  const blank = repository(t, { entries: [{ ...changelog[0], hubOnly: [574], hubNote: ' ' }] });
+  assert.notEqual(blank.release().status, 0);
+  assert.equal(blank.tags(), '');
+
+  const noted = repository(t, { entries: [{ ...changelog[0], hubOnly: [574, 576], hubNote: 'mooner-ade-hub#12' }] });
+  assert.equal(noted.release().status, 0, noted.work);
+  assert.match(noted.tags(), /refs\/tags\/v0\.6\.0$/m);
+
+  const leftOut = repository(t, { entries: [{ ...changelog[0], leftOut: [574] }] });
+  assert.equal(leftOut.release().status, 0, 'internal PRs in leftOut need no Hub note');
+});
+
 test('the release workflow keeps its own gate: the tagged commit must already be on origin/master', () => {
   const workflow = fs.readFileSync(path.join(root, '.github/workflows/release.yml'), 'utf8');
   assert.match(workflow, /git merge-base --is-ancestor HEAD origin\/master \|\|/, 'the ancestor check fails the release when it is not on master');

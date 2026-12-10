@@ -3,6 +3,9 @@ import path from 'node:path';
 
 const marker = 'remote-ready';
 export const MAC_UPDATE_WORK = 'ADE_MAC_UPDATE_WORK';
+// How long the restarted app has to bring its remote link back before the previous version is put back. A first keychain read, a slow
+// network or Hub after a restart took more than the earlier two minutes, and a working update was then undone.
+export const REMOTE_CONFIRM_SECONDS = 300;
 
 export function confirmMacRemoteRestart(work) {
   fs.writeFileSync(path.join(work, marker), '', { flag: 'wx', mode: 0o600 });
@@ -44,7 +47,7 @@ fi
 ${MAC_UPDATE_WORK}="$work" "$target/Contents/MacOS/$executable" >/dev/null 2>&1 &
 child=$!
 attempt=0
-while [ "$attempt" -lt 120 ] && kill -0 "$child" 2>/dev/null; do
+while [ "$attempt" -lt ${REMOTE_CONFIRM_SECONDS} ] && kill -0 "$child" 2>/dev/null; do
   if [ -f "$work/${marker}" ]; then
     /bin/rm -rf "$stage" "$work"
     exit 0

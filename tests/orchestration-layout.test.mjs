@@ -38,11 +38,17 @@ test('an account chip shows the plan windows first, else the first two', () => {
   assert.deepEqual(chipWindows(undefined), []);
 });
 
+test('the places the limit holds: a resting runner holds one unless it reported done; a handed-over chat only while it works', () => {
+  const runner = (status, extra = {}) => ({ state: 'live', status, ...extra });
+  const board = { runners: [runner('working'), runner('idle'), runner('idle', { report: { status: 'done' } }), runner('idle', { adopted: true }), runner('working', { adopted: true })] };
+  assert.equal(runnerCounts(board, 5).held, 3);
+});
+
 test('runners are counted as live out of the most allowed, working, resting, and waiting on the user', () => {
   const runner = (state, status, extra = {}) => ({ state, status, ...extra });
   const board = { runners: [runner('live', 'working'), runner('live', 'idle'), runner('live', 'attention'), runner('live', 'idle', { approvals: 1 }), runner('parked', 'idle'), runner('archived', 'idle')] };
-  assert.deepEqual(runnerCounts(board, 5), { live: 4, max: 5, working: 1, asking: 2, waiting: 1 });
-  assert.deepEqual(runnerCounts(null, 4), { live: 0, max: 4, working: 0, asking: 0, waiting: 0 });
+  assert.deepEqual(runnerCounts(board, 5), { live: 4, held: 4, max: 5, working: 1, asking: 2, waiting: 1 });
+  assert.deepEqual(runnerCounts(null, 4), { live: 0, held: 0, max: 4, working: 0, asking: 0, waiting: 0 });
 });
 
 test('the board uses the whole width above the dock: no centred reading column, the chat\'s type size', async () => {
@@ -55,9 +61,7 @@ test('the board uses the whole width above the dock: no centred reading column, 
   assert.match(view, /'--chat-font': `\$\{settings\.chatFontSize\}px`/);
 });
 
-// 7차 시안: the board ends where the dock begins (one row each), the conversation is not on the screen until the one line opens it in a sheet,
-// and there is no status bar under the dock or tab between the board and the conversation on a phone.
-test('the dock sits under the board and the conversation only opens in a sheet', async () => {
+test('the collapsed dock sits under the board and the open conversation has its own pane', async () => {
   const { readFileSync, existsSync } = await import('node:fs');
   const view = readFileSync(new URL('../apps/web/src/orchestration/OrchestrationView.tsx', import.meta.url), 'utf8');
   const css = readFileSync(new URL('../apps/web/src/orchestration/orchestration.css', import.meta.url), 'utf8');
@@ -65,9 +69,12 @@ test('the dock sits under the board and the conversation only opens in a sheet',
   assert.match(css, /\.orch-talk \{[^\n]*grid-area: dock/);
   assert.doesNotMatch(css, /data-float|data-mpane|data-engaged|orch-mtabs|orch-dock-h/, 'nothing floats over the board');
   assert.match(css, /\.orch-talk \.chat-pane\[data-embed=orchestrator\] \.chat-scroll, [^{]*\{ display: none; \}/, 'the conversation is hidden by default');
-  assert.match(css, /\.orch-body\[data-history\] \.orch-talk \.chat-pane\[data-embed=orchestrator\] \.chat-scroll \{ display: block; position: absolute;/);
+  assert.match(css, /\.orch-body\[data-history\] \{ grid-template: "main dock"/);
+  assert.match(css, /\.orch-body\[data-history\] \.orch-talk \.chat-pane\[data-embed=orchestrator\] \.chat-scroll \{ display: block; \}/);
+  assert.match(css, /\.orch-body\[data-history\] \{ grid-template: "dock"/);
   assert.match(view, /data-history=\{history \|\| undefined\}/);
-  assert.match(view, /<h3>오케스트레이터와의 대화<\/h3>/);
+  assert.match(view, /<h3[^>]*>오케스트레이터와의 대화<\/h3>/);
+  assert.doesNotMatch(view, /orch-scrim|role=\{history \? 'dialog'/);
   assert.doesNotMatch(view, /StatusLine'|data-float|data-mpane|orch-mtabs/);
   // The fixed bottom bar (usage per account, as the ADE mode shows) stays under the dock.
   assert.match(view, /<OrchStatusBar orch={current}/);

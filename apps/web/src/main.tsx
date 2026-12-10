@@ -25,10 +25,12 @@ import { treeKey, type TreeRow } from './tree-nav';
 import { useWindowAttention } from './window-attention';
 import { toast } from './toast';
 import type { PaletteEntry, PaletteHost } from './palette';
-import { AppUpdate } from './AppUpdate';
+import { AppUpdate, RemoteUpdateLayer, remoteUpdateReconnected, setRemoteUpdate } from './AppUpdate';
 import { onPluginChatOpen, onPluginNotice, onPluginsOpen, usePluginUpdateCount, type PluginChatNotice } from './PluginSettings';
+import { remoteConsoleEvent, remoteConsoleReconnected } from './console-events';
 import { AppVersion, Modal } from './views';
 import { CacheTimer } from './Panes';
+import { expiredCacheTabIds } from './cache-timer-state';
 import { Splash } from './Splash';
 import { Hint } from './Hint';
 import { changelogDue, changelogVersions, hasUnreadChangelog, setChangelogDue, syncChangelogVersion } from './changelog-meta';
@@ -62,7 +64,9 @@ import './mobile.css';
 import { WorktreeRowMark } from './ChatWorktree';
 import { OrchestratorList, newOrchestrator } from './orchestration/OrchestratorList';
 import { needsCount, onOrchEvent, refreshOrchestration, tellOrchEvents, useOrchestration } from './orchestration/store';
+import { useNeeds } from './orchestration/topic-nav';
 import { orchNotice } from './orchestration/notify';
+import { goResult } from './orchestration/topic-nav';
 import { deviceView, keepDeviceView, orchBack, orchHere, orchSettingsHere, orchSettingsOf, sameOrchSettings } from './orchestration/remote';
 import { SchedulerView, newCommand } from './scheduler/SchedulerView';
 import { SchedulerList } from './scheduler/SchedulerList';
@@ -156,6 +160,10 @@ function useHub(enabled: boolean, onSettings: (changed: Partial<Settings>) => vo
       if (message.type === 'orch/changed') { void refreshOrchestration(); tellOrchEvents(message.events); return; }
       // …and the scheduler's (its Commands, what runs, the schedules): any window may have a run button somewhere.
       if (message.type === 'sched/changed') { onSchedChanged(message); return; }
+      // The PC's own update (a remote device draws its countdown and restart from this; the PC's window has its own bridge).
+      if (message.type === 'app/update') { if (isRemote) setRemoteUpdate(message.state); return; }
+      // A console tab's events on a remote device (the remote-access plugin sends them while a tab is open; the PC's window has its bridge).
+      if (message.type === 'plugin/console') { if (isRemote) remoteConsoleEvent(message.event); return; }
       if (message.type === 'usage/changed') {
         if ((message.provider === 'claude' || message.provider === 'codex' || message.provider === 'cursor' || message.provider === 'grok') && typeof message.account === 'string') refreshUsageMeters(message.provider, message.account);
         return;
@@ -170,6 +178,8 @@ function useHub(enabled: boolean, onSettings: (changed: Partial<Settings>) => vo
       state.current.open = false;
       if (!open) { setConnection('연결 끊김, 재연결 중'); return; }
       setConnection('연결됨');
+      remoteUpdateReconnected();
+      remoteConsoleReconnected();
       // A session that saves data turns it on before its first subscription (each new session of the link starts with it off).
       void startDataSaver().then(() => {
         if (stopped || opening !== generation || !state.current.events) return;
@@ -293,7 +303,7 @@ function MenuKeys({ keys }: { keys: string }) {
 
 
 // Right-click menu for a sidebar project: show its folder in the file manager, pick a file to open, or open the whole project in an editor found on this computer.
-function ProjectMenu({ target, handle, onPickFile, onClose }: { target: ProjectMenuTarget; handle?: WorkspaceHandle; onPickFile(): void; onClose(): void }) {
+function ProjectMenu({ target, tabs, handle, onPickFile, onClose }: { target: ProjectMenuTarget; tabs: WorkspaceStatus['tabs']; handle?: WorkspaceHandle; onPickFile(): void; onClose(): void }) {
   const ref = useRef<HTMLDivElement>(null);
   const [list, setList] = useState<IdeList | null>(null);
   useEffect(() => {
@@ -306,7 +316,7 @@ function ProjectMenu({ target, handle, onPickFile, onClose }: { target: ProjectM
   const fail = (cause: unknown) => pushError(target.root, errorText(cause));
   const open = (ide: string) => { onClose(); if (ide !== 'files') rememberIde(ide); void api('ide/open', { projectId: target.id, ide, path: target.root }).catch(fail); };
   const item = (icon: IconName, label: string, run: () => void) => <button role="menuitem" onClick={() => { onClose(); run(); }}><Icon name={icon} size={14} /><span className="menu-label">{label}</span></button>;
-  const ides = byLastUsed(list?.ides ?? []);
+  const ides = byLastUsed(list?.ides ?? []), expired = expiredCacheTabIds(tabs, Date.now());
   useFitMenu(ref, target.x, target.y);
   return <><button className="context-dismiss" aria-label="메뉴 닫기" onClick={onClose} onContextMenu={event => { event.preventDefault(); onClose(); }} />
     <div ref={ref} className="menu tab-menu" role="menu" aria-label={`${shortName(target.root)} 메뉴`} onKeyDown={menuKeys(ref, onClose)}>
@@ -319,6 +329,11 @@ function ProjectMenu({ target, handle, onPickFile, onClose }: { target: ProjectM
       </>}
       <hr />
       {item('copy', '경로 복사', () => copyText(target.root))}
+      {handle && <>
+        <hr />
+        <button role="menuitem" disabled={!tabs.length} onClick={() => { onClose(); handle.closeTabs(tabs.map(tab => tab.id)); }}><Icon name="x" size={14} /><span className="menu-label">모든 탭 닫기</span></button>
+        <button role="menuitem" disabled={!expired.length} onClick={() => { onClose(); handle.closeTabs(expired); }}><Icon name="x" size={14} /><span className="menu-label">캐시 만료된 모든 탭 닫기</span></button>
+      </>}
     </div></>;
 }
 
@@ -329,7 +344,8 @@ function TabMenu({ target, tabs, handle, onClose }: { target: TabMenuTarget; tab
   const index = tabs.findIndex(tab => tab.id === target.tabId), tab = tabs[index];
   useFitMenu(ref, target.x, target.y);
   if (!tab || !handle) return null;
-  const pane = tab.panes.find(item => item.id === target.paneId);
+  const pane = tab.panes.find(item => item.id === target.paneId), noun = tab.kind === 'chat' ? '채팅' : '탭';
+  const ids = tabs.map(item => item.id), others = ids.filter(id => id !== tab.id), before = ids.slice(0, index), after = ids.slice(index + 1);
   const item = (icon: IconName, label: string, run: (event: React.MouseEvent) => void, keys?: string, disabled?: boolean) =>
     <button role="menuitem" disabled={disabled} onClick={event => { onClose(); run(event); }}><Icon name={icon} size={14} /><span className="menu-label">{label}</span>{keys && <MenuKeys keys={keys} />}</button>;
   const onKey = menuKeys(ref, onClose);
@@ -344,6 +360,10 @@ function TabMenu({ target, tabs, handle, onClose }: { target: TabMenuTarget; tab
       {item('copy', '탭 ID 복사', () => copyText(tab.id))}
       {item('edit', '이름 바꾸기', () => handle.renameTab(tab.id), 'F2')}
       {item('x', '탭 닫기', event => handle.closeTab(tab.id, event.shiftKey), pane ? undefined : 'Del')}
+      <hr />
+      {item('x', `이 ${noun} 제외하고 모두 닫기`, () => handle.closeTabs(others), undefined, !others.length)}
+      {item('x', `이 ${noun} 이전 탭 모두 닫기`, () => handle.closeTabs(before), undefined, !before.length)}
+      {item('x', `이 ${noun} 다음 탭 모두 닫기`, () => handle.closeTabs(after), undefined, !after.length)}
     </div></>;
 }
 
@@ -442,7 +462,7 @@ function Shell() {
   const schedSeen = useRef(false); if (scheduling) schedSeen.current = true;
   const setMode = useCallback((next: Settings['appMode']) => setSettings(all => all.appMode === next ? all : { ...all, appMode: next }), []);
   const orch = useOrchestration(booted && orchHere);
-  const orchNeeds = needsCount(orch.state);
+  const builtNeeds = useNeeds(), orchNeeds = needsCount(orch.state, builtNeeds);
   const [orchSelected, setOrchSelected] = useState(() => { try { return localStorage.getItem('ade-orch-selected') ?? ''; } catch { return ''; } });
   const selectOrch = useCallback((id: string) => { setOrchSelected(id); try { localStorage.setItem('ade-orch-selected', id); } catch { /* private mode */ } }, []);
   // A chat was handed to an orchestrator (orchestration/SuggestCard.tsx): its screen comes to the front with that orchestrator.
@@ -630,7 +650,7 @@ function Shell() {
         if (Notification.permission === 'default') void Notification.requestPermission();
         if (Notification.permission === 'granted') {
           const popup = new Notification(notice.title, { body: notice.body, tag: `ade:orch:${event.orchId}:${event.kind}` });
-          popup.onclick = () => { window.focus(); setMode('orchestration'); selectOrch(event.orchId); popup.close(); };
+          popup.onclick = () => { window.focus(); setMode('orchestration'); selectOrch(event.orchId); if (event.kind === 'done' && event.taskId) goResult(event.orchId, event.taskId); popup.close(); };
         }
       }
       if (settings.notifySound) playSound(notice.sound === 'done' ? settings.soundDone : settings.soundAttention, settings.soundVolume);
@@ -927,9 +947,9 @@ function Shell() {
         </div>
         : <div className="mode-switch" role="tablist" aria-label="모드">
           {/* Three screens do not fit as words in the sidebar: the one in front is named, the others are their icons (named on hover). */}
-          <button type="button" role="tab" aria-selected={mode === 'ade'} aria-label="ADE" data-tip="ADE" onClick={() => setMode('ade')}><Icon name="layers" size={14} />{(mode === 'ade' || !(orchHere && schedHere)) && <span className="mode-label">ADE</span>}</button>
-          {orchHere && <button type="button" role="tab" aria-selected={orchestrating} aria-label="오케스트레이션" data-tip="오케스트레이션" onClick={() => setMode('orchestration')}><Icon name="hub" size={14} />{(orchestrating || !schedHere) && <span className="mode-label">오케스트레이션</span>}{orchNeeds > 0 && <em className="mode-count" aria-label={`확인 필요 ${orchNeeds}개`}>{orchNeeds}</em>}</button>}
-          {schedHere && <button type="button" role="tab" aria-selected={scheduling} aria-label="스케줄러" data-tip="스케줄러" onClick={() => setMode('scheduler')}><Icon name="clock" size={14} />{(scheduling || !orchHere) && <span className="mode-label">스케줄러</span>}{schedNeeds > 0 && <em className="mode-count" aria-label={`확인 필요 ${schedNeeds}개`}>{schedNeeds > 99 ? '99+' : schedNeeds}</em>}</button>}
+          <button type="button" role="tab" aria-selected={mode === 'ade'} aria-label="ADE" data-tip="ADE" onClick={() => setMode('ade')}><span className="mode-ico"><Icon name="layers" size={14} /></span>{(mode === 'ade' || !(orchHere && schedHere)) && <span className="mode-label">ADE</span>}</button>
+          {orchHere && <button type="button" role="tab" aria-selected={orchestrating} aria-label="오케스트레이션" data-tip="오케스트레이션" onClick={() => setMode('orchestration')}><span className="mode-ico mode-ico-hub"><Icon name="hub" size={12} />{orchNeeds > 0 && <em className="mode-count" aria-label={`확인 필요 ${orchNeeds}개`}>{orchNeeds > 99 ? '99+' : orchNeeds}</em>}</span>{(orchestrating || !schedHere) && <span className="mode-label">오케스트레이션</span>}</button>}
+          {schedHere && <button type="button" role="tab" aria-selected={scheduling} aria-label="스케줄러" data-tip="스케줄러" onClick={() => setMode('scheduler')}><span className="mode-ico"><Icon name="clock" size={14} />{schedNeeds > 0 && <em className="mode-count" aria-label={`확인 필요 ${schedNeeds}개`}>{schedNeeds > 99 ? '99+' : schedNeeds}</em>}</span>{(scheduling || !orchHere) && <span className="mode-label">스케줄러</span>}</button>}
         </div>)}
       <div className={`projects-head${scheduling ? ' sched-head' : ''}`}>
         {!compact && <strong>{orchestrating ? '오케스트레이터' : scheduling ? 'Command' : '프로젝트'}</strong>}<span className="spacer" />
@@ -1132,7 +1152,7 @@ function Shell() {
       {schedHere && scheduling && <ErrorCorner scope="scheduler" />}
       <div id="worktree-merge-notices" className="wt-merge-notices" />
     </div>
-    {projectMenu && <ProjectMenu target={projectMenu} handle={handles.current.get(projectMenu.root)} onPickFile={() => { setActiveRoot(projectMenu.root); handles.current.get(projectMenu.root)?.pickFile(); }} onClose={() => setProjectMenu(null)} />}
+    {projectMenu && <ProjectMenu target={projectMenu} tabs={status[projectMenu.root]?.tabs ?? []} handle={handles.current.get(projectMenu.root)} onPickFile={() => { setActiveRoot(projectMenu.root); handles.current.get(projectMenu.root)?.pickFile(); }} onClose={() => setProjectMenu(null)} />}
     {menu && <TabMenu target={menu} tabs={status[menu.root]?.tabs ?? []} handle={handles.current.get(menu.root)} onClose={() => setMenu(null)} />}
     {settingsModal}
     <ConfirmHost />
@@ -1152,6 +1172,6 @@ function Shell() {
 // The phone starts rendering while the fonts load so a relay download cannot hold up the first screen.
 const fontsReady = Promise.all([['Inter Variable', 'Aa'], ...(remoteClient === 'phone' ? [] : [['Noto Sans KR Variable', '가']]), ['JetBrains Mono Variable', 'Aa']].map(([font, sample]) => document.fonts.load(`13px "${font}"`, sample).catch(() => [])));
 installTooltips();
-const render = () => createRoot(document.getElementById('root')!).render(<ErrorBoundary><Shell /></ErrorBoundary>);
+const render = () => createRoot(document.getElementById('root')!).render(<ErrorBoundary><Shell /><RemoteUpdateLayer /></ErrorBoundary>);
 if (remoteClient === 'phone') render();
 else void Promise.race([fontsReady, new Promise(resolve => setTimeout(resolve, 1500))]).then(render);

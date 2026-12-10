@@ -13,3 +13,12 @@ export function cacheTimerState(cache: CacheTimerInput, now: number, warn: numbe
   const left = Math.max(0, expires - now);
   return { state: !left ? 'cold' : left <= total * warn / 100 ? 'warm' : 'hot', left, total };
 }
+
+// The sidebar's "close tabs whose cache expired": a tab qualifies when every pane in it is a chat, each chat has a cache that ran out
+// (a compacted one is not "expired"), and none is working or waiting for an answer. A tab with a terminal or editor never qualifies.
+type ExpiryUnit = { working: boolean; asking: boolean; cache?: CacheTimerInput };
+export type ExpiryTab = ExpiryUnit & { id: string; kind?: string; panes: (ExpiryUnit & { kind: string })[] };
+export function expiredCacheTabIds(tabs: ExpiryTab[], now: number): string[] {
+  const cold = (unit: ExpiryUnit) => !unit.working && !unit.asking && !!unit.cache && cacheTimerState(unit.cache, now, 0).state === 'cold';
+  return tabs.filter(tab => tab.panes.length ? tab.panes.every(pane => pane.kind === 'chat' && cold(pane)) : tab.kind === 'chat' && cold(tab)).map(tab => tab.id);
+}

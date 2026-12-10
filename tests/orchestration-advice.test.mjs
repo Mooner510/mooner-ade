@@ -14,7 +14,7 @@ async function resting(r, { tokens = 50_000, left = 50, title = '앞단', topic 
   const chat = r.chatAt('p-allowed', made.runner);
   chat.contextTokens = tokens; chat.cache = { at: r.now() - (60 - left) * MIN, ttl: 3600 };
   const as = await r.runnerCall(r, made.runner);
-  await as('task_done', { summary: '끝' });
+  await as('task_done', { check: [], summary: '끝' });
   chat.rest();
   return { id: made.runner, chat, as, task: made.task, topic: made.topic };
 }
@@ -113,7 +113,7 @@ test('a continued runner is told what changed on its topic meanwhile, once', asy
   const first = await resting(r, { title: '첫째', topic: '로그인' });
   const other = await r.call('runner_start', { project: r.allowed, task: '둘째 일', new_task: { title: '둘째', steps: [] }, topic: first.topic.id });
   r.tick(5000);
-  await (await r.runnerCall(r, other.runner))('task_done', { summary: '끝', closeout: { decided: ['세션은 쿠키로 둔다'], open: ['모바일'] } });
+  await (await r.runnerCall(r, other.runner))('task_done', { check: [], summary: '끝', closeout: { decided: ['세션은 쿠키로 둔다'], open: ['모바일'] } });
   r.tick(5000);
   await r.call('runner_send', { runner: first.id, message: '이어서', new_task: { title: '셋째', steps: [] } });
   const text = first.chat.sent.at(-1).text;
@@ -121,12 +121,12 @@ test('a continued runner is told what changed on its topic meanwhile, once', asy
   assert.ok(text.indexOf('What changed') < text.indexOf('이어서'), 'before the message');
   // Told once.
   first.chat.rest();
-  await (await r.runnerCall(r, first.id))('task_done', { summary: '또 끝' });
+  await (await r.runnerCall(r, first.id))('task_done', { check: [], summary: '또 끝' });
   await r.call('runner_send', { runner: first.id, message: '한 번 더', new_task: { title: '넷째', steps: [] } });
   assert.doesNotMatch(first.chat.sent.at(-1).text, /What changed on your topic/);
   // Someone rewrites the understanding (an orchestrator, the user): that is told too, with the new text.
   first.chat.rest();
-  await (await r.runnerCall(r, first.id))('task_done', { summary: '다시 끝' });
+  await (await r.runnerCall(r, first.id))('task_done', { check: [], summary: '다시 끝' });
   const read = await r.call('topic_read', { topic: first.topic.id });
   r.tick(5000);
   await r.call('topic_write', { topic: first.topic.id, version: read.version, text: `${read.understanding.trimEnd()}
@@ -158,10 +158,24 @@ test('pack: a second session does not start in a folder where another works with
     // The first one ends: the waiting start runs.
     const chat = r.chatAt('p-allowed', one.runner);
     chat.rest();
-    await (await r.runnerCall(r, one.runner))('task_done', { summary: '끝' });
+    await (await r.runnerCall(r, one.runner))('task_done', { check: [], summary: '끝' });
     r.runners.onChatEvent('p-allowed', one.runner, { kind: 'result', status: 'success', costUsd: 0.1 });
     await r.until(async () => (await r.store.ledger(r.entry.id)).runners.length === 2);
     assert.equal((await r.store.ledger(r.entry.id)).runners.length, 2, 'it started by itself');
     await r.settled();
   }
+});
+
+test('a message from another chat over the agent bus to an orchestrator is written in its journal (who and how long, never the words)', async t => {
+  const r = await orchRig(t, {});
+  const home = r.projects.get('home').chats.get(r.entry.chatId);
+  const text = '[ADE agent bus] Message from "아카이브" (claude), chat id 3d71abd4-0000.\nAnother AI agent sent this.\n---\n비밀 내용';
+  r.runners.onChatEvent('home', r.entry.chatId, { kind: 'user', text, by: 'plugin' });
+  r.runners.onChatEvent('home', r.entry.chatId, { kind: 'user', text: '그냥 사용자의 말', by: undefined });
+  r.runners.onChatEvent('home', r.entry.chatId, { kind: 'user', text, by: undefined });
+  await r.settled();
+  const lines = await journalOf(r, 'bus_in');
+  assert.ok(home);
+  assert.deepEqual(lines.map(line => [line.from, line.chars]), [['3d71abd4-0000', text.length]]);
+  assert.ok(!JSON.stringify(lines).includes('비밀'));
 });

@@ -166,6 +166,8 @@ if (!stream) {
         pair({ title: '모바일', before: { src: 'media/cmp-tall-before.png', label: '수정 전' }, after: { src: 'media/cmp-tall-after.png', alt: '버튼 색', label: '수정 후' } }),
         pair({ before: 'media/cmp-before.png', after: 'media/missing.png' })].join('\n\n')); result(); return;
     }
+    // The same picture as a plain Markdown image (a reply may write ![alt](path) instead of the fence).
+    if (text.includes('mdimage')) { say('Markdown으로 쓴 그림입니다.\n\n![마크다운 그림](media/small.png)\n\n끝.'); result(); return; }
     if (text.includes('uicond')) { say('조건부 form입니다.\n\n```ui\n' + JSON.stringify(['form', '진행 방식', '', ['radio', 'how', '어떻게', '지금 올린다', '기다린다'], ['if', 'how=기다린다', ['text', 'who', '담당자', '김'], ['check', 'ping', '요청 보내기'], ['if', 'ping', ['text', 'msg', '메시지']]]]) + '\n```'); result(); return; }
     if (text.includes('uiformslow')) { say('느린 선택지입니다.' + '\n\n' + '```ui' + '\n' + JSON.stringify(['form', '다음 단계', '선택 보내기', ['radio', 'plan', '방향', 'slow 느리게 처리', '메뉴로 이동']]) + '\n' + '```'); result(); return; } // the chosen answer contains `slow`: a turn that lasts (ctl.json slowms)
     if (text.includes('uiform')) { say('다음 단계를 골라 주세요.\n\n```ui\n' + JSON.stringify(['form', '다음 단계', '선택 보내기', ['radio', 'plan', '방향', '둘 다 제거(권장)', '메뉴로 이동']]) + '\n```'); result(); return; }
@@ -273,6 +275,7 @@ if (!stream) {
       asst([{ type: 'tool_use', id: 'toolu_r1', name: 'Read', input: { file_path: 'a.txt' } }]); toolResult('toolu_r1', 'hello');
       say('도구를 썼습니다.'); result(); return;
     }
+    if (text.includes('longanswer')) { say('원인은 두 가지였습니다. '.repeat(20)); result(); return; } // words only, long enough to be put on the orchestration board
     say('ok'); send({ type: 'ai-title', aiTitle: 'AI가 붙인 제목' }); result();
   });
 }

@@ -15,7 +15,7 @@ MoonerADE 안드로이드 앱(`mooner-webapps/apps/ade`)은 PC가 이 화면을 
    - `transport.ts`가 이것과 `AdeRemoteNative`를 보고 원격 모드로 동작한다.
    - 모든 `api()`는 `{k:'call'}`로, `/ws`는 `{k:'connect'|'send'}`로 링크를 탄다.
    - 앱은 첫 화면 파일과 함께 `app/state`를 미리 요청하고, 화면이 그려질 때까지 로딩 표시를 유지한다.
-5. **상단에서 터미널과 열린 PC를 전환한다.** 앱이 그리는 얇은 띠(상태 표시줄 위까지 덮고 그 아래 32dp, ADE의 `--surface`·`--border` 색과 같은 모양)이며 키보드가 올라와 있는 동안은 접는다. 그 아래 PC 화면의 상단 바(프로젝트와 탭)가 따로 있다. 최근에 본 PC 화면을 최대 3개 유지한다. 숨긴 PC 화면은 프로젝트 구독을 해제한다. 돌아오면 같은 WebView에서 구독을 재개하고 이미 받은 터미널 출력의 위치를 넘긴다. 탭을 길게 누르면 화면을 닫을 수 있다.
+5. **상단에서 PC 목록, 열린 PC, 터미널을 전환한다.** 왼쪽은 PC 목록, 가운데는 열린 PC, 오른쪽은 터미널이다. 앱이 그리는 얇은 띠(상태 표시줄 위까지 덮고 그 아래 32dp, ADE의 `--surface`·`--border` 색과 같은 모양)이며 키보드가 올라와 있는 동안은 접는다. 그 아래 PC 화면의 상단 바(프로젝트와 탭)가 따로 있다. 최근에 본 PC 화면을 최대 3개 유지한다. 숨긴 PC 화면은 프로젝트 구독을 해제한다. 돌아오면 같은 WebView에서 구독을 재개하고 이미 받은 터미널 출력의 위치를 넘긴다. 탭을 길게 누르면 화면을 닫을 수 있다.
 
 ## 보안
 
@@ -152,7 +152,29 @@ ADE, 그다음 플러그인이다. 앱 변경은 없다(페이지 CSP는 매니�
 
 ## 오케스트레이션 모드
 
-원격 창과 폰도 PC와 같은 오케스트레이션 화면을 쓴다. 권한, 기기별 모드, 전역 설정 저장, 보고서 미디어(`orch/media`), 폰 배치, 푸시는 docs/ORCHESTRATOR.md "원격과 폰"에 있다. `can('orch/state')`가 거짓인 옛 플러그인에서는 스위치가 숨는다. 오케스트레이터의 규칙 변경 제안 카드는 `orch/ask/answer`로 폰에서도 눌리고, 설정의 "지속 규칙"(`orch/rules`, `orch/rules/set`, `orch/rules/revert`)은 플러그인의 허용 목록에 들어가기 전까지 `can()`으로 숨는다. 배포는 ADE, 그다음 플러그인이다.
+원격 창과 폰도 PC와 같은 오케스트레이션 화면을 쓴다. 권한, 기기별 모드, 전역 설정 저장, 보고서 미디어(`orch/media`), 폰 배치, 푸시는 docs/ORCHESTRATOR.md "원격과 폰"에 있다. `can('orch/state')`가 거짓인 옛 플러그인에서는 스위치가 숨는다. 오케스트레이터의 규칙 변경 제안 카드는 `orch/ask/answer`로 폰에서도 눌리고, 설정의 "지속 규칙"(`orch/rules`, `orch/rules/set`, `orch/rules/revert`), 효율의 비용(`orch/spend`), 작업 지우기(`orch/task/remove`), 넘기기와 떼기(`orch/promote`, `orch/detach`)도 PC와 같이 쓴다(옛 플러그인에서는 `can()`으로 숨는다). 배포는 ADE, 그다음 플러그인이다.
+
+## 원격에서 막는 것
+
+원격 화면은 PC 창과 같은 기능을 쓴다. 허용 목록(`remote/lib/dispatch.js`)에서 빠진 것은 다음뿐이다.
+
+- PC 창 자체에 작용하는 것: 프로젝트 닫기, 창의 서랍·포커스·열린 목록(`ui`, `app/state`의 `state`), 시스템 폴더 선택 창, IDE 열기(`ide/open`).
+- AI 계정의 로그인과 키(`agent-accounts/*`의 로그인·추가·가져오기). 프롬프트 캐시 유지 시간(`agent-accounts/cache-ttl`)은 바꿀 수 있다.
+- 플러그인 설치·승인·비밀값, PC 창이 Hub와 맞추는 사용량 장부(`usage/ledger/*`), 검증용 요청.
+- 보기 권한 기기의 비밀 파일 경로(`.env`, 키 파일 등). 메시지 전용(`peer`) 기기는 버스만 쓴다.
+
+터미널 수는 PC와 같다(프로젝트마다 32개, 전체 128개). 플러그인 콘솔 탭(관리자 셸, 서버 셸)도 원격에서 열린다(docs/PLUGINS.md "콘솔 탭").
+
+## PC 업데이트 (원격에서)
+
+원격 화면도 설정 → 정보에서 PC의 업데이트 설정을 로컬과 똑같이 바꾼다: 새 업데이트 감지, 자동 업데이트(감지가 켜져 있을 때만), 베타 업데이트 받기, 업데이트 카운트다운 위치.
+
+- 요청: `app/update-prefs`(보기 전용도 읽기), `app/update-prefs/set`(제어, `beta detect auto countdownPosition` 부분 변경). 데스크톱 `remoteAppAction`이 처리하고 `update-channel.json`에 저장한다. 채널 설정이 없으면 지금 버전이 프리릴리스일 때 베타를 따른다(정식만 보던 기본값 때문에 베타를 쓰는 PC가 원격에서 "최신 버전"으로만 답하던 문제).
+- `app/update`는 다운로드를 시작하자마자 `{ started, version }`으로 답한다(링크 60초, 플러그인 120초 제한에 걸리지 않게). 진행은 이벤트로 알린다.
+- 이벤트 `app/update`(`state`): 업데이터의 상태(`progress`, `ready`, `countdown`, `restarting`, `error`)를 메인 프로세스가 `app/update-state`로 서버에 넘기고, 서버가 웹 화면과 원격 접속 플러그인에 보낸다(진행률은 1초에 한 번). v1 계약의 `events`에 들어 있다.
+- 화면(`AppUpdate.tsx`): 원격 화면은 사이드바에 진행률을 보이고, `countdown`이면 로컬과 같은 반투명 30초 카운트다운(클릭과 포커스를 가져가지 않음), `restarting`이면 "이 기기가 업데이트 중입니다" 전체 화면을 띄운다. 링크가 다시 열리면(`remoteUpdateReconnected`) 그 화면을 지우고 `app/update-status`로 지금 상태를 다시 읽는다.
+- 새 버전의 화면은 각 클라이언트가 다시 불러온다: PC 창은 다시 연결될 때 manifest를 다시 받아 버전이나 hello가 바뀌었으면 `?v=`를 바꿔 새로 불러오고(`remote.js` `refreshScreen`), 폰 앱은 띠 대신 바로 새로 불러온다(`RemoteScreen.kt` `fits()`).
+- 원격 접속 플러그인의 허용 목록(`remote/lib/dispatch.js`)에 두 요청이 있어야 한다. 옛 플러그인에서는 설정 행이 보이지 않을 뿐 나머지는 동작한다.
 
 ## 화면 배치 (`mobile.ts`, `mobile.css`)
 

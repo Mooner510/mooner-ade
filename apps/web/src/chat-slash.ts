@@ -22,7 +22,8 @@ const RECENT_KEPT = 12, MENU_MAX = 16;
 export function slashMenu(available: readonly SlashCommand[], query: string, { agent, recent = [], hidden = new Set<string>(), max = MENU_MAX }: { agent: string; recent?: readonly string[]; hidden?: ReadonlySet<string>; max?: number }): SlashEntry[] {
   const needle = query.toLowerCase();
   const offered = available.filter(item => { const name = item.name.toLowerCase(); return !hidden.has(name) || name === needle; });
-  if (needle) return offered.filter(item => { const name = item.name.toLowerCase(); return name.startsWith(needle) || name.split(':').some(part => part.startsWith(needle)); }).slice(0, max).map(item => ({ ...item, group: 'all' }));
+  // The command named exactly what was typed leads (a skill such as `anthropic-skills:chrome-browser` also matches `/chrome` by its second part, and Enter takes the first row).
+  if (needle) return offered.filter(item => { const name = item.name.toLowerCase(); return name.startsWith(needle) || name.split(':').some(part => part.startsWith(needle)); }).sort((a, b) => Number(b.name.toLowerCase() === needle) - Number(a.name.toLowerCase() === needle)).slice(0, max).map(item => ({ ...item, group: 'all' }));
   const byName = new Map(offered.map(item => [item.name, item])), used = new Set<string>(), out: SlashEntry[] = [];
   const add = (item: SlashCommand | undefined, group: SlashGroup, description = item?.description) => { if (item && !used.has(item.name)) { used.add(item.name); out.push({ ...item, description: description ?? '', group }); } };
   for (const entry of FEATURED_SLASH) if (!entry.agents || entry.agents.includes(agent)) add(byName.get(entry.name), 'featured', entry.description);

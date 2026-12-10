@@ -261,3 +261,17 @@ test('kept variables with object prototype names behave as ordinary missing and 
   assert.equal((await store.stateOf(flow.id)).constructor, 'first');
   assert.equal(await store.stateClear(flow.id, 'constructor'), 1);
 });
+
+test('a check node asks the MCP servers for the tools a step needs before the AI runs', { skip: !posix }, async t => {
+  const { store, run } = setup(t, { tools: async () => [{ server: 'onestore', tools: [{ name: 'jira_search' }, { name: 'teams_chats' }] }] });
+  const make = (server, tools, withFail) => store.upsert({ kind: 'workflow', name: `chk${Math.random()}`, once: { concurrent: true }, workflow: {
+    nodes: [node('s', 'start'), node('c', 'check', { server, tools }), node('good', 'set', { assign: [{ var: 'r', value: 'ok' }] }), node('bad', 'set', { assign: [{ var: 'r', value: 'fail' }] })],
+    edges: [edge('s', 'c'), edge('c', 'good', 'ok'), ...(withFail ? [edge('c', 'bad', 'fail')] : [])]
+  } });
+  assert.equal((await run(await make('onestore', ['jira_search'], true))).vars.r, 'ok');
+  assert.equal((await run(await make('onestore', ['jira_search', 'ms_graph'], true))).vars.r, 'fail');
+  assert.equal((await run(await make('gone', ['x'], true))).vars.r, 'fail');
+  const ended = await run(await make('onestore', ['ms_graph'], false)); // no fail edge: the run fails and says why
+  assert.equal(ended.status, 'failed'); assert.match(ended.error, /ms_graph/);
+  assert.throws(() => cleanWorkflow({ nodes: [node('s', 'start'), node('c', 'check', { server: 'bad name!', tools: [] })], edges: [edge('s', 'c')] }), /MCP 서버/);
+});

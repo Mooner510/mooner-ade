@@ -166,22 +166,30 @@ export function createOrchRoutes({ store, host, inbox, ledger: board, runners, r
     if (action === 'orch/inbox') return entry.archivedAt ? { id, approvals: [], asks: [], queued: 0 } : inbox.list(id);
     if (action === 'orch/ask/answer') return inbox.answer(id, text(input.ask, '질문 ID', 64), input.answer);
     if (action === 'orch/ask/dismiss') return inbox.dismiss(id, text(input.ask, '질문 ID', 64));
-    if (action === 'orch/board') return board.board(id);
+    // A task the orchestrator is still taking up (what the user said about it) is marked, so the window shows it in progress, not as closed.
+    if (action === 'orch/board') { const shown = await board.board(id), following = await inbox.following(id, shown.tasks); return following.size ? { ...shown, tasks: shown.tasks.map(task => following.has(task.id) ? { ...task, following: true } : task) } : shown; }
+    if (action === 'orch/task/follow') return inbox.follow(id, text(input.task, '작업 ID', 64));
     // The numbers behind the board's "효율" block, whole (the window exports them as JSON).
     if (action === 'orch/efficiency') return runners.efficiency(id, { fresh: true });
     if (action === 'orch/topics') return { topics: await topicView().records(id) };
-    // The user opened reports or finished tasks (ids), or marks all of them: their marks go in every window and on the phone.
+    // The user opened reports or finished tasks (ids), or marks all of them (`unseen`: a finished task put back among the new ones): their marks go in every window and on the phone.
     if (action === 'orch/seen') {
       const ids = value => Array.isArray(value) ? value.filter(item => typeof item === 'string').slice(0, 500) : [];
       const ledger = await store.ledger(id);
       let changed = false;
       const next = await store.updateSeen(id, before => {
-        const after = markSeen(ledger, before, { reports: ids(input.reports), tasks: ids(input.tasks), all: input.all === true });
+        const after = markSeen(ledger, before, { reports: ids(input.reports), tasks: ids(input.tasks), unseen: ids(input.unseen), all: input.all === true });
         changed = JSON.stringify(after) !== JSON.stringify(before);
         return changed ? after : before;
       });
       if (changed) host.changed();
       return { unread: unreadOf(ledger, next) };
+    }
+    // The user removes closed tasks for good (with their reports): the ones named, or all that are closed. An open task is refused.
+    if (action === 'orch/task/remove') {
+      const tasks = Array.isArray(input.tasks) ? input.tasks.filter(item => typeof item === 'string').slice(0, 500) : undefined;
+      if (!tasks?.length && input.closed !== true) throw fault('INVALID_INPUT', '지울 작업(tasks) 또는 닫힌 작업 전체(closed)를 알려 주세요.');
+      return board.remove(id, input.closed === true ? { all: true } : { tasks });
     }
     // What a task changed (changes.js): the files of each runner's commits for it and whether they are on the main branch; one file's diff.
     if (action === 'orch/task/changes' || action === 'orch/task/diff') {

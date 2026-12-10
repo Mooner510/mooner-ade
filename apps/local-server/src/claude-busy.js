@@ -1,6 +1,7 @@
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { transcriptOf } from './claude-cache.js';
+import { createProcessTable } from './process-table.js';
 
 // Whether a running Claude Code still has (or is about to continue) work, so an update that restarts the app does not cut it off.
 // A session that looks idle can still be waiting on a background shell or a Monitor and will carry on by itself when that ends.
@@ -10,6 +11,21 @@ import { transcriptOf } from './claude-cache.js';
 const TAIL = 2 * 1024 * 1024;
 // A wakeup fires a little after its scheduled time; within this window it still counts as pending.
 const WAKEUP_GRACE = 2 * 60_000;
+
+// Claude Code 2.1.337 writes `idle` while a background Bash or a Monitor still runs once its turn has ended (observed 2026-12-09: both
+// running, status idle for the whole wait). Its own `shell` value is only for display; the session file gets the raw one. Such a task
+// is a shell the CLI started and that is still alive as a direct child of it, so an `idle` with one under it is not idle. A finished
+// task's shell is gone. The Bash tool's command line (the same on Windows, where it is Git Bash) is `source <config>/shell-snapshots/
+// snapshot-<shell>-<time>-<id>.sh ... && eval <command> && pwd -P >| <tmp>/claude-<id>-cwd`; the snapshot part is missing when no
+// snapshot could be made, the cwd file never is. The PowerShell tool (Windows) has no such mark, so there any PowerShell directly under the CLI counts
+// (an MCP server through `cmd /c` is common and does not). Read from CLI internals of 2.1.337 and checked on macOS only.
+const BASH_TOOL_SHELL = /shell-snapshots|claude-[0-9a-z]{2,}-cwd/;
+const POWERSHELL = /^(?:powershell|pwsh)(?:\.exe)?$/;
+const programOf = command => (command.match(/^"[^"]*"|^\S+/)?.[0] ?? '').replace(/^"|"$/g, '').split(/[\\/]/).pop().toLowerCase();
+export const backgroundShells = (table, pid, platform = process.platform) => table.filter(item => item.ppid === pid && (BASH_TOOL_SHELL.test(item.command) || (platform === 'win32' && POWERSHELL.test(programOf(item.command)))));
+// One reader for the process: on Windows it is a PowerShell kept running, so it is started once and only when first needed.
+let reader = null;
+const processTable = pid => (reader ??= createProcessTable())([pid]);
 
 // busy: a turn or subagent is running; shell: a background shell/PowerShell/Monitor task is running; waiting: a permission or question dialog.
 const BUSY_STATUS = { busy: 'turn', shell: 'background', waiting: 'waiting' };
@@ -41,7 +57,8 @@ async function readTail(file) {
 }
 
 // Resolves `{ busy: false }` or `{ busy: true, kind, detail }` for the Claude process `pid` that runs under `configDir`.
-export async function claudeBusy(configDir, pid, now = Date.now()) {
+// `table`, `platform` and `read` (tests): the process list, the platform, and how to read the list when `table` is left out.
+export async function claudeBusy(configDir, pid, now = Date.now(), { table, platform = process.platform, read = processTable } = {}) {
   let session;
   try { session = JSON.parse(await fs.readFile(path.join(configDir, 'sessions', `${pid}.json`), 'utf8')); }
   catch { return { busy: true, kind: 'unknown', detail: '세션 상태 파일을 읽을 수 없습니다' }; }
@@ -53,5 +70,8 @@ export async function claudeBusy(configDir, pid, now = Date.now()) {
     const due = pendingWakeup(await readTail(file).catch(() => ''), { startedAt: Number(session.startedAt) || 0 });
     if (due && due + WAKEUP_GRACE > now) return { busy: true, kind: 'scheduled', detail: `예약된 작업이 ${new Date(due).toLocaleTimeString('ko-KR')}에 실행될 예정입니다` };
   }
+  const processes = table ?? await read(pid).catch(() => null);
+  if (!processes) return { busy: true, kind: 'unknown', detail: '프로세스 목록을 읽을 수 없습니다' };
+  if (backgroundShells(processes, pid, platform).length) return { busy: true, kind: 'background', detail: '백그라운드 셸이 실행 중입니다' };
   return { busy: false };
 }

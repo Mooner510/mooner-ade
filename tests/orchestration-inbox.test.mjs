@@ -8,7 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createOrchStore } from '../apps/local-server/src/orchestration/store.js';
 import { createRunners } from '../apps/local-server/src/orchestration/runners.js';
-import { createInbox, answerText, dismissText, ASKS } from '../apps/local-server/src/orchestration/inbox.js';
+import { createInbox, answerText, dismissText, ASKS, FOLLOW_MS } from '../apps/local-server/src/orchestration/inbox.js';
 import { createOrchRoutes } from '../apps/local-server/src/orchestration/routes.js';
 import { orchestrationSettings, orchConfig } from '../apps/local-server/src/orchestration/settings.js';
 import { callTool, toolsFor } from '../apps/local-server/src/orchestration/tools.js';
@@ -78,9 +78,9 @@ test('ask_user is offered to an orchestrator and to a runner, and to nobody else
 test('a question returns at once and the answer reaches the orchestrator as the user\'s own message', async t => {
   const r = await rig(t);
   await assert.rejects(r.call('ask_user', {}), { code: 'INVALID_INPUT' });
-  await assert.rejects(r.call('ask_user', { question: '어디에?', options: ['하나'] }), { code: 'INVALID_INPUT' }, 'one choice is no choice');
-  await assert.rejects(r.call('ask_user', { question: '어디에?', options: ['a', 'a'] }), { code: 'INVALID_INPUT' });
-  await assert.rejects(r.call('ask_user', { question: '어디에?', options: Array.from({ length: ASKS.options + 1 }, (_, at) => `o${at}`) }), { code: 'INVALID_INPUT' });
+  await assert.rejects(r.call('ask_user', { question: '어디에?', summary: '근거 한 줄', options: ['하나'] }), { code: 'INVALID_INPUT' }, 'one choice is no choice');
+  await assert.rejects(r.call('ask_user', { question: '어디에?', summary: '근거 한 줄', options: ['a', 'a'] }), { code: 'INVALID_INPUT' });
+  await assert.rejects(r.call('ask_user', { question: '어디에?', summary: '근거 한 줄', options: Array.from({ length: ASKS.options + 1 }, (_, at) => `o${at}`) }), { code: 'INVALID_INPUT' });
   const made = await r.call('ask_user', { question: '어느 브랜치에 올릴까요?', options: [{ label: 'develop', description: '권장' }, 'main'], detail: '릴리스 직전입니다.' });
   assert.match(made.note, /arrives later as a message from the user/);
   assert.deepEqual(r.orchChat.sent, [], 'nothing is sent until the user answers');
@@ -108,7 +108,7 @@ test('a question returns at once and the answer reaches the orchestrator as the 
 
 test('a closed question is told to the chat that asked as ADE\'s notice, never as the user\'s words', async t => {
   const r = await rig(t);
-  const made = await r.call('ask_user', { question: '색은 "파랑"으로 할까요?', options: ['예', '아니오'], multiple: true });
+  const made = await r.call('ask_user', { question: '색은 "파랑"으로 할까요?', summary: '근거 한 줄', options: ['예', '아니오'], multiple: true });
   await r.route('orch/ask/dismiss', { id: r.entry.id, ask: made.ask });
   assert.equal(r.orchChat.sent.length, 1);
   assert.equal(r.orchChat.sent[0].by, 'ade');
@@ -123,7 +123,7 @@ test('a runner\'s question shows who asks, and its answer goes to the runner', a
   const r = await rig(t), one = await r.runner();
   one.chat.sent.length = 0;
   await assert.rejects(r.call('ask_user', { question: '?' }, { ...one.caller, chatId: 'someone-else' }), { code: 'FORBIDDEN' }, 'only a runner of this orchestrator');
-  const made = await r.call('ask_user', { question: '테스트 계정을 써도 되나요?', options: ['예', '아니오'] }, one.caller);
+  const made = await r.call('ask_user', { question: '테스트 계정을 써도 되나요?', summary: '근거 한 줄', options: ['예', '아니오'] }, one.caller);
   const list = await r.inbox.list(r.entry.id);
   assert.deepEqual(list.asks[0].from, { kind: 'runner', id: one.id, title: '로그인', agent: 'claude', root: r.allowed });
   assert.deepEqual(r.notices().filter(item => item.kind === 'needs').at(-1), { kind: 'needs', orchId: r.entry.id, title: '오케', reason: 'question', runner: '로그인', detail: '테스트 계정을 써도 되나요?' });
@@ -147,7 +147,7 @@ test('a question that finds the cards full waits in line and becomes a card when
   const r = await rig(t), one = await r.runner(), two = await r.runner();
   const first = [];
   for (let at = 0; at < ASKS.perChat; at++) first.push(await r.call('ask_user', { question: `첫째 ${at}` }, one.caller));
-  const waits = [await r.call('ask_user', { question: '대기 하나', options: ['예', '아니오'] }, one.caller), await r.call('ask_user', { question: '대기 둘' }, one.caller)];
+  const waits = [await r.call('ask_user', { question: '대기 하나', summary: '근거 한 줄', options: ['예', '아니오'] }, one.caller), await r.call('ask_user', { question: '대기 둘' }, one.caller)];
   assert.deepEqual(waits.map(item => item.queued), [1, 2]);
   assert.match(waits[0].note, /number 1 in line/);
   assert.equal((await r.call('ask_user', { question: '대기 하나' }, one.caller)).queued, 1, 'asked twice: the same place in line');
@@ -381,4 +381,79 @@ test('a question is a one-line title with its detail in fields: a long title is 
   // Free words are an answer to a question with choices too.
   await r.route('orch/ask/answer', { id: r.entry.id, ask: made.ask, answer: ['둘 다 말고 앞부분만 줄이기'] });
   assert.match(r.orchChat.sent.at(-1).text, /둘 다 말고 앞부분만 줄이기$/);
+});
+
+test('an orchestrator with tasks on the board must say which work a question is about: the card sits inside that work, finished or not', async t => {
+  const r = await rig(t);
+  // No task yet: nothing to name, the question is asked as it is.
+  const first = await r.call('ask_user', { question: '어디에 만들까요?' });
+  const task = { id: 'task-login', title: '로그인', status: 'active', steps: [], runnerIds: [], reportIds: [], createdAt: 1, updatedAt: 1 };
+  await r.store.mutate(r.entry.id, ledger => { ledger.tasks.push(task); });
+  await assert.rejects(r.call('ask_user', { question: '로그인 수정(PR #1)을 병합할까요?' }), { code: 'INVALID_INPUT', message: /Say which work/ }, 'left out: refused, not left to float apart');
+  const asked = await r.call('ask_user', { question: '로그인 수정(PR #1)을 병합할까요?', task: 'task-login' });
+  const cards = (await r.route('orch/inbox', { id: r.entry.id })).asks;
+  assert.equal(cards.find(ask => ask.id === asked.ask).taskId, 'task-login', 'the card names its task');
+  assert.equal(cards.find(ask => ask.id === first.ask).taskId, undefined);
+  await r.store.mutate(r.entry.id, ledger => { Object.assign(ledger.tasks[0], { status: 'done', closedAt: 2 }); });
+  const late = await r.call('ask_user', { question: '로그인 수정 결과 확인', task: 'task-login' });
+  assert.equal((await r.route('orch/inbox', { id: r.entry.id })).asks.find(ask => ask.id === late.ask).taskId, 'task-login', 'a finished task takes a question too');
+  const none = await r.call('ask_user', { question: '배포 일정은 어떻게 할까요?', task: 'none' });
+  assert.equal((await r.route('orch/inbox', { id: r.entry.id })).asks.find(ask => ask.id === none.ask).taskId, undefined, '"none": about no work');
+  // A runner's question is about its own task, whatever it says.
+  const run = await r.runner();
+  assert.ok((await r.call('ask_user', { question: '계정을 써도 되나요?' }, run.caller)).ask);
+});
+
+test('ask_user: a question with choices holds its grounds, a text that sends the user to a report needs its blocks, and "(권장)" in the words is the flag', async t => {
+  const r = await rig(t);
+  await assert.rejects(r.call('ask_user', { question: '병합할까요?', options: ['병합', '보류'] }), { code: 'INVALID_INPUT', message: /must hold what decides it/ });
+  const task = { id: 'task-pr', title: '화면 수정', status: 'done', steps: [], runnerIds: [], reportIds: ['rep-12345678'], createdAt: 1, updatedAt: 1, closedAt: 2 };
+  await r.store.mutate(r.entry.id, ledger => { ledger.tasks.push(task); });
+  const ask = { question: '화면 수정(PR #1)을 병합할까요?', task: 'task-pr', summary: '화면은 확인했어요', detail: '전·후 화면은 보고서에 있습니다.', options: [{ label: '병합 (권장)', description: '지금 병합' }, { label: '보류' }] };
+  await assert.rejects(r.call('ask_user', ask), { message: /Your text sends the user to a report/ }, 'a pointer is no content');
+  const made = await r.call('ask_user', { ...ask, detail: '전·후 화면은 보고서에 있습니다.', evidence: { report: 'rep-12345678', blocks: [2, 3] } });
+  const card = (await r.route('orch/inbox', { id: r.entry.id })).asks.find(item => item.id === made.ask);
+  assert.deepEqual(card.evidence, { report: 'rep-12345678', blocks: [2, 3] });
+  assert.deepEqual(card.options.map(option => [option.label, option.recommended === true]), [['병합', true], ['보류', false]]);
+  // The same words about a task with no report are plain words.
+  const plain = await r.call('ask_user', { question: '보고서 형식을 바꿀까요?', task: 'none', detail: '보고서 형식 이야기입니다.', options: ['예', '아니오'] });
+  assert.ok(plain.ask);
+});
+// What the user says to the orchestrator about a task is work for it, so the task is in progress until the orchestrator's turn that takes it up ends: a finished
+// task the orchestrator is still acting on (merging after "병합", doing a redo) must not look finished.
+test('a task the orchestrator is taking up an answer about is in progress until its turn ends', async t => {
+  const r = await rig(t);
+  const id = r.entry.id, tasks = async () => (await r.store.ledger(id)).tasks;
+  await r.store.mutate(id, ledger => { ledger.tasks.push({ id: 'task-merge', title: 'PR 병합', status: 'done', steps: [], runnerIds: [], reportIds: [], createdAt: 1, updatedAt: 2, closedAt: 2, summary: '올렸어요' }, { id: 'task-other', title: '다른 일', status: 'done', steps: [], runnerIds: [], reportIds: [], createdAt: 1, updatedAt: 2, closedAt: 2 }); });
+  r.tick(10);
+  assert.equal((await r.inbox.following(id, await tasks())).size, 0, 'nothing was said: nothing is followed');
+  const made = await r.call('ask_user', { question: 'PR을 병합할까요?', task: 'task-merge', summary: '검사는 모두 통과했어요', options: ['병합', '보류'] });
+  await r.inbox.answer(id, made.ask, ['병합']);
+  r.tick(10);
+  assert.deepEqual([...await r.inbox.following(id, await tasks())], ['task-merge'], 'answered: its task is being taken up, the other is not');
+  assert.equal((await tasks()).find(task => task.id === 'task-merge').status, 'done', 'the task itself stays as the orchestrator left it');
+  // The orchestrator is in a turn: still in progress, however old the answer.
+  r.orchChat.work(); r.tick(5 * 60_000);
+  assert.equal((await r.inbox.following(id, await tasks())).size, 1);
+  // Its turn ends: it took the answer up, and nothing more is claimed for the task.
+  r.orchChat.rest(); r.inbox.onChatEvent('home', r.entry.chatId, { kind: 'result', status: 'success' }); await r.settled();
+  assert.equal((await r.inbox.following(id, await tasks())).size, 0, 'the turn ended: the task is what it is again');
+  // A word about a result (the screen tells the server once a conversation took it) is the same; a task that is gone is no error.
+  r.tick(10);
+  assert.deepEqual(await r.inbox.follow(id, 'task-other'), { marked: true });
+  assert.deepEqual(await r.inbox.follow(id, 'nope'), { marked: false });
+  assert.deepEqual([...await r.inbox.following(id, await tasks())], ['task-other']);
+  // The user then writes something that is about no task: the orchestrator works on it, and no finished task shows as in progress.
+  r.inbox.onChatEvent('home', r.entry.chatId, { kind: 'result', status: 'success' }); await r.settled(); r.tick(10);
+  r.orchChat.work(); r.tick(1000);
+  assert.equal((await r.inbox.following(id, await tasks())).size, 0, 'an unrelated turn marks no finished task');
+  r.orchChat.rest(); r.tick(10);
+  await r.inbox.follow(id, 'task-other'); r.tick(10);
+  // An orchestrator that never answers does not keep it in progress for ever.
+  r.tick(FOLLOW_MS + 1);
+  assert.equal((await r.inbox.following(id, await tasks())).size, 0);
+  // A runner's own question is the runner's work (its status says so), not the orchestrator's.
+  const worker = await r.runner(), mine = await r.call('ask_user', { question: '어느 쪽?', summary: '근거 한 줄', options: ['왼쪽', '오른쪽'] }, worker.caller);
+  await r.inbox.answer(id, mine.ask, ['왼쪽']);
+  assert.equal((await r.inbox.following(id, await tasks())).size, 0);
 });

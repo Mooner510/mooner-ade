@@ -129,3 +129,10 @@ test('the cache warning before sending is off by default, and an old saved defau
   assert.deepEqual([upgraded.cacheSendWarn, upgraded.quietDefaultsSet], [false, true]);
   assert.equal(migrateSettings({ ...upgraded, cacheSendWarn: true }).cacheSendWarn, true, 'the user turned it on in Settings');
 });
+
+test('the warning for an expired cache is on by default, comes back once for settings the quiet move switched off, and then follows the user', () => {
+  assert.equal(defaultSettings.cacheColdWarn, true);
+  const upgraded = migrateSettings({ theme: 'dark', quietDefaultsSet: true, cacheSendWarn: false });
+  assert.deepEqual([upgraded.cacheColdWarn, upgraded.coldWarnSet, upgraded.cacheSendWarn], [true, true, false]);
+  assert.equal(migrateSettings({ ...upgraded, cacheColdWarn: false }).cacheColdWarn, false, 'switched off in Settings');
+});

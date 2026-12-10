@@ -63,6 +63,7 @@ export function parseValues(values, current = DEFAULTS) {
   return next;
 }
 
+const DIRECTION = { 'h:': '이 PC에서 접속', 'd:': '그 PC에서 이 PC에 접속' };
 const field = (key, type, settings, extra = {}) => ({ key, label: LABELS[key], type, value: String(settings[key]), ...extra });
 // The settings page's inputs. Hints say what each does and when a change applies.
 export function fieldsFor(settings, pcs = {}, scopes = {}) {
@@ -79,7 +80,9 @@ export function fieldsFor(settings, pcs = {}, scopes = {}) {
     field('queueSeconds', 'number', settings, { hint: '받는 채팅이 바빠서 대기 중인 메시지를 이 시간까지 기다렸다가, 못 보내면 버립니다.' }),
     field('logContent', 'switch', settings, { hint: '꺼져 있으면 최근 기록에 누가 누구에게 보냈는지만 남기고 내용은 남기지 않습니다.' }),
     // The PCs this PC is connected to through 원격 접속 (either way), seen since the plugin started or earlier. Off until turned on here.
-    ...known.map(([id, name], index) => ({ key: `pc:${id}`, label: `PC: ${String(name || id).slice(0, 60)}${scopes[id] === 'peer' ? ' (메시지 전용)' : ''}`, type: 'switch', value: String(pcEnabled(settings, id, scopes[id])),
-      ...(index === 0 && { hint: '켜면 이 PC의 에이전트가 그 PC의 열린 채팅을 찾아 메시지(와 작은 텍스트 파일)를 보내고, 그 PC의 에이전트도 이 PC의 채팅에 보낼 수 있습니다. 연결되어 있는 동안만 동작합니다. 메시지 전용으로 연결한 PC는 처음부터 켜져 있고, 그 PC가 보낸 말은 사용자가 한 말로 치지 않습니다.' }) }))
+    // One PC can be here twice, once per connection: this PC connected to it (`h:`) and it connected to this PC (`d:`). Each label says which, since
+    // only the switch of the connection that is up counts.
+    ...known.map(([id, name], index) => ({ key: `pc:${id}`, label: `PC: ${String(name || id).slice(0, 60)} (${[DIRECTION[id.slice(0, 2)], scopes[id] === 'peer' && '메시지 전용'].filter(Boolean).join(', ') || '원격 접속'})`, type: 'switch', value: String(pcEnabled(settings, id, scopes[id])),
+      ...(index === 0 && { hint: '켜면 이 PC의 에이전트가 그 PC의 열린 채팅을 찾아 메시지(와 작은 텍스트 파일)를 보내고, 그 PC의 에이전트도 이 PC의 채팅에 보낼 수 있습니다. 연결되어 있는 동안만 동작하고, 그 PC의 같은 설정에서도 이 PC가 켜져 있어야 합니다. 같은 PC가 두 줄이면 연결 방향이 다른 것이니 쓰는 연결 쪽(둘 다 쓰면 둘 다)을 켜세요. 제어로 연결한 PC는 그 PC의 창이 열려 있을 때만 연결되고, 창 없이 이으려면 "다른 PC에 접속"에서 "메시지 연결"을 켜세요. 메시지 전용으로 연결한 PC는 처음부터 켜져 있고, 그 PC가 보낸 말은 사용자가 한 말로 치지 않습니다.' }) }))
   ];
 }
