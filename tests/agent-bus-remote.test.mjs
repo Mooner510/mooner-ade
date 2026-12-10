@@ -53,6 +53,10 @@ test('remote switches default to off, are cleaned and parse from the page', () =
   assert.throws(() => parseValues({ 'pc:bad id': 'true' }), /PC 설정/);
   const fields = fieldsFor(cleanSettings({ remotePcs: { 'h:B': true } }), { 'h:B': 'PC-B', 'd:A': 'PC-A' });
   assert.deepEqual(fields.filter(field => field.key.startsWith('pc:')).map(field => [field.key, field.value]), [['pc:h:B', 'true'], ['pc:d:A', 'false']]);
+  // The same PC is here once per connection: each label says which way it runs, so the person turns on the one in use.
+  const both = fieldsFor(cleanSettings({}), { 'h:M': 'Mac', 'd:M2': 'ADE - Mac' }, { 'd:M2': 'peer' }).filter(field => field.key.startsWith('pc:'));
+  assert.deepEqual(both.map(field => field.label), ['PC: Mac (이 PC에서 접속)', 'PC: ADE - Mac (그 PC에서 이 PC에 접속, 메시지 전용)']);
+  assert.match(both[0].hint, /두 줄이면 연결 방향이 다른 것/);
 });
 
 test('list_peers shows the chats of a connected PC that is switched on, without its paths', async () => {
