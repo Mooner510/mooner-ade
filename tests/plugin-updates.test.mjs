@@ -233,7 +233,7 @@ function fakeHost() {
 }
 // latest: what the fake release holds ({ version, extra }); answers: the dialog buttons pressed, in order.
 // installed: extra plugin.json fields of the installed 1.0.0; quit: hosts exit when asked to shut down.
-function setup(t, { latest, answers = [], probeCredential, extractZip = jsonExtractor, registry, installed, quit = false, selfUpdateWaitMs }) {
+function setup(t, { latest, answers = [], probeCredential, extractZip = jsonExtractor, registry, installed, quit = false, selfUpdateWaitMs, onChange }) {
   const root = temp(t), dir = path.join(root, 'plugins'), asked = [], notices = [], hosts = [];
   fs.mkdirSync(path.join(dir, 'demo'), { recursive: true });
   fs.writeFileSync(path.join(dir, 'demo', 'plugin.json'), JSON.stringify(manifestOf('1.0.0', installed)));
@@ -247,7 +247,7 @@ function setup(t, { latest, answers = [], probeCredential, extractZip = jsonExtr
     whoami: async token => { if (token !== 'good'.repeat(10)) throw Object.assign(new Error('bad token'), { code: 'UNAUTHORIZED' }); return { login: 'me' }; }
   };
   const manager = createPluginManager({
-    dir, dataRoot: path.join(root, 'plugin-data'), stagingRoot: path.join(root, 'staging'), store, nodeBinary: '/node', extractZip, github, probeCredential, registry, selfUpdateWaitMs,
+    dir, dataRoot: path.join(root, 'plugin-data'), stagingRoot: path.join(root, 'staging'), store, nodeBinary: '/node', extractZip, github, probeCredential, registry, selfUpdateWaitMs, onChange,
     log: { log() {}, warn() {}, error() {} }, notify: notice => notices.push(notice),
     spawnHost: options => {
       const child = fakeHost();
@@ -264,8 +264,8 @@ function setup(t, { latest, answers = [], probeCredential, extractZip = jsonExtr
 // ---- the remote-access plugin updated from a phone ----------------------------------------------------------------------
 const REMOTE = { id: 'mooner-remote', workspace: true };
 const until = async check => { for (let i = 0; i < 200 && !check(); i++) await new Promise(resolve => setTimeout(resolve, 5)); assert.ok(check()); };
-async function remoteUpdate(t, online) {
-  const env = setup(t, { latest: { version: '1.1.0', extra: REMOTE }, installed: REMOTE, quit: true, selfUpdateWaitMs: 100 });
+async function remoteUpdate(t, online, { onChange } = {}) {
+  const env = setup(t, { latest: { version: '1.1.0', extra: REMOTE }, installed: REMOTE, quit: true, selfUpdateWaitMs: 100, onChange });
   env.store.update(state => ({ ...state, enabled: true }));
   const item = env.manager.rescan().plugins.find(plugin => plugin.id === 'mooner-remote');
   env.store.update(state => ({ ...state, approved: { 'mooner-remote': { hash: item.hash, folder: 'demo', version: '1.0.0', approvedAt: 1 } } }));
@@ -285,6 +285,17 @@ test('a phone updates the remote-access plugin itself, and it stays once it reac
   assert.equal(fs.readFileSync(path.join(env.dir, 'mooner-remote', 'host.js'), 'utf8'), '// 1.1.0');
   assert.deepEqual(fs.readdirSync(path.join(env.root, 'staging')), [], 'the copy of the old version is gone');
   assert.deepEqual(env.notices, []);
+});
+
+// The phone's "업데이트 v0.17.0" failed with 'The "data" argument must be … Received an instance of Promise': with clipboard auto-detect on
+// and a device connected, the window's change notice threw (Electron 44's clipboard answers with Promises), and the update ended there.
+test('a change notice that throws does not fail the update a phone asked for', async t => {
+  const env = await remoteUpdate(t, true, { onChange: () => { throw new TypeError('The "data" argument must be of type string or an instance of Buffer, TypedArray, or DataView. Received an instance of Promise'); } });
+  assert.equal(env.store.state.approved['mooner-remote'].version, '1.1.0');
+  assert.equal(fs.readFileSync(path.join(env.dir, 'mooner-remote', 'host.js'), 'utf8'), '// 1.1.0');
+  const update = env.manager.snapshot().plugins.find(plugin => plugin.id === 'mooner-remote').update;
+  assert.equal(update.error, null);
+  assert.notEqual(update.status, 'error');
 });
 
 test('the old remote-access plugin comes back when the new one does not reach the Hub in time', async t => {

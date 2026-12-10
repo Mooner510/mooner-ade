@@ -54,7 +54,8 @@ export function setupPlugins({ userData, nodeBinary, terminalNode = nodeBinary, 
   const publish = snapshot => {
     const remote = snapshot.plugins.find(plugin => plugin.id === 'mooner-remote');
     remoteRunning = remote?.state === 'running';
-    sync?.refresh();
+    // The clipboard watcher never keeps the window and the remote health from hearing about the change.
+    try { sync?.refresh(); } catch (failure) { console.warn(`클립보드 자동 감지를 갱신하지 못했습니다: ${failure.message}`); }
     if (store.problem === 'unavailable' && !retryTimer) scheduleRetry();
     onRemoteHealth?.(remoteRunning && remote.view?.status?.tone === 'ok');
     const window = getWindow();
