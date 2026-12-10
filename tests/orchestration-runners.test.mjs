@@ -21,7 +21,8 @@ import { LIVE, masked, textLine, toolLine } from '../apps/local-server/src/orche
 
 async function rig(t, { access = 'manual', maxActive = 2, contextMode, git = async () => null, remote } = {}) {
   const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'ade-orch-run-')));
-  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  // A runner's last events write the ledger a moment after the test ends: retry while the folder is not empty yet (ENOTEMPTY), as the CI run of this file failed on once.
+  t.after(() => fs.rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }));
   const dev = path.join(root, 'dev'), allowed = path.join(dev, 'allowed'), other = path.join(dev, 'other'), outside = path.join(root, 'outside');
   for (const folder of [allowed, other, outside]) await fs.mkdir(folder, { recursive: true });
   let clock = 1_000_000, ids = 0;
