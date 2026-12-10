@@ -22,6 +22,14 @@ export function useReadMap(): Read {
 // Whether the server of this window keeps what was read (an older one sends no `unread`: the topics then keep their own record, topics-data.ts).
 export const keepsUnread = (orchId: string) => boardOf(orchId)?.unread !== undefined;
 
+// Where a mark that did not reach the server is told: the screen hands in its own error report (OrchestrationView.tsx).
+const failed = new Set<(cause: unknown) => void>();
+export const watchMarkFailures = (watcher: (cause: unknown) => void) => { failed.add(watcher); return () => { failed.delete(watcher); }; };
+const RETRY_MS = 800;
+// A mark that did not take is asked once more (a phone's link that was asleep fails the first request), then told to the user: the result goes back among the
+// new ones with the failure said, not silently as if nothing had been pressed.
+const post = (orchId: string, marks: Marks) => api<{ unread?: NonNullable<Board['unread']> }>('orch/seen', { id: orchId, ...marks }).catch(() => new Promise<{ unread?: NonNullable<Board['unread']> }>((resolve, reject) => setTimeout(() => { api<{ unread?: NonNullable<Board['unread']> }>('orch/seen', { id: orchId, ...marks }).then(resolve, reject); }, RETRY_MS)));
+
 type Marks = { reports?: string[]; tasks?: string[]; unseen?: string[]; all?: boolean };
 function send(orchId: string, marks: Marks, change: Map<string, boolean>) {
   if (!change.size && !marks.all) return;
@@ -29,7 +37,7 @@ function send(orchId: string, marks: Marks, change: Map<string, boolean>) {
   for (const [id, unread] of change) mine.set(id, unread);
   bump();
   const settle = () => { for (const [id, unread] of change) if (mine.get(id) === unread) mine.delete(id); bump(); };
-  void api<{ unread?: NonNullable<Board['unread']> }>('orch/seen', { id: orchId, ...marks }).then(answer => { if (answer?.unread) setUnread(orchId, answer.unread); settle(); }, settle);
+  void post(orchId, marks).then(answer => { if (answer?.unread) setUnread(orchId, answer.unread); settle(); }, cause => { settle(); for (const watcher of failed) watcher(cause); });
 }
 const readNow = (orchId: string, reports: string[], tasks: string[]) => new Map<string, boolean>([...reports.filter(id => read.report(orchId, id)), ...tasks.filter(id => read.task(orchId, id))].map(id => [id, false]));
 export const markRead = (orchId: string, head: ReportHead) => { const reports = [head.id]; send(orchId, { reports }, readNow(orchId, reports, [])); };

@@ -37,6 +37,7 @@ import { buildTopics, type Topic } from './topics';
 import { go, goTab, needOf, publishFacts, useScreen } from './topic-nav';
 import { EfficiencyScreen, ProjectScreen } from './NavScreens';
 import { orchBack } from './remote';
+import { watchMarkFailures } from './report-read';
 import { boardFailure, closeProject as closeProjectOf, pickProject, pickTask, refreshOrchestration, useBoard, useOrchView, OPEN_REPORT_EVENT, OPEN_ITEM_EVENT, findReport, findTask, type OpenItem, type BoardRunner, type ReportLink, type OrchState, type Orchestrator } from './store';
 import './orchestration.css';
 import './topics.css';
@@ -111,6 +112,8 @@ export const OrchestrationView = memo(function OrchestrationView({ active, hub, 
   const board = useBoard(current?.id, state, active);
   const [detail, setDetail] = useState<{ orchId: string; of: DetailOf } | null>(null);
   // ---- the topics: the cards of the whole screen, and the one opened (with its tab) ----
+  // A check (확인함, 모두 읽음) that did not reach the PC is said, not dropped: the result is back among the new ones.
+  useEffect(() => watchMarkFailures(report), [report]);
   const inbox = useInbox(current, state, report), records = useTopicRecords(current?.id, state, active);
   const { topics, turns, looked, later } = useTopicScreen(board, records, inbox, current?.id);
   // What is in front (the whole view, a topic, the project screen, the efficiency screen) is kept in topic-nav.ts, where the sidebar sets it too;
