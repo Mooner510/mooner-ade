@@ -369,6 +369,8 @@ function RemotePlugins() {
             {next?.available && !updatable && <span className="plugin-tag" data-tone="info">{row.self ? '폰에서 업데이트할 수 있습니다' : `업데이트 v${next.latest}`}</span>}</span>
           {row.description && <span className="plugin-row-desc">{row.description}</span>}
           {row.error && <span className="plugin-row-desc" style={{ color: 'var(--error)', whiteSpace: 'normal' }}>{row.error}</span>}
+          {/* A check that did not happen is not "nothing new": the PC says why (e.g. its Hub list could not be read). */}
+          {!row.error && next?.status === 'error' && next.error && <span className="plugin-row-desc" style={{ color: 'var(--warn)', whiteSpace: 'normal' }}>{next.error}</span>}
         </span>
         {updatable && <BusyButton className="primary" busy={Boolean(busy)} running={busy === row.id} icon="download" onClick={() => update(next)}>업데이트 v{next.latest}</BusyButton>}
         <StatePill state={state} />
