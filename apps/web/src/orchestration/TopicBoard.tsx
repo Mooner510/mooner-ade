@@ -72,9 +72,9 @@ function UnreadBar({ board, results }: { board: Board; results: number }) {
 
 type Props = Omit<Deck, 'board'> & { board: Board | null; failure?: string; topics: Topic[]; turns: Turn[]; home: { projectId: string; chatId: string }; onOpen(id: string, tab?: string): void; report(cause: unknown): void };
 export const TopicBoard = memo(function TopicBoard({ orch, board, failure = '', topics, turns, home: _home, onOpen, report, ...deck }: Props) {
-  // Everything that waits is open as a card at once (Decisions.tsx useFolds): nothing to click before reading what is asked. A card never swaps under the
-  // user's eyes: only the user folds one, and an answer removes it.
-  const folds = useFolds(), loose = turns.filter(turn => turn.topicId === null), blocks = useRef<HTMLDivElement>(null);
+  // One card is open at first, the first in priority order (Decisions.tsx useFolds); opening another folds it. A card never swaps under the user's eyes:
+  // only the user folds one, and an answer removes it.
+  const folds = useFolds(turns), loose = turns.filter(turn => turn.topicId === null), blocks = useRef<HTMLDivElement>(null);
   // A topic card that moves (another comes first, one is answered and settles) glides to its new place (motion.ts).
   // Wide, the cards stand in two columns like a wall (no hole under a short card beside a tall one); placed before they glide, so the glide reads the new place.
   useLanes(blocks, '.tp-blocks > [data-flip]', 10);
