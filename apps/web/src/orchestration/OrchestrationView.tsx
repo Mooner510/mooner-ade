@@ -137,7 +137,7 @@ export const OrchestrationView = memo(function OrchestrationView({ active, hub, 
   const pickTopic = useCallback((id: string | null, tab?: string, task?: string) => setPeek(id && current ? { orchId: current.id, id, tab: tab as TopicTab | undefined, ...(task && { task }) } : null), [current?.id]);
   const pickPeekTask = useCallback((task: string | undefined) => setPeek(now => now && { orchId: now.orchId, id: now.id, ...(task && { task }) }), []);
   const closePeek = useCallback(() => setPeek(null), []);
-  // The whole view is a canvas ("공간") or the cards one under the other ("목록"); a phone has only the cards, and so has a board with nothing on it or one that never loaded (the list says those).
+  // The whole view is a canvas ("스페이스") or the cards one under the other ("목록"); a phone has only the cards, and so has a board with nothing on it or one that never loaded (the list says those).
   const [boardView, setBoardView] = useBoardView(), failure = boardFailure(current?.id);
   const showList = useCallback(() => setBoardView('list'), [setBoardView]);
   const spaceOn = boardView === 'space' && !mobile && (topics.length > 0 || turns.some(turn => turn.topicId === null));

@@ -1,4 +1,4 @@
-// The orchestration mode's screen as a canvas ("공간"), laid out so that a place means something: on the left what has not started yet (the queue), in the
+// The orchestration mode's screen as a canvas ("스페이스"), laid out so that a place means something: on the left what has not started yet (the queue), in the
 // middle the orchestrator, on the right a rack for each runner (its head the runner, its big cell the work it holds now, thin lines what is next and what it
 // did before), above a bar of what waits on the user, most urgent first. Right-angled wires join them; a short light runs out along a wire while the runner's
 // work goes on, and back in the colour of what waits on the user. The states and words are the list's own (Board.tsx, TopicParts.tsx, topics.ts); what each
@@ -170,7 +170,7 @@ function build(orch: Orchestrator, board: Board, topics: Topic[], turns: Turn[],
     return { lines: shown.lines.map((line, index) => ({ ...line, slot: String(index + 1).padStart(2, '0') })), hidden: all.length - (expanded ? all.length : shown.lines.length) };
   };
   const built = racks.map(rack => {
-    // 공간 보기에서 쉬는 러너는 '완료'가 아니라 쉬는 중으로 읽힌다(Board.tsx runnerMark의 쉬는 중 문구).
+    // 스페이스 보기에서 쉬는 러너는 '완료'가 아니라 쉬는 중으로 읽힌다(Board.tsx runnerMark의 쉬는 중 문구).
     const runner = rack.runner, mark = runner.state === 'parked' ? { label: '쉬는 중', tone: 'rest' as const, tip: '세션을 닫아 두었어요. 일을 다시 받으면 대화를 이어 갑니다' } : runnerMark(runner, rack.current?.task), bays = baysOf(rack, open.includes(rack.id));
     let lines = bays.lines;
     // 러너 채팅 이름은 작업 이름을 따라 붙어 작업 제목과 같아지기 쉽다: 머리줄에는 러너의 폴더 이름(목록·RunnerDrawer와 같은 값)을 쓴다.
@@ -670,6 +670,6 @@ export function useBoardView(): [BoardViewKind, (next: BoardViewKind) => void] {
 }
 export function BoardViewSwitch({ view, onChange }: { view: BoardViewKind; onChange(next: BoardViewKind): void }) {
   return <span className="sp-seg" role="group" aria-label="보기">
-    {([['space', '공간'], ['list', '목록']] as const).map(([kind, label]) => <button type="button" key={kind} aria-pressed={view === kind} onClick={() => onChange(kind)}>{label}</button>)}
+    {([['space', '스페이스'], ['list', '목록']] as const).map(([kind, label]) => <button type="button" key={kind} aria-pressed={view === kind} onClick={() => onChange(kind)}>{label}</button>)}
   </span>;
 }

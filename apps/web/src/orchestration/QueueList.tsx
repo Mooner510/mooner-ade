@@ -8,7 +8,7 @@ import { Icon, IconButton } from '../Icon';
 import type { Board, BoardJob } from './store';
 
 export const WINDOW: Record<string, string> = { session: '5시간', weekly: '주간' };
-// 예약을 지금 실행하거나 취소한다(공간 보기의 대기열도 같은 동작).
+// 예약을 지금 실행하거나 취소한다(스페이스 보기의 대기열도 같은 동작).
 export const queueAct = (boardId: string, action: 'run' | 'cancel', job: string) => api(action === 'run' ? 'orch/queue/run' : 'orch/queue/cancel', { id: boardId, job });
 const two = (value: number) => String(value).padStart(2, '0');
 // 14:30 today, otherwise 12월 3일 14:30.

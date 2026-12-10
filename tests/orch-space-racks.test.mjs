@@ -1,4 +1,4 @@
-// 공간 보기의 랙 데이터(space-racks.ts): 러너가 다음에 맡을 작업은 그 랙의 "다음"에, 일하는 러너의 줄은 지금 하는 일이 먼저.
+// 스페이스 보기의 랙 데이터(space-racks.ts): 러너가 다음에 맡을 작업은 그 랙의 "다음"에, 일하는 러너의 줄은 지금 하는 일이 먼저.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { buildRacks } from '../apps/web/src/orchestration/space-racks.ts';

@@ -638,5 +638,5 @@ dialog.orch-config { width: min(620px, 94vw); padding: 14px 0 0; }
 :root[data-scheme=light] :is(.tp-blk, .tp-view, .orch-drawer)[data-pa] { --tint-a: color-mix(in srgb, var(--pa) 6%, transparent); --tint-m: color-mix(in srgb, var(--pm, var(--pa)) 7%, transparent); }
 @media (prefers-reduced-transparency: reduce), (prefers-contrast: more) { .tp-blk[data-pa] { background: var(--surface); } .tp-view[data-pa], .orch-drawer[data-pa] { background-image: none; } }
 
-/* 러너 서랍 제목의 러너 번호(공간 보기 랙의 번호와 같다). */
+/* 러너 서랍 제목의 러너 번호(스페이스 보기 랙의 번호와 같다). */
 .orch-runner-num { flex: none; padding: 0 4px; border: 1px solid var(--border-strong); border-radius: 3px; font: 600 11px/16px var(--mono); color: var(--muted); }

@@ -24,7 +24,7 @@ type Props = {
 export const RunnerDrawer = memo(function RunnerDrawer({ orchId, runner, hub, active, settings, onSettingsChange, onOpenSettings, pick, report, onOpenInAde, onClose, leaving }: Props) {
   const ctx = useChatCtx({ hub, projectId: runner.projectId, root: runner.root, settings, onSettingsChange, onOpenSettings, pick, report });
   const noop = useCallback(() => {}, []), mark = runnerMark(runner), open = runner.state !== 'archived' && can('project/open');
-  // 같은 폴더의 러너가 여럿이면 이름이 같다: 공간 보기 랙과 같은 번호(R3)로 구분한다.
+  // 같은 폴더의 러너가 여럿이면 이름이 같다: 스페이스 보기 랙과 같은 번호(R3)로 구분한다.
   const number = runnerNumbers(boardOf(orchId)?.runners ?? [runner]).get(runner.id);
   // The runner's project is opened on the server before the pane asks for the chat (a parked runner's project may be closed), and let go after.
   const [ready, setReady] = useState(false);
