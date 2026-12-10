@@ -11,7 +11,10 @@ export function unreadOf(ledger, seen) {
   const since = seen?.since ?? 0;
   const reports = (ledger.reports ?? []).filter(head => head.updatedAt > since && (seen?.reports?.[head.id] ?? 0) < head.updatedAt).map(head => head.id);
   // A finished task is new when it closed after `since`, or when the user opened it again (their mark is kept as 0), and not yet seen at its close.
-  const tasks = (ledger.tasks ?? []).filter(task => FINISHED.includes(task.status) && ((task.closedAt ?? 0) > since || Object.hasOwn(seen?.tasks ?? {}, task.id)) && (seen?.tasks?.[task.id] ?? 0) < (task.closedAt ?? 0)).map(task => task.id);
+  // A checked task that was opened again for a follow-up (a merge, a fix) and closed with nothing for the user to look at (`check: []`, a done one) does not come
+  // back as new: it kept coming back each time the user told the orchestrator something that went to the same card.
+  const nothingNew = task => task.status === 'done' && Array.isArray(task.check) && task.check.length === 0 && (seen?.tasks?.[task.id] ?? 0) > 0;
+  const tasks = (ledger.tasks ?? []).filter(task => FINISHED.includes(task.status) && !nothingNew(task) && ((task.closedAt ?? 0) > since || Object.hasOwn(seen?.tasks ?? {}, task.id)) && (seen?.tasks?.[task.id] ?? 0) < (task.closedAt ?? 0)).map(task => task.id);
   return { reports, tasks };
 }
 
