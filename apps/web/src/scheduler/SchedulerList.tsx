@@ -7,7 +7,7 @@ import { Icon, type IconName } from '../Icon';
 import { quickRun } from './QuickRun';
 import { schedReport } from './RunControl';
 import { editCommand } from './SchedulerView';
-import { KIND_ICON, KIND_LABEL, schedEditable, schedRunnable, needsLook, runLabel, type Command, type SchedState } from './store';
+import { KIND_ICON, KIND_LABEL, schedEditable, schedInboxable, schedRunnable, needsLook, runLabel, unseenOf, type Command, type SchedState } from './store';
 
 const MARK: Record<string, { icon?: IconName; tone: string }> = { failed: { icon: 'error', tone: 'fail' }, timeout: { icon: 'error', tone: 'fail' }, done: { icon: 'check', tone: 'done' }, attention: { icon: 'alert', tone: 'warn' } };
 
@@ -21,7 +21,7 @@ function moveFocus(event: KeyboardEvent<HTMLUListElement>) {
 }
 
 export function SchedulerList({ state, selected, compact, onSelect }: { state: SchedState | null; selected: string; compact: boolean; onSelect(id: string): void }) {
-  const commands = state?.commands ?? [];
+  const commands = state?.commands ?? [], waiting = unseenOf(state);
   const [menu, setMenu] = useState<{ x: number; y: number; items: MenuEntry[]; from: HTMLElement } | null>(null);
   // Closing the menu gives the focus back to the row it was opened from, so the keyboard can go on.
   const closeMenu = () => { const from = menu?.from; setMenu(null); if (from?.isConnected) requestAnimationFrame(() => from.focus()); };
@@ -41,9 +41,12 @@ export function SchedulerList({ state, selected, compact, onSelect }: { state: S
     <li><button type="button" className="sched-list-row sched-list-all" aria-current={!selected || undefined} title="모든 Command" onClick={() => onSelect('')}>
       <Icon name="layers" size={14} />{!compact && <span>모든 Command</span>}{!compact && <small>{commands.length}</small>}
     </button></li>
+    {schedInboxable && <li><button type="button" className="sched-list-row sched-list-inbox" aria-current={selected === 'inbox' || selected.startsWith('report:') || undefined} title={`받은 보고${waiting ? `, 결정 기다림 ${waiting}건` : ''}`} onClick={() => onSelect('inbox')}>
+      <span className="sched-icon-dot"><Icon name="bell" size={14} />{waiting > 0 && <i className="sched-unseen" aria-label={`결정 기다림 ${waiting}건`} />}</span>{!compact && <span className="sched-list-name">받은 보고</span>}{!compact && waiting > 0 && <small>{waiting}</small>}
+    </button></li>}
     {commands.map(command => {
-      const summary = state!.summary[command.id], running = summary?.running ?? 0, last = summary?.last?.status, look = last && needsLook(last, summary?.last?.outcome), mark = running ? { tone: 'work' } as { icon?: IconName; tone: string } : look ? MARK.attention : last ? MARK[last] : undefined;
-      return <li key={command.id}><button type="button" className="sched-list-row" aria-current={command.id === selected || undefined} title={`${command.name}\n${KIND_LABEL[command.kind]}${summary?.unseen ? `, 확인 필요 ${summary.unseen}개` : ''}${running ? `, 실행 중 ${running}개` : last ? `, 마지막: ${runLabel(last, summary?.last?.outcome)}` : ''}`}
+      const summary = state!.summary[command.id], running = summary?.running ?? 0, last = summary?.last?.status, look = last && needsLook(last, summary?.last?.outcome) && summary?.last?.pending, mark = running ? { tone: 'work' } as { icon?: IconName; tone: string } : look ? MARK.attention : last ? MARK[last] : undefined;
+      return <li key={command.id}><button type="button" className="sched-list-row" aria-current={command.id === selected || undefined} title={`${command.name}\n${KIND_LABEL[command.kind]}${summary?.unseen ? `, 결정 기다림 ${summary.unseen}건` : ''}${running ? `, 실행 중 ${running}개` : last ? `, 마지막: ${runLabel(last, summary?.last?.outcome, summary?.last?.ask !== undefined && !summary?.last?.pending)}` : ''}`}
         onClick={() => onSelect(command.id)} onContextMenu={openMenu(command)} onKeyDown={event => { if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) openMenu(command)(event); }}>
         <span className="sched-icon-dot"><Icon name={(command.icon || KIND_ICON[command.kind]) as IconName} size={14} />{(summary?.unseen ?? 0) > 0 && <i className="sched-unseen" aria-label={`확인 필요 ${summary!.unseen}개`} />}</span>
         {!compact && <span className="sched-list-name">{command.name}</span>}
