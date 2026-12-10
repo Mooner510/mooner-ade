@@ -144,7 +144,7 @@ export const TurnCard = memo(function TurnCard(props: CardProps) {
       {/* An earlier result of a task that opened again is only read; removing (irreversible) is not beside the check of a new one: it is on the checked result. */}
       {purge ? purgeRow(task) : turn.past ? acts([{ label: '결과 보기', run: () => onTask(task.id) }], null, [])
         : turn.done ? acts([{ label: '결과 보기', run: () => onTask(task.id) }, { label: '새 결과로 되돌리기', run: () => { looked.unack(task.id); onFold(); } }], null, removable ? [{ label: '지우기', danger: true, run: () => setPurge(true) }] : [])
-        : acts([{ label: '확인함', main: true, title: '확인한 결과로 옮겨요', run: () => { looked.ack(task.id); onFold(); } }, { label: '결과 보기', run: () => onTask(task.id) }], null, [laterItem])}
+        : acts([{ label: '확인함', main: true, title: '확인한 결과로 옮겨요', run: () => looked.ack(task.id) }, { label: '결과 보기', run: () => onTask(task.id) }], null, [laterItem])}
       {fold}
     </article>;
   }
