@@ -53,11 +53,13 @@ export function buildRacks(board: Board, topics: readonly Topic[]): Flow {
   const markOf = (cells: Cell[]) => (['need', 'stop', 'fresh'] as const).find(state => cells.some(cell => cell.owner && cell.state === state));
   const live = new Set(runners.map(runner => runner.id));
   const racks = plan.map(({ runner, now, past }): RackModel => {
-    const current = now && cellOf(now, runner.id), cells = past.map(task => cellOf(task, runner.id));
+    const current = now && cellOf(now, runner.id);
     const next = board.queue.filter(job => job.tool === 'runner_send' && job.target === runner.id && job.status === 'waiting').sort((a, b) => a.dueAt - b.dueAt);
-    const items: Item[] = [...next.map(job => ({ kind: 'next' as const, job, ...(job.taskId && tasks.get(job.taskId) && { task: tasks.get(job.taskId)! }) })), ...cells.map(cell => ({ kind: 'cell' as const, cell }))];
     const after = planned.filter(task => task.nextRunner === runner.id && task.id !== now?.id && !next.some(job => job.taskId === task.id)).sort((a, b) => a.createdAt - b.createdAt);
-    const mark = markOf([...(current ? [current] : []), ...cells]), line = (runner.status === 'working' && runner.liveLine) || runner.lastLine;
+    // 한 러너가 끝낸 작업이 다시 열려 같은 러너가 이어 맡을 계획이면 "다음" 베이에만 둔다: 지난 베이에도 나오면 같은 작업이 한 랙에 두 번 보이고 키가 겹친다.
+    const cells = past.filter(task => !after.some(item => item.id === task.id)).map(task => cellOf(task, runner.id));
+    const items: Item[] = [...next.map(job => ({ kind: 'next' as const, job, ...(job.taskId && tasks.get(job.taskId) && { task: tasks.get(job.taskId)! }) })), ...cells.map(cell => ({ kind: 'cell' as const, cell }))];
+    const mark = markOf([...(current ? [current] : []), ...cells]), line = runner.status === 'working' ? runner.liveLine : runner.lastLine; // 일하는 동안은 지금 하는 일만: 지난 턴의 답(lastLine)을 지금 하는 일처럼 보이지 않는다
     return { id: runner.id, runner, born: runner.startedAt, ...(current && { current }), items, after, ...(line && { line }), ...(mark && { mark }) };
   });
   // 대기열: 러너를 새로 시작할 예약, 실패한 예약, 있는 러너에게 갈 수 없는 메시지. 러너 확인(task_recheck)은 작업 칸의 남은 시간으로 보인다.

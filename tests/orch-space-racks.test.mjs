@@ -24,3 +24,16 @@ test('a rack line is the last answer when the runner rests, and a retired runner
   assert.deepEqual(flow.racks[0].after, []);
   assert.deepEqual(flow.waiting.map(cell => cell.task.id), ['평가']);
 });
+
+test('a task the runner finished and then planned to take again stands in the next bay only, not twice in the rack', () => {
+  // 분석 was done by r1 and reopened with r1 as its next runner: it is in `past` (r1 wrote it) and planned at once.
+  const tasks = [task('지금', { runnerIds: ['r1'] }), task('분석', { status: 'waiting', runnerIds: ['r1'], nextRunner: 'r1', createdAt: 2 })];
+  const [rack] = buildRacks(board(tasks, [runner('r1', { taskId: '지금', status: 'working' })]), []).racks;
+  assert.deepEqual(rack.after.map(item => item.id), ['분석']);
+  assert.deepEqual(rack.items.filter(item => item.kind === 'cell').map(item => item.cell.task.id), [], 'not also a past bay');
+});
+
+test('while a runner works its line is what it does now: the last answer of an earlier turn is never shown in its place', () => {
+  const flow = buildRacks(board([task('일', { runnerIds: ['r1'] })], [runner('r1', { taskId: '일', status: 'working', lastLine: '앞선 턴의 답' })]), []);
+  assert.equal(flow.racks[0].line, undefined, 'no live line yet: nothing, not the previous answer');
+});

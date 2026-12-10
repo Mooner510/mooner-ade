@@ -526,6 +526,18 @@ test('next_runner: a task a busy runner takes next is its plan, not neglect, and
   await assert.rejects(r.call('task_upsert', { task: third, status: 'waiting' }), { code: 'INVALID_INPUT' });
 });
 
+test('next_runner: a resting runner takes no plan (nothing would remind the orchestrator): it is given the task now', async t => {
+  const r = await orchRig(t);
+  const one = await r.call('runner_start', { project: r.allowed, task: '하나', new_task: { title: '하나' } });
+  const two = await made(r, '둘');
+  // Done: ADE parks the runner (a notice of its report is all that was left to say).
+  await (await r.runnerCall(r, one.runner))('task_done', { check: [], status: 'done', summary: '끝' });
+  r.runners.onChatEvent('p-allowed', one.runner, { kind: 'result', status: 'success', costUsd: 0.1, seq: 1, at: r.now() });
+  await r.until(async () => (await r.store.ledger(r.entry.id)).runners.find(item => item.id === one.runner)?.state === 'parked');
+  await assert.rejects(r.call('task_upsert', { task: two, next_runner: one.runner }), { code: 'INVALID_INPUT', message: /resting: give it the task now with runner_send/ });
+  assert.equal((await task(r, two)).nextRunner, undefined);
+});
+
 test('next_runner: naming the runner in runners puts it on the task and ends the plan; naming its own task is no plan', async t => {
   const r = await orchRig(t);
   const one = await r.call('runner_start', { project: r.allowed, task: '하나', new_task: { title: '하나' } });

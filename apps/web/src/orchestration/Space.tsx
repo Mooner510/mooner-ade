@@ -53,11 +53,11 @@ function reasonOf(task: OrchTask, now: number): CellView['reason'] | undefined {
   const wait = task.blockedOn;
   if (!wait || (task.status !== 'waiting' && task.status !== 'active')) return undefined;
   const mark = WAIT_KIND[wait.kind], tip = [mark.tip, [wait.who, wait.what].filter(Boolean).join(': ')].filter(Boolean).join('\n');
-  if (wait.kind === 'user_decision' || wait.kind === 'user_action') return { text: `${mark.label} · ${wait.what}`, short: mark.label, tone: 'need', tip };
-  if (wait.kind === 'until_time') return { text: `${mark.label} · ${wait.recheckAt ? `${clock(wait.recheckAt, now)}에 다시 시작 · ${until(wait.recheckAt - now)}` : wait.what}`, short: `${mark.label}${wait.recheckAt ? ` · ${until(wait.recheckAt - now)}` : ''}`, tip };
-  if (wait.kind === 'external') return { text: `${mark.label} · 확인 ${wait.checks ?? 0}/${RECHECKS}${wait.recheckAt ? ` · 다음 확인 ${until(wait.recheckAt - now)}` : ''}`, short: `${mark.label} · 확인 ${wait.checks ?? 0}/${RECHECKS}`, tip };
+  if (wait.kind === 'user_decision' || wait.kind === 'user_action') return { text: `${mark.label}: ${wait.what}`, short: mark.label, tone: 'need', tip };
+  if (wait.kind === 'until_time') return { text: `${mark.label}: ${wait.recheckAt ? `${clock(wait.recheckAt, now)}에 다시 시작, ${until(wait.recheckAt - now)}` : wait.what}`, short: `${mark.label}${wait.recheckAt ? ` (${until(wait.recheckAt - now)})` : ''}`, tip };
+  if (wait.kind === 'external') return { text: `${mark.label}: 확인 ${wait.checks ?? 0}/${RECHECKS}${wait.recheckAt ? `, 다음 확인 ${until(wait.recheckAt - now)}` : ''}`, short: `${mark.label}: 확인 ${wait.checks ?? 0}/${RECHECKS}`, tip };
   const left = until(wait.since + STUCK_MIN * 60_000 - now);
-  return { text: `오류 처리 중 · ${left} 내 결정으로`, short: `오류 처리 중 · ${left}`, tone: 'stop', tip };
+  return { text: `오류 처리 중, ${left} 내 결정으로`, short: `오류 처리 중 (${left})`, tone: 'stop', tip };
 }
 // Where a piece of work stands in a few words: the step it is on, else how it ended or what its runner last said.
 function lineOf(task: OrchTask, state: UnitState, said?: string) {
@@ -81,7 +81,7 @@ function linesOf<T extends { more?: number }>(items: T[], rows: number, open: bo
 // `line`: 러너의 출력 한 줄(일하는 중에는 지금 하는 일, space-racks.ts rack.line).
 function outOf(runner: BoardRunner, tone: string, now: number, line?: string): CellView['out'] | undefined {
   const first = (text?: string) => text?.split('\n').find(line => line.trim())?.trim();
-  if (tone === 'fail') return { text: `${first(runner.report?.summary) ?? '멈춤'}${runner.report ? ` · ${until(runner.report.at + STUCK_MIN * 60_000 - now)} 내 결정으로` : ''}`, tone: 'stop' };
+  if (tone === 'fail') return { text: `${first(runner.report?.summary) ?? '멈춤'}${runner.report ? `, ${until(runner.report.at + STUCK_MIN * 60_000 - now)} 내 결정으로` : ''}`, tone: 'stop' };
   if (runner.asked) return { text: first(runner.asked)!, tone: 'need' };
   if (runner.approvals) return { text: `승인 ${runner.approvals}건 기다림`, tone: 'need' };
   if (runner.loginRequired) return { text: '계정 로그인 필요', tone: 'need' };
@@ -89,7 +89,7 @@ function outOf(runner: BoardRunner, tone: string, now: number, line?: string): C
   if (runner.state === 'live' && tone === 'rest') return { text: `지시 기다림 ${span(now - (runner.lastTurnAt ?? runner.startedAt))}째` };
   return undefined;
 }
-const QUEUE_ROWS = 6, DONE_ROWS = 3;
+const QUEUE_ROWS = 6, DONE_ROWS = 3, NEXT_ROWS = 3;
 const MEASURE = canvasMeasure();
 // 에이전트 이름은 첫 글자만 대문자로(claude는 Claude).
 const agentName = (agent: string) => agent.charAt(0).toUpperCase() + agent.slice(1);
@@ -141,12 +141,12 @@ function build(orch: Orchestrator, board: Board, topics: Topic[], turns: Turn[],
     if (job.status === 'failed') return { ...base, badge: `실행 실패 ${clock(job.ranAt ?? job.dueAt, now)}`, tone: 'stop', ...(job.error && { tip: job.error }) };
     if (job.tool === 'runner_send') return { ...base, badge: '러너 없음', tone: 'stop', tip: '보낼 러너가 종료됐어요', job: job.id };
     if (job.slot) return { ...base, badge: `자리 대기 ${slotted.indexOf(job) + 1}번째`, tip: '러너 자리가 나면 바로', job: job.id };
-    if (job.cond) return { ...base, badge: `한도 초기화 대기 · ${soon(job.dueAt - now)}`, tip: `${WINDOW[job.cond.window] ?? job.cond.window} 한도 초기화 후 ${clock(job.dueAt, now)}`, job: job.id };
-    return { ...base, badge: `예약 · ${soon(job.dueAt - now)}`, tip: `${clock(job.dueAt, now)}에 실행`, job: job.id };
+    if (job.cond) return { ...base, badge: `한도 초기화 대기 ${soon(job.dueAt - now)}`, tip: `${WINDOW[job.cond.window] ?? job.cond.window} 한도 초기화 후 ${clock(job.dueAt, now)}`, job: job.id };
+    return { ...base, badge: `예약 ${soon(job.dueAt - now)}`, tip: `${clock(job.dueAt, now)}에 실행`, job: job.id };
   };
   const taskLine = (cell: Cell): QueueLine => {
     const reason = reasonOf(cell.task, now), neglected = Boolean(cell.task.neglectedAt);
-    return { key: cell.task.id, taskId: cell.task.id, title: cell.task.title, ...(cell.topic && { topicId: cell.topic.id }), badge: reason ? reason.short : `러너 없음 · ${span(now - cell.task.createdAt)}째`,
+    return { key: cell.task.id, taskId: cell.task.id, title: cell.task.title, ...(cell.topic && { topicId: cell.topic.id }), badge: reason ? reason.short : `러너 없음, ${span(now - cell.task.createdAt)}째`,
       ...(neglected ? { tone: 'stop' as const } : reason?.tone ? { tone: reason.tone } : cell.state === 'need' || cell.state === 'fresh' ? { tone: cell.state } : {}),
       tip: reason?.tip ?? (neglected ? '맡은 러너가 없어요, 오케스트레이터에게 알렸어요' : '맡은 러너가 없어요') };
   };
@@ -160,13 +160,15 @@ function build(orch: Orchestrator, board: Board, topics: Topic[], turns: Turn[],
   // 지금을 맨 위에 두는 것은 표시창 바로 아래라 둘이 한 묶음으로 읽히고, 지난 작업만 길어질 수 있어 아래에서 +N으로 접기 때문이다.
   const topicOfTask = (id: string) => topics.find(topic => topic.subs.some(sub => sub.task?.id === id));
   const baysOf = (rack: (typeof racks)[number], expanded: boolean) => {
-    const now_ = rack.current ? [{ ...cellView(rack.current, now, rack.line), current: true }] : [];
+    const now_ = rack.current ? [{ ...cellView(rack.current, now, rack.runner.status === 'working' ? undefined : rack.line), current: true }] : [];
     const next = [...rack.items.filter(item => item.kind === 'next').map(item => itemView(item, now)),
       ...rack.after.map((task): CellView => ({ key: task.id, taskId: task.id, ...(topicOfTask(task.id) && { topicId: topicOfTask(task.id)!.id }), title: task.title, state: 'wait', word: '', steps: [], shared: false, next: true }))];
     const past = rack.items.filter(item => item.kind === 'cell').map(item => itemView(item, now)), all = [...now_, ...next, ...past];
-    // 지금과 다음은 늘 보이고, 지난 작업만 접는다(작게 그릴 때는 지난 작업을 모두 +N으로, 다른 베이가 없으면 하나만).
-    const keep = crowded ? (now_.length + next.length ? 0 : 1) : ROWS, old = linesOf(past, keep, false), head = [...now_, ...next];
-    const shown = expanded ? { lines: all, more: 0 } : keep === 0 && past.length ? { lines: head.map((line, index) => index === head.length - 1 ? { ...line, more: past.length } : line), more: past.length } : { lines: [...head, ...old.lines], more: old.more };
+    // 지금은 늘 보이고, 다음은 NEXT_ROWS개까지, 지난 작업은 ROWS개까지(작게 그릴 때는 지난 작업을 모두 +N으로, 다른 베이가 없으면 하나만) 보인다.
+    // 나머지는 마지막 줄의 +N 하나로 접는다: 예약이나 이어 맡을 작업이 한 러너에 쌓여도 랙이 끝없이 커지지 않는다.
+    const keep = crowded ? (now_.length + next.length ? 0 : 1) : ROWS, nextShown = expanded ? next : next.slice(0, NEXT_ROWS), pastShown = expanded ? past : past.slice(0, keep);
+    const hiddenAll = expanded ? 0 : next.length - nextShown.length + past.length - pastShown.length, picked = [...now_, ...nextShown, ...pastShown];
+    const shown = { lines: hiddenAll && picked.length ? picked.map((line, index) => index === picked.length - 1 ? { ...line, more: hiddenAll } : line) : picked, more: hiddenAll };
     // 베이 번호(01…): 표시창 머리의 표식이 지금 읽는 베이를 가리킨다.
     return { lines: shown.lines.map((line, index) => ({ ...line, slot: String(index + 1).padStart(2, '0') })), hidden: all.length - (expanded ? all.length : shown.lines.length) };
   };
@@ -181,7 +183,7 @@ function build(orch: Orchestrator, board: Board, topics: Topic[], turns: Turn[],
     const name = nameOf(runner), since = runner.lastTurnAt ?? runner.startedAt, out = outOf(runner, mark.tone, now, rack.line);
     // 일하는 동안 마지막 출력 줄은 생겼다 사라지기를 되풀이한다: 그 동안은 자리를 잡아 두어 한 턴 안에서 높이가 들썩이지 않게.
     const holdOut = Boolean(out) || runner.status === 'working';
-    const base = rack.current && cellView(rack.current, now, rack.line), current = base && { ...base, ...(out && { out }), ...(holdOut && { hold: true }) };
+    const base = rack.current && cellView(rack.current, now, runner.status === 'working' ? undefined : rack.line), current = base && { ...base, ...(out && { out }), ...(holdOut && { hold: true }) };
     const titleFit = current ? fit.display(current, crowded) : {};
     const shape = { crowded, work: Boolean(current), steps: Boolean(current?.steps.length), out: holdOut, keys: Boolean(current?.turn), lines: lines.length, title: titleHeight(titleFit), extra: grown(lines) };
     const spent = runner.costUsd > 0 ? { text: money(runner.costUsd), tip: '이 러너가 쓴 비용' } : runner.tokens ? { text: `${tokens(runner.tokens.input + runner.tokens.output)} 토큰`, tip: '이 러너가 쓴 토큰(입력+출력)' } : undefined;
@@ -194,7 +196,7 @@ function build(orch: Orchestrator, board: Board, topics: Topic[], turns: Turn[],
       ...(runner.turns > 0 ? [{ text: `${runner.turns}턴`, tip: '일을 받아 답한 횟수' }] : []),
       ...(rested !== undefined ? [{ text: `${until(rested + keepDays * 86_400_000 - now).replace('곧', '곧 종료').replace(/ 뒤$/, ' 뒤 종료')}`, tip: `쉬는 러너는 ${keepDays}일 동안 다시 쓰이지 않으면 종료돼요` }] : []),
       ...(runner.subagents ? [{ text: `하위 에이전트 ${runner.subagents}`, tip: '지금 돌고 있는 하위 에이전트' }] : []), ...(runner.approvals ? [{ text: `승인 ${runner.approvals}건`, tip: '승인을 기다리는 도구 실행' }] : []),
-      ...(claims ? [{ text: `잡은 파일 ${claims}`, tip: '이 러너가 잡아 둔 파일·폴더' }] : []), ...(runner.contextTokens ? [{ text: `컨텍스트 ${tokens(runner.contextTokens)}`, tip: '컨텍스트로 쓰고 있는 양(토큰)' }] : [])];
+      ...(claims ? [{ text: `잡은 파일 ${claims}`, tip: '이 러너가 잡아 둔 파일과 폴더' }] : []), ...(runner.contextTokens ? [{ text: `컨텍스트 ${tokens(runner.contextTokens)}`, tip: '컨텍스트로 쓰고 있는 양(토큰)' }] : [])];
     const view: RackView = { kind: 'rack', runnerId: runner.id, number: tag(runner), agent: runner.agent, name, chat: runner.title, label: mark.label, tip: mark.tip, ...(TONE[mark.tone] && { led: TONE[mark.tone], runner: TONE[mark.tone] }), live: runner.status === 'working',
       ...(since && { since: ago(since, now) }), plate, ...(modelTag && { tag: modelTag }), facts, ...(holdOut && { out: out ?? { text: '' } }), ...(current && { current }), lines, more: rackMore, open: open.includes(rack.id), crowded, dispH: displayHeight(shape), ...(titleFit.wrap && { titleFit }), ...(rack.mark && { mark: rack.mark }), ...(settled && { dim: true }) };
     // 선은 러너가 멈췄으면 멈춤, 아니면 그 러너의 지금 작업 상태를 따른다. 맡은 일이 없거나 끝난 채면 기다림이다.
@@ -228,21 +230,21 @@ function build(orch: Orchestrator, board: Board, topics: Topic[], turns: Turn[],
   const topicOf = (id: string | null) => topics.find(topic => topic.id === id);
   for (const turn of turns) if (turn.t === 'ask') {
     const topic = topicOf(turn.topicId);
-    if (!topic) { if (!said.has('loose')) { said.add('loose'); chips.push({ key: 'loose', kind: 'need', text: '결정 · 오케스트레이터의 질문', list: true }); } continue; }
-    push({ key: turn.key, kind: 'need', text: `${turn.approval ? '승인' : '결정'} · ${topic.title}`, topicId: topic.id, ...((turn.task ?? turn.sub?.task) && { taskId: (turn.task ?? turn.sub!.task)!.id }), tab: 'turn' }, topic.id);
+    if (!topic) { if (!said.has('loose')) { said.add('loose'); chips.push({ key: 'loose', kind: 'need', text: '결정: 오케스트레이터의 질문', list: true }); } continue; }
+    push({ key: turn.key, kind: 'need', text: `${turn.approval ? '승인' : '결정'}: ${topic.title}`, topicId: topic.id, ...((turn.task ?? turn.sub?.task) && { taskId: (turn.task ?? turn.sub!.task)!.id }), tab: 'turn' }, topic.id);
   }
   const open_ = (task: OrchTask) => task.status === 'active' || task.status === 'waiting';
   for (const task of board.tasks) if (open_(task) && (task.blockedOn?.kind === 'user_decision' || task.blockedOn?.kind === 'user_action')) {
     const topic = topics.find(item => item.subs.some(sub => sub.task?.id === task.id));
-    push({ key: `w:${task.id}`, kind: task.blockedOn.kind === 'user_decision' ? 'need' : 'action', text: `${task.blockedOn.kind === 'user_decision' ? '결정' : '직접 할 일'} · ${task.blockedOn.what}`, tip: task.title, taskId: task.id, ...(topic && { topicId: topic.id, tab: 'turn' }) }, topic?.id);
+    push({ key: `w:${task.id}`, kind: task.blockedOn.kind === 'user_decision' ? 'need' : 'action', text: `${task.blockedOn.kind === 'user_decision' ? '결정' : '직접 할 일'}: ${task.blockedOn.what}`, tip: task.title, taskId: task.id, ...(topic && { topicId: topic.id, tab: 'turn' }) }, topic?.id);
   }
-  for (const rack of racks) if (rack.runner.loginRequired) chips.push({ key: `l:${rack.id}`, kind: 'action', text: `직접 할 일 · ${tag(rack.runner)} ${nameOf(rack.runner)} 계정 로그인`, runnerId: rack.id });
+  for (const rack of racks) if (rack.runner.loginRequired) chips.push({ key: `l:${rack.id}`, kind: 'action', text: `직접 할 일: ${tag(rack.runner)} ${nameOf(rack.runner)} 계정 로그인`, runnerId: rack.id });
   const cells = [...racks.flatMap(rack => [...(rack.current ? [rack.current] : []), ...rack.items.flatMap(item => item.kind === 'cell' ? [item.cell] : [])]), ...waiting];
-  for (const cell of cells) if (cell.owner && cell.state === 'fresh' && cell.topic) push({ key: `f:${cell.task.id}`, kind: 'fresh', text: `새 결과 · ${cell.task.title}`, topicId: cell.topic.id, taskId: cell.task.id, tab: 'turn' }, cell.topic.id);
-  for (const rack of racks) if (runnerMark(rack.runner, rack.current?.task).tone === 'fail') chips.push({ key: `s:${rack.id}`, kind: 'stop', text: `멈춤 · ${tag(rack.runner)} ${nameOf(rack.runner)}${rack.runner.report ? ` (${until(rack.runner.report.at + STUCK_MIN * 60_000 - now)} 결정으로)` : ''}`, tip: rack.runner.report?.summary, runnerId: rack.id });
+  for (const cell of cells) if (cell.owner && cell.state === 'fresh' && cell.topic) push({ key: `f:${cell.task.id}`, kind: 'fresh', text: `새 결과: ${cell.task.title}`, topicId: cell.topic.id, taskId: cell.task.id, tab: 'turn' }, cell.topic.id);
+  for (const rack of racks) if (runnerMark(rack.runner, rack.current?.task).tone === 'fail') chips.push({ key: `s:${rack.id}`, kind: 'stop', text: `멈춤: ${tag(rack.runner)} ${nameOf(rack.runner)}${rack.runner.report ? ` (${until(rack.runner.report.at + STUCK_MIN * 60_000 - now)} 결정으로)` : ''}`, tip: rack.runner.report?.summary, runnerId: rack.id });
   for (const task of board.tasks) if (open_(task) && task.blockedOn?.kind === 'error') {
     const topic = topics.find(item => item.subs.some(sub => sub.task?.id === task.id));
-    chips.push({ key: `e:${task.id}`, kind: 'stop', text: `멈춤 · ${task.title} (${until(task.blockedOn.since + STUCK_MIN * 60_000 - now)} 결정으로)`, tip: task.blockedOn.what, taskId: task.id, ...(topic && { topicId: topic.id }) });
+    chips.push({ key: `e:${task.id}`, kind: 'stop', text: `멈춤: ${task.title} (${until(task.blockedOn.since + STUCK_MIN * 60_000 - now)} 결정으로)`, tip: task.blockedOn.what, taskId: task.id, ...(topic && { topicId: topic.id }) });
   }
   // 사용 한도에 닿아 쉬는 범위도 내 차례다(코어의 "내 차례 N"이 센다): 누르면 위의 사용 제한 알림으로 간다.
   for (const stop of board.stops) chips.push({ key: `p:${stop.id}`, kind: 'stop', text: `${stop.label} 도달`, tip: '정한 사용 한도에 닿아 러너가 쉬고 있어요', spend: true });
@@ -252,7 +254,7 @@ function build(orch: Orchestrator, board: Board, topics: Topic[], turns: Turn[],
   // 러너 표시등 판: 번호 순서로 모든 러너(종료된 러너는 꺼진 등으로 자리를 지켜 번호가 1부터 이어진다). 마우스를 올리면 어느 러너인지와 상태.
   const lights = [...board.runners].sort((a, b) => (numbers.get(a.id) ?? 0) - (numbers.get(b.id) ?? 0)).map(runner => {
     const gone = runner.state === 'archived' || Boolean(runner.detached), mark = runnerMark(runner, board.tasks.find(task => task.id === runner.taskId));
-    return { id: runner.id, n: tag(runner), ...(!gone && TONE[mark.tone] && { state: TONE[mark.tone] }), gone, tip: `${tag(runner)} ${nameOf(runner)} · ${gone ? mark.label : runner.state === 'parked' ? '쉬는 중' : mark.label}` };
+    return { id: runner.id, n: tag(runner), ...(!gone && TONE[mark.tone] && { state: TONE[mark.tone] }), gone, tip: `${tag(runner)} ${nameOf(runner)}: ${gone ? mark.label : runner.state === 'parked' ? '쉬는 중' : mark.label}` };
   });
   const running = board.tasks.filter(task => task.status === 'active' && !task.blockedOn).length;
   // 진행 줄 제목도 두 줄까지 접고, 늘어난 만큼 오케스트레이터가 아래로 길어진다.
@@ -275,7 +277,7 @@ function readKept(orchId: string): Kept {
 }
 const writeKept = (orchId: string, kept: Kept) => { try { if (Object.keys(kept.places).length || kept.view || kept.open.length) localStorage.setItem(keptKey(orchId), JSON.stringify({ v: KEPT_V, ...kept })); else localStorage.removeItem(keptKey(orchId)); } catch { /* 저장이 막혀도 이번 화면에서는 그대로다 */ } };
 
-const WIRE_SAYS: Record<UnitState, string> = { run: '오케스트레이터가 일을 보내고 있어요', need: '결정·물음이 왔어요', fresh: '새 결과가 왔어요', stop: '멈췄어요', wait: '차례를 기다려요', done: '' };
+const WIRE_SAYS: Record<UnitState, string> = { run: '오케스트레이터가 일을 보내고 있어요', need: '결정이나 물음이 왔어요', fresh: '새 결과가 왔어요', stop: '멈췄어요', wait: '차례를 기다려요', done: '' };
 const PORT = (point: Point, state: string, key: string) => <rect key={key} className="sp-port" data-state={state} x={point.x - 3} y={point.y - 4.5} width={6} height={9} rx={1.5} />;
 const Wires = memo(function Wires({ nodes, kinds, sections }: { nodes: SpaceNode[]; kinds: Map<string, Built>; sections: Section[] }) {
   const core = nodes.find(node => node.id === CORE_ID);
@@ -332,14 +334,14 @@ function Legend() {
     {open && <ul>
       <li><svg width="28" height="8" aria-hidden="true"><path className="sp-wire" d="M0,4 L28,4" /><path className="sp-pulse" data-still="" d="M8,4 L14,4" /></svg>일을 보냄 (진행 중)</li>
       <li><svg width="28" height="8" aria-hidden="true"><path className="sp-wire" d="M0,4 L28,4" /><path className="sp-pulse" data-back="fresh" data-still="" d="M14,4 L20,4" /></svg>새 결과가 옴</li>
-      <li><svg width="28" height="8" aria-hidden="true"><path className="sp-wire" d="M0,4 L28,4" /><path className="sp-pulse" data-back="need" data-still="" d="M14,4 L20,4" /></svg>결정·물음이 옴</li>
+      <li><svg width="28" height="8" aria-hidden="true"><path className="sp-wire" d="M0,4 L28,4" /><path className="sp-pulse" data-back="need" data-still="" d="M14,4 L20,4" /></svg>결정이나 물음이 옴</li>
       <li><svg width="28" height="8" aria-hidden="true"><path className="sp-wire" data-state="stop" d="M0,4 L28,4" /></svg>멈춤</li>
       <li><svg width="28" height="8" aria-hidden="true"><path className="sp-wire" data-state="wait" d="M0,4 L28,4" /></svg>대기</li>
-      <li>왼쪽 = 들어올 일 · 가운데 = 오케스트레이터 · 오른쪽 = 러너</li>
-      <li>랙 = 러너 · 큰 칸 = 지금 작업 · 얇은 줄 = 다음·지난 작업</li>
+      <li>왼쪽 = 들어올 일, 가운데 = 오케스트레이터, 오른쪽 = 러너</li>
+      <li>랙 = 러너, 큰 칸 = 지금 작업, 얇은 줄 = 다음과 지난 작업</li>
       <li>R번호 = 러너를 만든 순서(쉬거나 종료돼도 그대로)</li>
-      <li>흐린 랙 = 다 끝난 러너(쉬는 중이고 확인할 것·남은 일 없음), 아래 '끝난 러너' 칸에</li>
-      <li>랙 테두리 = 러너 상태 · 작업 칸 테두리 = 작업 상태</li>
+      <li>흐린 랙 = 다 끝난 러너(쉬는 중이고 확인할 것과 남은 일 없음), 아래 '끝난 러너' 칸에</li>
+      <li>랙 테두리 = 러너 상태, 작업 칸 테두리 = 작업 상태</li>
       <li><span className="sp-legend-leds"><i className="sp-led" data-s="need" />결정<i className="sp-led" data-s="fresh" />새 결과<i className="sp-led" data-s="stop" />멈춤<i className="sp-led" data-s="run" />진행 중<i className="sp-led" data-s="ok" />끝남<i className="sp-led" />쉼</span></li>
     </ul>}
   </div>;
@@ -350,7 +352,7 @@ function TurnBar({ board, failure, orchId, chips, onChip, onInset }: { board: Bo
   const box = useRef<HTMLDivElement>(null), row = useRef<HTMLSpanElement>(null), probe = useRef<HTMLSpanElement>(null);
   const [fit, setFit] = useState(chips.length), [open, setOpen] = useState(false);
   const waiting = board.queue.filter(job => job.status === 'waiting' && job.tool !== 'task_recheck').length;
-  const facts = [...(waiting ? [`예약 ${waiting}`] : []), ...(board.stops.length ? [`지출 정지 ${board.stops.length}`] : []), ...(board.totals.turns ? [`${money(board.totals.costUsd)} · ${board.totals.turns}턴`] : [])];
+  const facts = [...(waiting ? [`예약 ${waiting}`] : []), ...(board.stops.length ? [`지출 정지 ${board.stops.length}`] : []), ...(board.totals.turns ? [`${money(board.totals.costUsd)}, ${board.totals.turns}턴`] : [])];
   const shown = Boolean(failure || board.stops.length || chips.length || facts.length), key = chips.map(chip => chip.key + chip.text).join('|');
   // 한 줄에 들어가는 만큼만 보이고 나머지는 +N: 보이지 않는 줄에 모든 칩을 놓아 폭을 잰다(급한 순서라 앞쪽이 남는다).
   useLayoutEffect(() => {
@@ -392,7 +394,7 @@ function TurnBar({ board, failure, orchId, chips, onChip, onInset }: { board: Bo
       <span ref={row} className="sp-chips">{visible.map(chip)}
         {(hidden > 0 || open) && <button type="button" className="sp-chip sp-chip-more" aria-expanded={open} title={open ? '접기 (Esc)' : '모두 보기'} onClick={() => setOpen(now => !now)}>{open ? '접기' : `+${hidden}`}</button>}</span>
       <span ref={probe} className="sp-chips sp-chips-probe" aria-hidden="true">{chips.map(item => <span key={item.key} className="sp-chip" data-kind={item.kind}>{item.text}</span>)}</span>
-      {facts.length > 0 && <small>{facts.join(' · ')}</small>}
+      {facts.length > 0 && <small>{facts.join(', ')}</small>}
     </div>}
   </div>;
 }

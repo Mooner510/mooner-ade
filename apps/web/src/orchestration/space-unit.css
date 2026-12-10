@@ -97,7 +97,7 @@ button.sp-rack-name:hover .sp-folder, button.sp-rack-name:hover .sp-num { text-d
 .sp-d-status b[data-tone=run] { color: var(--d-run); } .sp-d-status b[data-tone=need] { color: var(--d-need); } .sp-d-status b[data-tone=done] { color: var(--d-fresh); } .sp-d-status b[data-tone=stop] { color: var(--d-stop); }
 /* 표시창 맨 아랫줄의 수치(비용·턴·컨텍스트…): 첫 줄이 넘치지 않게 따로 둔다. */
 .sp-d-facts { height: 16px; font: 10.5px/16px var(--mono); color: var(--sp-screen-dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.sp-d-facts span + span::before { content: " · "; }
+.sp-d-facts span + span::before { content: ", "; }
 /* 표시창이 지금 읽는 베이 번호. */
 .sp-d-bay { flex: none; padding: 0 4px; border: 1px solid var(--sp-screen-rail); border-radius: 2px; font: 9.5px/13px var(--mono); color: var(--sp-screen-dim); }
 .sp-disp .sp-cell-top { display: flex; align-items: center; gap: 8px; height: 22px; }

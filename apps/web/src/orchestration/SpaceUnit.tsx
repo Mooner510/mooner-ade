@@ -109,7 +109,7 @@ const Rack = memo(function Rack({ id, view, h, picked, cursor, at }: { id: strin
   return <div ref={box} className="sp-unit sp-rack" data-runner={view.runner} data-dim={view.dim || undefined} data-medium={view.crowded || undefined} data-cursor={here(-1) || undefined} style={{ height: h }} aria-label={view.number ? `${view.number} ${view.name}` : view.name}>
     <div className="sp-head">
       {view.runnerId
-        ? <button type="button" className="sp-rack-name nodrag" title={`${view.number} · ${view.chat}\n러너 대화 보기`} onClick={() => acts.onRunner(view.runnerId!)}><Led state={view.led} /><span className="sp-num">{view.number}</span><span className="sp-folder">{view.name}</span></button>
+        ? <button type="button" className="sp-rack-name nodrag" title={`${view.chat}\n러너 대화 보기`} onClick={() => acts.onRunner(view.runnerId!)}><Led state={view.led} /><span className="sp-num">{view.number}</span><span className="sp-folder">{view.name}</span></button>
         : <span className="sp-rack-name"><Led /><span className="sp-folder" data-title="">{view.name}</span></span>}
       <span className="sp-r"><Vent />{!view.runnerId && <code className="sp-count">{view.count}</code>}</span>
     </div>
@@ -141,7 +141,7 @@ export const Unit = memo(function Unit({ id, data }: NodeProps<SpaceNode>) {
   if (view.kind === 'retired') return <div className="sp-unit sp-rack sp-retired" style={{ height: data.h }} data-cursor={(data.cursor && (!view.open || data.at === -1)) || undefined} aria-label="종료된 러너">
     <div className="sp-head"><button type="button" className="sp-rack-name nodrag" aria-expanded={view.open} onClick={() => acts.onFold(id)}><Led /><span className="sp-folder" data-title="">종료된 러너</span><Icon name={view.open ? 'chevronDown' : 'chevronRight'} size={12} /></button><span className="sp-r"><code className="sp-count">{view.runners.length}</code></span></div>
     {view.open && <div className="sp-lines">{view.runners.map((runner, index) => <div key={runner.id} className="sp-line" data-state="done" data-cursor={(data.cursor && data.at === index) || undefined}>
-      <button type="button" className="sp-name nodrag" title={`${runner.number} · ${runner.chat}\n러너 대화 보기`} onClick={() => acts.onRunner(runner.id)}><code className="sp-num">{runner.number}</code> {runner.name}</button><span className="sp-r"><span className="sp-word">{runner.label}</span></span>
+      <button type="button" className="sp-name nodrag" title={`${runner.chat}\n러너 대화 보기`} onClick={() => acts.onRunner(runner.id)}><code className="sp-num">{runner.number}</code> {runner.name}</button><span className="sp-r"><span className="sp-word">{runner.label}</span></span>
     </div>)}</div>}
   </div>;
   // 러너 표시등 판: 등 하나가 러너 하나, 아래에 번호를 새긴다. 종료된 러너는 꺼진 등으로 자리를 지키고, 많으면 줄을 바꿔 늘어난다.
