@@ -40,7 +40,7 @@ function TopicNav({ orchId }: { orchId: string }) {
   // its state), the orchestrator's other screens under a rule. Before, the overview sat on the topics' line and read as one more of them.
   return <div className="orch-nav-list" role="group" aria-label="화면">
     <button type="button" className="orch-nav all" aria-current={screen.kind === 'all' || undefined} onClick={() => go(orchId, { kind: 'all' })}>
-      <Icon name="layers" size={13} /><span className="orch-nav-t">전체 보기</span>{need > 0 && <em className="orch-nav-n" data-tier="ask" aria-label={`확인 필요 ${need}개`}>{need}</em>}{working > 0 && <em className="orch-nav-n" data-tier="work" aria-label={`진행 중 ${working}개`}>{working}</em>}</button>
+      <Icon name="layers" size={13} /><span className="orch-nav-t">전체 보기</span>{need > 0 && <em className="orch-nav-n" data-tier="ask" aria-label={`확인 필요 ${need}개`} title={`확인 필요 ${need}개`}>{need}</em>}{working > 0 && <em className="orch-nav-n" data-tier="work" aria-label={`진행 중 ${working}개`} title={`진행 중 ${working}개`}>{working}</em>}</button>
     <div className="orch-nav-sec" role="group" aria-labelledby={`orch-nav-h-${orchId}`}>
       <p className="orch-nav-h" id={`orch-nav-h-${orchId}`}>작업{topics.length > 0 && <small>{topics.length}</small>}</p>
       {topics.length ? <div className="orch-nav-items">{live.map(row)}
