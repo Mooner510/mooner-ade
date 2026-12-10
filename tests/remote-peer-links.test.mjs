@@ -3,13 +3,15 @@ import assert from 'node:assert/strict';
 import { createPeerLinks } from '../apps/desktop/src/remote-peer-links.js';
 
 // A fake client of remote-link.js: it only keeps the links it was asked for, and the test opens, closes and calls them by hand.
-function setup({ hosts = [], marker: initial = null, signedIn = true } = {}) {
+// follow: the client keeps the scope the other PC gives (remote-link.js setScope); without it, the fake is a client from before that.
+function setup({ hosts = [], marker: initial = null, signedIn = true, follow = false } = {}) {
   const store = { hosts: hosts.map(host => ({ ...host })), reads: 0 };
   const links = [];
   const remote = {
     signedIn,
     pairedHosts() { store.reads += 1; return store.hosts.map(host => ({ ...host })); },
     pairedHost(hostId) { store.reads += 1; return store.hosts.find(host => host.hostId === hostId) ?? null; },
+    ...(follow && { setScope(hostId, scope) { const host = store.hosts.find(item => item.hostId === hostId); if (!host || host.scope === scope) return false; host.scope = scope; return true; } }),
     link(hostId, on, options) {
       const link = { hostId, on, options, open: false, hello: null, closed: false, calls: [], close() { link.closed = true; link.open = false; }, call(action, input, ms) { link.calls.push({ action, input, ms }); return Promise.resolve({ ok: true }); } };
       links.push(link);
@@ -106,6 +108,27 @@ test('the other PC\'s requests come in with the id of this link, only over an op
   assert.deepEqual(link.on.peer('send', { text: 'hi', peer: { id: 'forged', scope: 'control' } }), { ok: true });
   assert.deepEqual(t.peers[0].peer, { id: 'h:a', name: 'PC-A', scope: 'peer' }, 'the sender is the link, never what the request names');
   assert.equal(t.peers[0].action, 'send');
+});
+
+test('a message-only pairing the other PC changed to control or view follows it: the link ends, and the PC is opened in a window as any such PC', () => {
+  const t = setup({ follow: true, hosts: [peerHost('a', 'PC-A'), peerHost('b', 'PC-B'), { hostId: 'c', name: 'PC-C', scope: 'control', bus: true }] });
+  t.peerLinks.sync({ force: true });
+  const [a, b, c] = t.links;
+  t.up(a, 'control');
+  assert.ok(a.closed);
+  assert.equal(t.store.hosts[0].scope, 'control', 'the pairing now says what that PC gives');
+  assert.equal(t.peerLinks.stateOf('a'), null, 'no message link is kept for it any more');
+  assert.deepEqual(t.marker.value, { hosts: ['b', 'c'] });
+  t.up(b, 'view');
+  assert.equal(t.store.hosts[1].scope, 'view');
+  assert.equal(t.peerLinks.stateOf('b'), null);
+  // A control pairing that keeps a message link, answered with control: that PC's plugin does not know the link. The pairing is left as it is.
+  t.up(c, 'control');
+  assert.ok(c.closed);
+  assert.equal(t.store.hosts[2].scope, 'control');
+  assert.equal(t.peerLinks.stateOf('c').state, 'ended');
+  assert.match(t.peerLinks.stateOf('c').reason, /설정 → 플러그인 → 원격 접속을 최신 버전으로 업데이트/);
+  assert.equal(t.links.length, 3, 'nothing is opened again by itself');
 });
 
 test('call() goes out over an open link and says NOT_CONNECTED otherwise', async () => {

@@ -485,6 +485,16 @@ export function createRemoteClient({ store, baseUrl = process.env.ADE_HUB_URL ||
       if (!hosts.some(host => host.hostId === hostId)) throw fail('페어링하지 않은 PC입니다.', 'NOT_PAIRED');
       save({ ...state(), hosts: hosts.map(host => host.hostId !== hostId ? host : on ? { ...host, bus: true } : (({ bus, ...rest }) => rest)(host)) });
     },
+    // The other PC changed what it gives this one (its 원격 접속 settings: "메시지 전용으로", "제어 허용"…), seen in the hello of a link that pinned its key.
+    // The pairing follows, so this PC opens a window or keeps a message link as that PC now allows. Nothing widens here: that PC enforces its own scope.
+    // false when nothing changed. A message-only pairing needs no `bus` mark (its link is kept anyway).
+    setScope(hostId, scope) {
+      if (!SCOPES.includes(scope)) return false;
+      const hosts = state().hosts, host = hosts.find(item => item.hostId === hostId);
+      if (!host || host.scope === scope) return false;
+      save({ ...state(), hosts: hosts.map(item => item.hostId !== hostId ? item : (({ bus, ...rest }) => ({ ...rest, scope, ...(scope === 'control' && bus === true && { bus: true }) }))(item)) });
+      return true;
+    },
 
     // The link to a paired PC. `on`: { state(open), message(text), closed({ code, message }) }.
     // `options.backoff`: a link that is meant to stay up all day (message only) waits longer between tries than a window the person is looking at.

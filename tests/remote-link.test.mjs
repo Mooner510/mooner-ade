@@ -353,3 +353,19 @@ test('a message link asks for the bus alone in its start, and a control pairing 
   assert.equal('bus' in store.value.hosts[0], false);
   assert.throws(() => client.setBus('nobody', true), { code: 'NOT_PAIRED' });
 });
+
+test('the pairing follows the scope the PC gives now: a known scope only, the bus mark only where it still means something', async t => {
+  const { client, store } = await paired(t);
+  const before = store.value.hosts[0].scope;
+  assert.equal(client.setScope('host-1', before), false, 'the same scope changes nothing');
+  assert.equal(client.setScope('host-1', 'root'), false, 'a scope this app does not know is never stored');
+  assert.equal(client.setScope('host-1', undefined), false);
+  assert.equal(client.setScope('nobody', 'peer'), false);
+  client.setScope('host-1', 'control');
+  client.setBus('host-1', true);
+  assert.equal(client.setScope('host-1', 'peer'), true);
+  assert.equal(client.pairedHost('host-1').scope, 'peer');
+  assert.equal('bus' in store.value.hosts[0], false, 'a message-only pairing keeps its link without the mark');
+  assert.equal(client.setScope('host-1', 'view'), true);
+  assert.equal(client.pairedHost('host-1').scope, 'view');
+});
