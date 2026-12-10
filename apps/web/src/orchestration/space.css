@@ -57,13 +57,20 @@
 .sp-turns > small { flex: none; margin-left: auto; line-height: 24px; font: 11px var(--mono); color: var(--muted); white-space: nowrap; }
 
 .sp-wires { position: absolute; left: 0; top: 0; width: 1px; height: 1px; overflow: visible; pointer-events: none; }
-.sp-wire { fill: none; stroke: var(--border-strong); stroke-width: 1.25; }
-.sp-wire[data-state=wait] { stroke-dasharray: 2 5; }
-.sp-pulse { fill: none; stroke: var(--sp-led-run); stroke-width: 1.6; stroke-linecap: round; stroke-dasharray: 5 95; animation: sp-flow 3.2s linear infinite; }
+.sp-wire { fill: none; stroke: var(--border-strong); stroke-width: 1.75; stroke-linejoin: round; }
+.sp-wire[data-state=wait] { stroke-dasharray: 2 5; stroke-width: 1.5; }
+/* 선 색이 곧 상태다: 진행 중은 파랑, 결정·물음은 주황, 새 결과는 초록, 멈춤은 빨강. 빛 조각이 지나가지 않는 순간에도 어느 선이 살아 있는지 보인다. */
+.sp-wire[data-state=run] { stroke: color-mix(in srgb, var(--sp-led-run) 70%, var(--border-strong)); }
+.sp-wire[data-state=need] { stroke: color-mix(in srgb, var(--sp-need) 65%, var(--border-strong)); }
+.sp-wire[data-state=fresh] { stroke: color-mix(in srgb, var(--sp-fresh) 65%, var(--border-strong)); }
+.sp-wire[data-state=stop] { stroke: var(--sp-stop); }
+.sp-pulse { fill: none; stroke: var(--sp-led-run); stroke-width: 2.6; stroke-linecap: round; stroke-dasharray: 8 92; animation: sp-flow 3.2s linear infinite; }
 .sp-pulse[data-back] { stroke: var(--sp-need); animation-name: sp-flow-back; animation-duration: 4.2s; }
 .sp-pulse[data-back=fresh] { stroke: var(--sp-fresh); }
-.sp-wire[data-state=stop] { stroke: var(--sp-stop); }
 .sp-pulse[data-still] { stroke-dasharray: none; animation: none; }
+.sp-arrow { fill: var(--border-strong); stroke: none; }
+.sp-arrow[data-state=run] { fill: var(--sp-led-run); } .sp-arrow[data-state=need] { fill: var(--sp-need); } .sp-arrow[data-state=fresh] { fill: var(--sp-fresh); } .sp-arrow[data-state=stop] { fill: var(--sp-stop); }
+.sp-arrow[data-state=wait] { fill: var(--faint); }
 /* 선 위에 마우스를 올리면 한 줄 설명이 뜨게, 보이지 않는 굵은 선을 하나 더 둔다. */
 .sp-hit { fill: none; stroke: transparent; stroke-width: 10; pointer-events: stroke; }
 @keyframes sp-flow { from { stroke-dashoffset: 100; } to { stroke-dashoffset: 0; } }
@@ -74,7 +81,7 @@
 /* 러너 칸: 랙들 뒤의 옅은 단색 면과 1px 테두리, 위 모서리에 새긴 이름과 개수. 선과 랙의 클릭은 그대로 지나간다. */
 .sp-section { position: absolute; box-sizing: border-box; padding: 5px 12px; border: 1px solid color-mix(in srgb, var(--fg) 11%, transparent); border-radius: 10px; pointer-events: none;
   background: color-mix(in srgb, var(--fg) 2.5%, transparent); display: flex; align-items: center; align-content: flex-start; flex-wrap: wrap; gap: 8px; font: 650 12.5px/16px var(--mono); letter-spacing: .06em; color: var(--sp-engrave-strong); white-space: nowrap; }
-.sp-section span { height: 16px; }
+.sp-section span { position: relative; top: 1px; height: 16px; }
 /* 개수는 머리줄의 개수 칸과 같은 작은 표시창. */
 .sp-section code { min-width: 22px; padding: 0 5px; border: 1px solid var(--sp-line); border-radius: 2px; background: var(--sp-screen); color: var(--sp-screen-fg); font: 11px/14px var(--mono); letter-spacing: 0; text-align: center; }
 :root[data-scheme=light] .sp-section { border-color: color-mix(in srgb, var(--fg) 16%, transparent); background: color-mix(in srgb, var(--fg) 3%, transparent); }

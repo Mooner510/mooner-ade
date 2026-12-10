@@ -9,7 +9,6 @@ import '@xyflow/react/dist/style.css';
 import { basename } from '../api';
 import { Icon } from '../Icon';
 import { money, runnerMark, tokens, WAIT_KIND } from './Board';
-import { effortLabel, shortModel } from '../chat-model';
 import { MOTION, reducedMotion } from './motion';
 import { clock, queueAct, SpendStops, WINDOW } from './QueueList';
 import { waitWords } from './TopicParts';
@@ -92,6 +91,8 @@ function outOf(runner: BoardRunner, tone: string, now: number, line?: string): C
 }
 const QUEUE_ROWS = 6, DONE_ROWS = 3;
 const MEASURE = canvasMeasure();
+// 에이전트 이름은 첫 글자만 대문자로(claude는 Claude).
+const agentName = (agent: string) => agent.charAt(0).toUpperCase() + agent.slice(1);
 // 제목을 재는 글꼴은 화면의 것을 그대로 읽는다(space-unit.css의 크기·굵기와 같게).
 type Text = { measure: Measure; body: string; mono: string };
 const textOf = (): Text => ({ measure: MEASURE, body: getComputedStyle(document.body).fontFamily, mono: getComputedStyle(document.documentElement).getPropertyValue('--mono').trim() || 'monospace' });
@@ -188,14 +189,14 @@ function build(orch: Orchestrator, board: Board, topics: Topic[], turns: Turn[],
     const rested = runner.state === 'parked' ? runner.closedAt : undefined;
     const claims = board.claims.filter(claim => claim.runnerId === runner.id).length;
     // 바뀌지 않는 것은 이름판에 새기고(에이전트·모델·작업 폴더), 바뀌는 것은 표시창에 띄운다(비용·턴·컨텍스트…).
-    const plate = [runner.agent.toUpperCase(), ...(runner.model ? [`${shortModel(runner.model)}${runner.effort ? ` ${effortLabel(runner.effort)}` : ''}`] : []), ...(runner.worktree ? ['작업 폴더 따로'] : [])];
+    const plate = [agentName(runner.agent), ...(runner.worktree ? ['작업 폴더 따로'] : [])], modelTag = runner.model || runner.effort ? { model: runner.model ?? null, effort: runner.effort ?? null } : undefined;
     const facts = [...(spent ? [spent] : []),
       ...(runner.turns > 0 ? [{ text: `${runner.turns}턴`, tip: '일을 받아 답한 횟수' }] : []),
       ...(rested !== undefined ? [{ text: `${until(rested + keepDays * 86_400_000 - now).replace('곧', '곧 종료').replace(/ 뒤$/, ' 뒤 종료')}`, tip: `쉬는 러너는 ${keepDays}일 동안 다시 쓰이지 않으면 종료돼요` }] : []),
       ...(runner.subagents ? [{ text: `하위 에이전트 ${runner.subagents}`, tip: '지금 돌고 있는 하위 에이전트' }] : []), ...(runner.approvals ? [{ text: `승인 ${runner.approvals}건`, tip: '승인을 기다리는 도구 실행' }] : []),
       ...(claims ? [{ text: `잡은 파일 ${claims}`, tip: '이 러너가 잡아 둔 파일·폴더' }] : []), ...(runner.contextTokens ? [{ text: `컨텍스트 ${tokens(runner.contextTokens)}`, tip: '컨텍스트로 쓰고 있는 양(토큰)' }] : [])];
     const view: RackView = { kind: 'rack', runnerId: runner.id, number: tag(runner), agent: runner.agent, name, chat: runner.title, label: mark.label, tip: mark.tip, ...(TONE[mark.tone] && { led: TONE[mark.tone], runner: TONE[mark.tone] }), live: runner.status === 'working',
-      ...(since && { since: ago(since, now) }), plate, facts, ...(holdOut && { out: out ?? { text: '' } }), ...(current && { current }), lines, more: rackMore, open: open.includes(rack.id), crowded, dispH: displayHeight(shape), ...(titleFit.wrap && { titleFit }), ...(rack.mark && { mark: rack.mark }), ...(settled && { dim: true }) };
+      ...(since && { since: ago(since, now) }), plate, ...(modelTag && { tag: modelTag }), facts, ...(holdOut && { out: out ?? { text: '' } }), ...(current && { current }), lines, more: rackMore, open: open.includes(rack.id), crowded, dispH: displayHeight(shape), ...(titleFit.wrap && { titleFit }), ...(rack.mark && { mark: rack.mark }), ...(settled && { dim: true }) };
     // 선은 러너가 멈췄으면 멈춤, 아니면 그 러너의 지금 작업 상태를 따른다. 맡은 일이 없거나 끝난 채면 기다림이다.
     const state: UnitState = mark.tone === 'fail' ? 'stop' : !settled && rack.current && rack.current.state !== 'done' ? rack.current.state : 'wait';
     return { rack, settled, view, state, name: `${tag(runner)} ${name}`, h: rackHeight(shape), items: lines as Partial<CellView>[] };
@@ -254,7 +255,7 @@ function build(orch: Orchestrator, board: Board, topics: Topic[], turns: Turn[],
   const running = board.tasks.filter(task => task.status === 'active' && !task.blockedOn).length;
   // 진행 줄 제목도 두 줄까지 접고, 늘어난 만큼 오케스트레이터가 아래로 길어진다.
   const coreRows = rows.slice(0, 3).map(row => ({ ...row, lines: fit.row(row) })), grow = coreGrow(coreRows.map(row => row.lines));
-  units.push({ id: CORE_ID, state: led, title: orch.title, h: CORE_H + grow, items: [], view: { kind: 'core', title: orch.title, code: orch.agent.toUpperCase(), led, working: counts.working, max, need, running, queued: queued.length, tone: ask, rows: coreRows, screenH: CORE_SCREEN + grow } });
+  units.push({ id: CORE_ID, state: led, title: orch.title, h: CORE_H + grow, items: [], view: { kind: 'core', title: orch.title, code: agentName(orch.agent), agent: orch.agent, led, working: counts.working, max, need, running, queued: queued.length, tone: ask, rows: coreRows, screenH: CORE_SCREEN + grow } });
   if (lights.length) { const slot = slots.find(item => item.id === LIGHTS_ID); if (slot) units.push({ id: LIGHTS_ID, state: 'wait', title: '러너 표시등', h: slot.h, items: [], view: { kind: 'lights', lights } }); }
   return { units, slots, chips, grow, settled };
 }
@@ -291,6 +292,12 @@ const Wires = memo(function Wires({ nodes, kinds, sections }: { nodes: SpaceNode
       : wire.state === 'need' || wire.state === 'fresh' ? <path key={`n:${wire.id}`} className="sp-pulse" data-back={wire.state} d={wire.d} pathLength={100} style={{ animationDelay: `${-1.2 - index * 0.7}s` }} /> : null)}
     {sides.map(([side, point]) => PORT(point, all.some(wire => wire.side === side && wire.state === 'run') ? 'run' : 'wait', side))}
     {all.map(wire => PORT(wire.to, wire.state, wire.id))}
+    {/* 화살촉: 일은 오케스트레이터에서 러너 쪽으로 간다. 선 색이 상태(진행 파랑, 결정 주황, 새 결과 초록, 멈춤 빨강)를 따라간다. */}
+    {all.map(wire => {
+      // 대기열의 일은 오케스트레이터로 들어가므로 화살촉이 오케스트레이터 쪽을, 나머지는 러너 쪽을 가리킨다.
+      const dir = wire.side === 'right' ? 1 : -1, into = wire.id === QUEUE_ID, at = into ? wire.from : wire.to, tip = at.x + (into ? dir : -dir) * 5, back = at.x + (into ? dir : -dir) * 12;
+      return <path key={`a:${wire.id}`} className="sp-arrow" data-state={wire.state} d={`M${tip},${at.y} L${back},${at.y - 4} L${back},${at.y + 4} Z`} />;
+    })}
     {all.map(wire => <path key={`h:${wire.id}`} className="sp-hit" d={wire.d}><title>{`「${wire.title}」 ${WIRE_SAYS[wire.state]}`}</title></path>)}
   </svg>;
 });

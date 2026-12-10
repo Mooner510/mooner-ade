@@ -3,6 +3,7 @@
 import { createContext, memo, useContext, useRef } from 'react';
 import type { Node, NodeProps } from '@xyflow/react';
 import { Icon } from '../Icon';
+import { ModelTag } from './Board';
 import { can } from '../transport';
 import { useFlip } from './motion';
 import type { Turn } from './topics';
@@ -19,12 +20,12 @@ export type CellView = {
 };
 // `runnerId` absent: a unit of lines only (the ended work). `runner`: the runner's state, its border; `dim`: a runner at rest, drawn faint in its place.
 export type RackView = {
-  kind: 'rack'; runnerId?: string; number?: string; agent?: string; name: string; chat?: string; label: string; tip: string; led?: UnitState; live?: boolean; since?: string; plate?: string[]; out?: CellView['out']; facts?: { text: string; tip: string }[];
+  kind: 'rack'; runnerId?: string; number?: string; agent?: string; name: string; chat?: string; label: string; tip: string; led?: UnitState; live?: boolean; since?: string; plate?: string[]; tag?: { model: string | null; effort: string | null }; out?: CellView['out']; facts?: { text: string; tip: string }[];
   current?: CellView; lines: CellView[]; more: number; open: boolean; crowded: boolean; mark?: UnitState; runner?: UnitState; dim?: boolean; count?: number; dispH?: number; outLine?: boolean; titleFit?: Fit;
 };
 export type QueueLine = { key: string; title: string; badge: string; tone?: UnitState; tip?: string; topicId?: string; taskId?: string; job?: string; more?: number; fit?: Fit };
 export type View =
-  | { kind: 'core'; title: string; code: string; led: UnitState; working: number; max: number; need: number; running: number; queued: number; tone: UnitState; rows: CoreRow[]; screenH: number }
+  | { kind: 'core'; title: string; code: string; agent?: string; led: UnitState; working: number; max: number; need: number; running: number; queued: number; tone: UnitState; rows: CoreRow[]; screenH: number }
   | { kind: 'lights'; lights: { id: string; n: string; state?: UnitState; gone: boolean; tip: string }[] }
   | RackView
   | { kind: 'queue'; lines: QueueLine[]; more: number; open: boolean; count: number; tone?: UnitState }
@@ -38,6 +39,8 @@ export type Acts = { onPick(id: string, tab?: string, task?: string): void; onMe
 export const ActsContext = createContext<Acts | null>(null);
 
 const LED: Record<UnitState, string | undefined> = { need: 'need', fresh: 'fresh', stop: 'stop', run: 'run', wait: undefined, done: 'ok' };
+// 에이전트 이름 왼쪽에 그 에이전트의 로고(ADE 다른 곳과 같은 아이콘과 색).
+const AgentMark = ({ agent, text }: { agent?: string; text: string }) => <span className="sp-agent" data-agent={agent}>{agent && ['claude', 'codex', 'cursor', 'grok'].includes(agent) && <Icon name={agent as 'claude'} size={11} />}{text}</span>;
 const Led = ({ state }: { state?: UnitState }) => <i className="sp-led" data-s={state ? LED[state] : undefined} aria-hidden="true" />;
 const Vent = () => <i className="sp-vent" aria-hidden="true" />;
 
@@ -111,7 +114,7 @@ const Rack = memo(function Rack({ id, view, h, picked, cursor, at }: { id: strin
       <span className="sp-r"><Vent />{!view.runnerId && <code className="sp-count">{view.count}</code>}</span>
     </div>
     {/* 이름판: 바뀌지 않는 것(에이전트·모델·작업 폴더)을 새긴 것처럼. */}
-    {view.runnerId && <div className="sp-plate">{view.plate?.map(text => <span key={text}>{text}</span>)}</div>}
+    {view.runnerId && <div className="sp-plate">{view.plate?.slice(0, 1).map(text => <span key={text}><AgentMark agent={view.agent} text={text} /></span>)}{view.tag && <span><ModelTag model={view.tag.model} effort={view.tag.effort} /></span>}{view.plate?.slice(1).map(text => <span key={text}>{text}</span>)}</div>}
     {view.runnerId && <Display view={view} picked={here(0) && view.current ? picked : undefined} cursor={here(0) && Boolean(view.current)} />}
     {view.runnerId && !view.crowded && view.current?.turn && <div className="sp-press"><Keys cell={view.current} /></div>}
     <div className="sp-lines">{view.lines.map((cell, index) => <Line key={cell.key} cell={cell} picked={here(base + index) ? picked : undefined} cursor={here(base + index)} fold={foldAt(id, cell, index === view.lines.length - 1, view.open, view.more)} />)}
@@ -144,11 +147,11 @@ export const Unit = memo(function Unit({ id, data }: NodeProps<SpaceNode>) {
   // 러너 표시등 판: 등 하나가 러너 하나, 아래에 번호를 새긴다. 종료된 러너는 꺼진 등으로 자리를 지키고, 많으면 줄을 바꿔 늘어난다.
   if (view.kind === 'lights') return <div className="sp-unit sp-rack sp-lightboard" style={{ height: data.h }} aria-label="러너 표시등">
     <div className="sp-head"><span className="sp-rack-name"><span className="sp-folder" data-title="">RUNNER</span></span><span className="sp-r"><Vent /><code className="sp-count">{view.lights.filter(light => !light.gone).length}</code></span></div>
-    <div className="sp-lightgrid">{view.lights.map(light => <button type="button" key={light.id} className="sp-light nodrag" data-gone={light.gone || undefined} title={light.tip} aria-label={light.tip} onClick={() => acts.onLight(light.id)}><Led state={light.state} /><small>{light.n.slice(1)}</small></button>)}</div>
+    <div className="sp-lightgrid" style={{ ["--n" as string]: Math.min(12, Math.max(1, view.lights.length)) }}>{view.lights.map(light => <button type="button" key={light.id} className="sp-light nodrag" data-gone={light.gone || undefined} title={light.tip} aria-label={light.tip} onClick={() => acts.onLight(light.id)}><Led state={light.state} /><small>{light.n.slice(1)}</small></button>)}</div>
   </div>;
   // 오케스트레이터: 머리줄에 이름과 에이전트를 새기고, 표시창에 무엇이 몇인지 글자로, 아래에 번호가 새겨진 러너 표시등.
   return <div className="sp-unit sp-core" {...mark} aria-label={view.title}>
-    <div className="sp-head"><Led state={view.led} /><strong>{view.title}</strong><span className="sp-r"><Vent /><span className="sp-engrave">{view.code}</span></span></div>
+    <div className="sp-head"><Led state={view.led} /><strong>{view.title}</strong><span className="sp-r"><Vent /><span className="sp-engrave"><AgentMark agent={view.agent} text={view.code} /></span></span></div>
     <div className="sp-screen" style={{ height: view.screenH }}>
       <div className="sp-c-main"><b>{view.working}</b><small>/ {view.max}</small><span>일하는 러너 / 자리</span></div>
       <div className="sp-c-stats">
