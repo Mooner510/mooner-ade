@@ -2,7 +2,8 @@
 useDefault = true
 
 [[allowlists]]
+# A fake value a test needs (to check masking, say): add it here exactly, or put a `gitleaks:allow` comment on its line.
 description = "Keyboard-shortcut definitions (`keys: 'mod+shift+enter'`) and fake test fixtures, not credentials"
 condition = "OR"
 regexTarget = "match"
-regexes = ['''keys:\s*['"][a-z0-9+ ]+['"]''', '''key: 'abcdefgh1234\'''', '''waka_12345678-1234-1234-1234-1234567890ab''', '''sk-(ant-api03|proj)-legacy000[12]''', '''Bearer abcdefghijklmnop1234''', '''curl (-u|--user) admin:pw2?''']
+regexes = ['''keys:\s*['"][a-z0-9+ ]+['"]''', '''key: 'abcdefgh1234\'''', '''waka_12345678-1234-1234-1234-1234567890ab''', '''sk-(ant-api03|proj)-legacy000[12]''', '''Bearer abcdefghijklmnop1234''', '''curl (-u|--user) admin:pw2?''', '''curl -u admin:pw''']

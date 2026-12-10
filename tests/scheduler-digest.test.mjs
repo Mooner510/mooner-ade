@@ -61,3 +61,11 @@ test('neighbouring lines that differ only in numbers fold, a problem among them 
   assert.equal(out.text, ['14: [report] module 13 ok', '… (6줄 비슷함)', '21: [report] module 20 ok', '22: src/x.ts:1: error E1: bad', '23: [report] module 21 ok', '… (18줄 비슷함)', '42: [report] module 40 ok', '43: check finished'].join('\n'));
   assert.equal(digestOutput('a 1\na 2\na 3', { view: 'tail' }).text, '1: a 1\n2: a 2\n3: a 3', 'three lines are shown as they are');
 });
+
+test('Korean problem and warning lines count, a Korean "no errors" line does not', () => {
+  const out = digestOutput(build(50, ['배포 파일을 찾을 수 없습니다: dist/app.js', '경고: 오래된 설정입니다', '오류 없음', '실패: 0건', '빌드 실패 (exit 1)']), { status: 'failed', lines: 3, context: 0 });
+  assert.equal(out.problems, 2);
+  assert.equal(out.warnings, 1);
+  assert.match(out.text, /찾을 수 없습니다/);
+  assert.match(out.text, /빌드 실패/);
+});
