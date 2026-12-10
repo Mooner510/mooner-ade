@@ -51,9 +51,13 @@ export function Evidence({ board, orch, evidence, settings, onDiffLayout }: { bo
 export type ReplyAction = { label: string; title?: string; kind?: 'pri' | 'rec'; run(text: string): void | Promise<unknown> };
 const drafts = new Map<string, string>();
 export const keepDraft = (key: string, text: string) => { drafts.set(key, text); if (drafts.size > 50) drafts.delete(drafts.keys().next().value!); };
+// The draft keys whose line holds words right now: a card with one stays open when another is opened (Decisions.tsx useFolds).
+const typing = new Set<string>();
+export const isTyping = (key: string) => typing.has(key);
 export function Reply({ label, placeholder, actions, draft, sendKey = 'enter' }: { label: string; placeholder: string; actions: ReplyAction[]; draft?: string; sendKey?: 'enter' | 'mod-enter' }) {
   const [text, setText] = useState(() => (draft ? drafts.get(draft) : undefined) ?? ''), [sent, setSent] = useState(''), [failed, setFailed] = useState(false);
   const alive = useRef(true);
+  useEffect(() => { if (!draft) return; if (text.trim()) typing.add(draft); else typing.delete(draft); return () => { typing.delete(draft); }; }, [draft, text]);
   // The kept words are taken once they are on the line (an initializer may run twice, so it does not take them).
   useEffect(() => { alive.current = true; if (draft) drafts.delete(draft); return () => { alive.current = false; }; }, [draft]);
   const go = (action: ReplyAction) => {
