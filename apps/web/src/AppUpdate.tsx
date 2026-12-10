@@ -30,7 +30,12 @@ type UpdatesBridge = {
   status(): Promise<UpdateStatus>;
   onStatus(listener: (status: UpdateStatus) => void): () => void;
   apply(): Promise<string>;
+  preBuildStatus?(): Promise<PreBuildStatus | null>;
+  installPreBuild?(): Promise<string>;
 };
+
+// Whether a pre-beta build (master built by hand, apps/desktop/src/updater.js preBuildStatus) can be installed now.
+export type PreBuildStatus = { state: 'unsupported' | 'none' | 'older' | 'available' | 'error'; version: string | null; current: string; message?: string };
 
 export const updatesBridge = () => (window as unknown as { adeDesktop?: { updates?: UpdatesBridge } }).adeDesktop?.updates;
 
