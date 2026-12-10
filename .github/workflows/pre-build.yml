@@ -9,12 +9,12 @@ permissions:
   contents: write
 concurrency:
   group: pre-build
-env:
-  GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 jobs:
   create:
     if: github.ref == 'refs/heads/master'
     runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     outputs:
       sha: ${{ steps.release.outputs.sha }}
       tag: ${{ steps.release.outputs.tag }}
@@ -78,6 +78,8 @@ jobs:
         env:
           TAG: ${{ needs.create.outputs.tag }}
       - run: node scripts/build-release.mjs
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
   # Only the newest pre build stays. Both platforms built: delete every other pre-* release and tag. A platform failed: delete this one instead,
   # so the previous build (the only one) stays and nobody is offered a build with one platform missing.
   tidy:
@@ -87,6 +89,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ needs.create.outputs.tag }}
           BUILT: ${{ needs.build.result }}
         run: |
