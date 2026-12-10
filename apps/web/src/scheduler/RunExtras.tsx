@@ -7,7 +7,7 @@ import { Icon, type IconName } from '../Icon';
 import { Markdown } from '../Markdown';
 import { copyText } from '../toast';
 import { askConfirm, schedReport, useNow } from './RunControl';
-import { schedCall, schedConfirmable, schedJobStartable, schedSessionResettable, schedRunnable, STATUS_LABEL, useRunChanges, when, type Artifact, type Command, type Job, type JobStatus, type Preview, type Run } from './store';
+import { schedCall, schedConfirmable, schedJobStartable, schedSessionResettable, schedRunnable, STATUS_LABEL, useCoalesced, useRunChanges, movesLists, when, type Artifact, type Command, type Job, type JobStatus, type Preview, type Run } from './store';
 
 // ---- a workflow waits for a person (its confirm node) ----
 export function ConfirmCards({ command, runs }: { command: Command; runs: Run[] }) {
@@ -94,7 +94,8 @@ export function Jobs({ command, onSelect }: { command: Command; onSelect(id: str
   const [jobs, setJobs] = useState<Job[] | null>(null), [busy, setBusy] = useState('');
   const load = useCallback(() => api<{ jobs: Job[] }>('sched/jobs', { id: command.id }).then(value => setJobs(value.jobs), () => setJobs([])), [command.id]);
   useEffect(() => { void load(); }, [load]);
-  useRunChanges(useCallback(() => { void load(); }, [load]));
+  const later = useCoalesced(load);
+  useRunChanges(useCallback((_: string, run?: Run) => { if (movesLists(run)) later(); }, [later]));
   if (!jobs?.length) return null;
   const start = async (job: Job) => {
     const again = job.status === 'done' || job.runs.some(run => run.commandId === job.handler?.id && run.status === 'done');

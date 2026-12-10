@@ -20,6 +20,8 @@ export const ONCE_KINDS = ['shell', 'ade', 'chat', 'workflow'];
 export const AGENTS = ['claude', 'codex', 'cursor'];
 export const MODES = ['plan', 'ask', 'auto', 'bypass'];
 export const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
+// An AI chat Command's whole-turn limit when it does not set one (minutes).
+export const CHAT_TIMEOUT_MIN = 30;
 export const BUILTIN_SERVERS = ['ade_control', 'agent_bus'];
 export const LIMITS = { commands: 200, steps: 30, env: 40, args: 40, script: 100_000, prompt: 50_000, name: 60, text: 300, notes: 4000, depth: 8 };
 const ID = /^[A-Za-z0-9-]{8,64}$/;
@@ -114,8 +116,8 @@ function chat(value, scope, { by, previous }) {
     noSubagents: bool(input.noSubagents),
     // How long a question or an approval card may wait for the person before the turn is stopped and the run fails.
     waitMin: int(input.waitMin, { min: 1, max: 24 * 60, fallback: 30, name: '응답 대기 시간' }),
-    // The whole turn: 0 is no limit.
-    timeoutMin: int(input.timeoutMin, { min: 0, max: 24 * 60, fallback: 0, name: '제한 시간' })
+    // The whole turn: 0 is no limit. A Command that does not say gets 30 minutes, so a stuck turn ends instead of staying "running".
+    timeoutMin: int(input.timeoutMin, { min: 0, max: 24 * 60, fallback: CHAT_TIMEOUT_MIN, name: '제한 시간' })
   };
 }
 

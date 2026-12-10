@@ -5,9 +5,10 @@ import { plainText } from './workflow.js';
 export const DIGEST_LIMITS = { tail: 200, chars: 12_000, context: 5 };
 const GREP_LIMITS = { pattern: 200, line: 2000 };
 // A line that says something went wrong. Words, not substrings: "errors: 0" and "no warnings" still match, which is fine; a passing run shows only its tail.
-const PROBLEM = /\b(error|errors|err!|fail|failed|failing|failure|fatal|panic|exception|traceback|assertion|cannot|could not|not found|undefined reference|segmentation fault|denied)\b|✖|✗|✘|×|⨯/i;
-const WARNING = /\b(warn|warning|warnings|deprecated)\b|⚠/i;
-const CLEAN = /^\s*(0 errors?|no errors?|errors?: 0|0 failed|failed: 0|fail 0|# fail 0)\b/i;
+// Korean has no word edges to \b on, so its words match as they are: "오류", "실패했습니다", "찾을 수 없습니다", "권한이 거부".
+const PROBLEM = /\b(error|errors|err!|fail|failed|failing|failure|fatal|panic|exception|traceback|assertion|cannot|could not|not found|undefined reference|segmentation fault|denied)\b|✖|✗|✘|×|⨯|오류|에러|실패|치명적|예외|찾을 수 없|할 수 없|거부되|거부됨|거부했/i;
+const WARNING = /\b(warn|warning|warnings|deprecated)\b|⚠|경고|주의:|사용 중단|더 이상 사용되지/i;
+const CLEAN = /^\s*(0 errors?|no errors?|errors?: 0|0 failed|failed: 0|fail 0|# fail 0)\b|^\s*(오류|실패|에러)\s*:?\s*0\s*(건|개)?\s*$|(오류|실패|에러)\s*(없음|없습니다|0건|0개)/i;
 
 // The output as lines a person would see: colours gone, a line redrawn with \r kept as its last state, blank lines dropped.
 export function outputLines(text) {

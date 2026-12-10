@@ -200,3 +200,40 @@ test('a stop ends the running step, then the finally path runs; a workflow runs 
   await assert.rejects(store.upsert({ kind: 'workflow', name: 'ghost', workflow: { nodes: [node('s', 'start'), step('g', 'ghost', 'abcdefgh-9999')], edges: [] } }), /실행할 Command가 없습니다/);
   await assert.rejects(store.remove(inner.id), /워크플로 "outer"/);
 });
+
+test('a workflow the restart cut off goes on from the cut steps: what ended stays, its outputs still read, a confirm asks again', { skip: !posix }, async t => {
+  const { root, store, executor, shell, flow } = setup(t);
+  const mark = path.join(root, 'b-ran');
+  const a = await shell('a', 'echo A-OUT');
+  const b = await shell('b', `if [ -f "${mark}" ]; then echo B2; else touch "${mark}"; sleep 30; fi`);
+  const c = await shell('c', 'echo "got $ADE_STEP_A_OUTPUT"');
+  const wf = await flow('wf', {
+    nodes: [node('s', 'start'), step('na', 'a', a.id), step('nb', 'b', b.id), node('q', 'confirm', { text: '계속할까요?' }), step('nc', 'c', c.id)],
+    edges: [edge('s', 'na'), edge('na', 'nb', 'ok'), edge('nb', 'q', 'ok'), edge('q', 'nc', 'approve')]
+  });
+  const first = await executor.start(wf.id);
+  await until(async () => (await store.run(wf.id, first.id))?.nodes?.nb?.status === 'running' && existsSync(mark));
+  await executor.shutdown();
+  const cut = await store.run(wf.id, first.id);
+  assert.equal(cut.status, 'interrupted'); assert.equal(cut.resumable, true);
+
+  // The app starts again: a new executor on the same store.
+  const again = createExecutor({ store, host: { home: () => root, shell: () => ({ id: '/bin/sh', path: '/bin/sh' }), env: () => process.env, changed: () => {}, notify: () => {} }, pollMs: 20 });
+  t.after(() => again.shutdown());
+  await again.recover();
+  const old = await store.run(wf.id, first.id);
+  assert.ok(old.resumedBy, 'the cut run names the run that went on');
+  const next = await until(async () => { const run = await store.run(wf.id, old.resumedBy); return run?.nodes?.q?.waiting && run; });
+  assert.equal(next.trigger, 'resume'); assert.equal(next.from, first.id);
+  assert.equal((await store.runs(a.id)).length, 1, 'a step that ended is not run again');
+  assert.equal((await store.runs(b.id)).length, 2, 'the cut step runs again');
+  again.answerConfirm(next.id, 'q', 'approve');
+  const done = await until(async () => { const run = await store.run(wf.id, next.id); return run?.status !== 'running' && run; });
+  assert.equal(done.status, 'done');
+  const cRun = (await store.runs(c.id))[0];
+  assert.match(await store.readOutput(c.id, cRun.id), /got A-OUT/, 'the step before the restart still passes its output');
+
+  // Restarting once more does not run it a second time.
+  await again.recover();
+  assert.equal((await store.runs(wf.id)).length, 2);
+});
