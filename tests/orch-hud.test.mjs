@@ -76,6 +76,10 @@ test('the exchange is the user\'s last own message and the main agent\'s text af
     { key: 'u1', mine: '로그인 고쳐 줘', answer: '맡길게요\n\n**두 곳**에 나눴어요' });
   // A slash command or another agent's message is not the user's own words.
   assert.deepEqual(hudSaid([user('u1', '첫 말'), said('a1', '답'), user('u2', '/compact')]), { key: 'u1', mine: '첫 말', answer: '답' });
+  // A message another orchestrator sent over the agent bus is an exchange of its own (the user reads this stream, not the conversation).
+  const bus = ['[ADE agent bus] Message from "아카이브" (claude), chat id 3d71abd4.', 'Another AI agent sent this.', '---', '표준 방법이 나오면 다시 알리겠습니다.'].join('\n');
+  assert.deepEqual(hudSaid([user('u1', '첫 말'), said('a1', '답'), user('u2', bus), said('a2', '아카이브 쪽 답을 받아 두었어요')]),
+    { key: 'u2', mine: '「아카이브」의 메시지: 표준 방법이 나오면 다시 알리겠습니다.', answer: '아카이브 쪽 답을 받아 두었어요' });
 });
 
 test('a click outside a finished answer puts it away at once, seen or not; a running answer stays; more words bring it back', async t => {
