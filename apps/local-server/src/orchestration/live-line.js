@@ -1,0 +1,85 @@
+// What a working runner is doing right now, in one short line for the board (runners.js brief `liveLine`). `lastLine` is its last finished answer and
+// shows only once a turn ends; the user wants to see during the turn that the runner is alive. Tool input can hold secrets: only one short field is kept.
+export const LIVE = { max: 120, gapMs: 1500, tail: 600 };
+
+const one = (value, max = LIVE.max) => { const flat = String(value ?? '').replace(/\s+/g, ' ').trim(); return flat.length > max ? `${flat.slice(0, max - 1)}…` : flat; };
+// What looks like a secret is masked before the line is kept: a bearer token, a value named like a secret, a long opaque string with digits in it.
+export const masked = text => String(text ?? '')
+  .replace(/\b(bearer|basic)\s+[\w.~+/=-]{8,}/gi, '$1 ***')
+  .replace(/(--?[\w-]*(?:key|token|secret|password|passwd)[\w-]*)(=|\s+)("[^"]*"|'[^']*'|\S+)/gi, '$1$2***')
+  .replace(/\b(\w*(?:key|token|secret|password|passwd)\w*)(\s*[=:]\s*)("[^"]*"|'[^']*'|[^\s&]+)/gi, '$1$2***')
+  .replace(/\b(?=[\w-]*\d)(?=[\w-]*[A-Za-z])[\w-]{32,}\b/g, '***');
+const field = (input, ...names) => { for (const name of names) if (typeof input?.[name] === 'string' && input[name].trim()) return input[name]; return ''; };
+const shortPath = (file, root) => {
+  const norm = value => String(value ?? '').replace(/\\/g, '/').replace(/\/+$/, ''), full = norm(file), base = norm(root);
+  if (base && full.startsWith(`${base}/`)) return full.slice(base.length + 1);
+  return full.split('/').filter(Boolean).slice(-2).join('/');
+};
+
+// One tool call as "Name what": the tool and the one field that says what it does.
+export function toolLine(name, input, root = '') {
+  const tool = typeof name === 'string' ? name : '', mcp = /^mcp__(.+?)__(.+)$/.exec(tool), args = input && typeof input === 'object' ? input : {};
+  let what;
+  switch (tool) {
+    case 'Bash': case 'PowerShell': case 'Monitor': what = field(args, 'description', 'command'); break;
+    case 'Read': case 'Write': case 'Edit': case 'MultiEdit': case 'NotebookEdit': what = shortPath(field(args, 'file_path', 'notebook_path', 'path'), root); break;
+    case 'Glob': case 'Grep': what = field(args, 'pattern'); break;
+    // A query string can carry a token.
+    case 'WebFetch': what = field(args, 'url').split(/[?#]/)[0]; break;
+    case 'Task': case 'Agent': what = field(args, 'description'); break;
+    case 'Patch': { const list = Array.isArray(args.changes) ? args.changes : Array.isArray(args.locations) ? args.locations : []; what = field(args, 'description') || list.map(item => shortPath(item?.path, root)).filter(Boolean).slice(0, 3).join(', '); break; }
+    case 'TodoWrite': what = ''; break;
+    default: what = field(args, 'description', 'query', 'path', 'pattern', 'title');
+  }
+  return one(masked(`${mcp ? `${mcp[1]}: ${mcp[2]}` : tool} ${what}`));
+}
+// The line being written: its last line with words in it, without markdown marks.
+export function textLine(text) {
+  const last = String(text ?? '').split('\n').map(line => line.replace(/^\s*(?:#{1,6}\s+|[-*+]\s+|\d+[.)]\s+|>\s*)/, '').replace(/\*\*|`/g, '').trim()).filter(Boolean).at(-1);
+  return last ? one(masked(last)) : '';
+}
+
+// The line of each runner chat while its turn runs. `changed` is called at most once a `gapMs` and only after a line changed (the board's reads are
+// bounded already, but every `orch/changed` asks every window for the state and the board again).
+export function createLiveLines({ changed, gapMs = LIVE.gapMs, setTimer = setTimeout, clearTimer = clearTimeout }) {
+  const lines = new Map(); // chat key -> { line, text }
+  let timer = null;
+  const set = (key, line) => {
+    const held = lines.get(key) ?? { line: '', text: '' };
+    lines.set(key, held);
+    if (!line || held.line === line) return;
+    held.line = line;
+    if (timer) return;
+    timer = setTimer(() => { timer = null; changed(); }, gapMs);
+    timer?.unref?.();
+  };
+  return {
+    // Every event of a runner's chat; `root()` is where it works (paths are shown from there), asked only for a tool call.
+    take(key, event, root = () => '') {
+      if (event?.kind === 'result') { lines.delete(key); return; }
+      if (event?.kind === 'delta') {
+        const main = !event.parentToolUseId;
+        if (event.phase === 'start' && main) { const held = lines.get(key); if (held) held.text = ''; return; }
+        if (event.phase === 'text' && main && typeof event.text === 'string') {
+          const held = lines.get(key) ?? { line: '', text: '' };
+          held.text = `${held.text}${event.text}`.slice(-LIVE.tail);
+          lines.set(key, held);
+          set(key, textLine(held.text));
+          return;
+        }
+        if (event.phase === 'tool' && typeof event.name === 'string') set(key, toolLine(event.name, event.input, root()));
+        return;
+      }
+      if (event?.kind === 'message' && event.role === 'assistant') {
+        const blocks = Array.isArray(event.blocks) ? event.blocks : [], tool = blocks.findLast(block => block?.type === 'tool_use');
+        if (tool) { set(key, toolLine(tool.name, tool.input, root())); return; }
+        if (!event.parentToolUseId) { const text = blocks.filter(block => block?.type === 'text').map(block => block.text).join('\n'); if (text.trim()) set(key, textLine(text)); }
+        return;
+      }
+      if (event?.kind === 'task' && event.phase === 'progress' && typeof event.activity === 'string' && event.activity.trim()) set(key, one(masked(event.activity)));
+    },
+    line: key => lines.get(key)?.line || '',
+    forget: key => { lines.delete(key); },
+    stop: () => { if (timer) { clearTimer(timer); timer = null; } }
+  };
+}

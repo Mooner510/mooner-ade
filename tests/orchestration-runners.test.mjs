@@ -17,6 +17,7 @@ import { createBus } from '../apps/desktop/builtin-plugins/agent-bus/bus.mjs';
 import { finishLine } from '../apps/local-server/src/orchestrator.js';
 import { chatMcpServers, mcpHttpHeaders, setAgentMcpServers, setChatKey } from '../apps/local-server/src/terminal-sessions.js';
 import { orchNotice } from '../apps/web/src/orchestration/notify.ts';
+import { LIVE, masked, textLine, toolLine } from '../apps/local-server/src/orchestration/live-line.js';
 
 async function rig(t, { access = 'manual', maxActive = 2, contextMode, git = async () => null, remote } = {}) {
   const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'ade-orch-run-')));
@@ -514,4 +515,45 @@ test('a repository without a remote is not asked about its login', async t => {
   const made = await r.call('runner_start', { project: r.allowed, task: '작업' });
   assert.match(r.projects.get('p-allowed').chats.get(made.runner).sent[0].text, /this repository has no remote/);
   assert.equal(r.login.asked.length, 0);
+});
+
+test('a working runner shows what it does now in one short line (liveLine), told at most once a gap, and gone when its turn ends', async t => {
+  const r = await rig(t);
+  const a = (await r.call('runner_start', { project: r.allowed, task: '첫 일' })).runner, chat = r.projects.get('p-allowed').chats.get(a);
+  chat.answer('앞선 턴의 답입니다.');
+  const row = async () => (await r.runners.brief(r.entry.id))[0];
+  chat.work();
+  const before = r.changes.length;
+  r.runners.onChatEvent('p-allowed', a, { kind: 'delta', phase: 'start', messageId: 'm1' });
+  r.runners.onChatEvent('p-allowed', a, { kind: 'delta', phase: 'text', index: 0, text: '먼저 구조를 봅니다.\n## 로그인 ' });
+  r.runners.onChatEvent('p-allowed', a, { kind: 'delta', phase: 'text', index: 0, text: '화면을 **고칩니다**' });
+  assert.deepEqual([(await row()).liveLine, (await row()).lastLine], ['로그인 화면을 고칩니다', '앞선 턴의 답입니다.'], 'lastLine keeps its meaning: the last finished answer');
+  // A tool call: its name and one short field, from the runner's folder; a secret in a command is masked and the line is one line of LIVE.max at most.
+  r.runners.onChatEvent('p-allowed', a, { kind: 'message', role: 'assistant', blocks: [{ type: 'tool_use', id: 't1', name: 'Edit', input: { file_path: path.join(r.allowed, 'src', 'login.ts'), old_string: 'x', new_string: 'y' } }] });
+  assert.equal((await row()).liveLine, 'Edit src/login.ts');
+  r.runners.onChatEvent('p-allowed', a, { kind: 'message', role: 'assistant', blocks: [{ type: 'tool_use', id: 't2', name: 'Bash', input: { command: `curl -H "Authorization: Bearer abcdefghijklmnop1234" https://x.test/api?token=s3cr3tvalue ${'a'.repeat(300)}` } }] });
+  const line = (await row()).liveLine;
+  assert.ok(line.length <= LIVE.max && !line.includes('\n'));
+  assert.doesNotMatch(line, /abcdefghijklmnop1234|s3cr3tvalue/);
+  // The windows are told once for the burst, after the gap.
+  assert.equal(r.changes.length, before);
+  await r.fire();
+  assert.equal(r.changes.length, before + 1);
+  r.runners.onChatEvent('p-allowed', a, { kind: 'message', role: 'assistant', blocks: [{ type: 'tool_use', id: 't2', name: 'Bash', input: { command: `curl -H "Authorization: Bearer abcdefghijklmnop1234" https://x.test/api?token=s3cr3tvalue ${'a'.repeat(300)}` } }] });
+  await r.fire();
+  assert.equal(r.changes.length, before + 1, 'the same line again is no change');
+  // The turn ends: no live line.
+  r.runners.onChatEvent('p-allowed', a, chat.answer('끝났습니다.'));
+  assert.equal((await row()).liveLine, undefined);
+  assert.equal((await row()).lastLine, '끝났습니다.');
+});
+
+test('the live line of a tool keeps one field of its input and masks what looks like a secret', () => {
+  assert.equal(toolLine('Bash', { description: '테스트 실행', command: 'npm test' }), 'Bash 테스트 실행');
+  assert.equal(toolLine('Read', { file_path: '/elsewhere/deep/dir/file.ts' }, '/repo'), 'Read dir/file.ts');
+  assert.equal(toolLine('WebFetch', { url: 'https://x.test/page?key=abc#frag' }), 'WebFetch https://x.test/page');
+  assert.equal(toolLine('mcp__github__create_issue', { title: '버그', body: '긴 본문' }), 'github: create_issue 버그');
+  assert.equal(toolLine('Unknown', { secret: 'x'.repeat(50) }), 'Unknown', 'never the whole input');
+  assert.equal(masked('export API_KEY=abc123 && run --password hunter2'), 'export API_KEY=*** && run --password ***');
+  assert.equal(textLine('첫 줄\n\n- 마지막 `줄`'), '마지막 줄');
 });

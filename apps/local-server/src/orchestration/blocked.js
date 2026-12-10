@@ -105,15 +105,17 @@ export function createBlocked({ store, inbox, queue, host, now = Date.now }) {
         if (entry.archivedAt) continue;
         // Something queued for the task (a start that waits for a place, a message to its runner) is a reason too.
         const ledger = await store.ledger(entry.id), jobs = (await queue.board(entry.id)).filter(job => job.status === 'waiting'), queued = new Set(jobs.map(job => job.taskId).filter(Boolean)), sends = new Set(jobs.filter(job => job.tool === 'runner_send').map(job => job.target));
-        const late = ledger.tasks.filter(task => task.status === 'waiting' && !task.blockedOn && !task.neglectedAt && now() - task.updatedAt >= NEGLECT.hours * 3_600_000 && !queued.has(task.id) && !task.runnerIds.some(id => sends.has(id)));
+        // So is a runner named to take it next (task_upsert next_runner) that is still there: it waits for that runner to be free.
+        const gone = new Set(ledger.runners.filter(runner => runner.state === 'archived').map(runner => runner.id));
+        const planned = task => Boolean(task.nextRunner) && ledger.runners.some(runner => runner.id === task.nextRunner) && !gone.has(task.nextRunner);
+        const late = ledger.tasks.filter(task => task.status === 'waiting' && !task.blockedOn && !task.neglectedAt && now() - task.updatedAt >= NEGLECT.hours * 3_600_000 && !queued.has(task.id) && !task.runnerIds.some(id => sends.has(id)) && !planned(task));
         for (const task of late) {
           await store.mutate(entry.id, draft => { const item = draft.tasks.find(other => other.id === task.id); if (item?.status === 'waiting' && !item.blockedOn) item.neglectedAt = now(); });
           host.note(entry.id, key(task.id), `the task "${quoted(task.title)}" has been on waiting for ${Math.round((now() - task.updatedAt) / 3_600_000)} hours with no reason, and nothing is queued for it: the board shows it as neglected. Decide now: go on with it (runner_send or runner_start), say what it waits for (task_upsert blocked_on), or close it.`);
         }
         // An open task nobody is on (its runner was put on another task, or retired) is shown waiting with no reason: the wait check above never saw it, as
         // it is not on waiting. After NEGLECT.idleMinutes it is marked the same way and the orchestrator is told once.
-        const gone = new Set(ledger.runners.filter(runner => runner.state === 'archived').map(runner => runner.id));
-        const idle = ledger.tasks.filter(task => task.status === 'active' && task.runnerIds.every(id => gone.has(id)) && !task.neglectedAt && now() - task.updatedAt >= NEGLECT.idleMinutes * 60_000 && !queued.has(task.id));
+        const idle = ledger.tasks.filter(task => task.status === 'active' && task.runnerIds.every(id => gone.has(id)) && !task.neglectedAt && now() - task.updatedAt >= NEGLECT.idleMinutes * 60_000 && !queued.has(task.id) && !planned(task));
         for (const task of idle) {
           await store.mutate(entry.id, draft => { const item = draft.tasks.find(other => other.id === task.id); if (item?.status === 'active') item.neglectedAt = now(); });
           host.note(entry.id, key(task.id), `the task "${quoted(task.title)}" has been open for ${Math.round((now() - task.updatedAt) / 60_000)} minutes with no runner on it, and nothing is queued for it: the board shows it waiting with no reason. Decide now: close it (task_upsert status done or cancelled, with a summary saying where its work went) or put a runner on it (runner_send task_id or runner_start).`);
