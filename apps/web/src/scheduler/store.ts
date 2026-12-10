@@ -27,12 +27,16 @@ export type WfNode = {
 export type WfEdge = { id: string; from: string; handle: string; to: string; max?: number };
 export type Workflow = { nodes: WfNode[]; edges: WfEdge[]; vars: { name: string; value: string }[]; timeoutSec: number };
 export type NodeRun = { status?: string; startedAt?: number; endedAt?: number; count?: number; attempts?: number; runId?: string; commandId?: string; error?: string; waiting?: { text: string; until: number; onTimeout: 'skip' | 'fail' } | null; decision?: string };
+export type ResultRule = { id: string; match?: string; exit?: number[]; outcome: 'done' | 'failed' | 'attention'; title?: string; ask?: string; actions?: { label: string; commandId: string }[] };
 export type Command = {
   id: string; name: string; kind: SchedKind; scope: { type: 'global' } | { type: 'project'; root: string }; icon?: string; color?: string; description: string; notes?: string;
   notify: { success: boolean; failure: boolean; attention?: boolean }; createdBy: 'user' | 'agent'; createdAt: number; updatedAt: number; order: number;
   once?: { concurrent: boolean; cooldownSec: number };
   // A Job card naming this Command starts it by itself (server executor.js queueJobs), for tasks first reported after `autoSince`.
   job?: { auto: boolean; autoSince: number };
+  // Set by an AI agent (MCP), shown read-only in the editor: how the Job cards of this Command's tasks read, and a script's own result rules.
+  jobs?: { done: string[]; doing: string[]; handlers?: Record<string, string> };
+  result?: { rules: ResultRule[] };
   shell?: Script;
   service?: Script & { multi: boolean; restart: { on: boolean; delaySec: number; max: number }; on: Notice; off: Notice };
   ade?: { project: string; steps: AdeStep[] };
