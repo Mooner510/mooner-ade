@@ -11,7 +11,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
-import { compareVersions, createDeclined, createFailures, describeFailure, describeReasons, isNewer, isPrerelease, normalizeReport, pickRelease, pluginApiSupported, staleUpdateDirs, unknownReport, VERSION_PATTERN } from './update-policy.js';
+import { compareVersions, createDeclined, createFailures, describeFailure, describeReasons, isNewer, isPrerelease, isPreBuild, normalizeReport, pickPreRelease, pickRelease, preBuildState, pluginApiSupported, staleUpdateDirs, unknownReport, VERSION_PATTERN } from './update-policy.js';
 import { APPLY, HELPER_STARTED, helperCommandLine, startHelperArguments, startHelperScript } from './update-windows.js';
 import { APPLY_MAC, MAC_UPDATE_WORK } from './update-mac.js';
 
@@ -374,6 +374,45 @@ async function probeLatest(repo, beta) {
   } catch { return null; }
 }
 
+// ---- pre-beta build (settings: "pre-beta 받기"): one release tagged pre-<version>.pre.<run>, master built by hand; see update-policy.js ----
+// The newest published one, whatever its version, or null.
+async function listPreRelease(repo, asset) {
+  const response = await fetch(`${UPDATE_API}/repos/${repo}/releases?per_page=30`, { headers: { Accept: 'application/vnd.github+json', 'User-Agent': app.getName() }, signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
+  if (!response.ok) throw new Error(`GitHub 응답 오류 (HTTP ${response.status})`);
+  return pickPreRelease(await response.json(), { asset });
+}
+
+// For the settings button: { state: 'unsupported' | 'none' | 'older' | 'available', version, current }. One request, only when asked.
+export async function preBuildStatus({ repo, asset }) {
+  const current = app.getVersion();
+  if (!portable()) return { state: 'unsupported', version: null, current };
+  const picked = await listPreRelease(repo, asset);
+  return { state: preBuildState(picked, current), version: picked?.version ?? null, current };
+}
+
+// The settings button, once: installs the pre-beta build the way an update is installed (download, hash check, swap, restart). Nothing is
+// remembered: the next check is the normal one again.
+export async function installPreBuild({ repo, asset, window, getBusy, getCountdownPosition, beforeRestart, remoteGuard }) {
+  if (!portable()) return 'unsupported';
+  if (running || applying) return 'updating';
+  running = true;
+  try {
+    if (pendingUpdate) {
+      await say(window, { type: 'info', title: '업데이트', message: `v${pendingUpdate.version}을 이미 받아 두었습니다.`, detail: '먼저 그 업데이트를 적용한 뒤 pre-beta를 받으세요.' });
+      return 'staged';
+    }
+    const picked = await listPreRelease(repo, asset);
+    if (!picked || !isNewer(picked.version, app.getVersion())) {
+      await say(window, { type: 'info', title: '업데이트', message: picked ? '받을 pre-beta 빌드가 이 앱보다 새롭지 않습니다.' : '받을 pre-beta 빌드가 없습니다.', detail: `현재 버전은 ${app.getVersion()}입니다.` });
+      return 'latest';
+    }
+    return await offer({ picked, asset, window, manual: true, auto: false, getBusy, getCountdownPosition, beforeRestart, remoteGuard });
+  } catch (error) {
+    await say(window, { type: 'error', title: '업데이트', message: `pre-beta 빌드를 확인하지 못했습니다: ${describeFailure(error)}` });
+    return 'error';
+  } finally { running = false; }
+}
+
 // The release to offer from api.github.com, or null when it is not newer than this app.
 async function newerRelease(repo, asset, beta) {
   const headers = { Accept: 'application/vnd.github+json', 'User-Agent': app.getName() };
@@ -403,7 +442,12 @@ async function check({ repo, asset, window, manual, beta, auto, getBusy, getCoun
   }
   const picked = await newerRelease(repo, asset, beta);
   if (!picked) return upToDate();
-  const { release, version } = picked, label = isPrerelease(version) ? '베타 버전' : '버전';
+  return offer({ picked, asset, window, manual, auto, getBusy, getCountdownPosition, beforeRestart, remoteGuard });
+}
+
+// What a found release does: ask (or, automatic, stage it) and install it. The settings button for a pre-beta build comes here too.
+async function offer({ picked, asset, window, manual, auto, getBusy, getCountdownPosition, beforeRestart, remoteGuard }) {
+  const { release, version } = picked, label = isPreBuild(version) ? 'pre-beta 빌드' : isPrerelease(version) ? '베타 버전' : '버전';
   // The timer does not ask again about a version the user answered "later" to (and so does not even fetch its manifest).
   if (!manual && declined.has(version)) return 'declined';
   // It could not be installed a moment ago: the timer does not ask again about it until its wait is over (the settings button does).

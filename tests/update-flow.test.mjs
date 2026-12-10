@@ -454,3 +454,39 @@ test('the automatic update downloads without asking and waits for running work; 
   assert.deepEqual(off.github.requests, []);
   assert.equal(await off.check({ detect: false, manual: true }), 'declined', 'the settings button still looks (and is answered 나중에)');
 });
+
+// ---- pre-beta build (settings "pre-beta 받기"): master built by hand, one release tagged pre-<beta>.pre.<run> ----
+const PRE = 'pre-0.7.0-beta24.pre.57';
+const preTarget = { repo: 'Mooner510/mooner-ade', asset: ASSET };
+const preInstall = (ctx, extra = {}) => ctx.updater.installPreBuild({ ...preTarget, window: null, getBusy: async () => ({ busy: false, reasons: [] }), beforeRestart: () => {}, ...extra });
+
+test('pre-beta: neither channel, background or manual, ever offers the pre build', { skip }, async t => {
+  for (const [beta, current] of [[false, '0.6.9'], [true, '0.7.0-beta24']]) {
+    const ctx = await setup(t, { current, beta, releases: [release(PRE), release('v0.7.0-beta24'), release('v0.6.9')], answer: button('확인') });
+    assert.equal(await ctx.check(), 'latest');
+    assert.equal(await ctx.check({ manual: true }), 'latest');
+    assert.deepEqual(zipRequests(ctx.github), []);
+  }
+});
+
+test('pre-beta: the status says available only for a build newer than the app, and none when nothing is published', { skip }, async t => {
+  let ctx = await setup(t, { current: '0.7.0-beta24', releases: [release('v0.7.0-beta24'), release(PRE)] });
+  assert.deepEqual(await ctx.updater.preBuildStatus(preTarget), { state: 'available', version: '0.7.0-beta24.pre.57', current: '0.7.0-beta24' });
+  ctx = await setup(t, { current: '0.7.0-beta24.pre.57', releases: [release('v0.7.0-beta24'), release(PRE)] });
+  assert.equal((await ctx.updater.preBuildStatus(preTarget)).state, 'older', 'the same build again');
+  ctx = await setup(t, { current: '0.7.0-beta25', releases: [release('v0.7.0-beta25'), release(PRE)] });
+  assert.equal((await ctx.updater.preBuildStatus(preTarget)).state, 'older', 'the next beta is already past it');
+  ctx = await setup(t, { current: '0.7.0-beta24', releases: [release('v0.7.0-beta24')] });
+  assert.deepEqual(await ctx.updater.preBuildStatus(preTarget), { state: 'none', version: null, current: '0.7.0-beta24' });
+});
+
+test('pre-beta: the button asks first, downloads nothing on "나중에", and says so when there is nothing to take', { skip }, async t => {
+  let ctx = await setup(t, { current: '0.7.0-beta24', releases: [release('v0.7.0-beta24'), release(PRE)], answer: button(PROMPT_LATER) });
+  assert.equal(await preInstall(ctx), 'declined');
+  const [prompt] = prompts(ctx.electron);
+  assert.match(prompt.message, /^새 pre-beta 빌드 0\.7\.0-beta24\.pre\.57을 사용할 수 있습니다\.$/);
+  assert.deepEqual(zipRequests(ctx.github), []);
+  ctx = await setup(t, { current: '0.7.0-beta24', releases: [release('v0.7.0-beta24')], answer: button('확인') });
+  assert.equal(await preInstall(ctx), 'latest');
+  assert.match(ctx.electron.messages[0].message, /받을 pre-beta 빌드가 없습니다/);
+});

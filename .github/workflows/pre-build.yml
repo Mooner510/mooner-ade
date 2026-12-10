@@ -1,0 +1,99 @@
+name: Pre-beta build
+# Builds master by hand for the settings button "pre-beta 받기" (one-time install through the normal update path). Run it from the master branch only.
+# The release is tagged pre-<package.json version>.pre.<run number>: the tag does not start with a digit, so apps that do not know pre builds never
+# see it, and the stable and beta channels ignore it. There is only ever the newest pre build: once this one is up, every older pre-* release
+# and its tag is deleted (and a build that failed removes its own half-made release). Release.yml (v* tags) is not involved.
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: pre-build
+env:
+  GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+jobs:
+  create:
+    if: github.ref == 'refs/heads/master'
+    runs-on: ubuntu-latest
+    outputs:
+      sha: ${{ steps.release.outputs.sha }}
+      tag: ${{ steps.release.outputs.tag }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - id: release
+        run: |
+          base="$(node -p "require('./package.json').version")"
+          # 0.7.0-beta25 -> 0.7.0-beta25.pre.<run>: after that beta, before the next one. A stable version has no beta to follow.
+          case "$base" in *-*) ;; *) echo "::error::package.json version $base is stable; a pre build needs a beta version (0.7.1-beta1)"; exit 1 ;; esac
+          version="$base.pre.${{ github.run_number }}"
+          tag="pre-$version"
+          gh release create "$tag" --target "$(git rev-parse HEAD)" --title "$tag" --prerelease --notes "Pre-beta build of master $(git rev-parse --short HEAD). Unverified, unsigned; installed only by the settings button. Not a release."
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+  build:
+    needs: create
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    env:
+      ADE_SIGN_IDENTITY: MoonerADE Code Signing
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.create.outputs.sha }}
+          ref: ${{ needs.create.outputs.sha }}
+      - name: Import the macOS signing certificate
+        if: runner.os == 'macOS'
+        env:
+          P12: ${{ secrets.MACOS_SIGN_P12 }}
+          P12_PASSWORD: ${{ secrets.MACOS_SIGN_P12_PASSWORD }}
+        run: |
+          [ -n "$P12" ] || { echo "::error::Secret MACOS_SIGN_P12 is missing (docs/MAC_SIGNING.md); an ad hoc build would reset every user's privacy grants"; exit 1; }
+          keychain="$RUNNER_TEMP/sign.keychain-db"; password=$(uuidgen)
+          printf '%s' "$P12" | base64 --decode > "$RUNNER_TEMP/sign.p12"
+          security create-keychain -p "$password" "$keychain"
+          security set-keychain-settings -lut 3600 "$keychain"
+          security unlock-keychain -p "$password" "$keychain"
+          security import "$RUNNER_TEMP/sign.p12" -k "$keychain" -P "$P12_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$password" "$keychain" > /dev/null
+          # codesign refuses a self-made certificate nobody trusts, so trust it (for code signing) on this runner.
+          security find-certificate -c "$ADE_SIGN_IDENTITY" -p "$keychain" > "$RUNNER_TEMP/sign.pem"
+          sudo security add-trusted-cert -d -r trustRoot -p codeSign -k "$keychain" "$RUNNER_TEMP/sign.pem"
+          security list-keychains -d user -s "$keychain" $(security list-keychains -d user | tr -d '"')
+          security find-identity -v -p codesigning | grep -F "$ADE_SIGN_IDENTITY"
+          rm -f "$RUNNER_TEMP/sign.p12"
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+      - run: corepack enable
+      - run: pnpm install --frozen-lockfile
+      # The build reads the version from package.json (it ends up in the app and decides the update order); only this CI copy is changed.
+      - run: |
+          node -e "const fs=require('fs'),p=JSON.parse(fs.readFileSync('package.json','utf8'));p.version=process.env.TAG.replace(/^pre-/,'');fs.writeFileSync('package.json',JSON.stringify(p,null,2)+String.fromCharCode(10))"
+        env:
+          TAG: ${{ needs.create.outputs.tag }}
+      - run: node scripts/build-release.mjs
+  # Only the newest pre build stays. Both platforms built: delete every other pre-* release and tag. A platform failed: delete this one instead,
+  # so the previous build (the only one) stays and nobody is offered a build with one platform missing.
+  tidy:
+    needs: [create, build]
+    if: ${{ always() && needs.create.result == 'success' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - env:
+          TAG: ${{ needs.create.outputs.tag }}
+          BUILT: ${{ needs.build.result }}
+        run: |
+          if [ "$BUILT" = success ]; then
+            gh release list --limit 100 --json tagName --jq '.[].tagName' | grep '^pre-' | grep -vxF "$TAG" | while read -r old; do gh release delete "$old" --yes --cleanup-tag; done
+          else
+            gh release delete "$TAG" --yes --cleanup-tag
+            echo "::error::A pre build failed; $TAG was removed and the previous pre build stays."
+            exit 1
+          fi
