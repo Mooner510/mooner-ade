@@ -19,7 +19,9 @@ export type Settings = {
   theme: ThemeId; chatDarker: boolean; fontSize: number; terminalFontSize: number; wordWrap: boolean; dimInactivePanes: boolean;
   terminalFont: string; lineHeight: number; scrollback: number; cursorStyle: 'bar' | 'block' | 'underline'; cursorBlink: boolean; copyOnSelect: boolean;
   sidebarWidth: number; statusItems: string[]; statusLeft: string[]; statusRight: string[]; usageColors: boolean; notifyDone: boolean; notifyApproval: boolean; notifySound: boolean; soundDone: string; soundAttention: string; soundVolume: number; soundVolumeExtended: boolean; diffRefresh: number; wakatime: boolean; wakatimeAiSync: boolean;
-  terminalShell: string; claudeSession: boolean; usageStyle: UsageStyle; usageShown: Record<'claude' | 'codex' | 'cursor' | 'grok', string[]>;
+  terminalShell: string; claudeSession: boolean;
+  // 모드 간소화 (Claude, Codex): the chat's permission-mode picker lists only Auto, Plan, Bypass; off lists every mode (chatModesOff can still hide 기본 and 편집 허용).
+  claudeSimpleModes: boolean; codexSimpleModes: boolean; usageStyle: UsageStyle; usageShown: Record<'claude' | 'codex' | 'cursor' | 'grok', string[]>;
   // AI tools: `agentsOff` hides an agent from the launchers, `agentsMuted` silences its alerts; *Args are appended to its launch command.
   agentsOff: string[]; agentsMuted: string[]; claudeArgs: string; codexArgs: string; cursorArgs: string; grokArgs: string; notifyLooking: boolean;
   // cacheColdWarn asks before a message goes to a Claude whose prompt cache already expired; cacheSendWarn also asks while it has cacheSendWarnMinutes or less left.
@@ -204,7 +206,7 @@ export const defaultSettings: Settings = {
   chatSendKey: 'enter', chatToolsOpen: false, chatToolDisplay: 'summary', chatThinkingOpen: 'live', chatAutoScroll: true, chatSmoothStream: true,
   chatFileChipLabel: 'path',
   chatPasteRefs: true, chatKoreanSlash: true,
-  chatFontSize: 13, chatWidth: 'default', chatComposerMax: 220, chatModelPins: {}, chatModesOff: {}, chatDefaultPermission: 'auto', chatPermissionAutoSet: true, chatDefaultEffort: 'auto', agentDrawerWidth: 420,
+  chatFontSize: 13, chatWidth: 'default', chatComposerMax: 220, chatModelPins: {}, chatModesOff: {}, claudeSimpleModes: true, codexSimpleModes: true, chatDefaultPermission: 'auto', chatPermissionAutoSet: true, chatDefaultEffort: 'auto', agentDrawerWidth: 420,
   uiZoom: 100, diffFont: '', sidebarCompact: false, animateInBackground: false,
   terminalBell: 'off', diffComputeMs: 2000, schedKeepRuns: 200, schedKeepOutputKB: 1024, schedRepeatSuggest: false, confirmCloseChat: true, confirmCloseProject: true, treeGitColors: true,
   feedbackAgentTool: true, feedbackAiContext: true, feedbackAiModel: 'claude-haiku-5-5', feedbackAiEffort: 'low',

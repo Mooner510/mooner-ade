@@ -763,7 +763,7 @@ export function SettingsModal({ settings, onChange, onClose, initialSection, ini
   const number = (key: 'fontSize' | 'terminalFontSize' | 'scrollback' | 'sidebarWidth' | 'diffRefresh' | 'lineHeight' | 'cacheWarn' | 'cacheSendWarnMinutes' | 'idleCompactMinK' | 'usageRefresh' | 'letterSpacing' | 'scrollSensitivity' | 'minimumContrast' | 'diffContextLines' | 'systemRefresh' | 'reviewWidth' | 'chatFontSize' | 'chatComposerMax' | 'uiZoom' | 'diffComputeMs' | 'schedKeepRuns' | 'schedKeepOutputKB', min: number, max: number, step = 1) =>
     <input type="number" min={min} max={max} step={step} value={settings[key]} onChange={event => { const value = Number(event.target.value); if (Number.isFinite(value) && value >= min && value <= max && (step < 1 || Number.isInteger(value))) set(key, value as never); }} />;
   const swipeOpen = useSwipeOpenChoice();
-  const toggle = (key: 'dimInactivePanes' | 'cursorBlink' | 'copyOnSelect' | 'notifyDone' | 'notifyApproval' | 'notifySound' | 'notifyLooking' | 'cacheTimer' | 'schedRepeatSuggest' | 'cacheColdWarn' | 'cacheSendWarn' | 'idleCompact' | 'tips' | 'followUpQueue' | 'interactiveUi' | 'worktreeGuide' | 'artifactAlways' | 'usageColors' | 'claudeSession' | 'rightClickPaste' | 'optionAsMeta' | 'confirmClose' | 'boldBright' | 'terminalGpu' | 'diffIgnoreWhitespace' | 'diffFoldUnchanged' | 'clock12h' | 'clockSeconds' | 'chatToolsOpen' | 'chatAutoScroll' | 'chatSmoothStream' | 'sidebarCompact' | 'animateInBackground' | 'confirmCloseChat' | 'confirmCloseProject' | 'treeGitColors' | 'feedbackAgentTool' | 'feedbackAiContext' | 'chatDarker') =>
+  const toggle = (key: 'dimInactivePanes' | 'cursorBlink' | 'copyOnSelect' | 'notifyDone' | 'notifyApproval' | 'notifySound' | 'notifyLooking' | 'cacheTimer' | 'schedRepeatSuggest' | 'cacheColdWarn' | 'cacheSendWarn' | 'idleCompact' | 'tips' | 'followUpQueue' | 'interactiveUi' | 'worktreeGuide' | 'artifactAlways' | 'usageColors' | 'claudeSession' | 'claudeSimpleModes' | 'codexSimpleModes' | 'rightClickPaste' | 'optionAsMeta' | 'confirmClose' | 'boldBright' | 'terminalGpu' | 'diffIgnoreWhitespace' | 'diffFoldUnchanged' | 'clock12h' | 'clockSeconds' | 'chatToolsOpen' | 'chatAutoScroll' | 'chatSmoothStream' | 'sidebarCompact' | 'animateInBackground' | 'confirmCloseChat' | 'confirmCloseProject' | 'treeGitColors' | 'feedbackAgentTool' | 'feedbackAiContext' | 'chatDarker') =>
     <input type="checkbox" role="switch" checked={settings[key]} onChange={event => set(key, event.target.checked as never)} />;
   // Switch on = the agent is not in the list (shown / alerting).
   const inList = (key: 'agentsOff' | 'agentsMuted', agent: string, label: string) =>
@@ -827,6 +827,10 @@ export function SettingsModal({ settings, onChange, onClose, initialSection, ini
     {tab === 'grok' && argsRow('grok', 'grokArgs', '--model grok-4.7')}
     {(tab === 'claude' || tab === 'codex') && !device && <Row title="CLI 버전" hint="새 버전이 나오면 설정 버튼에 점이 찍힙니다. 이미 열린 채팅과 터미널은 시작할 때의 버전을 그대로 씁니다."><CliUpdateRow agent={tab} /></Row>}
     {tab === 'grok' ? <p className="setting-note">Grok Build는 터미널에서 grok login으로 한 번 로그인하면 채팅과 터미널이 같은 계정을 씁니다. Cursor 계정으로도 로그인할 수 있습니다.</p> : <ChatAuthSettings agent={tab} />}
+    {(tab === 'claude' || tab === 'codex') && <>
+      <h4 className="setting-group">권한 모드</h4>
+      <Row title="모드 간소화" hint="입력창의 권한 모드 목록에 자동, 계획, Bypass만 남깁니다. 끄면 기본과 편집 허용을 포함해 모든 모드를 표시합니다. 지금 쓰는 모드는 그 채팅에서 계속 보입니다.">{toggle(tab === 'claude' ? 'claudeSimpleModes' : 'codexSimpleModes')}</Row>
+    </>}
     <h4 className="setting-group">알림</h4>
     <Row title="이 에이전트의 알림" hint="끄면 이 에이전트의 알림과 소리를 모두 끕니다. 알림 종류와 소리는 ‘공용’에서 정합니다.">{inList('agentsMuted', tab, `${agentNames[tab]} 알림`)}</Row>
     {tab !== 'codex' && <>
@@ -1105,16 +1109,16 @@ export function SettingsModal({ settings, onChange, onClose, initialSection, ini
             <Row title="한글로 친 슬래시 명령 변환" hint="한/영 전환을 잊고 /칟처럼 입력해도 /cle로 읽어 명령 목록에 보여 주고, Tab이나 Enter로 /clear처럼 실제 명령으로 바꿔 줍니다."><input type="checkbox" role="switch" aria-label="한글로 친 슬래시 명령 변환" checked={settings.chatKoreanSlash} onChange={event => set('chatKoreanSlash', event.target.checked)} /></Row>
           </Group>
           <Group title="새 채팅 기본값">
-            <p className="setting-note">새 채팅에 적용됩니다. 단, 프로젝트에서 마지막으로 고른 권한 모드, 모델, Effort가 있으면 그 값이 우선합니다(Cursor의 모델/Effort 제외). 에이전트가 지원하는 권한 모드와 Effort만 반영되며(Cursor는 자동 모드가 없어 에이전트 모드로 시작), 채팅마다 입력창 아래에서 바꿀 수 있습니다.</p>
-            <Row title="권한 모드" hint="모든 권한 건너뛰기(bypassPermissions)는 위험해서 기본값으로 고를 수 없습니다.">
+            <p className="setting-note">새 채팅에 적용됩니다. 단, 프로젝트에서 마지막으로 고른 권한 모드(Bypass 포함), 샌드박스, Run Everything, 모델, Effort가 있으면 그 값이 우선합니다(Cursor의 모델/Effort 제외). 에이전트가 지원하는 권한 모드와 Effort만 반영되며(Cursor는 자동 모드가 없어 에이전트 모드로 시작), 채팅마다 입력창 아래에서 바꿀 수 있습니다.</p>
+            <Row title="권한 모드" hint="모든 권한 건너뛰기(bypassPermissions)는 위험해서 기본값으로 고를 수 없습니다. 프로젝트에서 마지막으로 Bypass를 골랐다면 그 프로젝트의 새 채팅은 Bypass로 시작합니다.">
               <Dropdown label="새 채팅 권한 모드" value={settings.chatDefaultPermission} options={[{ value: 'cli', label: 'CLI 설정 따름' }, { value: 'default', label: '기본 (매번 확인)' }, { value: 'acceptEdits', label: '편집 자동 승인' }, { value: 'plan', label: '계획 모드' }, { value: 'auto', label: '자동' }]} onChange={value => set('chatDefaultPermission', value as Settings['chatDefaultPermission'])} /></Row>
             <Row title="Effort" hint="자동은 에이전트의 기본값을 따릅니다. 높을수록 오래 생각하고 비용이 늘어납니다.">
               <Dropdown label="새 채팅 Effort" className={`chat-effort effort-${effortLevel(settings.chatDefaultEffort) || 'medium'}`} value={settings.chatDefaultEffort} options={[{ value: 'auto', label: 'CLI 설정 따름' }, ...['low', 'medium', 'high', 'xhigh', 'max'].map(value => ({ value, label: effortLabel(value), ...effortStyle[effortLevel(value)] }))]} onChange={value => set('chatDefaultEffort', value as Settings['chatDefaultEffort'])} /></Row>
           </Group>
           <Group title="권한 모드 목록">
-            <p className="setting-note">입력창의 권한 모드 목록에 보일 모드를 Provider별로 고릅니다. 계획, 자동(Cursor는 에이전트), Bypass, 질문(Cursor 전용)은 항상 보입니다. 지금 쓰는 모드는 숨겨도 그 채팅에서는 계속 보입니다.</p>
+            <p className="setting-note">각 Provider의 ‘모드 간소화’를 끈 경우에 입력창의 권한 모드 목록에 보일 모드를 고릅니다(간소화가 켜져 있으면 자동, 계획, Bypass만 보입니다). 계획, 자동, Bypass는 항상 보입니다. 지금 쓰는 모드는 숨겨도 그 채팅에서는 계속 보입니다. Cursor와 Grok Build는 에이전트, 질문, 계획만 있습니다.</p>
             {(['claude', 'codex'] as const).flatMap(agent => hideableModes(agent).map(mode => <Row key={`${agent}-${mode}`} title={`${{ claude: 'Claude', codex: 'Codex' }[agent]}: ${permissionLabel(mode, agent)}`} hint={mode === 'default' ? '매번 확인을 받는 모드입니다.' : '파일 편집은 허용하고 명령 실행은 확인하는 모드입니다.'}>
-              <input type="checkbox" role="switch" aria-label={`${agent === 'claude' ? 'Claude' : 'Codex'} ${permissionLabel(mode, agent)} 모드 표시`} checked={!(settings.chatModesOff?.[agent] ?? []).includes(mode)}
+              <input type="checkbox" role="switch" disabled={agent === 'claude' ? settings.claudeSimpleModes : settings.codexSimpleModes} aria-label={`${agent === 'claude' ? 'Claude' : 'Codex'} ${permissionLabel(mode, agent)} 모드 표시`} checked={!(agent === 'claude' ? settings.claudeSimpleModes : settings.codexSimpleModes) && !(settings.chatModesOff?.[agent] ?? []).includes(mode)}
                 onChange={event => set('chatModesOff', { ...settings.chatModesOff, [agent]: event.target.checked ? (settings.chatModesOff?.[agent] ?? []).filter(item => item !== mode) : [...new Set([...(settings.chatModesOff?.[agent] ?? []), mode])] })} /></Row>))}
           </Group>
           <Group title="대화">

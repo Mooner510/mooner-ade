@@ -48,7 +48,7 @@ ChatPane.tsx  ──WebSocket/RPC──▶  chat.js (세션·상태·저장)  �
 | 프롬프트 캐시 타이머 | ✅ | ❌ | ❌ | ❌ |
 | 터미널 → Chat 전환 | 유휴 로컬 | 중단 확인 후 같은 세션 | 대화 선택·중단 확인 후 복사본 | ❌ |
 | Chat → 터미널 전환 | ✅ | ✅ | ✅ | ✅ (`grok --resume <세션>`) |
-| 권한 모드 | default, acceptEdits, plan, auto, bypassPermissions | 같음 | default(agent), plan, ask (ACP가 알려 준 목록) | default, plan, ask (ACP가 알려 준 목록) |
+| 권한 모드 | default, acceptEdits, plan, auto, bypassPermissions (입력창에는 기본으로 자동, 계획, Bypass만 이 순서로. 설정 › AI 도구 › Claude의 ‘모드 간소화’를 끄면 전부) | 같음 (Codex의 ‘모드 간소화’) | default(agent), ask, plan 순서 (ACP가 알려 준 목록. Debug·Multitask는 Cursor IDE 전용이라 ACP에 없음) | default, ask, plan 순서 (ACP가 알려 준 목록) |
 | Effort | low, medium, high, xhigh, max | 모델 카탈로그가 알려 준 값 | ACP config option에서 찾은 값 | ACP config option `reasoning_effort` (Fast는 `fast` 옵션) |
 | 사용 한도 표시 | ✅ | ✅ | ✅ (`usage.js`의 Cursor 로그인 조회) | ✅ (`grok usage --json`의 플랜 한도) |
 | 에이전트 버스(다른 채팅과 메시지) | ✅ | ✅ | ✅ (Cursor는 응답이 끝난 뒤 전달) | ❌ (플러그인 대응 전) |
@@ -508,7 +508,8 @@ API 키는 설정 › AI 툴 › Claude Code·Codex·Cursor CLI 탭에서 한 �
 | 채팅 › 입력 | 메시지 전송 키 | Enter | Enter 또는 Cmd/Ctrl+Enter |
 | 채팅 › 입력 | 입력창 최대 높이 | 220px | 120–600px |
 | 채팅 › 입력 | ADE에서 복사한 코드는 참조로 붙여넣기 (`chatPasteRefs`) | 켬 | ADE 편집기·파일 트리에서 복사한 것을 붙여넣으면 `@경로#줄` 참조로 넣음(§4). 원문은 Ctrl/⌘+Shift+V |
-| 채팅 › 새 채팅 기본값 | 권한 모드 | CLI 설정 따름 | CLI 설정 따름 · 기본(매번 확인) · 편집 자동 승인 · 계획 · 자동 |
+| 채팅 › 새 채팅 기본값 | 권한 모드 | 자동 | CLI 설정 따름 · 기본(매번 확인) · 편집 자동 승인 · 계획 · 자동. 단, 프로젝트·에이전트별로 마지막에 직접 고른 값(`<프로젝트 데이터>/last-picks.json`)이 우선합니다: 권한 모드(Bypass 포함), Codex·Cursor의 샌드박스, Codex의 네트워크, Cursor·Grok Build의 Run Everything(Bypass 버튼), 모델과 Effort. 계획 승인(직접 누른 '자동 모드로 승인'·'편집 허용으로 승인'과 자동 계획)으로 바뀐 모드도 마지막 선택으로 저장하지만, AI가 스스로 바꾼 모드는 저장하지 않습니다. Bypass는 이 마지막 선택에서만 이어지고 이 설정이나 플러그인·원격이 보낸 기본값으로는 시작되지 않습니다 |
+| AI 도구 › Claude, Codex | 모드 간소화 (`claudeSimpleModes`, `codexSimpleModes`) | 켬 | 입력창 권한 모드 목록을 자동, 계획, Bypass로 줄임. 끄면 기본, 편집 허용까지 전부 표시(그때 ‘권한 모드 목록’으로 기본, 편집 허용을 개별로 숨김). 지금 쓰는 모드는 항상 보임 |
 | 채팅 › 새 채팅 기본값 | Effort | CLI 설정 따름 | CLI 설정 따름 · low … max |
 | 채팅 › 대화 표시 | 글꼴 크기 | 13px | 11–20px |
 | 채팅 › 대화 표시 | 대화 너비 | 기본 | 좁게 · 기본 · 넓게 · 가득 |

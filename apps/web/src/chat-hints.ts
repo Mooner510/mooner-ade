@@ -13,7 +13,7 @@ export const HINTS: Record<string, { title: string; text: GuideText; wide?: bool
   keymode: { title: '권한 모드도 단축키로 바꿀 수 있어요', text: '입력창에서 {shift+tab}을 누를 때마다 다음 모드로 넘어가요.' },
   keystash: { title: '쓰던 입력은 보관해 둘 수 있어요', text: '지우는 대신 {stash}로 보관하고, 다른 요청을 보낸 뒤 {stash}로 다시 꺼내요.', wide: true },
   keyturn: { title: '맨 아래로는 키로 돌아올 수 있어요', text: '입력창에서도 {threadBottom}로 맨 아래로 돌아와요.', wide: true },
-  modeedit: { title: '권한 모드 목록을 고를 수 있어요', text: '설정 > 채팅 > 권한 모드 목록에서 Provider별로 쓰지 않는 기본, 편집 허용 모드를 숨겨요. 계획과 자동 같은 핵심 모드는 항상 남아요.' },
+  modeedit: { title: '권한 모드 목록을 고를 수 있어요', text: '설정 > AI 도구 > Claude, Codex의 모드 간소화로 자동, 계획, Bypass만 남기거나 모든 모드를 다시 볼 수 있어요. 계획 승인 버튼도 같이 줄어요.' },
   planauto: { title: '계획을 자동으로 승인할 수 있어요', text: '계획 모드에서는 권한 모드 옆에 자동 계획 버튼이 생겨요. 켜 두면 계획이 끝나는 순간 확인 없이 승인하고 자동 모드로 시작해요. 계획서는 대화에서 언제든 펼쳐 볼 수 있어요.' },
   planhandoff: { title: '계획서를 다른 모델로 넘겨 비용을 아껴요', text: '계획 모드에서 계획서 전달 버튼으로 구현할 모델을 고르면, 승인했을 때 그 모델이 새 채팅에서 계획서와 조사 요약만 받아 바로 시작해요. 다른 Provider도 고를 수 있어요.' },
   tocli: { title: '언제든 CLI로 전환할 수 있어요', text: '이 버튼을 누르면 지금 대화를 터미널(CLI)에서 그대로 이어가요. 익숙한 CLI 화면이 필요할 때 써 보세요.' },

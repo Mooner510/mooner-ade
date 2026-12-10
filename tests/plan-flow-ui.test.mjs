@@ -5,7 +5,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { emptyView, hideableModes, planVerdict, reduce, shownModes } from '../apps/web/src/chat-model.ts';
+import { emptyView, hideableModes, planApprovals, planVerdict, reduce, shownModes } from '../apps/web/src/chat-model.ts';
 import { HINTS } from '../apps/web/src/chat-hints.ts';
 import { validateAppState } from '../apps/local-server/src/ui-state.js';
 
@@ -21,8 +21,42 @@ test('설정 › 권한 모드: only 기본 and 편집 허용 can be hidden, and
   assert.deepEqual(shownModes(claude, 'claude', ['acceptEdits'], 'default'), ['default', 'plan', 'auto', 'bypassPermissions']);
   assert.deepEqual(shownModes(claude, 'claude', ['default'], 'default'), claude, 'the mode the chat is in stays listed');
   assert.deepEqual(shownModes(claude, 'claude', ['plan', 'auto', 'bypassPermissions', 'bogus'], 'default'), claude, 'what cannot be hidden is never hidden');
-  assert.deepEqual(shownModes(['default', 'plan', 'ask'], 'cursor', ['default', 'plan'], 'plan'), ['default', 'plan', 'ask']);
+  assert.deepEqual(shownModes(['default', 'plan', 'ask'], 'cursor', ['default', 'plan'], 'plan'), ['default', 'ask', 'plan']);
   assert.deepEqual(shownModes(claude, 'claude', undefined, 'plan'), claude);
+});
+
+test('모드 간소화: Claude and Codex list Auto, Plan, Bypass; Cursor and Grok list Agent, Ask, Plan; off restores every mode', () => {
+  const claude = ['default', 'acceptEdits', 'plan', 'auto', 'bypassPermissions'];
+  for (const agent of ['claude', 'codex']) {
+    assert.deepEqual(shownModes(claude, agent, undefined, 'auto', true), ['auto', 'plan', 'bypassPermissions']);
+    assert.deepEqual(shownModes(claude, agent, ['default'], 'plan', true), ['auto', 'plan', 'bypassPermissions'], 'chatModesOff does not matter while simplified');
+    assert.deepEqual(shownModes(claude, agent, undefined, 'default', true), ['default', 'auto', 'plan', 'bypassPermissions'], 'the mode the chat is in stays listed');
+    assert.deepEqual(shownModes(claude, agent, undefined, 'auto', false), claude);
+    assert.deepEqual(shownModes(claude, agent, ['default', 'acceptEdits'], 'auto', false), ['plan', 'auto', 'bypassPermissions']);
+  }
+  for (const agent of ['cursor', 'grok']) for (const simple of [true, false]) {
+    assert.deepEqual(shownModes(['default', 'plan', 'ask'], agent, undefined, 'plan', simple), ['default', 'ask', 'plan']);
+    assert.deepEqual(shownModes(['plan', 'ask', 'default'], agent, undefined, 'ask', simple), ['default', 'ask', 'plan']);
+  }
+  assert.deepEqual(shownModes(['plan', 'debug', 'default'], 'cursor', undefined, 'default'), ['default', 'plan', 'debug'], 'a mode ACP adds later is kept, after the three');
+});
+
+test('모드 간소화 leaves one plan approval (auto) and the full picker keeps both', () => {
+  const claude = ['default', 'acceptEdits', 'plan', 'auto', 'bypassPermissions'];
+  assert.deepEqual(planApprovals(shownModes(claude, 'claude', undefined, 'plan', true)), { auto: true, edits: false });
+  assert.deepEqual(planApprovals(shownModes(claude, 'claude', undefined, 'plan', false)), { auto: true, edits: true });
+  assert.deepEqual(planApprovals(shownModes(claude, 'claude', ['acceptEdits'], 'plan', false)), { auto: true, edits: false });
+  assert.deepEqual(planApprovals(['default', 'plan']), { auto: false, edits: true }, 'without auto mode the edit choice stays, as the primary one');
+});
+
+test('claudeSimpleModes and codexSimpleModes default to on and must be booleans', () => {
+  assert.equal(defaultSettings.claudeSimpleModes, true);
+  assert.equal(defaultSettings.codexSimpleModes, true);
+  assert.equal(migrateSettings({}).claudeSimpleModes, true);
+  assert.equal(migrateSettings({ codexSimpleModes: false }).codexSimpleModes, false);
+  const app = settings => ({ openProjects: [], activeProjectId: '', settings });
+  validateAppState(app({ claudeSimpleModes: false, codexSimpleModes: true }));
+  for (const bad of [{ claudeSimpleModes: 'yes' }, { codexSimpleModes: 1 }]) assert.throws(() => validateAppState(app(bad)), { code: 'INVALID_INPUT' }, JSON.stringify(bad));
 });
 
 test('chatModesOff is a setting that defaults to nothing hidden and refuses what cannot be hidden', () => {
