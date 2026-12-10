@@ -163,7 +163,12 @@ function Runs({ command, commands, onNodes, onSelect }: { command: Command; comm
   // Opening a Command that has runs waiting for a look opens the newest of them (opening it is what clears its mark).
   const opened = useRef(false);
   useEffect(() => { if (!runs || opened.current) return; opened.current = true; const first = runs.find(isUnseen); if (first) setOpen(first.id); }, [runs]);
-  useRunChanges(useCallback((commandId: string) => { if (!commandId || commandId === command.id) void load(); }, [command.id, load]));
+  // A run this list holds is put in its place as the change brought it; a new one goes on top; anything else (an edit, no run) reads the list again.
+  useRunChanges(useCallback((commandId: string, run?: Run) => {
+    if (commandId && commandId !== command.id) return;
+    if (!run) { void load(); return; }
+    setRuns(list => !list ? list : list.some(item => item.id === run.id) ? list.map(item => item.id === run.id ? run : item) : [run, ...list].slice(0, 200));
+  }, [command.id, load]));
   const picked = runs?.find(run => run.id === open);
   return <section className="sched-section sched-runs-wrap">
     <h3>기록 {runs && <small>{runs.length}</small>}</h3>

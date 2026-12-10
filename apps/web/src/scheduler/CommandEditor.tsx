@@ -27,7 +27,7 @@ export function blankCommand(kind: SchedKind, root?: string): Draft {
   if (kind === 'service') return { ...base, service: { ...script(), timeoutSec: 0, multi: false, restart: { on: false, delaySec: 5, max: 5 }, on: notice(), off: notice() } };
   if (kind === 'ade') return { ...base, once: { concurrent: false, cooldownSec: 0 }, ade: { project: '', steps: [{ server: 'ade_control', tool: 'ade_notify', args: { message: '' }, waitMs: 0, onFail: 'stop' }] } };
   if (kind === 'workflow') return { ...base, once: { concurrent: false, cooldownSec: 0 }, workflow: blankWorkflow() };
-  return { ...base, once: { concurrent: false, cooldownSec: 0 }, chat: { agent: 'claude', model: '', effort: '', mode: 'auto', account: '', folder: root ? '' : '', worktree: false, prompt: '', session: 'new', noSubagents: false, waitMin: 30, timeoutMin: 0 } };
+  return { ...base, once: { concurrent: false, cooldownSec: 0 }, chat: { agent: 'claude', model: '', effort: '', mode: 'auto', account: '', folder: root ? '' : '', worktree: false, prompt: '', session: 'new', noSubagents: false, waitMin: 30, timeoutMin: 30 } };
 }
 const KNOWN_TOOLS: Record<string, string[]> = {
   ade_control: ['ade_state', 'ade_command', 'ade_open', 'ade_open_file', 'ade_focus', 'ade_notify', 'ade_settings_get', 'ade_settings_set', 'ade_update_check'],

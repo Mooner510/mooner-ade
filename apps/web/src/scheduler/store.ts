@@ -1,6 +1,6 @@
 // What the window knows about the scheduler (docs/SCHEDULER.md): the Commands, what runs now, the schedules. One copy for the whole window; the
 // server says `sched/changed` when it is stale (main.tsx useHub), and a burst of those is one reload.
-import { useEffect, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useRef, useSyncExternalStore } from 'react';
 import { api } from '../api';
 import { can, isRemote } from '../transport';
 
@@ -85,17 +85,19 @@ export type InlinePlugin = { id: string; name: string; size: number; createdAt: 
 export type SchedState = { commands: Command[]; summary: Record<string, Summary>; schedules: Schedule[]; scheduleStatus: Record<string, ScheduleStatus>; placements: Placement[]; inline: InlinePlugin[]; zone: string };
 type Snapshot = { state: SchedState | null; error: string; rev: number };
 
-// A device paired for viewing reads the list only; one that may change things runs and edits too (the remote plugin's list says which).
+// Two groups, as the remote plugin keeps them: a device paired for viewing reads (the list says so), one that may change things does everything
+// else (the plugin lets any other sched/ action through for control). One check per group, so a new button needs no new name in the list.
 export const schedHere = !isRemote || can('sched/list');
-export const schedEditable = !isRemote || can('sched/command/upsert');
-export const schedRunnable = !isRemote || can('sched/run');
-export const schedActable = !isRemote || can('sched/act');
-export const schedConfirmable = !isRemote || can('sched/confirm');
-export const schedJobStartable = !isRemote || can('sched/job/start');
-export const schedSessionResettable = !isRemote || can('sched/session/reset');
-export const schedDecidable = !isRemote || can('sched/decide');
-export const schedInboxable = !isRemote || can('sched/inbox');
-const schedSeeable = !isRemote || can('sched/seen');
+const schedControl = !isRemote || can('sched/run');
+export const schedEditable = schedControl;
+export const schedRunnable = schedControl;
+export const schedActable = schedControl;
+export const schedConfirmable = schedControl;
+export const schedJobStartable = schedControl;
+export const schedSessionResettable = schedControl;
+export const schedDecidable = schedControl;
+export const schedInboxable = schedHere;
+const schedSeeable = schedControl;
 // Runs whose AI asked the person something nobody answered yet (server result.js waitsDecision): the red marks (the mode tab's count, a Command's
 // dot, a run's dot) and the inbox. A block that said "attention" without asking anything reads as a plain success.
 export const unseenOf = (state: SchedState | null) => state ? Object.values(state.summary).reduce((sum, item) => sum + (item.unseen ?? 0), 0) : 0;
@@ -127,15 +129,33 @@ export const schedSnapshot = () => snapshot.state;
 // A change the user made: the server's `sched/changed` reloads it too; this covers a window that missed it.
 export const schedCall = <T = any>(action: string, input: object = {}) => api<T>(action, input).finally(() => { void refreshScheduler(); });
 
-// Runs and logs change while they run: who shows them asks again on every `sched/changed` for their Command.
-const runListeners = new Set<(commandId: string) => void>();
-export function onSchedChanged(message: { commandId?: string }) {
-  void refreshScheduler();
-  for (const listener of runListeners) listener(message.commandId ?? '');
+// Runs and logs change while they run: who shows them hears every `sched/changed` with its Command and, when a run changed, that run as it is now
+// (a running workflow sends one about every 250 ms). Only a change that can move the list (a run that starts or ends, an edit) asks for it again.
+const runListeners = new Set<(commandId: string, run?: Run) => void>();
+export function onSchedChanged(message: { commandId?: string; run?: Run }) {
+  const run = message.run, known = run && message.commandId ? snapshot.state?.summary[message.commandId] : undefined;
+  if (!(run?.status === 'running' && known?.running)) void refreshScheduler();
+  for (const listener of runListeners) listener(message.commandId ?? '', run);
 }
-export function useRunChanges(listener: (commandId: string) => void) {
+export function useRunChanges(listener: (commandId: string, run?: Run) => void) {
   useEffect(() => { runListeners.add(listener); return () => { runListeners.delete(listener); }; }, [listener]);
 }
+// A load that many changes ask for at once runs once, after they stop coming for `ms` (and at least every `ms` * 4 while they keep coming).
+export function useCoalesced(load: () => unknown, ms = 400) {
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null), first = useRef(0), latest = useRef(load);
+  latest.current = load;
+  useEffect(() => () => { if (timer.current) clearTimeout(timer.current); }, []);
+  return useCallback(() => {
+    const at = Date.now();
+    if (!timer.current) first.current = at;
+    if (timer.current) clearTimeout(timer.current);
+    const fire = () => { timer.current = null; void latest.current(); };
+    if (at - first.current >= ms * 4) { fire(); return; }
+    timer.current = setTimeout(fire, ms);
+  }, [ms]);
+}
+// A run that only moved on (still running, as before) changes no Job card and no inbox line.
+export const movesLists = (run?: Run) => !run || run.status !== 'running' || Boolean(run.decided);
 
 // Global Commands everywhere; a project's only where that project is (`roots`: the projects open here, or the one a bar belongs to).
 export const visibleIn = (command: Command, roots: readonly string[]) => command.scope.type === 'global' || roots.includes(command.scope.root);
@@ -179,7 +199,7 @@ export const STATUS_LABEL: Record<RunStatus, string> = { running: '실행 중', 
 export const outcomeOf = (run: Run): Outcome | undefined => run.result?.outcome === 'attention' && !asks(run) ? 'done' : run.result?.outcome;
 export const needsLook = (status: RunStatus, outcome?: Outcome) => status === 'done' && outcome === 'attention';
 export const runLabel = (status: RunStatus, outcome?: Outcome, answered = false) => needsLook(status, outcome) ? answered ? '답함' : '확인 필요' : STATUS_LABEL[status];
-export const TRIGGER_LABEL: Record<string, string> = { button: '버튼', schedule: '스케줄', agent: 'AI 에이전트', remote: '원격', plugin: '플러그인', workflow: '워크플로', job: '자동 착수' };
+export const TRIGGER_LABEL: Record<string, string> = { button: '버튼', schedule: '스케줄', agent: 'AI 에이전트', remote: '원격', plugin: '플러그인', workflow: '워크플로', job: '자동 착수', resume: '이어서' };
 export const WHERE_LABEL: Record<Where, string> = { top: '상단 바', status: '상태 바', sidebar: '사이드바', composer: '채팅 입력부', pane: 'pane 머리', board: '버튼 보드', widget: '떠 있는 위젯' };
 export const MODE_LABEL: Record<SchedMode, string> = { plan: '계획', ask: '질문', auto: '자동', bypass: 'Bypass' };
 

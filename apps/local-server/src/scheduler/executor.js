@@ -65,6 +65,10 @@ const looks = waitsDecision;
 const unseen = runs => runs.filter(looks).length;
 // How many Job runs start by themselves at once (a handler Command with `job.auto`), and how often a queue that could not start one looks again.
 export const JOB_AUTO = { concurrent: 2, retryMs: 30_000 };
+// A workflow run the app's restart cut off goes on after the restart, unless it started longer ago than this.
+export const RESUME_MS = 24 * 3600_000;
+// Only a workflow that is not a step of another (that one runs its step again) and that the quit or a crash cut off, not a stop.
+const resumable = (command, run, status) => command.kind === 'workflow' && status === 'interrupted' && !run?.parent;
 // How many recent runs of each Command the inbox looks through.
 const INBOX_DEPTH = 50;
 const coolsDown = run => run.status !== 'skipped' && run.status !== 'stopped';
@@ -139,7 +143,7 @@ export function createExecutor({ store, host, now = Date.now, newId = randomUUID
     // The tasks are kept before the run reads as ended, so whoever waits for the end finds its cards.
     let reported = false;
     if (status === 'done' && text.includes('tasks')) { const tasks = parseTasks(text); if (tasks.length) reported = await store.jobsRecord(command.id, runId, tasks, now()).then(() => true, () => false); }
-    const run = await record(command, { id: runId, status, endedAt: now(), ...(held.output && { lastLine: held.output.lastLine() }), ...(artifacts.length && { artifacts }), ...extra });
+    const run = await record(command, { id: runId, status, endedAt: now(), ...(held.output && { lastLine: held.output.lastLine() }), ...(artifacts.length && { artifacts }), ...(resumable(command, held.run, status) && { resumable: true }), ...extra });
     live.delete(runId);
     tell(command, run);
     ended(command, run);
@@ -366,7 +370,7 @@ export function createExecutor({ store, host, now = Date.now, newId = randomUUID
   // ---- workflow: a graph of other Commands (workflow.js), each a run of its own ----
   async function workflowRun(command, held) {
     const flow = runWorkflow({
-      command, run: held.run, api, store, host, now, setTimer, clearTimer, confirms, depth: held.context?.depth ?? 0,
+      command, run: held.run, api, store, host, now, setTimer, clearTimer, confirms, depth: held.context?.depth ?? 0, resume: held.resume ?? null,
       write: text => held.output.write(`${text}\n`),
       progress: (nodes, vars) => held.ended ? null : record(command, { id: held.run.id, nodes, vars })
     });
@@ -379,14 +383,15 @@ export function createExecutor({ store, host, now = Date.now, newId = randomUUID
 
   // Starts a run of `command` (its stored form, or one an action made): `why` is the rule that keeps it from starting now.
   // `follow`: a decision on a run (sched/decide) goes on in that run's chat: { chat: the run's chat, prompt: what is sent instead of the Command's prompt }.
-  async function begin(command, { trigger, scheduleId, note, context, why = '', from, follow }) {
+  // `resume`: a workflow run the restart cut off goes on (runWorkflow's `resume`).
+  async function begin(command, { trigger, scheduleId, note, context, why = '', from, follow, resume }) {
     const commandId = command.id, base = { id: newId(), commandId, kind: command.kind, trigger, ...(scheduleId && { scheduleId }), ...(note && { note: clip(note, 120) }), ...(from && { from }), startedAt: now(), ...(context?.parent && { parent: context.parent }), ...(context?.job && { job: context.job }) };
     if (why) {
       if (trigger === 'schedule' || trigger === 'workflow') { const run = await record(command, { ...base, status: 'skipped', endedAt: now(), reason: why }); ended(command, run); return run; }
       throw fault('SCHED_BLOCKED', why, 409);
     }
     const run = await store.record(command.id, { ...base, status: 'running' });
-    const held = { run, command, output: store.output(command.id, run.id), stop: () => {}, ended: false, context, ...(follow && { follow }) };
+    const held = { run, command, output: store.output(command.id, run.id), stop: () => {}, ended: false, context, ...(follow && { follow }), ...(resume && { resume }) };
     live.set(run.id, held);
     changed(command, run);
     if (command.kind === 'service' && command.service.on.notify) host.notify({ title: command.name, body: command.service.on.notifyText || '켜졌습니다.', commandId, runId: run.id, status: 'on' });
@@ -632,7 +637,20 @@ export function createExecutor({ store, host, now = Date.now, newId = randomUUID
             continue;
           } catch { /* it ended in the meantime */ }
         }
-        ended(command, await record(command, { id: run.id, status: 'interrupted', endedAt: now() }));
+        ended(command, await record(command, { id: run.id, status: 'interrupted', endedAt: now(), ...(resumable(command, run, 'interrupted') && { resumable: true }) }));
+      }
+      // A workflow the restart cut off (here or in the quit before) goes on from the nodes that were running.
+      for (const command of await store.all()) {
+        if (command.kind !== 'workflow') continue;
+        const cut = (await store.runs(command.id, { limit: 5 })).find(run => run.resumable && !run.resumedBy);
+        if (!cut) continue;
+        const known = new Set(command.workflow.nodes.map(node => node.id));
+        const from = Object.entries(cut.nodes ?? {}).filter(([id, node]) => known.has(id) && (node.status === 'running' || node.status === 'stopped')).map(([id]) => id);
+        if (!from.length || now() - cut.startedAt > RESUME_MS) { await record(command, { id: cut.id, resumable: false }); continue; }
+        try {
+          const next = await begin(command, { trigger: 'resume', note: '다시 시작한 뒤 이어서', from: cut.id, resume: { nodes: cut.nodes, vars: cut.vars ?? {}, from } });
+          await record(command, { id: cut.id, resumedBy: next.id });
+        } catch { /* it stays interrupted */ }
       }
     },
     // The app quits: services are turned off (they never outlive the app); anything else is stopped and recorded as such.

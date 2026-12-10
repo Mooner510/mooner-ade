@@ -10,7 +10,7 @@ import { copyText } from '../toast';
 import { askConfirm, schedReport } from './RunControl';
 import { Artifacts } from './RunExtras';
 import {
-  askOf, flattenCommands, isUnseen, KIND_ICON, markSeen, outcomeOf, runLabel, schedActable, schedCall, schedDecidable, schedInboxable, took, useRunChanges, when,
+  askOf, flattenCommands, isUnseen, KIND_ICON, markSeen, outcomeOf, runLabel, schedActable, schedCall, schedDecidable, schedInboxable, took, useCoalesced, useRunChanges, movesLists, when,
   type Command, type InboxItem, type Run, type RunAction, type SchedState
 } from './store';
 
@@ -29,7 +29,8 @@ export function useInbox() {
   const [items, setItems] = useState<InboxItem[] | null>(null);
   const load = useCallback(() => { if (schedInboxable) void api<{ items: InboxItem[] }>('sched/inbox').then(value => setItems(value.items), () => setItems([])); }, []);
   useEffect(() => { load(); }, [load]);
-  useRunChanges(useCallback(() => load(), [load]));
+  const later = useCoalesced(load);
+  useRunChanges(useCallback((_: string, run?: Run) => { if (movesLists(run)) later(); }, [later]));
   return items;
 }
 
