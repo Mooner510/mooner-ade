@@ -180,8 +180,9 @@ export function createInbox({ store, host, now = Date.now, newId = randomUUID })
     async following(orchId, tasks) {
       const marked = tasks.filter(task => task.followUp && now() - task.followUp < FOLLOW_MS);
       if (!marked.length) return new Set();
-      const chat = await host.orchestratorChat(orchId).catch(() => null), working = Boolean(chat && BUSY.includes(chat.state().status)), ended = turnEnded.get(orchId) ?? began;
-      return new Set(marked.filter(task => working || ended < task.followUp).map(task => task.id));
+      // Only a word said after the orchestrator's last finished turn counts, working or not: a later turn about something else did not come for it (that turn took it up already).
+      const ended = turnEnded.get(orchId) ?? began;
+      return new Set(marked.filter(task => ended < task.followUp).map(task => task.id));
     },
     // How many cards wait: the number on the list and on the mode switch.
     async count(orchId) { const ledger = await store.ledger(orchId); return open(ledger).length + approvals(ledger).length; },

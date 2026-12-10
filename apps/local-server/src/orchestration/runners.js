@@ -891,6 +891,16 @@ export function createRunners({ store, host, now = Date.now, newId = randomUUID,
     onChatEvent(projectId, chatId, event) {
       const mine = byChat.get(key(projectId, chatId));
       if (mine) liveLines.take(key(projectId, chatId), event, () => { const state = host.chat(projectId, chatId)?.state(); return state?.worktreeInfo?.path || state?.cwd || ''; });
+      // Another agent's message reached an orchestrator over the agent bus (the user reads the board, not that chat): it is written down in the journal
+      // (who sent it and how long it was, never its words), so a message between orchestrators never passes without a trace.
+      if (!mine && (event?.kind === 'user' || (event?.kind === 'steer' && event.phase === 'queued')) && event.by === 'plugin' && typeof event.text === 'string' && event.text.startsWith('[ADE agent bus')) {
+        const own = host.chat(projectId, chatId);
+        if (own?.role?.() === 'orchestrator' && own.orch?.()) {
+          const head = /chat id ([^\s,]+?)(?: \(session [^\s)]+\))?(?:,|\.)\n/.exec(event.text), peer = head && host.chat(projectId, head[1]);
+          void store.journal(own.orch(), { kind: 'bus_in', from: head?.[1] ?? '', ...(peer?.role?.() && { fromRole: peer.role() }), chars: event.text.length }).catch(() => {});
+        }
+        return;
+      }
       // The first output of a session that went first through the start gate (a text, a tool call): its prefix is in the cache now.
       if (mine && (event?.kind === 'delta' ? event.phase !== 'compacting' : event?.kind === 'message' ? event.role !== 'user' : event?.kind === 'result')) gate.output(key(projectId, chatId));
       // A compaction is written down (its size before and after is what the next "go on, compact or retire" decision is made from).

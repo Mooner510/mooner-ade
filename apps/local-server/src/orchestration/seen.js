@@ -11,7 +11,10 @@ export function unreadOf(ledger, seen) {
   const since = seen?.since ?? 0;
   const reports = (ledger.reports ?? []).filter(head => head.updatedAt > since && (seen?.reports?.[head.id] ?? 0) < head.updatedAt).map(head => head.id);
   // A finished task is new when it closed after `since`, or when the user opened it again (their mark is kept as 0), and not yet seen at its close.
-  const tasks = (ledger.tasks ?? []).filter(task => FINISHED.includes(task.status) && ((task.closedAt ?? 0) > since || Object.hasOwn(seen?.tasks ?? {}, task.id)) && (seen?.tasks?.[task.id] ?? 0) < (task.closedAt ?? 0)).map(task => task.id);
+  // A checked task that was opened again for a follow-up (a merge, a fix) and closed with nothing for the user to look at (`check: []`, a done one) does not come
+  // back as new: it kept coming back each time the user told the orchestrator something that went to the same card.
+  const nothingNew = task => task.status === 'done' && Array.isArray(task.check) && task.check.length === 0 && (seen?.tasks?.[task.id] ?? 0) > 0;
+  const tasks = (ledger.tasks ?? []).filter(task => FINISHED.includes(task.status) && !nothingNew(task) && ((task.closedAt ?? 0) > since || Object.hasOwn(seen?.tasks ?? {}, task.id)) && (seen?.tasks?.[task.id] ?? 0) < (task.closedAt ?? 0)).map(task => task.id);
   return { reports, tasks };
 }
 
@@ -25,6 +28,9 @@ export function markSeen(ledger, seen, { reports = [], tasks = [], unseen = [], 
   const next = { since: seen.since, reports: keep(seen.reports, heads), tasks: keep(seen.tasks, closed) };
   for (const id of pickReports) if (heads.has(id)) next.reports[id] = heads.get(id);
   for (const id of pickTasks) if (closed.get(id)) next.tasks[id] = closed.get(id);
+  // A result the user checked has had its reports looked at: the card shows the report's conclusion, so checking it is reading it. Without this the row's
+  // count kept the reports of every checked result for good (nothing on the board was left to open and clear them).
+  for (const head of ledger.reports ?? []) if (pickTasks.has(head.taskId) && closed.get(head.taskId)) next.reports[head.id] = head.updatedAt;
   for (const id of unseen) if (closed.get(id)) next.tasks[id] = 0;
   return next;
 }

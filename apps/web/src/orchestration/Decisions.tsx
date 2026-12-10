@@ -11,7 +11,7 @@ import { Icon, IconButton } from '../Icon';
 import { Markdown } from '../Markdown';
 import { useFlip, usePresence, type Present } from './motion';
 import { PurgeButton } from './Closed';
-import { aboutTask, Command, Evidence, FactTiles, LinkChips, Reply, speakAbout } from './Rich';
+import { aboutTask, Command, Evidence, FactTiles, isTyping, LinkChips, Reply, speakAbout } from './Rich';
 import type { InboxApi, InboxApproval, InboxAsk } from './Inbox';
 import type { LaterApi, useSeen } from './topics-data';
 import { ago, outcomeOf, reportOf, resultCounts, stepAt, stepWords, type Turn, type TurnKind, type Topic } from './topics';
@@ -144,7 +144,7 @@ export const TurnCard = memo(function TurnCard(props: CardProps) {
       {/* An earlier result of a task that opened again is only read; removing (irreversible) is not beside the check of a new one: it is on the checked result. */}
       {purge ? purgeRow(task) : turn.past ? acts([{ label: '결과 보기', run: () => onTask(task.id) }], null, [])
         : turn.done ? acts([{ label: '결과 보기', run: () => onTask(task.id) }, { label: '새 결과로 되돌리기', run: () => { looked.unack(task.id); onFold(); } }], null, removable ? [{ label: '지우기', danger: true, run: () => setPurge(true) }] : [])
-        : acts([{ label: '확인함', main: true, title: '확인한 결과로 옮겨요', run: () => { looked.ack(task.id); onFold(); } }, { label: '결과 보기', run: () => onTask(task.id) }], null, [laterItem])}
+        : acts([{ label: '확인함', main: true, title: '확인한 결과로 옮겨요', run: () => looked.ack(task.id) }, { label: '결과 보기', run: () => onTask(task.id) }], null, [laterItem])}
       {fold}
     </article>;
   }
@@ -244,16 +244,33 @@ function TurnLine({ board, inbox, turn, topicName, onOpen }: { board: Board; inb
 }
 
 // A list of turns: the open one as a card, the rest as lines; what was put off for later under its own small heading.
-// `open`: the key opened by the user ('' when they folded it, null when they did nothing: then `fallback` is open).
-// Which cards are open: every one that waits is open as it comes (no click to read what is asked); one the user put off ("나중에 보기") or already checked
-// (a result marked 확인함) is a line. The user's own fold or unfold of a card wins while the screen is up.
+// Which cards are open: exactly one at first, the first of `candidates` (they come in priority order: what waits on the user before a result, the oldest first)
+// that is neither put off ("나중에 보기") nor already checked. Opening another folds the one before it (an accordion: the screen shows one card at a time),
+// except a card the user is writing an answer in: that one stays open, so folding never loses typed words. The user's own fold or unfold wins while the
+// screen is up; a card that comes in later is a line, and the card first opened stays where it is (nothing swaps under the user's eyes).
 const turnKey = (turn: Turn) => turn.key;
 export type Folds = { isOpen(turn: Turn): boolean; set(key: string, open: boolean): void };
-export function useFolds(): Folds {
+export function useFolds(candidates: readonly Turn[]): Folds {
   const [chosen, setChosen] = useState<Record<string, boolean>>({});
+  const auto = useRef<string | null>(null), list = useRef(candidates), now = useRef(chosen);
+  list.current = candidates; now.current = chosen;
+  // The first card is picked once and kept while it stands; when it is gone (answered), the next one is picked unless the user opened one of their own.
+  if (!auto.current || !candidates.some(turn => turn.key === auto.current)) {
+    const mine = candidates.some(turn => chosen[turn.key]);
+    auto.current = mine ? null : candidates.find(turn => !turn.later && !turn.done)?.key ?? null;
+  }
+  const first = auto.current;
   // `set` keeps its identity, so a screen may run it from an effect.
-  const set = useCallback((key: string, open: boolean) => setChosen(now => now[key] === open ? now : { ...now, [key]: open }), []);
-  return useMemo<Folds>(() => ({ isOpen: turn => chosen[turn.key] ?? (!turn.later && !turn.done), set }), [chosen, set]);
+  const set = useCallback((key: string, open: boolean) => setChosen(before => {
+    const next = { ...before, [key]: open };
+    if (open) for (const turn of list.current) {
+      if (turn.key === key || isTyping(turn.key)) continue;
+      const shown = before[turn.key] ?? (turn.key === auto.current);
+      if (shown) next[turn.key] = false;
+    }
+    return Object.keys(next).length === Object.keys(before).length && Object.keys(next).every(name => next[name] === before[name]) ? before : next;
+  }), []);
+  return useMemo<Folds>(() => ({ isOpen: turn => chosen[turn.key] ?? turn.key === first, set }), [chosen, first, set]);
 }
 export const TurnList = memo(function TurnList(props: DeckProps & { turns: Turn[]; folds: Folds; topics?: Topic[] }) {
   const { turns, folds, topics, ...deck } = props;

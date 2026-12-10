@@ -39,12 +39,32 @@ export function pickRelease(releases, { beta, asset }) {
   for (const release of releases) {
     if (!release || release.draft) continue;
     const version = String(release.tag_name).replace(/^v/, '');
-    if (!VERSION_PATTERN.test(version) || (isPrerelease(version) && !beta)) continue;
+    if (!VERSION_PATTERN.test(version) || isPreBuild(version) || (isPrerelease(version) && !beta)) continue;
     if (!(release.assets ?? []).some(item => item.name === asset)) continue;
     if (!best || compareVersions(version, best.version) > 0) best = { release: { ...release, assets: release.assets ?? [] }, version };
   }
   return best;
 }
+
+// A pre-beta build: master built by hand (.github/workflows/pre-build.yml) and published as the one release tagged `pre-<version>.pre.<run>`
+// (for example pre-0.7.0-beta24.pre.57). The tag does not start with a digit, so VERSION_PATTERN refuses it and every app without this code
+// (and the stable and beta channels of this one) never sees it. It sorts after the beta it was built from and before the next one:
+// 0.7.0-beta24 < 0.7.0-beta24.pre.57 < 0.7.0-beta25.
+export const PRE_TAG_PREFIX = 'pre-';
+export const isPreBuild = version => /^\d+\.\d+\.\d+-[0-9A-Za-z]+\.pre\.\d+$/.test(version);
+export function pickPreRelease(releases, { asset }) {
+  let best = null;
+  for (const release of releases) {
+    if (!release || release.draft || typeof release.tag_name !== 'string' || !release.tag_name.startsWith(PRE_TAG_PREFIX)) continue;
+    const version = release.tag_name.slice(PRE_TAG_PREFIX.length);
+    if (!VERSION_PATTERN.test(version) || !isPreBuild(version)) continue;
+    if (!(release.assets ?? []).some(item => item.name === asset)) continue;
+    if (!best || compareVersions(version, best.version) > 0) best = { release: { ...release, assets: release.assets ?? [] }, version };
+  }
+  return best;
+}
+// What the settings button shows: `available` (a build newer than this app), `older` (the build is not newer), `none` (nothing published).
+export const preBuildState = (picked, current) => !picked ? 'none' : isNewer(picked.version, current) ? 'available' : 'older';
 
 // Versions the user answered "later" to. A background check does not ask about them again until the app is restarted;
 // the manual check button always asks.

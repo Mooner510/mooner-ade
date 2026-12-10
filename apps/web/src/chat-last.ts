@@ -55,9 +55,14 @@ export type HudSaid = { key: string; mine: string; answer: string };
 export function hudSaid(items: Item[]): HudSaid | null {
   for (let at = items.length - 1; at >= 0; at--) {
     const item = items[at];
-    if (item.kind !== 'user' || !ownWords(item) || !item.text.trim()) continue;
+    if (item.kind !== 'user' || !item.text.trim()) continue;
+    // A message another chat sent over the agent bus (an orchestrator talking to this one) is an exchange of its own: the user reads this stream, not the
+    // conversation, so who wrote and what the orchestrator did with it must show here.
+    const bus = ownWords(item) ? null : parseBusMessages(item.text);
+    if (!bus && !ownWords(item)) continue;
+    const mine = bus ? bus.map(message => `${message.title ? `「${message.title}」` : `${message.agent} 채팅`}의 메시지: ${flat(message.text).slice(0, 160)}`).join(' / ') : item.text.trim();
     const answer = items.slice(at + 1).flatMap(entry => entry.kind === 'assistant' && !entry.sub ? entry.blocks.flatMap(block => block.type === 'text' && block.text.trim() ? [block.text.trim()] : []) : []).join('\n\n');
-    return { key: item.key, mine: item.text.trim(), answer };
+    return { key: item.key, mine, answer };
   }
   return null;
 }

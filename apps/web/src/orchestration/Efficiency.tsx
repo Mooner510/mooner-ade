@@ -22,7 +22,7 @@ export function signalText(signal: Signal) {
   switch (signal.id) {
     case 'start_cache': return `최근 하루 새 러너 ${n}개가 같은 모델과 같은 도구의 세션이 1시간 안에 캐시를 덥혀 두었는데도 첫 요청에서 캐시를 못 읽었어요. 지침 앞부분이 세션마다 달라졌을 수 있어요.`;
     case 'steer': return `최근 하루 우편함을 거치지 않고 일하는 턴에 끼어든 말이 ${n}번이에요(기준 ${data.over ?? 3}번).`;
-    case 'cost_ratio': return `최근 주제 ${n}개가 하나의 세션으로 이어 했을 때의 추정 비용보다 ${(data.ratios ?? []).map(ratio => `${ratio}배`).join(', ')} 들었어요(기준 ${data.over}배). 이 프로젝트는 이어 쓰기가 나아요.`;
+    case 'cost_ratio': return `최근 작업 ${n}개가 하나의 세션으로 이어 했을 때의 추정 비용보다 ${(data.ratios ?? []).map(ratio => `${ratio}배`).join(', ')} 들었어요(기준 ${data.over}배). 이 프로젝트는 이어 쓰기가 나아요.`;
     case 'merge': return `${data.merges ? '병합' : '러너'} 가운데 ${percent(data.share)}가 ${data.merges ? '충돌하거나 실패했어요' : '같은 시간에 다른 러너와 같은 파일을 고쳤어요'}(기준 ${percent(data.over)}). 동시에 돌리는 수를 줄이고 맡는 영역을 나눠 주세요.`;
     case 'revisions': return `"${data.title}"의 이해가 최근 1시간에 ${n}번 다시 쓰였어요(기준 ${data.over}번). 다시 쓸 때마다 다음 세션이 공유 앞부분을 못 읽어요.`;
     case 'user_edits': return `"${data.title}"의 이해를 사용자가 ${n}번 고치거나 되돌렸어요. 다음 세션이 시작하기 전에 확인해 주세요.`;

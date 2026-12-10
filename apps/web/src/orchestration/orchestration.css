@@ -546,11 +546,9 @@ dialog.orch-config { width: min(620px, 94vw); padding: 14px 0 0; }
 .orch-rbadge { flex: none; display: inline-flex; align-items: center; gap: 3px; height: 18px; padding: 0 6px; border-radius: 9px; background: var(--hover); color: var(--muted); font-size: 11px; font-weight: 600; font-style: normal; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .orch-rbadge[data-unread] { color: var(--accent); background: var(--accent-soft); }
 .orch-rbadge[data-unread] > i, .orch-unread-dot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--error); }
-/* What the user has not looked at (report-read.ts): a report to read is red and counted; a task that finished since they looked is tagged "새로". */
-.orch-unread-count { flex: none; font-style: normal; font-size: 10px; font-weight: 700; min-width: 16px; padding: 0 5px; line-height: 16px; text-align: center; border-radius: 8px; background: var(--error); color: #fff; }
+/* What the user has not looked at (report-read.ts): a task that finished since they looked is tagged "새로". */
 .orch-fresh { flex: none; display: inline-flex; align-items: center; height: 16px; padding: 0 6px; border-radius: 8px; background: var(--accent-soft); color: var(--accent); font-size: 10.5px; font-weight: 700; font-style: normal; white-space: nowrap; }
 .orch-fresh-dot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); }
-.rail-count { position: absolute; top: -6px; right: -6px; box-shadow: 0 0 0 2px var(--bg); }
 .rail-new { position: absolute; top: -3px; right: -3px; box-shadow: 0 0 0 2px var(--bg); }
 .orch-rbadge[data-missing] { color: var(--warn); background: color-mix(in srgb, var(--warn) 12%, transparent); }
 .orch-pane-head .orch-rbadge { margin-left: 2px; }

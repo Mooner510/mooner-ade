@@ -16,7 +16,8 @@ assert.ok(process.platform !== 'darwin' || process.env.ADE_SIGN_IDENTITY, 'macOS
 const root = path.resolve(import.meta.dirname, '..');
 const { version } = JSON.parse(readFileSync(path.join(root, 'package.json'), 'utf8'));
 const repo = 'Mooner510/mooner-ade';
-const tag = `v${version}`;
+// A pre-beta build (.github/workflows/pre-build.yml rewrites the version to <beta>.pre.<run>) gets a pre- tag no other app can read as a version.
+const tag = version.includes('.pre.') ? `pre-${version}` : `v${version}`;
 const dist = path.join(root, 'apps/desktop/dist');
 const mac = process.platform === 'darwin';
 const name = `MoonerADE-${process.platform}-${process.arch}`;
