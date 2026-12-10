@@ -28,6 +28,8 @@ function TopicNav({ orchId }: { orchId: string }) {
   const facts = useNavFacts(orchId), screen = useScreen(orchId);
   if (!facts) return <div className="orch-nav-list"><p className="orch-side-empty">보드를 불러오는 중이에요</p></div>;
   const { topics, need, effWarn, eff } = facts;
+  // 진행 중 (the blue of a running piece of work, topics.css .tp-tg-g[data-st=work]) beside 확인 필요, which stays first: pieces of work with a runner at it.
+  const working = topics.reduce((sum, topic) => sum + topic.counts.work, 0);
   // A topic's count is its share of 확인 필요 (topic-nav.ts needOf): decisions, results not checked yet.
   const tier = (topic: Topic) => topic.asks ? 'ask' : topic.fresh.length ? 'fresh' : undefined, count = (topic: Topic) => topic.asks + topic.fresh.length;
   // The finished topics fold under one line; the one open on the screen stays in the list so it never vanishes from under the user.
@@ -38,7 +40,7 @@ function TopicNav({ orchId }: { orchId: string }) {
   // its state), the orchestrator's other screens under a rule. Before, the overview sat on the topics' line and read as one more of them.
   return <div className="orch-nav-list" role="group" aria-label="화면">
     <button type="button" className="orch-nav all" aria-current={screen.kind === 'all' || undefined} onClick={() => go(orchId, { kind: 'all' })}>
-      <Icon name="layers" size={13} /><span className="orch-nav-t">전체 보기</span>{need > 0 && <em className="orch-nav-n" data-tier="ask" aria-label={`확인 필요 ${need}개`}>{need}</em>}</button>
+      <Icon name="layers" size={13} /><span className="orch-nav-t">전체 보기</span>{need > 0 && <em className="orch-nav-n" data-tier="ask" aria-label={`확인 필요 ${need}개`}>{need}</em>}{working > 0 && <em className="orch-nav-n" data-tier="work" aria-label={`진행 중 ${working}개`}>{working}</em>}</button>
     <div className="orch-nav-sec" role="group" aria-labelledby={`orch-nav-h-${orchId}`}>
       <p className="orch-nav-h" id={`orch-nav-h-${orchId}`}>작업{topics.length > 0 && <small>{topics.length}</small>}</p>
       {topics.length ? <div className="orch-nav-items">{live.map(row)}
