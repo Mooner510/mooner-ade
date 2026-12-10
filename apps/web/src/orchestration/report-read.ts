@@ -3,8 +3,9 @@
 // What is opened here is marked at once and told to the server; the server's answer puts its own lists into the board.
 import { useSyncExternalStore } from 'react';
 import { api } from '../api';
+import { can, readOnly } from '../transport';
 import { boardOf, setUnread, useBoardTick, type Board, type OrchTask, type ReportHead } from './store';
-import type { Read } from './report-heads';
+import { deviceMark, withDeviceMarks, type DeviceMarks, type Read } from './report-heads';
 export * from './report-heads';
 
 // Marked here and not yet in a board from the server: per orchestrator, an id and whether the user wants it unread (a result opened again) or read.
@@ -12,7 +13,15 @@ const pending = new Map<string, Map<string, boolean>>();
 const listeners = new Set<() => void>();
 let version = 0;
 const bump = () => { version++; for (const listener of listeners) listener(); };
-const unreadOf = (orchId: string, id: string, kind: 'reports' | 'tasks') => pending.get(orchId)?.get(id) ?? Boolean(boardOf(orchId)?.unread?.[kind].includes(id));
+// A remote device whose PC's remote-access plugin refuses `orch/seen` (report-heads.ts DeviceMarks) keeps its marks in its own storage.
+const onDevice = () => !can('orch/seen');
+const deviceKey = (orchId: string) => `ade.orch.seen.device.${orchId}`, deviceMarks = new Map<string, DeviceMarks>();
+function marksOf(orchId: string): DeviceMarks {
+  if (!deviceMarks.has(orchId)) { let kept: DeviceMarks = {}; try { kept = JSON.parse(localStorage.getItem(deviceKey(orchId)) ?? '{}') ?? {}; } catch { /* unreadable: none */ } deviceMarks.set(orchId, kept); }
+  return deviceMarks.get(orchId)!;
+}
+const unreadOf = (orchId: string, id: string, kind: 'reports' | 'tasks') => pending.get(orchId)?.get(id)
+  ?? (onDevice() ? deviceMark(marksOf(orchId), boardOf(orchId), id) : undefined) ?? Boolean(boardOf(orchId)?.unread?.[kind].includes(id));
 const read: Read = { report: (orchId, id) => unreadOf(orchId, id, 'reports'), task: (orchId, id) => unreadOf(orchId, id, 'tasks') };
 export function useReadMap(): Read {
   useBoardTick();
@@ -31,8 +40,22 @@ const RETRY_MS = 800;
 const post = (orchId: string, marks: Marks) => api<{ unread?: NonNullable<Board['unread']> }>('orch/seen', { id: orchId, ...marks }).catch(() => new Promise<{ unread?: NonNullable<Board['unread']> }>((resolve, reject) => setTimeout(() => { api<{ unread?: NonNullable<Board['unread']> }>('orch/seen', { id: orchId, ...marks }).then(resolve, reject); }, RETRY_MS)));
 
 type Marks = { reports?: string[]; tasks?: string[]; unseen?: string[]; all?: boolean };
+// Said once per page, when the user checks something (opening a report says nothing): the check holds on this device only, and what makes it hold everywhere.
+let toldOnDevice = false;
+// A device paired for viewing may not change the PC at all; a control device is refused only by an old plugin.
+const ON_DEVICE = readOnly ? '보기만 허용한 기기라 확인 표시가 이 기기에만 남아요.' : 'PC의 원격 접속 플러그인이 오래돼 확인 표시가 이 기기에만 남아요. PC에서 원격 접속 플러그인을 업데이트하면 모든 기기에 같이 반영돼요.';
+function keepOnDevice(orchId: string, marks: Marks, change: Map<string, boolean>) {
+  const board = boardOf(orchId);
+  if (!board) return;
+  const next = withDeviceMarks(marksOf(orchId), board, change);
+  deviceMarks.set(orchId, next);
+  try { localStorage.setItem(deviceKey(orchId), JSON.stringify(next)); } catch { /* full or private: kept for this page */ }
+  bump();
+  if (!toldOnDevice && (marks.tasks?.length || marks.unseen?.length || marks.all)) { toldOnDevice = true; for (const watcher of failed) watcher(new Error(ON_DEVICE)); }
+}
 function send(orchId: string, marks: Marks, change: Map<string, boolean>) {
   if (!change.size && !marks.all) return;
+  if (onDevice()) { keepOnDevice(orchId, marks, change); return; }
   const mine = pending.get(orchId) ?? new Map<string, boolean>(); pending.set(orchId, mine);
   for (const [id, unread] of change) mine.set(id, unread);
   bump();
