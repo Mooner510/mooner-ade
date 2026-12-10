@@ -242,6 +242,7 @@ export function CommandEditor({ command, kind, projects, defaultRoot, parentId, 
       {draft.once && <Group title="실행 규칙">
         <Row title="연속 실행" hint="이전 실행이 끝나기 전에 또 실행할 수 있습니다."><Switch label="연속 실행" checked={draft.once.concurrent} onChange={concurrent => set({ once: { ...draft.once!, concurrent } })} /></Row>
         <Row title="쿨다운" hint="실행을 시작한 때부터 이 시간 동안 다시 실행하지 않습니다."><Num label="쿨다운" value={draft.once.cooldownSec} max={30 * 86_400} unit="초" onChange={cooldownSec => set({ once: { ...draft.once!, cooldownSec } })} /></Row>
+        <Row title="보고된 할 일 바로 처리" hint="이 Command 이름을 jobType으로 가진 새 할 일이 보고되면 바로 실행합니다. 켠 뒤에 새로 보고된 일만, 한 번에 둘까지. 밖으로 보내는 일은 보고서에서 고른 뒤에만 하게 하세요."><Switch label="보고된 할 일 바로 처리" checked={draft.job?.auto === true} onChange={auto => set({ job: auto ? { auto: true, autoSince: draft.job?.autoSince ?? 0 } : undefined })} /></Row>
       </Group>}
       {/* A service has no success: it is turned on, turned off, or goes down by itself. */}
       <Group title="알림">

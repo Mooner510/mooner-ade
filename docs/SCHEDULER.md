@@ -35,7 +35,7 @@
 
 ## Command 종류
 
-모든 종류에 이름, 범위(전역 또는 프로젝트 `root`), 설명, AI 참고 사항(`notes`), 결과 알림이 있습니다. 결과 알림은 성공·실패·확인 필요를 따로 켜고 끕니다(기본은 실패와 확인 필요). 확인 필요는 AI 채팅만 보고합니다(아래 "실행 결과").
+모든 종류에 이름, 범위(전역 또는 프로젝트 `root`), 설명, AI 참고 사항(`notes`), 결과 알림이 있습니다. 결과 알림은 성공·실패·확인 필요를 따로 켜고 끕니다(기본은 실패와 확인 필요). 확인 필요는 AI 채팅만 보고하고, 늘 사용자에게 묻는 질문과 함께 옵니다(아래 "실행 결과").
 
 **AI 참고 사항**(`notes`, 여러 줄, 4000자까지)은 나중에 이 Command를 읽거나 고치는 AI 에이전트를 위한 메모입니다. 만든 이유, 사용자가 언제 무엇을 요청했는지, 바꾸면 안 되는 것을 적습니다. MCP 도구 안내는 에이전트에게 Command를 만들 때 쓰고, 고치기 전에 읽고, 고치면 날짜와 함께 한 줄 더하라고 합니다. 지속 실행을 뺀 종류에는 1회성 규칙(`once`)이 있습니다.
 
@@ -116,20 +116,28 @@ ssh 포트 포워딩처럼 켜 두는 명령입니다. 셸 1회와 같은 실행
 
 ### 실행 결과 (`result.js`)
 
-AI 채팅 실행은 턴이 끝났는지만으로는 성공을 알 수 없습니다(메일 조회가 막혀도 턴은 정상으로 끝납니다). 그래서 프롬프트 끝에 결과 형식 안내를 붙이고, 답의 맨 끝 `ade-result` 코드 블록을 읽습니다.
+AI 채팅 실행은 턴이 끝났는지만으로는 성공을 알 수 없습니다(메일 조회가 막혀도 턴은 정상으로 끝납니다). 그래서 프롬프트 끝에 보고 형식 안내를 붙이고, 답의 맨 끝 `ade-result` 코드 블록을 읽습니다. 안내는 답을 한 장짜리 보고서(첫 줄 결론, 한 일, 초안이나 산출물, 확인할 것 3개까지)로 쓰고, 밖으로 내보내지 않는 준비(초안, 파일, 조회)는 묻지 말고 끝까지 해 두며, 메일 발송처럼 밖으로 나가는 일은 선택지로 물으라고 합니다.
 
 ```ade-result
-{"outcome": "attention", "title": "확인 필요 3건", "actions": [{"label": "배포", "command": "deploy"}, {"label": "목록 보기", "shell": "ls"}, {"label": "회신 초안", "prompt": "..."}]}
+{"outcome": "attention", "title": "OPS-123 답장 초안 준비됨", "summary": "업로드 확인 요청에 답장 초안을 써 두었습니다.", "ask": "이 초안으로 회신할까요?", "options": [{"label": "이대로 회신", "reply": "초안 그대로 회신해 주세요.", "recommended": true}, {"label": "보류", "dismiss": true}]}
 ```
 
-- `outcome`: `done`(마침), `failed`(하지 못함), `attention`(사용자가 확인하거나 정할 것이 있음).
+- `outcome`: `done`(마침), `failed`(하지 못함), `attention`(사용자가 골라야 다음으로 갈 수 있음).
   - 턴은 정상인데 `failed`이면 실행은 `failed`, 오류는 `title`입니다.
-  - `attention`이면 실행은 `done`이고 화면에는 "확인 필요"로 보입니다. 알림은 `notify.attention`을 따릅니다.
+  - `attention`이면 실행은 `done`이고 화면에는 "확인 필요"로 보입니다. 알림은 `notify.attention`을 따르고 본문은 질문(`ask`)입니다.
+  - **질문이 없는 `attention`은 `done`입니다.** `ask`도 `options`도 `actions`도 없으면 성공으로 읽습니다. 지난번과 달라진 것이 없는 보고가 "확인 필요"로 쌓이지 않게 하려는 규칙입니다. 이 규칙 전에 남은 기록도 화면에서는 성공으로 보입니다.
   - 블록이 없거나 읽히지 않으면 턴 결과 그대로입니다.
-- `actions`(`attention`일 때만, 5개까지): 결과 카드의 버튼입니다. 사람이 누르기 전에는 아무것도 실행하지 않습니다(`sched/act`, AI 에이전트와 설치한 플러그인은 못 씀).
+- `title`(200자): 결과 한 줄. `summary`(400자): 보고서 맨 위의 두세 문장. `ask`(160자): 사용자에게 묻는 질문 한 줄.
+- `options`(`attention`일 때만, 4개까지, 같은 이름은 하나만): 보고서의 선택 버튼입니다. `recommended`인 것 하나가 맨 앞에 와서 강조됩니다.
+  - 누르면 `reply`(4000자)를 **그 실행의 채팅에 이어서** 보냅니다(`sched/decide`). 같은 Command의 새 실행으로 기록되고(`from`은 원래 실행, 메모 `결정: <label>`), 같은 모델과 모드로 원래 대화를 다시 엽니다. 보내는 글은 "사용자가 보고서에서 X를 골랐습니다"와 `reply`, 그 뒤에 같은 보고 형식 안내입니다. 그래서 이어진 실행도 보고서로 끝나고, 다시 묻거나 `done`이 됩니다.
+  - `dismiss`: 아무것도 실행하지 않고 질문만 닫습니다(예: 보류).
+  - 선택지 대신 사용자가 쓴 요청(4000자)도 같은 대화로 이어서 보냅니다.
+  - 한 실행에는 한 번만 답합니다. 답은 원래 실행의 `decided`(`{ at, runId?, option?, label?, text?, dismissed? }`)에 남고, 다시 답하면 `DECIDED`(409)입니다. 이어 갈 대화가 없는 실행(AI 채팅이 아닌 실행)은 선택지로 닫기만 됩니다.
+- `actions`(`attention`일 때만, 5개까지): 다른 Command나 1회용 스크립트·프롬프트를 돌리는 버튼입니다. 사람이 누르기 전에는 아무것도 실행하지 않습니다(`sched/act`, AI 에이전트와 설치한 플러그인은 못 씀).
   - `command`: 이 프로젝트나 전역에 있는 Command 이름. 안내문에 그 목록(30개까지)이 들어갑니다. 없는 이름은 버립니다.
   - `shell`, `prompt`: AI가 쓴 1회용 스크립트나 프롬프트. 누르면 내용을 먼저 보여 주고 확인을 받습니다. Command로 저장하지 않고 이 Command의 기록에 `조치: <label>`로 남습니다(`from`은 원래 실행). 1회성 규칙은 따지지 않습니다. 프롬프트는 이 Command와 같은 에이전트·모델·모드로 새 채팅에 보냅니다(AI 채팅이 아닌 Command면 Claude 자동 모드).
-  - 누른 조치는 원래 실행의 `acted[번호]`에 `{ commandId, runId }`로 남아 "실행함"으로 보입니다.
+  - 누른 조치는 원래 실행의 `acted[번호]`에 `{ commandId, runId }`로 남고, 그것으로 그 질문에 답한 것으로 봅니다.
+- **답을 기다리는 실행**: 잘 끝났고(`done`) 질문이 있으며(`ask`, `options`, `actions` 중 하나) 아직 답하지 않은(`decided`도 `acted`도 없는) 실행입니다. 받은함, 빨간 점, 모드 탭의 숫자가 이것을 셉니다(Command마다 최근 50개). 여는 것(`sched/seen`)은 처음 읽은 때만 남기고 표시를 지우지 않습니다.
 
 화면은 AI 채팅 실행의 출력을 채팅과 같은 Markdown으로 그립니다.
 
@@ -268,6 +276,7 @@ AI 실행이 보고한 할 일을 카드로 보여 주고 버튼 하나로 착�
 - **착수**: `jobType`과 이름이 같은 Command(대소문자와 공백 차이는 무시, 보고한 Command 자신의 하위 Command를 먼저, 워크플로 화면에서는 그 워크플로의 하위 Command를 그다음에, 다음에 같은 프로젝트의 것, 없으면 전역. 보고한 Command가 부를 수 있는 Command와 그 워크플로 안의 Command만 후보입니다)를 실행하고 **그 task 하나만** 넘깁니다. 프롬프트와 값에는 `${vars.task}`(task 전체 JSON, `${vars.task|json:action}`처럼 읽음), `${vars.task_id}`, `task_title`, `task_action`, `task_due`, `task_priority`, `task_type`, `task_status`가 들어가고, 셸에는 `ADE_VAR_TASK`와 `ADE_JOB_ID` 등이 환경 변수로 갑니다. 시작한 실행에는 `job`(`{ commandId, taskId }`)과 메모 `Job <id>`가 붙습니다.
 - **중복 방지(멱등)**: 그 Command가 이미 그 task로 실행 중이거나 성공한 Job은 다시 착수하지 않습니다(`force`로만). 아직 끝나지 않은 `blockedBy` Job이 있어도 착수하지 않습니다.
 - **어디서 보나**: 보고한 Command의 화면에 Job 칸이 생깁니다. 워크플로 화면에는 그 단계들이 보고한 Job이 모입니다. `jobType`과 같은 이름의 Command가 없으면 카드가 그렇게 알려 줍니다(처리 Command를 보고한 Command의 하위 Command로 두면 그 안에서 먼저 찾고, 단계가 보고한 Job이면 워크플로의 하위 Command로 둬도 찾습니다).
+- **바로 처리(`job.auto`)**: 처리 Command에서 "보고된 할 일 바로 처리"를 켜면, 보고에 새로 나온 Job(상태 신규, 착수한 실행 없음, 막힌 것 없음, 켠 뒤에 처음 보고된 것)을 기다리지 않고 바로 착수합니다(계기 `job`, 화면에는 "자동 착수"). 켠 시각은 `job.autoSince`로 남고 켜 둔 동안 유지되므로, 켜기 전에 있던 Job이 한꺼번에 돌지 않습니다. 앱 전체에서 한 번에 둘까지 돌고, 나머지는 줄을 서서 앞의 것이 끝나면 시작합니다. 처리 Command의 1회성 규칙(연속 실행, 쿨다운)에 막히면 30초 뒤에 다시 봅니다. 줄은 앱을 다시 켜면 비지만, 다음 보고가 착수하지 않은 Job을 다시 채웁니다(멱등이라 두 번 돌지 않음). 초안 작성처럼 밖으로 내보내지 않는 일에만 켜고, 그 결과는 보고서로 받아 고릅니다(위 "실행 결과").
 - 요청은 `sched/jobs`, `sched/job/start`, MCP는 `sched_jobs`, `sched_job_start`입니다.
 
 ## 이어 쓰는 채팅과 AI 채팅 옵션
@@ -279,7 +288,9 @@ AI 실행이 보고한 할 일을 카드로 보여 주고 버튼 하나로 착�
 
 사이드바 위 모드 전환의 세 번째 화면입니다(ADE, 오케스트레이션, 스케줄러). 세 화면이 모두 있으면 앞에 있는 화면만 이름을 쓰고 나머지는 아이콘으로 둡니다(마우스를 올리면 이름).
 
-- **사이드바**(`SchedulerList.tsx`): "모든 Command"와 맨 위 Command 목록. 줄마다 종류 아이콘, 실행 중 표시, 마지막 결과가 있고, 하위 Command가 있으면 그 개수가 붙습니다. 머리의 "+"로 새 Command를 만듭니다.
+- **받은 보고**(`Inbox.tsx`): 답을 기다리는 실행을 모든 Command에서 모읍니다(`sched/inbox`). "모든 Command" 화면 맨 위에 "결정 기다림 N"으로 5개까지(더 보기), 사이드바의 "받은 보고"에서 전부 보입니다. 줄마다 질문, Command 이름, 시각, 파일 수와 추천 선택지 버튼(누르면 바로 답하고 보고서를 엽니다)이 있습니다.
+- **보고서**(`Inbox.tsx`의 `ReportView`): 줄을 누르면 화면 전체가 그 실행의 보고서 한 장이 됩니다. 머리(제목, 상태, Command, 시각, 대화 열기), 요약, 첫 산출물을 펼친 미리보기(글은 "내용 복사"), 답변(길면 접힘, "전체 보기", "답변 복사") 순이고, 아래에 붙어 있는 줄이 질문, 선택지(추천이 맨 앞), "넘기기", "다르게 하라고 하기" 입력칸입니다. 답하면 이어진 실행이 같은 장 아래에 "X에 따라 이어서 한 일"로 붙고, 그 실행이 다시 물으면 아래 줄도 새 질문으로 바뀝니다. 실행 기록의 결과 칸에도 같은 줄이 작게 보이고 "보고서로 보기"로 이 화면을 엽니다.
+- **사이드바**(`SchedulerList.tsx`): "모든 Command", "받은 보고"(기다리는 수)와 맨 위 Command 목록. 줄마다 종류 아이콘, 실행 중 표시, 마지막 결과가 있고, 하위 Command가 있으면 그 개수가 붙습니다. 머리의 "+"로 새 Command를 만듭니다.
 - **모든 Command**(`SchedulerView.tsx`): Command마다 카드 하나. 카드의 실행 버튼이나 On/Off 스위치로 바로 실행합니다.
 - **Command 하나**: 머리에 실행 버튼(쿨다운이 남으면 남은 초, 실행 중이면 멈추기) 또는 지속 실행의 스위치, 편집과 삭제. 하위 Command에서 열었으면 위의 빵 부스러기로 부모로 돌아갑니다. 그 아래 지금 실행 중인 인스턴스(시작 시각, 계기, PID, 마지막 출력 줄, 하나씩 끄기), 하위 Command 카드, 스케줄(설명, 다음 시각, 차감한 횟수, 끝난 이유), 기록과 로그가 있습니다. 워크플로는 이 내용이 그래프, 스케줄, 버튼, 기록 탭으로 나뉘고 고른 탭이 남은 화면을 채웁니다. 실행 중인 로그는 1초마다 다시 읽습니다. AI 채팅 실행은 "대화 열기"로 그 채팅을 엽니다. 터미널에서 실행하는 Command는 `sched/terminal`로 작업공간에 터미널 탭을 엽니다.
 - **Command 편집기**(`CommandEditor.tsx`): 종류를 먼저 고르고, 종류별 항목(스크립트나 파일, 지속 실행의 확인 창과 알림 문구, ADE 단계의 도구와 JSON 인자, AI 채팅의 Provider와 모델과 계정과 모드)과 1회성 규칙, 알림을 정합니다.
@@ -368,6 +379,8 @@ Command 페이지의 "버튼 위치"에서 버튼을 놓을 자리를 고릅니�
 | `sched/state` | `id` | `{ state }`. 워크플로가 실행 사이에 남긴 값(`{ 이름: 글 }`) |
 | `sched/state/clear` | `id`, `key?` | `{ cleared }`. 값 하나(`key`) 또는 모두 잊음 |
 | `sched/act` | `id`, `runId`, `index` | 실행 결과의 조치 하나를 실행하고 시작한 실행을 돌려줌. 창과 원격 접속만 |
+| `sched/decide` | `id`, `runId`, `option?` \| `text?` \| `dismiss?` | 실행이 물은 것에 답함. 선택지 번호나 쓴 요청을 그 실행의 채팅에 이어 보내고 `{ run }`(이어진 실행), 닫기만 하면 `{ run: null }`. 이미 답했으면 409. 창과 원격 접속만 |
+| `sched/inbox` | | `{ items: [{ commandId, name, icon?, kind, run }] }`. 답을 기다리는 실행, 최신 순 |
 | `sched/instances` | `id` | 지금 실행 중인 것(시작 시각, PID, 마지막 출력 줄) |
 | `sched/runs` | `id`, `limit?` | 최근 실행(최신 순) |
 | `sched/run-log` | `id`, `runId`, 보기 옵션 | 실행 하나와 출력. `view`가 없거나 `full`이면 출력 전체, 그 밖에는 요약 |
@@ -402,7 +415,7 @@ Command 페이지의 "버튼 위치"에서 버튼을 놓을 자리를 고릅니�
 
 ## AI 에이전트 도구 (MCP `scheduler`)
 
-도구는 `sched_list`, `sched_command_upsert`, `sched_command_delete`, `sched_state`, `sched_state_clear`, `sched_jobs`, `sched_job_start`, `sched_session_reset`, `sched_schedule_upsert`, `sched_schedule_delete`, `sched_placement_upsert`, `sched_placement_delete`, `sched_placement_reorder`, `sched_inline_list`, `sched_inline_get`, `sched_inline_starter`, `sched_inline_upsert`, `sched_inline_delete`, `sched_cron_preview`, `sched_run`, `sched_wait`, `sched_stop`, `sched_instances`, `sched_runs`, `sched_run_log`입니다. 각각 위 요청과 같고, `sched_run_log`만 `view`의 기본값이 `digest`입니다(전체는 `view: "full"`). 반복하는 빌드나 테스트는 Command로 한 번 만들어 두고 `sched_run`에 `wait`를 주면, 에이전트는 셸 명령을 매번 쓰고 출력을 읽는 대신 한 번 불러 요약만 받습니다. `wait` 동안 도구 호출 하나가 열려 있으므로, 에이전트는 자기 MCP 도구 시간 제한보다 짧게 정하고 넘으면 `sched_wait`로 다시 기다립니다. 요청은 `agent` 계기로 기록되고, 위의 Bypass 규칙이 적용됩니다. 버튼 도구(`sched_placement_*`)는 Command 페이지의 "버튼 위치"와 같은 요청이라 모든 창과 기기에 바로 반영되고, 사용자가 달라고 할 때만 쓰게 안내합니다. 인라인 플러그인 도구(`sched_inline_*`)는 페이지를 만들고 고치고 지웁니다. 그 페이지는 사용자가 직접 만든 것과 같은 샌드박스에서 돌고, Command 실행은 페이지 안의 클릭이나 키 입력으로만 되므로 에이전트가 만든 페이지가 Command를 저절로 실행하지는 못합니다. `placements.json`을 직접 고치지 않습니다(떠 있는 ADE의 메모리 목록이 덮어씁니다). 에이전트는 이미 셸을 돌릴 수 있으므로 셸 Command를 만들게 해도 위험이 더 커지지 않습니다.
+도구는 `sched_list`, `sched_command_upsert`, `sched_command_delete`, `sched_state`, `sched_state_clear`, `sched_jobs`, `sched_job_start`, `sched_session_reset`, `sched_schedule_upsert`, `sched_schedule_delete`, `sched_placement_upsert`, `sched_placement_delete`, `sched_placement_reorder`, `sched_inline_list`, `sched_inline_get`, `sched_inline_starter`, `sched_inline_upsert`, `sched_inline_delete`, `sched_cron_preview`, `sched_run`, `sched_wait`, `sched_stop`, `sched_instances`, `sched_runs`, `sched_run_log`, `sched_inbox`입니다. 실행이 물은 것에 답하는 `sched/decide`와 조치를 누르는 `sched/act`는 사람만 하므로 도구가 없습니다. 각각 위 요청과 같고, `sched_run_log`만 `view`의 기본값이 `digest`입니다(전체는 `view: "full"`). 반복하는 빌드나 테스트는 Command로 한 번 만들어 두고 `sched_run`에 `wait`를 주면, 에이전트는 셸 명령을 매번 쓰고 출력을 읽는 대신 한 번 불러 요약만 받습니다. `wait` 동안 도구 호출 하나가 열려 있으므로, 에이전트는 자기 MCP 도구 시간 제한보다 짧게 정하고 넘으면 `sched_wait`로 다시 기다립니다. 요청은 `agent` 계기로 기록되고, 위의 Bypass 규칙이 적용됩니다. 버튼 도구(`sched_placement_*`)는 Command 페이지의 "버튼 위치"와 같은 요청이라 모든 창과 기기에 바로 반영되고, 사용자가 달라고 할 때만 쓰게 안내합니다. 인라인 플러그인 도구(`sched_inline_*`)는 페이지를 만들고 고치고 지웁니다. 그 페이지는 사용자가 직접 만든 것과 같은 샌드박스에서 돌고, Command 실행은 페이지 안의 클릭이나 키 입력으로만 되므로 에이전트가 만든 페이지가 Command를 저절로 실행하지는 못합니다. `placements.json`을 직접 고치지 않습니다(떠 있는 ADE의 메모리 목록이 덮어씁니다). 에이전트는 이미 셸을 돌릴 수 있으므로 셸 Command를 만들게 해도 위험이 더 커지지 않습니다.
 
 ### 반복 감지 (등록 제안 카드)
 
@@ -445,6 +458,9 @@ Command 페이지의 "버튼 위치"에서 버튼을 놓을 자리를 고릅니�
   - 지속 실행의 여러 인스턴스, 하나씩 끄기, 끄기 알림, 중복 거절, 자동 재시작.
   - ADE 단계의 순서와 실패 처리, 호출자 만료.
   - AI 채팅의 모드와 샌드박스 설정, 프롬프트, 마지막 답, 닫기.
+  - 실행 결과: 질문과 선택지 읽기(추천이 맨 앞, 4개까지), 질문 없는 `attention`을 성공으로 읽기, 받은함과 빨간 점, 선택지가 같은 대화로 이어지는 실행, 닫기 선택지와 직접 쓴 요청, 두 번 답하기 거절.
+- `tests/scheduler-jobs.test.mjs`의 바로 처리: 켠 뒤에 처음 보고된 신규 Job만, 한 번에 둘까지, 한 번씩, 워크플로 단계가 보고한 Job은 그 워크플로의 하위 처리 Command로.
+- 받은함과 보고서 화면은 `scripts/verify/t-scheduler-inbox.mjs`로 확인합니다(실행 기록을 심어 두므로 AI를 부르지 않음). 첫 화면과 사이드바의 받은함, 보고서의 요약과 펼친 초안과 접힌 답변, 아래에 붙은 결정 줄, 닫기 선택지와 넘기기, 답한 실행의 표시, 편집기의 "보고된 할 일 바로 처리".
 - `tests/scheduler-cron.test.mjs`: Cron 문법과 오류 문구, 시간대, 일광 절약 시간(없는 시각, 두 번 오는 시각), 한국어 설명, 달력 구간, 횟수 제한.
 - `tests/scheduler-engine.test.mjs`: 가짜 시계로 놓친 실행 세 가지 정책, 기간 제한 건너뜀(구간마다 한 번), 총 횟수 종료와 알림, 시작과 종료 일시, 지속 실행 켜기와 끄기, 저장 검사와 Bypass 스케줄 규칙.
 - `tests/scheduler-server.test.mjs`: 실제 서버에서 Command와 스케줄 요청, Cron 미리보기.

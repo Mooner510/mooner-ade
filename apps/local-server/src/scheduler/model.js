@@ -7,7 +7,8 @@
 //     chat     an AI chat that gets a fixed prompt: provider, model, effort, mode, account, folder, session, noSubagents
 //     workflow a graph of other Commands, waits, branches and joins (workflow.js)
 //   once:   for every kind but service: whether a run may start while another still runs, and the cooldown from a run's start
-//   notify: OS (and phone) notice when a run ends well or badly, and when an AI chat run's result needs the person to look
+//   notify: OS (and phone) notice when a run ends well or badly, and when an AI chat run's result asks the person something
+//   job:    { auto, autoSince } for every kind but service: a Job card that names this Command (its jobType) starts it by itself
 // Bypass (every tool call allowed without asking) is the user's own choice: an agent may neither save it nor change a Command that has it.
 import path from 'node:path';
 import { fault } from '../files.js';
@@ -149,6 +150,10 @@ export function clean(input, { by = 'user', previous = null, newId, now = Date.n
   if (ONCE_KINDS.includes(kind)) {
     const once = object(value.once);
     command.once = { concurrent: bool(once.concurrent), cooldownSec: int(once.cooldownSec, { min: 0, max: 30 * 86_400, fallback: 0, name: '쿨다운' }) };
+    // A Job card naming this Command (jobs.js) starts it by itself once a report lists the task (executor.js queueJobs). Only tasks first reported
+    // after it was turned on: `autoSince` is when, kept while it stays on.
+    const job = object(value.job);
+    if (bool(job.auto)) command.job = { auto: true, autoSince: previous?.job?.auto && Number.isFinite(previous.job.autoSince) ? previous.job.autoSince : now };
   }
   if (kind === 'shell') command.shell = script(value.shell, 'shell');
   if (kind === 'service') {
