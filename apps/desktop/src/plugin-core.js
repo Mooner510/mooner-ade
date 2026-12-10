@@ -662,7 +662,12 @@ export function createPluginManager({ dir, builtinDir = null, dataRoot, stagingR
       disabled: [...prefs.disabled]
     };
   }
-  const changed = () => { onChange(snapshot()); emitFeedback(); };
+  // What the window and the watchers make of a change is theirs: a failure there is logged, never the outcome of the install, check or
+  // start that changed something (a throwing clipboard watcher failed every plugin update a phone asked for, and left checks at "checking").
+  const changed = () => {
+    try { onChange(snapshot()); } catch (error) { log.warn?.(`플러그인 상태를 알리지 못했습니다: ${error?.message ?? error}`); }
+    emitFeedback();
+  };
   // Whether feedback can be submitted now, and through which plugin's account. Pushed to the server only when it changes.
   let lastFeedback = '', feedbackSequence = 0;
   function feedbackStatus() {
