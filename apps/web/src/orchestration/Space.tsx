@@ -34,7 +34,7 @@ const widthOf = (id: string) => id === CORE_ID || id === LIGHTS_ID ? CORE_W : UN
 // `items`: the pieces of work of a unit in the order the arrow keys go through them (the topic each opens, or the runner whose conversation it opens).
 type Built = { id: string; view: View; state: UnitState; h: number; title: string; wired?: boolean; mark?: UnitState; items: { topicId?: string; taskId?: string; runnerId?: string; state?: UnitState; owner?: boolean }[] };
 // What waits on the user, most urgent first (`kind`): a decision, something to do, a result to check, a runner or a piece of work that stopped.
-export type Chip = { key: string; kind: 'need' | 'action' | 'fresh' | 'stop'; text: string; tip?: string; topicId?: string; taskId?: string; tab?: string; runnerId?: string; list?: boolean };
+export type Chip = { key: string; kind: 'need' | 'action' | 'fresh' | 'stop'; text: string; tip?: string; topicId?: string; taskId?: string; tab?: string; runnerId?: string; list?: boolean; spend?: boolean };
 // 걸린 시간: 1분 단위, 한 시간이 넘으면 시간과 분, 하루가 넘으면 날.
 function span(ms: number) {
   const minutes = Math.max(1, Math.round(ms / 60_000)), hours = Math.floor(minutes / 60);
@@ -244,6 +244,8 @@ function build(orch: Orchestrator, board: Board, topics: Topic[], turns: Turn[],
     const topic = topics.find(item => item.subs.some(sub => sub.task?.id === task.id));
     chips.push({ key: `e:${task.id}`, kind: 'stop', text: `멈춤 · ${task.title} (${until(task.blockedOn.since + STUCK_MIN * 60_000 - now)} 결정으로)`, tip: task.blockedOn.what, taskId: task.id, ...(topic && { topicId: topic.id }) });
   }
+  // 사용 한도에 닿아 쉬는 범위도 내 차례다(코어의 "내 차례 N"이 센다): 누르면 위의 사용 제한 알림으로 간다.
+  for (const stop of board.stops) chips.push({ key: `p:${stop.id}`, kind: 'stop', text: `${stop.label} 도달`, tip: '정한 사용 한도에 닿아 러너가 쉬고 있어요', spend: true });
   // 확인할 것이 새 결과뿐이면 초록, 결정·물음(멈춘 사용 한도 포함)이 하나라도 있으면 주황.
   const fresh = chips.filter(chip => chip.kind === 'fresh').length, ask: UnitState = need > fresh ? 'need' : 'fresh', led: UnitState = need ? ask : counts.working || orch.status === 'working' ? 'run' : 'wait';
   // 불 하나가 러너 하나다: 그 러너가 서 있는 상태(Board.tsx runnerMark)의 색.
@@ -580,17 +582,23 @@ function Canvas({ size, focusBox, keys, orch, board, failure, topics, turns, loo
   // 내 차례 칩: 그 랙(작업이 있으면 그 칸)으로 가서 고른다. 오케스트레이터의 "확인 N"도 같은 칩을 차례로 돈다.
   const goChip = useCallback((chip: Chip) => {
     if (chip.list) { onList(); return; }
+    if (chip.spend) {
+      // 노드 클릭이 그 뒤에 캔버스로 포커스를 되돌리므로 한 프레임 뒤에 옮기고, 눈에 띄게 잠깐 테두리로 알린다.
+      requestAnimationFrame(() => { const notice = document.querySelector<HTMLElement>('.sp-notes .orch-stops'); if (!notice) return; notice.scrollIntoView({ block: 'nearest' }); notice.focus({ preventScroll: true }); notice.dataset.flash = ''; setTimeout(() => { delete notice.dataset.flash; }, 1400); });
+      return;
+    }
     const home = chip.topicId ? homeRef.current(chip.topicId, chip.taskId) : chip.runnerId ? { id: chip.runnerId, at: -1 } : null;
     if (home) { setCursor(home); requestAnimationFrame(() => reveal(home.id)); }
     if (chip.topicId) onPick(chip.topicId, chip.tab, chip.taskId); else if (chip.runnerId) onRunner(chip.runnerId);
   }, [onList, onPick, onRunner, reveal]);
   const needAt = useRef(-1);
   const onNeed = useCallback(() => {
-    if (!chips.length) return;
+    // 칩으로 보여 주지 못하는 확인할 것(주제 없는 질문 등)이 있어도 버튼이 아무 일도 안 하지 않게, 모든 것이 있는 목록으로 보낸다.
+    if (!chips.length) { if (need > 0) onList(); return; }
     // 패널을 닫았다 다시 눌러도 다음 것으로 간다.
     needAt.current = (needAt.current + 1) % chips.length;
     goChip(chips[needAt.current]!);
-  }, [chips, goChip]);
+  }, [chips, goChip, need, onList]);
   // 방향키는 그 방향의 가장 가까운 노드로, Enter는 열기, 0은 화면 맞춤. 버튼이나 입력 칸 안에서는 그 칸의 키다.
   const onKey = useCallback((event: KeyboardEvent) => {
     if (event.metaKey || event.ctrlKey || event.altKey || (event.target as Element).closest('button, a, input, textarea, select')) return;

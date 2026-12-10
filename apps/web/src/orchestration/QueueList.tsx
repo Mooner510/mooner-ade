@@ -19,7 +19,7 @@ export function clock(at: number, now = Date.now()) {
 
 export const SpendStops = memo(function SpendStops({ board }: { board: Board }) {
   if (!board.stops.length) return null;
-  return <section className="orch-stops" aria-label="사용 제한"><h3 title="정한 사용 한도에 닿아 이 범위의 러너가 쉬고 있어요. 한도는 오케스트레이터 설정에서 바꿉니다">사용 한도에 닿아 멈춤</h3>
+  return <section className="orch-stops" aria-label="사용 제한" tabIndex={-1}><h3 title="정한 사용 한도에 닿아 이 범위의 러너가 쉬고 있어요. 한도는 오케스트레이터 설정에서 바꿉니다">사용 한도에 닿아 멈춤</h3>
     <ul>{board.stops.map(stop => <li key={stop.id} title={stop.resetsAt ? `${clock(stop.resetsAt)} 초기화` : undefined}>
       <Icon name="alert" size={13} /><span>{stop.label}</span>
       {stop.agent ? <em><Icon name={stop.agent} size={11} />{stop.name}</em> : <em>모든 러너</em>}

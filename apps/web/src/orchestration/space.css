@@ -103,3 +103,9 @@
 .sp-talk span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg); }
 .sp-talk button { flex: none; height: 22px; padding: 0 8px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); color: var(--muted); font: inherit; font-size: 11.5px; cursor: pointer; }
 .sp-talk button:hover { color: var(--fg); border-color: var(--border-strong); }
+
+/* 내 차례의 사용 한도 칩을 누르면 위의 사용 제한 알림을 잠깐 테두리로 알린다. */
+.sp-notes .orch-stops { border-radius: 8px; }
+.sp-notes .orch-stops[data-flash] { outline: 2px solid var(--sp-stop); outline-offset: 3px; }
+.sp-notes .orch-stops:focus { outline: none; }
+.sp-notes .orch-stops[data-flash]:focus { outline: 2px solid var(--sp-stop); }

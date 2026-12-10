@@ -3,12 +3,28 @@
 export const LIVE = { max: 120, gapMs: 1500, tail: 600 };
 
 const one = (value, max = LIVE.max) => { const flat = String(value ?? '').replace(/\s+/g, ' ').trim(); return flat.length > max ? `${flat.slice(0, max - 1)}…` : flat; };
-// What looks like a secret is masked before the line is kept: a bearer token, a value named like a secret, a long opaque string with digits in it.
+// What looks like a secret is masked before the line is kept (this line also goes out to remote windows with the board): a bearer token or a JWT, a known key
+// format (AWS, GitHub, Slack, Google, sk-), a value named like a secret (also JSON and headers), a password on a command line, credentials inside a URL,
+// and a long opaque string.
 export const masked = text => String(text ?? '')
   .replace(/\b(bearer|basic)\s+[\w.~+/=-]{8,}/gi, '$1 ***')
+  .replace(/\beyJ[\w-]{6,}\.[\w-]{6,}(?:\.[\w-]*)?/g, '***')
+  .replace(/\b(?:AKIA|ASIA)[0-9A-Z]{16}\b|\bgh[pousr]_[A-Za-z0-9]{20,}|\bsk-[A-Za-z0-9_-]{16,}|\bxox[baprs]-[\w-]{10,}|\bAIza[\w-]{30,}/g, '***')
+  // https://user:pw@host: the credentials of a URL
+  .replace(/(\b[a-z][a-z0-9+.-]*:\/\/)[^\s/@]+@/gi, '$1***@')
+  // headers that carry a credential
+  .replace(/\b(cookie|set-cookie|authorization|proxy-authorization|x-[\w-]*(?:key|token|secret)[\w-]*)(["']?\s*[:=]\s*)(?:"[^"]*"|'[^']*'|[^\n"']*)/gi, '$1$2***')
+  // flags that take a password or user:password
+  .replace(/(\s(?:-u|--user|--proxy-user)\s+)("[^"]*"|'[^']*'|\S+)/g, '$1***')
+  .replace(/(\bsshpass\s+-p\s*)("[^"]*"|'[^']*'|\S+)/g, '$1***')
+  .replace(/(\bmysql(?:dump|admin)?\b[^|;&\n]*?\s-p)\S+/gi, '$1***')
   .replace(/(--?[\w-]*(?:key|token|secret|password|passwd)[\w-]*)(=|\s+)("[^"]*"|'[^']*'|\S+)/gi, '$1$2***')
-  .replace(/\b(\w*(?:key|token|secret|password|passwd)\w*)(\s*[=:]\s*)("[^"]*"|'[^']*'|[^\s&]+)/gi, '$1$2***')
-  .replace(/\b(?=[\w-]*\d)(?=[\w-]*[A-Za-z])[\w-]{32,}\b/g, '***');
+  // name = value, also `"api_key": "value"` (a quote between the name and the colon)
+  .replace(/\b(\w*(?:key|token|secret|password|passwd)\w*)(["']?\s*[=:]\s*)("[^"]*"|'[^']*'|[^\s&,}]+)/gi, '$1$2***')
+  // `password hunter2`: only a value with a digit or a symbol in it, so prose like "password reset" stays readable
+  .replace(/\b(password|passwd|secret|token)(\s+)(?=\S*[\d!@#$%^&*])\S+/gi, '$1$2***')
+  .replace(/\b(?=[\w-]*\d)(?=[\w-]*[A-Za-z])[\w-]{32,}\b/g, '***')
+  .replace(/\b(?=[A-Za-z]*[a-z])(?=[A-Za-z]*[A-Z])[A-Za-z]{40,}\b/g, '***');
 const field = (input, ...names) => { for (const name of names) if (typeof input?.[name] === 'string' && input[name].trim()) return input[name]; return ''; };
 const shortPath = (file, root) => {
   const norm = value => String(value ?? '').replace(/\\/g, '/').replace(/\/+$/, ''), full = norm(file), base = norm(root);

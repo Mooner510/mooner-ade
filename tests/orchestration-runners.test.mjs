@@ -548,6 +548,22 @@ test('a working runner shows what it does now in one short line (liveLine), told
   assert.equal((await row()).lastLine, '끝났습니다.');
 });
 
+test('the live line masks the secrets a command line carries: JSON, URL credentials, headers, flags, known key formats, a JWT', () => {
+  const hidden = [
+    ['{"api_key":"sk_live_abcdef"}', /sk_live_abcdef/], ['{"token": "abc123", "x": 1}', /abc123/],
+    ['git clone https://user:pw@host.test/a.git', /user:pw/], ['curl -u admin:pw https://x.test', /admin:pw/], ['curl --user admin:pw2 https://x.test', /admin:pw2/],
+    ['mysql -h db -uroot -pSECRET1 app', /SECRET1/], ['sshpass -p hunter2 ssh a@b', /hunter2/],
+    ['curl -H "Cookie: session=abcd1234efgh5678" x', /abcd1234efgh5678/], ['curl -H "X-Api-Key: zzz999" x', /zzz999/], ['echo password hunter2', /hunter2/],
+    [['AK', 'IAIOSFODNN7EXAMPLE'].join(''), /IOSFODNN7EXAMPLE/], [['gh', 'p_abcdefghijklmnopqrstuvwxyz0123456789'].join(''), /abcdefghijklmnopqrstuvwxyz0123/], [['s', 'k-abcdefghijklmnopqrstuv'].join(''), /abcdefghijklmnopqrstuv/],
+    [['ey', 'JhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.sigpart'].join(''), /JzdWIiOiIx/], ['abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUV', /abcdefghijklmnopqrstuvwxyzABCDEF/]
+  ];
+  for (const [input, secret] of hidden) assert.doesNotMatch(masked(input), secret, input);
+  // (The key-shaped values are joined at run time so a secret scanner does not read this file's fakes as real keys.)
+  // What is not a secret stays readable.
+  for (const plain of ['Checking password reset flow', 'cp -pr src dst', 'npm run test -- --port 8080', 'Edit apps/web/src/orchestration/Space.tsx', 'ls -p /tmp'])
+    assert.equal(masked(plain), plain);
+});
+
 test('the live line of a tool keeps one field of its input and masks what looks like a secret', () => {
   assert.equal(toolLine('Bash', { description: '테스트 실행', command: 'npm test' }), 'Bash 테스트 실행');
   assert.equal(toolLine('Read', { file_path: '/elsewhere/deep/dir/file.ts' }, '/repo'), 'Read dir/file.ts');
