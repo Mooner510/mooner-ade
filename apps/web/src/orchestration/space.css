@@ -1,0 +1,98 @@
+/* The canvas view (Space.tsx): the canvas itself, the wires with a short light running along them, the switch between the canvas and the list.
+   The colours every part shares are set on .sp here; what a unit looks like is space-unit.css. Flat and plain on purpose: no glow, no blur, no texture. */
+.sp { position: relative; flex: 1; min-height: 0; min-width: 0;
+  --sp-need: var(--warn); --sp-fresh: var(--done); --sp-stop: var(--error); --sp-ok: var(--add); --sp-led-run: var(--accent); --sp-led-off: var(--border-strong); --sp-led-ring: var(--sp-ink);
+  --sp-ink: color-mix(in srgb, var(--bg) 60%, #000); --sp-line: color-mix(in srgb, var(--bg) 20%, #000); --sp-shade: color-mix(in srgb, #000 50%, transparent); --sp-hi: color-mix(in srgb, #fff 6%, transparent);
+  --sp-drop: color-mix(in srgb, #000 35%, transparent); --sp-grid: color-mix(in srgb, var(--fg) 2.5%, transparent);
+  --sp-panel-a: color-mix(in srgb, var(--surface) 97%, var(--fg)); --sp-panel-b: color-mix(in srgb, var(--surface) 80%, var(--bg));
+  --sp-head-a: var(--overlay); --sp-head-b: color-mix(in srgb, var(--raised) 80%, var(--surface));
+  --sp-bay-a: color-mix(in srgb, var(--surface) 96%, var(--fg)); --sp-bay-b: color-mix(in srgb, var(--surface) 88%, var(--bg));
+  --sp-tray: color-mix(in srgb, var(--surface) 82%, var(--bg)); --sp-label: color-mix(in srgb, var(--surface) 93%, var(--fg));
+  --sp-engrave: color-mix(in srgb, var(--fg) 42%, var(--surface)); --sp-engrave-strong: color-mix(in srgb, var(--fg) 72%, var(--surface));
+  --sp-d-need: var(--sp-need); --sp-d-fresh: var(--sp-fresh); --sp-d-stop: var(--sp-stop); --sp-d-run: color-mix(in srgb, var(--accent) 80%, #fff);
+  --sp-grip-a: color-mix(in srgb, var(--overlay) 90%, var(--fg)); --sp-grip-b: var(--raised);
+  --sp-screen: color-mix(in srgb, var(--bg) 45%, #000); --sp-screen-fg: color-mix(in srgb, var(--accent) 22%, #fff); --sp-screen-dim: color-mix(in srgb, var(--accent) 45%, var(--bg)); --sp-screen-rail: color-mix(in srgb, var(--accent) 16%, var(--bg));
+  --xy-background-color: transparent; --xy-background-pattern-color: var(--sp-grid);
+  --xy-controls-button-background-color: var(--surface); --xy-controls-button-background-color-hover: var(--raised); --xy-controls-button-color: var(--muted); --xy-controls-button-border-color: var(--border); }
+/* 밝은 테마: 검정 대신 글자색을 섞어 테마 색을 따른다. 표시창만 어둡다. */
+:root[data-scheme=light] .sp { --sp-ok: color-mix(in srgb, var(--add) 78%, #000); --sp-led-run: color-mix(in srgb, var(--accent) 78%, #000); --sp-led-off: color-mix(in srgb, var(--fg) 30%, var(--bg)); --sp-led-ring: color-mix(in srgb, var(--fg) 78%, var(--bg)); --sp-dim: .6;
+  --sp-ink: color-mix(in srgb, var(--fg) 55%, var(--bg)); --sp-line: color-mix(in srgb, var(--fg) 26%, var(--bg)); --sp-shade: color-mix(in srgb, var(--fg) 10%, transparent); --sp-hi: color-mix(in srgb, #fff 70%, transparent);
+  --sp-drop: color-mix(in srgb, var(--fg) 12%, transparent); --sp-grid: color-mix(in srgb, var(--fg) 5%, transparent);
+  --sp-panel-a: color-mix(in srgb, var(--surface) 50%, #fff); --sp-panel-b: var(--surface);
+  --sp-head-a: color-mix(in srgb, var(--raised) 60%, #fff); --sp-head-b: var(--raised);
+  --sp-bay-a: color-mix(in srgb, var(--surface) 96%, var(--fg)); --sp-bay-b: color-mix(in srgb, var(--surface) 92%, var(--fg));
+  --sp-tray: color-mix(in srgb, var(--surface) 95%, var(--fg)); --sp-label: color-mix(in srgb, var(--raised) 85%, var(--fg));
+  --sp-engrave: color-mix(in srgb, var(--fg) 48%, var(--surface)); --sp-engrave-strong: color-mix(in srgb, var(--fg) 78%, var(--surface));
+  /* 밝은 테마의 표시창은 검정이 아니라 짙은 회색: 화면에서 혼자 튀지 않게. 그 위의 색 글자는 밝게 섞어 읽힌다. */
+  --sp-d-need: color-mix(in srgb, var(--warn) 55%, #fff); --sp-d-fresh: color-mix(in srgb, var(--done) 55%, #fff); --sp-d-stop: color-mix(in srgb, var(--error) 55%, #fff); --sp-d-run: color-mix(in srgb, var(--accent) 45%, #fff);
+  --sp-grip-a: color-mix(in srgb, var(--bg) 60%, #fff); --sp-grip-b: color-mix(in srgb, var(--bg) 88%, var(--fg));
+  --sp-screen: #08090b; --sp-screen-fg: color-mix(in srgb, var(--accent) 22%, #fff); --sp-screen-dim: color-mix(in srgb, var(--accent) 40%, #3a3f46); --sp-screen-rail: color-mix(in srgb, var(--accent) 16%, #1d2024); }
+.sp .react-flow__node { cursor: grab; } .sp .react-flow__node.dragging { cursor: grabbing; }
+.sp .react-flow__controls { border: 1px solid var(--border); border-radius: 7px; overflow: hidden; box-shadow: none; }
+/* 선은 노드 아래로 지나간다: 옮긴 노드 위에 선이 걸치지 않는다. */
+.sp .react-flow__viewport-portal { position: absolute; z-index: -1; }
+.sp:focus { outline: none; } .sp:focus-visible { outline: 1px solid var(--focus); outline-offset: -1px; }
+.sp-keys { position: absolute; inset: 0; }
+/* 범례: 한쪽 구석의 작은 상자. 접으면 버튼 하나만 남는다. */
+.sp-legend { position: absolute; left: 12px; bottom: 12px; z-index: 5; padding: 2px; border: 1px solid var(--border); border-radius: 7px; background: var(--surface); font-size: 11px; color: var(--muted); }
+.sp-legend > button { display: flex; align-items: center; gap: 5px; height: 22px; padding: 0 7px; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; }
+.sp-legend ul { margin: 0; padding: 4px 8px 6px; list-style: none; display: grid; gap: 5px; }
+.sp-legend li { display: flex; align-items: center; gap: 8px; white-space: nowrap; }
+.sp-legend-leds { display: flex; align-items: center; gap: 6px; } .sp-legend-leds .sp-led { margin-left: 6px; animation: none; } .sp-legend-leds .sp-led:first-child { margin-left: 0; }
+.sp-notes { position: absolute; top: 10px; left: 12px; right: 12px; z-index: 5; display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; justify-items: start; pointer-events: none; }
+.sp-notes > * { pointer-events: auto; max-width: 100%; } .sp-notes > .orch-fail, .sp-notes > .orch-stops { width: min(420px, 100%); }
+/* 내 차례: 급한 순서의 칩. 색은 누구 차례인지(주황 결정·할 일, 초록 새 결과, 빨강 멈춤). */
+.sp-turns { position: relative; justify-self: stretch; display: flex; align-items: flex-start; gap: 10px; min-height: 34px; padding: 4px 6px 4px 10px; border: 1px solid var(--border); border-radius: 7px; background: var(--surface); font-size: 12px; color: var(--muted); }
+/* 내 차례가 없으면 요약만 오른쪽에 작게. */
+.sp-turns[data-calm] { justify-self: end; min-height: 0; padding: 3px 10px; }
+.sp-turns > b { flex: none; line-height: 24px; font-weight: 600; color: var(--fg); }
+.sp-chips { flex: 1; min-width: 0; display: flex; flex-wrap: nowrap; gap: 6px; overflow: hidden; }
+.sp-turns[data-open] .sp-chips { flex-wrap: wrap; }
+/* 폭을 재려고 모든 칩을 한 줄로 놓아 두는 보이지 않는 줄. */
+.sp-chips-probe { position: absolute; visibility: hidden; pointer-events: none; height: 0; }
+.sp-chip-more { --tone: var(--muted); border-style: dashed; }
+.sp-chip { --tone: var(--muted); flex: none; max-width: 260px; height: 24px; padding: 0 9px; border: 1px solid var(--tone); border-radius: 12px; background: none; color: var(--tone); font: inherit; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; }
+.sp-chip[data-kind=need], .sp-chip[data-kind=action] { --tone: var(--sp-need); } .sp-chip[data-kind=fresh] { --tone: var(--sp-fresh); } .sp-chip[data-kind=stop] { --tone: var(--sp-stop); }
+.sp-chip:hover { background: color-mix(in srgb, var(--tone) 12%, transparent); }
+.sp-turns > small { flex: none; margin-left: auto; line-height: 24px; font: 11px var(--mono); color: var(--muted); white-space: nowrap; }
+
+.sp-wires { position: absolute; left: 0; top: 0; width: 1px; height: 1px; overflow: visible; pointer-events: none; }
+.sp-wire { fill: none; stroke: var(--border-strong); stroke-width: 1.25; }
+.sp-wire[data-state=wait] { stroke-dasharray: 2 5; }
+.sp-pulse { fill: none; stroke: var(--sp-led-run); stroke-width: 1.6; stroke-linecap: round; stroke-dasharray: 5 95; animation: sp-flow 3.2s linear infinite; }
+.sp-pulse[data-back] { stroke: var(--sp-need); animation-name: sp-flow-back; animation-duration: 4.2s; }
+.sp-pulse[data-back=fresh] { stroke: var(--sp-fresh); }
+.sp-wire[data-state=stop] { stroke: var(--sp-stop); }
+.sp-pulse[data-still] { stroke-dasharray: none; animation: none; }
+/* 선 위에 마우스를 올리면 한 줄 설명이 뜨게, 보이지 않는 굵은 선을 하나 더 둔다. */
+.sp-hit { fill: none; stroke: transparent; stroke-width: 10; pointer-events: stroke; }
+@keyframes sp-flow { from { stroke-dashoffset: 100; } to { stroke-dashoffset: 0; } }
+@keyframes sp-flow-back { from { stroke-dashoffset: 0; } to { stroke-dashoffset: 100; } }
+.sp-port { fill: var(--sp-ink); stroke: var(--border-strong); stroke-width: 1.25; }
+.sp-port[data-state=run] { stroke: var(--sp-led-run); } .sp-port[data-state=need] { stroke: var(--sp-need); } .sp-port[data-state=fresh] { stroke: var(--sp-fresh); } .sp-port[data-state=stop] { stroke: var(--sp-stop); }
+
+/* 러너 칸: 랙들 뒤의 옅은 단색 면과 1px 테두리, 위 모서리에 새긴 이름과 개수. 선과 랙의 클릭은 그대로 지나간다. */
+.sp-section { position: absolute; box-sizing: border-box; padding: 5px 12px; border: 1px solid color-mix(in srgb, var(--fg) 11%, transparent); border-radius: 10px; pointer-events: none;
+  background: color-mix(in srgb, var(--fg) 2.5%, transparent); display: flex; align-items: center; align-content: flex-start; flex-wrap: wrap; gap: 8px; font: 650 12.5px/16px var(--mono); letter-spacing: .06em; color: var(--sp-engrave-strong); white-space: nowrap; }
+.sp-section span { height: 16px; }
+/* 개수는 머리줄의 개수 칸과 같은 작은 표시창. */
+.sp-section code { min-width: 22px; padding: 0 5px; border: 1px solid var(--sp-line); border-radius: 2px; background: var(--sp-screen); color: var(--sp-screen-fg); font: 11px/14px var(--mono); letter-spacing: 0; text-align: center; }
+:root[data-scheme=light] .sp-section { border-color: color-mix(in srgb, var(--fg) 16%, transparent); background: color-mix(in srgb, var(--fg) 3%, transparent); }
+
+/* 보기 전환: 상단 바 오른쪽의 두 칸. */
+.sp-seg { flex: none; display: inline-flex; padding: 2px; margin-right: 6px; border-radius: 7px; border: 1px solid var(--border); background: var(--surface); -webkit-app-region: no-drag; }
+.sp-seg button { height: 22px; padding: 0 10px; border: 0; border-radius: 5px; background: none; color: var(--muted); font-size: 11.5px; cursor: pointer; }
+.sp-seg button[aria-pressed=true] { background: var(--overlay); color: var(--fg); }
+
+@media (prefers-reduced-motion: reduce) { .sp-pulse { display: none; } }
+
+/* 캔버스에서 연 작업: 옆 서랍 안의 작업 화면. 캔버스는 그대로 보이고 눌린다(가림막 없음). */
+.sp-peek > .orch-pane-head > .secondary { flex: none; display: inline-flex; align-items: center; gap: 5px; height: 26px; padding: 0 9px; font-size: 12px; }
+.sp-peek-gap { flex: 1; }
+.sp-peek-body { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.sp-peek .tp-back { display: none; }
+/* 입력창 위 자리(높이 0)의 왼쪽 위에 얹는다: 가운데의 대화 줄과 그 아래 칩을 밀지 않는다. */
+.sp-talk { position: absolute; z-index: 6; left: 0; bottom: 8px; max-width: 60%; margin: 0; display: flex; align-items: center; gap: 8px; padding: 3px 4px 3px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); font-size: 12px; color: var(--muted); }
+.sp-talk span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg); }
+.sp-talk button { flex: none; height: 22px; padding: 0 8px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); color: var(--muted); font: inherit; font-size: 11.5px; cursor: pointer; }
+.sp-talk button:hover { color: var(--fg); border-color: var(--border-strong); }

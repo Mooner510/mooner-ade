@@ -6,7 +6,7 @@ import { createPortal } from 'react-dom';
 import { ChatPane, type ChatCtx, type OrchDock, type OrchLast } from '../ChatPane';
 import type { DiffLayoutChoice, Settings } from '../Editor';
 import type { OpenTarget } from '../ide-open';
-import { IconButton } from '../Icon';
+import { Icon, IconButton } from '../Icon';
 import { setDrawer, useMobile } from '../mobile';
 import { QuickInput, type QuickItem, type QuickRequest } from '../QuickInput';
 import type { Hub } from '../Workspace';
@@ -16,7 +16,8 @@ import { askOrchestrator } from './Changes';
 export type DetailOf = { kind: 'runner'; id: string } | { kind: 'task'; id: string; report?: string } | { kind: 'reports' } | { kind: 'project'; root: string };
 import { useLinger } from './motion';
 import { costChip, HistoryChip, receiptOf, receiptWords, RunChip, sentStep, type Sent } from './OrchDock';
-import { taskTint, tintOf } from './TopicParts';
+import { taskTint, tintOf, topicTint } from './TopicParts';
+import { say } from './Decisions';
 import { HudStream } from './HudStream';
 import { hudNext, type HudExchange } from './hud';
 import { useFileChips, useLinkChips } from './chips';
@@ -31,7 +32,8 @@ import { RunnerDrawer } from './RunnerDrawer';
 import { openOrchConfig } from './OrchestratorList';
 import { OrchStatusBar } from './StatusBar';
 import { TopicBoard } from './TopicBoard';
-import { TopicView, firstTab, type TopicTab } from './TopicView';
+import { BoardViewSwitch, Space, useBoardView } from './Space';
+import { TopicView, firstTab, narrowTopic, type TopicTab } from './TopicView';
 import { useSeen, useTopicRecords, useTopicScreen } from './topics-data';
 import { buildTopics, type Topic } from './topics';
 import { go, goTab, needOf, publishFacts, useScreen } from './topic-nav';
@@ -126,6 +128,19 @@ export const OrchestrationView = memo(function OrchestrationView({ active, hub, 
   }, [current?.id, mobile, closeHistory]);
   const closeTopic = useCallback(() => { if (current) go(current.id, { kind: 'all' }); }, [current?.id]);
   const topicsRef = useRef(topics); topicsRef.current = topics;
+  // The canvas keeps its place while a piece of work is read: a unit pressed opens beside it (`peek`), not instead of it.
+  // `task`: 그 주제 안에서 누른 작업(한 러너가 이어 맡은 작업들은 한 주제라, 주제만으로는 어느 베이를 눌렀는지 알 수 없다).
+  const [peek, setPeek] = useState<{ orchId: string; id: string; tab?: TopicTab; task?: string } | null>(null);
+  const pickTopic = useCallback((id: string | null, tab?: string, task?: string) => setPeek(id && current ? { orchId: current.id, id, tab: tab as TopicTab | undefined, ...(task && { task }) } : null), [current?.id]);
+  const pickPeekTask = useCallback((task: string | undefined) => setPeek(now => now && { orchId: now.orchId, id: now.id, ...(task && { task }) }), []);
+  const closePeek = useCallback(() => setPeek(null), []);
+  // The whole view is a canvas ("공간") or the cards one under the other ("목록"); a phone has only the cards, and so has a board with nothing on it or one that never loaded (the list says those).
+  const [boardView, setBoardView] = useBoardView(), failure = boardFailure(current?.id);
+  const showList = useCallback(() => setBoardView('list'), [setBoardView]);
+  const spaceOn = boardView === 'space' && !mobile && (topics.length > 0 || turns.some(turn => turn.topicId === null));
+  const peekTopic = spaceOn && screen.kind === 'all' && peek && peek.orchId === current?.id ? topics.find(item => item.id === peek.id) : undefined;
+  const peekOne = peekTopic && board ? narrowTopic(peekTopic, peek?.task, board) : undefined, peekTitle = peekOne && peekOne !== peekTopic ? peekOne.subs[0]!.title : peekTopic?.title;
+  const peekTab: TopicTab = peek?.tab ?? (peekOne ? firstTab(peekOne) : 'ov');
   const need = needOf(topics, inbox.count, board?.stops.length ?? 0), effWarn = board?.efficiency?.signals.length ?? 0;
   useEffect(() => { if (current && board) publishFacts(current.id, { topics, need, effWarn, eff: Boolean(board.efficiency) }); }, [current?.id, board, topics, need, effWarn]);
   const open = detail && detail.orchId === current?.id ? detail.of : null;
@@ -214,18 +229,19 @@ export const OrchestrationView = memo(function OrchestrationView({ active, hub, 
   }, [active]);
   // Escape closes the pane in use, after its own shortcuts and menus have handled the key.
   useEffect(() => {
-    if (!active || (!panel && !history)) return;
+    if (!active || (!panel && !history && !peekTopic)) return;
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing || document.querySelector('.quick-backdrop, dialog[open]')) return;
       const inTalk = talk.current?.contains(event.target as Node | null);
       if (history && (mobile || inTalk || !panel)) closeHistory();
       else if (panel && (!inTalk || panel.kind === 'runner')) closeDetail();
+      else if (peekTopic && !panel && !inTalk) setPeek(null);
       else return;
       event.preventDefault();
     };
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
-  }, [active, panel?.kind, history, mobile, closeHistory, closeDetail]);
+  }, [active, panel?.kind, history, mobile, closeHistory, closeDetail, peekTopic?.id]);
 
   // What the screen asks of the orchestrator in the user's words (merging a task's changes): sent in its conversation as if typed.
   const chatId = current?.chatId, ask = useCallback((text: string) => { if (chatId) askOrchestrator(chatId, text); }, [chatId]);
@@ -249,6 +265,21 @@ export const OrchestrationView = memo(function OrchestrationView({ active, hub, 
     setSlots(previous => previous.top === top && previous.lead === lead ? previous : { top, lead });
   });
   const maxRunners = current?.config.runners?.maxActive ?? settings.orchestration.runners.maxActive;
+  const keepDays = current?.config.runners?.keepDays ?? settings.orchestration.runners.keepDays;
+  // The small menu of a piece of work on the canvas (its "…" and the right button): only what the list and the topic's screen already do.
+  const topicMenu = useCallback(async (id: string) => {
+    const topic = topicsRef.current.find(item => item.id === id), orch = current;
+    if (!topic || !orch) return;
+    const turn = topic.turns.find(item => !item.later), review = turn?.t === 'review' ? turn.task : undefined;
+    const items: QuickItem[] = [{ id: 'side', label: '옆에 열기', icon: 'panelLeft' }, { id: 'full', label: '전체 화면으로 열기', icon: 'maximize' },
+      ...(review ? [{ id: 'ack', label: '확인함', icon: 'check' as const }, { id: 'result', label: '결과 보기', icon: 'file' as const }] : turn ? [{ id: 'turn', label: '결정 보기', icon: 'alert' as const }] : []),
+      { id: 'say', label: '이 일에 대해 말하기', icon: 'chat' }];
+    const chosen = await pick(topic.title, items);
+    if (chosen === 'side') pickTopic(id); else if (chosen === 'turn') pickTopic(id, 'turn');
+    else if (chosen === 'full') { setPeek(null); openTopic(id); }
+    else if (chosen === 'ack' && review) looked.ack(review.id); else if (chosen === 'result' && review) openTask(review.id);
+    else if (chosen === 'say') say(orch, `「${topic.title}」 `);
+  }, [current, pick, pickTopic, openTopic, openTask, looked]);
 
   // A device paired for viewing chooses and makes nothing: with no orchestrator yet it only says so.
   // On a remote device the PC's value (orch/state) counts as soon as it arrives, before main.tsx lays it over the settings this page holds.
@@ -269,6 +300,7 @@ export const OrchestrationView = memo(function OrchestrationView({ active, hub, 
       {/* Which orchestrator this is and how it stands: what waits on the user, or whether work goes on, and its runners (the window says more). */}
       {current && state && list.length > 0 && <span className="orch-head"><strong className="orch-head-title">{current.title}</strong><RunChip orch={current} board={board} topics={topics} need={need} max={maxRunners} active={active} talking={orchStatus === 'working'} onOpen={openTopic} /></span>}
       <span className="drag-space" />
+      {current && state && list.length > 0 && screen.kind === 'all' && <BoardViewSwitch view={boardView} onChange={setBoardView} />}
       {current && can('orch/update') && <IconButton icon="tune" className="bar-icon" label="오케스트레이터 설정" onClick={() => openOrchConfig(current.id)} />}
       {headerTools}
     </header>}
@@ -283,14 +315,25 @@ export const OrchestrationView = memo(function OrchestrationView({ active, hub, 
           ? <TopicView key={topicNow.id} orch={current} board={board} topic={topicNow} tab={topicTab} settings={settings} inbox={inbox} turns={turns} later={later} looked={looked} home={home} onTab={tab => goTab(current.id, tab)} onBack={closeTopic} onTask={openTask} onRunner={readRunner} onSeen={() => looked.mark(topicNow.id, topicNow.fresh.map(task => task.id))} onReports={openReports} onDiffLayout={setDiffLayout} focus={screen.kind === 'topic' ? screen.focus : undefined} />
           : screen.kind === 'proj' ? <ProjectScreen orch={current} board={board} topics={topics} active={active} onBack={closeTopic} onOpen={openTopic} onProject={root => pickProject(current.id, root)} />
           : screen.kind === 'eff' && board ? <EfficiencyScreen board={board} onBack={closeTopic} report={report} />
-          : <TopicBoard orch={current} board={board} failure={boardFailure(current.id)} topics={topics} inbox={inbox} turns={turns} later={later} looked={looked} home={home} settings={settings} onOpen={openTopic} onTask={openTask} onRunner={readRunner} report={report} />)}
+          : spaceOn && board ? <Space orch={current} board={board} failure={failure} topics={topics} turns={turns} looked={looked} need={need} max={maxRunners} selected={peekTopic?.id} selectedTask={peekOne && peekOne !== peekTopic ? peek?.task : undefined} onPick={pickTopic} onMenu={topicMenu} onTask={openTask} onRunner={readRunner} onList={showList} report={report} keepDays={keepDays} />
+          : <TopicBoard orch={current} board={board} failure={failure} topics={topics} inbox={inbox} turns={turns} later={later} looked={looked} home={home} settings={settings} onOpen={openTopic} onTask={openTask} onRunner={readRunner} report={report} />)}
       </div>
       <section ref={talk} id={talkId} className="orch-talk" data-agent={current?.agent} aria-labelledby={history ? `${talkId}-title` : undefined}>
         {history && <header className="orch-history-head"><h3 ref={talkHeading} id={`${talkId}-title`} tabIndex={-1}>오케스트레이터와의 대화</h3><IconButton icon="x" className="orch-history-x" label="오케스트레이터와의 대화 닫기" keys="Esc" onClick={closeHistory} /></header>}
-        {list.filter(item => shown.includes(item.id)).map(item => <OrchChat key={item.id} item={item} shown={item.id === current?.id} focused={active && item.id === current?.id && (!runner || (history && !mobile))} visible={active && item.id === current?.id} ctx={ctx} topic={item.id === current?.id ? topicNow?.title : undefined} heard={heard} />)}
+        {list.filter(item => shown.includes(item.id)).map(item => <OrchChat key={item.id} item={item} shown={item.id === current?.id} focused={active && item.id === current?.id && (!runner || (history && !mobile))} visible={active && item.id === current?.id} ctx={ctx} topic={item.id === current?.id ? (topicNow ?? peekTopic)?.title : undefined} heard={heard} />)}
       </section>
-      {slots.top && current && !history && createPortal(<HudStream item={shownHud} where={where} active={active} onChange={changeHud} onOpen={openHistory} />, slots.top)}
+      {slots.top && current && !history && createPortal(<>
+        {/* The piece of work open beside the canvas, named over the composer, with the way to say something about it (the composer's own "이 일에 대해 말하기"). */}
+        {peekTopic && <p className="sp-talk"><span>「{peekTopic.title}」</span>{can('chat/send') && <button type="button" onClick={() => say(current, `「${peekTopic.title}」 `)}>이 일에 대해 말하기</button>}</p>}
+        <HudStream item={shownHud} where={where} active={active} onChange={changeHud} onOpen={openHistory} /></>, slots.top)}
       {slots.lead && current && createPortal(<HistoryChip open={history} controls={talkId} onClick={history ? closeHistory : openHistory} />, slots.lead)}
+      {/* A piece of work opened from the canvas: the topic's own screen in a drawer beside it (the runner's drawer's shape and ways to close). */}
+      {peekTopic && board && current && <aside className="orch-drawer orch-panel sp-peek" role="complementary" aria-label={`작업 ${peekTitle}`} {...topicTint(peekTopic)}>
+        <header className="orch-pane-head"><strong>{peekTitle}</strong><span className="sp-peek-gap" />
+          <button type="button" className="secondary" onClick={() => { setPeek(null); openTopic(peekTopic.id, peekTab); }}><Icon name="maximize" size={13} />전체 화면으로 열기</button>
+          <IconButton icon="x" label="닫기" keys="Esc" onClick={closePeek} /></header>
+        <div className="sp-peek-body"><TopicView key={peekTopic.id} orch={current} board={board} topic={peekTopic} task={peek?.task} onPickTask={pickPeekTask} tab={peekTab} settings={settings} inbox={inbox} turns={turns} later={later} looked={looked} home={home} onTab={tab => setPeek(now => now && { ...now, tab })} onBack={closePeek} onTask={openTask} onRunner={readRunner} onSeen={() => looked.mark(peekTopic.id, peekTopic.fresh.map(task => task.id))} onReports={openReports} onDiffLayout={setDiffLayout} /></div>
+      </aside>}
       {showPanel?.kind === 'runner' && current && <RunnerDrawer key={showPanel.runner.id} orchId={current.id} runner={showPanel.runner} hub={hub} active={active} settings={settings} onSettingsChange={setAll} onOpenSettings={onOpenSettings} pick={pick} report={report} onOpenInAde={openInAde} onClose={closeDetail} leaving={!panel} />}
       {showPanel && showPanel.kind !== 'runner' && board && <>
         <div className="orch-drawer-backdrop" aria-hidden="true" data-leaving={!panel || undefined} onClick={closeDetail} />

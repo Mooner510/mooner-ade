@@ -10,7 +10,8 @@ import type { QuickItem } from '../QuickInput';
 import type { Hub } from '../Workspace';
 import { RunnerFacts, runnerMark } from './Board';
 import { useChatCtx } from './chat-ctx';
-import type { BoardRunner } from './store';
+import { boardOf, type BoardRunner } from './store';
+import { runnerNumbers } from './space-racks';
 import { tintOf } from './TopicParts';
 import type { ChatAgent } from '../api';
 
@@ -23,6 +24,8 @@ type Props = {
 export const RunnerDrawer = memo(function RunnerDrawer({ orchId, runner, hub, active, settings, onSettingsChange, onOpenSettings, pick, report, onOpenInAde, onClose, leaving }: Props) {
   const ctx = useChatCtx({ hub, projectId: runner.projectId, root: runner.root, settings, onSettingsChange, onOpenSettings, pick, report });
   const noop = useCallback(() => {}, []), mark = runnerMark(runner), open = runner.state !== 'archived' && can('project/open');
+  // 같은 폴더의 러너가 여럿이면 이름이 같다: 공간 보기 랙과 같은 번호(R3)로 구분한다.
+  const number = runnerNumbers(boardOf(orchId)?.runners ?? [runner]).get(runner.id);
   // The runner's project is opened on the server before the pane asks for the chat (a parked runner's project may be closed), and let go after.
   const [ready, setReady] = useState(false);
   useEffect(() => {
@@ -34,7 +37,7 @@ export const RunnerDrawer = memo(function RunnerDrawer({ orchId, runner, hub, ac
   return <><div className="orch-drawer-backdrop" aria-hidden="true" data-leaving={leaving || undefined} onClick={onClose} />
   <aside className="orch-drawer" role="complementary" aria-label={`러너 ${runner.title}`} data-agent={runner.agent} {...tintOf(runner.agent, runner.model)} data-leaving={leaving || undefined} inert={leaving || undefined}>
     <header className="orch-pane-head">
-      <Icon name={runner.agent} size={14} /><strong>{runner.title}</strong><small>{basename(runner.root)}</small>
+      <Icon name={runner.agent} size={14} />{number !== undefined && <code className="orch-runner-num">R{number}</code>}<strong>{runner.title}</strong><small>{basename(runner.root)}</small>
       <span className="orch-runner-state" data-tone={mark.tone} title={mark.tip}>{mark.icon ? <Icon name={mark.icon} size={12} /> : <i className="orch-dot" aria-hidden="true" />}{mark.label}</span>
       <IconButton icon="x" label="닫기" onClick={onClose} />
     </header>

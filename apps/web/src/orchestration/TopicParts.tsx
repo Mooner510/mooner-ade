@@ -39,12 +39,17 @@ export function TopicChips({ topic }: { topic: Topic }) {
 // "지금": one line saying how far the work going on has come: the step it is on (단계 3/6, …), else what it last said. Each piece of work going on opens under it,
 // with its step and its last words.
 const whereOf = (sub: Sub) => { const wait = sub.task?.blockedOn; if (wait) return waitWords(wait); const step = stepAt(sub.task); return step ? stepWords(step) : ''; };
-export function Now({ topic, line }: { topic: Topic; line?: string }) {
-  const live = topic.subs.filter(sub => sub.state !== 'done' && (whereOf(sub) || sub.line || sub.task?.summary));
-  const lead = live.find(sub => sub.state === 'work' && whereOf(sub)) ?? live.find(sub => !sub.task?.blockedOn && whereOf(sub)) ?? live.find(sub => whereOf(sub));
+const liveOf = (topic: Topic) => topic.subs.filter(sub => sub.state !== 'done' && (whereOf(sub) || sub.line || sub.task?.summary));
+const leadOf = (live: Sub[]) => live.find(sub => sub.state === 'work' && whereOf(sub)) ?? live.find(sub => !sub.task?.blockedOn && whereOf(sub)) ?? live.find(sub => whereOf(sub));
+// The words of that line, for the places that say it without the fold (the canvas's units, Space.tsx).
+export function nowWords(topic: Topic, line?: string) {
+  const lead = leadOf(liveOf(topic));
   // One piece of work, one list of steps: the step it is on across all of it (단계 11/14, …), with no task's name in front; what it waits for in that step's place.
   const steps = roundOf(stepsOf(topic)), now = topic.subs.some(sub => sub.state !== 'done') ? workAt(steps).now : null, held = now ? steps[now.at - 1]?.task : undefined;
-  const text = now ? `단계 ${now.at}/${now.total}, ${held?.blockedOn ? waitWords(held.blockedOn) : now.text}` : lead ? whereOf(lead) : line;
+  return now ? `단계 ${now.at}/${now.total}, ${held?.blockedOn ? waitWords(held.blockedOn) : now.text}` : lead ? whereOf(lead) : line;
+}
+export function Now({ topic, line }: { topic: Topic; line?: string }) {
+  const live = liveOf(topic), lead = leadOf(live), text = nowWords(topic, line);
   if (!text) return null;
   const one = text.split(String.fromCharCode(10))[0];
   const more = live.length > 1 || one.length < text.length || Boolean(lead?.runners[0]?.lastLine);

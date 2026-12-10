@@ -7,7 +7,9 @@ import { can } from '../transport';
 import { Icon, IconButton } from '../Icon';
 import type { Board, BoardJob } from './store';
 
-const WINDOW: Record<string, string> = { session: '5시간', weekly: '주간' };
+export const WINDOW: Record<string, string> = { session: '5시간', weekly: '주간' };
+// 예약을 지금 실행하거나 취소한다(공간 보기의 대기열도 같은 동작).
+export const queueAct = (boardId: string, action: 'run' | 'cancel', job: string) => api(action === 'run' ? 'orch/queue/run' : 'orch/queue/cancel', { id: boardId, job });
 const two = (value: number) => String(value).padStart(2, '0');
 // 14:30 today, otherwise 12월 3일 14:30.
 export function clock(at: number, now = Date.now()) {
@@ -29,7 +31,7 @@ export const SpendStops = memo(function SpendStops({ board }: { board: Board }) 
 export const QueueList = memo(function QueueList({ board, report }: { board: Board; report(cause: unknown): void }) {
   const [busy, setBusy] = useState('');
   if (!board.queue.length) return null;
-  const act = (action: 'orch/queue/run' | 'orch/queue/cancel', job: BoardJob) => { setBusy(job.id); void api(action, { id: board.id, job: job.id }).catch(report).finally(() => setBusy('')); };
+  const act = (action: 'orch/queue/run' | 'orch/queue/cancel', job: BoardJob) => { setBusy(job.id); void queueAct(board.id, action === 'orch/queue/run' ? 'run' : 'cancel', job.id).catch(report).finally(() => setBusy('')); };
   const waiting = board.queue.filter(job => job.status === 'waiting').length;
   return <section className="orch-queue" aria-label="예약"><h3 title="오케스트레이터가 나중에 하기로 미뤄 둔 일이에요. 때가 되면 ADE가 실행합니다">예약된 일{waiting > 0 && <small>{waiting}</small>}</h3>
     <ul>{board.queue.map(job => {
