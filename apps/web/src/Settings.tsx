@@ -105,6 +105,8 @@ function RemoteUpdates() {
         }
       })}>{working === plugin.id ? '업데이트 중…' : '업데이트'}</button>}
     </Row>)}
+    {/* Plugins the PC could not check are not "up to date": one line with the PC's reason (e.g. its Hub list could not be read). */}
+    {(() => { const unchecked = plugins.filter(plugin => !plugin.available && plugin.status === 'error' && plugin.error); return unchecked.length > 0 && <Row title="플러그인 업데이트" hint={unchecked[0].error!}><span>{unchecked.map(plugin => plugin.name).join(', ')} 확인 못 함</span></Row>; })()}
   </>;
 }
 

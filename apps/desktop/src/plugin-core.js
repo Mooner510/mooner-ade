@@ -1439,10 +1439,17 @@ export function createPluginManager({ dir, builtinDir = null, dataRoot, stagingR
     let status = !entry ? (available ? 'available' : 'idle') : ['latest', 'available'].includes(entry.status) ? (available ? 'available' : 'latest') : entry.status;
     // A Hub plugin cannot be checked until the Hub sign-in is back: the page says so instead of showing an old answer.
     if (kind === 'hub' && !hubSignedIn() && !['checking', 'downloading', 'installing'].includes(status)) status = 'needs-login';
+    // Signed in, a plugin that names only GitHub is not checked while the Hub's list cannot be read (checkAll, checkUpdates). Without this it
+    // looks checked and up to date (`idle`, no newer version), here and on a remote device: say that it could not be checked, and why.
+    let error = entry?.error ?? null;
+    if (kind === 'github' && hubSignedIn() && !hubCatalogRaw && hubCatalogStatus === 'error' && !available && ['idle', 'latest'].includes(status)) {
+      status = 'error';
+      error = `MoonerADE Hub의 플러그인 목록을 받지 못해 업데이트를 확인하지 못했습니다.${hubCatalogError ? ` (${hubCatalogError})` : ''}`;
+    }
     return {
       source: kind === 'hub' ? { kind } : { kind, github: source.github, asset: source.asset },
       status, current: version, latest, available, apiVersion: candidate?.apiVersion ?? null, sha256: candidate?.sha256 ?? null,
-      checkedAt: entry?.checkedAt ?? null, error: entry?.error ?? null, via: entry?.found?.via ?? null, viaLabel: credentialLabel(entry?.found?.via ?? null),
+      checkedAt: entry?.checkedAt ?? null, error, via: entry?.found?.via ?? null, viaLabel: credentialLabel(entry?.found?.via ?? null),
       review: available ? entry?.review ?? [] : []
     };
   }
