@@ -6,6 +6,8 @@ import assert from 'node:assert/strict';
 import { orchRig } from './orchestration-helpers.mjs';
 import { MAIL, frame } from '../apps/local-server/src/orchestration/mailbox.js';
 import { orchestrationSettings } from '../apps/local-server/src/orchestration/settings.js';
+import { toolsFor } from '../apps/local-server/src/orchestration/tools.js';
+import { ORCHESTRATOR_PROMPT } from '../apps/local-server/src/chat-prompt.js';
 
 // A runner on a task with three steps that works.
 async function working(r, { agent } = {}) {
@@ -203,4 +205,33 @@ test('held mail survives a restart: it is armed again and still goes in after th
   await r.until(async () => (await r.store.ledger(r.entry.id)).mail[0].state === 'read');
   assert.equal(chat.sent.at(-1).steer, true);
   assert.match(chat.sent.at(-1).text, /\(adds\) 푸터도/);
+});
+
+// Measured (12-09 to 12-11): of 32 requests lined up on one runner, 16 needed nothing from the work before them; those sent to a working runner waited
+// 10 to 29 minutes with places free. A new task for a runner that works now needs its reason, or starts apart.
+test('a new task for a runner that works is refused without what it waits for; more of its own work and a job from the queue still go in', async t => {
+  const r = await orchRig(t);
+  const { id, task } = await working(r);
+  const refused = await r.call('runner_send', { runner: id, message: '설정 화면에 토글을 더해라', new_task: { title: '설정 토글', steps: ['토글'] } }).catch(error => error);
+  assert.equal(refused.code, 'RUNS_APART');
+  assert.match(refused.message, /would wait behind what it is doing[^]*runner_start[^]*places free[^]*"wait_reason"[^]*runner_amend/);
+  assert.equal((await r.store.ledger(r.entry.id)).tasks.length, 1, 'no task was made for the refused work');
+  // With what it needs from the work before it, it waits behind it as before, and the reason is kept.
+  const waited = await r.call('runner_send', { runner: id, message: '앞단이 끝나면 그 위에 토글을 더해라', new_task: { title: '설정 토글', steps: ['토글'] }, wait_reason: '앞단이 만드는 설정 구조 위에 얹는다' });
+  assert.equal(waited.status, 'queued');
+  assert.deepEqual((await journalOf(r, 'behind')).map(line => [line.runner, line.reason]), [[id, '앞단이 만드는 설정 구조 위에 얹는다']]);
+  // More of the task it is on is not separate work: it goes in, with the reminder where steps were added.
+  const more = await r.call('runner_send', { runner: id, message: '시험 이름은 한국어로' });
+  assert.equal(more.status, 'queued'); assert.doesNotMatch(more.note, /runner of their own/);
+  const steps = await r.call('runner_send', { runner: id, message: '병합도 해라', task_id: task, steps: ['병합'] });
+  assert.equal(steps.status, 'queued'); assert.match(steps.note, /separate work that does not need what it is doing now[^]*runner_start with task_id/);
+  // A job the orchestrator queued earlier was decided then.
+  const later = await r.runners.send(r.entry.id, { runner: id, message: '나중 일', new_task: { title: '나중 일' } }, { queued: true });
+  assert.equal(later.status, 'queued');
+  assert.match(toolsFor('orchestrator').find(tool => tool.name === 'runner_send').description, /A new_task for a runner that works is refused without "wait_reason"/);
+  // The words that tilt the choice: one test (does it need the other's result), the same for a request that comes while a runner works, and the card apart from the runner.
+  assert.match(ORCHESTRATOR_PROMPT, /Work runs at the same time unless one piece needs another's result[^\n]*never behind the one that works[^\n]*The same files, the same screen or the same subject is not a reason to wait where runners have worktrees/);
+  assert.match(ORCHESTRATOR_PROMPT, /Which card the work goes on and which runner does it are two choices/);
+  assert.match(ORCHESTRATOR_PROMPT, /Work that only shares its files or subject with a runner's is not the same work/);
+  assert.doesNotMatch(ORCHESTRATOR_PROMPT, /touches the same files or topic/);
 });
