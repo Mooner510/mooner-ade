@@ -1,12 +1,15 @@
 import { useEffect, useRef, useState, type KeyboardEventHandler, type ReactNode } from 'react';
 import { Icon, SettingGlyph } from './Icon';
+import { call, can, isRemote } from './transport';
 
-// The app's version in the middle of the sidebar footer. Only the desktop app knows it, so a plain browser shows nothing.
+// The app's version in the middle of the sidebar footer. The desktop app knows it itself; a remote device asks the PC it is connected to (the version
+// that PC runs, `app/version`, open to view-only devices too). A plain browser shows nothing.
 export function AppVersion() {
   const [info, setInfo] = useState({ version: '', dev: false });
   useEffect(() => {
     const desktop = (window as unknown as { adeDesktop?: { appInfo?(): Promise<{ version: string; dev?: boolean }> } }).adeDesktop;
-    void desktop?.appInfo?.().then(next => setInfo({ version: next.version, dev: next.dev === true }), () => {});
+    if (desktop?.appInfo) void desktop.appInfo().then(next => setInfo({ version: next.version, dev: next.dev === true }), () => {});
+    else if (isRemote && can('app/version')) void call<{ running?: unknown }>('app/version').then(next => typeof next?.running === 'string' && setInfo({ version: next.running, dev: false }), () => {});
   }, []);
   const { version, dev } = info, beta = version.includes('-'); // 0.4.1-beta1 is a prerelease: shown in sky blue so it is never mistaken for a stable build
   // `pnpm dev` runs the working tree, not an installed release, so it says so: "v0.4.1 (dev)".
