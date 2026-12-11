@@ -22,7 +22,7 @@ import { codexAuthenticated } from './agents.js';
 import { createClientErrorLog } from './client-error.js';
 import { fault, text, readText, serial } from './files.js';
 import { copyProjectEntries, createProjectEntry, deleteProjectEntries, moveDroppedFiles, moveProjectEntries, openProjectMedia, projectDirectory, readProjectFile, resolveProjectFile, resolveWorkspaceFile, writeProjectFile } from './project-files.js';
-import { createTipClaims, validateUi, validateLayout, validateAppState, validAgentArgs, patchSettings, SETTINGS_LOCKED } from './ui-state.js';
+import { createTipClaims, validateUi, validateLayout, validateAppState, validAgentArgs, patchSettings, deviceSettingsPatch, SETTINGS_LOCKED } from './ui-state.js';
 import { discoverRepositories } from './repositories.js';
 import { readTreeStates } from './tree-git.js';
 import { commitDetails, commitFile, commitPatch, compareFiles, pathCommits, readLog, runOperation } from './git-log.js';
@@ -675,8 +675,13 @@ async function writeSettings(change) {
     applyAppState(next);
     return changed;
   });
-  for (const socket of clients) send(socket, { type: 'settings/changed', settings: changed });
+  tellSettings(changed);
   return changed;
+}
+// Every window hears a changed setting; of the plugins only the remote one does (its devices show the PC's settings, and a device that saved one tells the rest).
+function tellSettings(changed) {
+  if (!Object.keys(changed).length) return;
+  for (const socket of clients) if (!socket.workspaceContract || socket.plugin === 'mooner-remote') send(socket, { type: 'settings/changed', settings: changed });
 }
 // ---- the orchestration mode (docs/ORCHESTRATOR.md) ----
 // The orchestrators' own chats live in one internal project whose folder is ADE's (`<dataRoot>/orchestration/home`); each chat runs in its own
@@ -1808,6 +1813,9 @@ async function route(action, input, project, plugin = null) {
       const previous = await readJson(file, null).catch(() => null);
       if (previous?.openProjects?.some(item => !state.openProjects.some(next => next.id === item.id))) await writeJson(`${file.slice(0, -5)}.prev.json`, previous);
       await writeJson(file, state);
+      // The PC window saved its settings whole: a remote device that is open hears what differs from the file before (a window has what it saved itself).
+      const before = previous?.settings ?? {}, byWindow = Object.fromEntries(Object.entries(state.settings ?? {}).filter(([key, value]) => JSON.stringify(value) !== JSON.stringify(before[key])));
+      if (Object.keys(byWindow).length) for (const socket of clients) if (socket.plugin === 'mooner-remote' && socket.workspaceContract) send(socket, { type: 'settings/changed', settings: byWindow });
     });
     applyAppState(state);
     return {};
@@ -1815,6 +1823,8 @@ async function route(action, input, project, plugin = null) {
   // The built-in ADE control plugin (apps/desktop/builtin-plugins/ade-control) reads and changes settings for an agent. A change lands in
   // app-state.json and reaches the open windows at once (`settings/changed`); settings that move trust or permissions are refused (ui-state.js).
   if (action === 'settings/get') return { settings: (await readJson(path.join(dataRoot, 'app-state.json'), {}))?.settings ?? {}, locked: [...SETTINGS_LOCKED] };
+  // A remote device's general settings (the plugin allows it with control only): saved the way the PC window saves them; the open windows and the other devices hear it.
+  if (action === 'app/settings') return { changed: await writeSettings(current => deviceSettingsPatch(current, input.settings, pluginRegistry.get(1).workspace.settingNames)) };
   if (action === 'settings/patch') return { changed: await writeSettings(current => patchSettings(current, input.settings)) };
   if (action === 'project/close') {
     if (!project || project.internal) throw fault('NOT_FOUND', '프로젝트를 찾을 수 없습니다.', 404);
@@ -2123,6 +2133,8 @@ async function route(action, input, project, plugin = null) {
       if (!chat) throw fault('NOT_FOUND', '채팅이 없습니다.', 404);
       return remoteMedia.read(await openChatMedia(chat, text(input.path, '미디어 경로', 4096)), input);
     }
+    // A picture or video file of the project (the media tab), for a remote device that cannot reach /project-media. The remote plugin only.
+    case 'project/media': return remoteMedia.read(await openProjectMedia(project.runtime.workspace, text(input.path, '미디어 경로', 4096)), input);
     // The whole text of one tool result or `!` run, or its first `limit` characters: what a remote device's card asks for when it is opened (lazy-output.js).
     // `input`: the call's whole input too (a card opened on a device that got only its summary); `limit: 0` asks for the sizes alone.
     case 'chat/tool-output': {
