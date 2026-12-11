@@ -515,9 +515,26 @@ export function createLedger({ store, host, now = Date.now, newId = randomUUID }
     },
     async decide(orchId, args) {
       const text = flat(str(args.decision, 'decision', 600), 600), task = args.task_id === undefined ? undefined : await api.find(orchId, args.task_id);
-      await store.journal(orchId, { kind: 'decision', text, ...(task && { task }) });
+      // `settles`: the answered card this decision came from. Its line and the pictures of what the user chose (`picked`) are kept on the card's record, so the
+      // work's screen can string the user's decisions together, each with their own words and what they chose (web orchestration/decision-chain.ts).
+      const picked = args.picked === undefined ? undefined : richEvidence(args.picked, 'picked');
+      if (picked && args.settles === undefined) throw fault('INVALID_INPUT', '"picked" goes with "settles": the answered card whose choice the pictures show.');
+      let settled;
+      if (args.settles !== undefined) {
+        const token = str(args.settles, 'settles', 128);
+        settled = await store.mutate(orchId, ledger => {
+          const answered = (ledger.asks ?? []).filter(ask => ask.state === 'answered' && (ask.kind ?? 'question') === 'question');
+          const found = token === 'last' ? answered.filter(ask => !ask.settled).sort((a, b) => (b.closedAt ?? 0) - (a.closedAt ?? 0))[0] : answered.filter(ask => ask.id === token || (token.length >= 4 && ask.id.startsWith(token)));
+          const ask = Array.isArray(found) ? (found.length === 1 ? found[0] : undefined) : found;
+          if (!ask) return null;
+          ask.settled = { text: flat(text, RICH.result), at: now(), ...(picked && { picked }) };
+          return ask.id;
+        });
+        if (!settled) throw fault('NOT_FOUND', token === 'last' ? 'No answered card is left to settle: every answer of the user already has its decision, or none was answered yet.' : `No answered card matches "${token}" (or more than one does). "last" names the one the user answered most recently.`, 404);
+      }
+      await store.journal(orchId, { kind: 'decision', text, ...(task && { task }), ...(settled && { ask: settled }) });
       host.changed();
-      return { logged: true };
+      return { logged: true, ...(settled && { settled }) };
     },
     decisions: async (orchId, limit = TASKS.decisions) => (await store.readJournal(orchId, 400)).filter(item => item.kind === 'decision').slice(-limit).map(item => ({ at: item.at, text: item.text, ...(item.task && { task: item.task }) })),
     // What an orchestrator reads back: the open tasks in full, the last closed ones by name, the decisions.
@@ -554,8 +571,8 @@ export function createLedger({ store, host, now = Date.now, newId = randomUUID }
     inputSchema: { type: 'object', properties: { task: text, title: text, status: { type: 'string', enum: TASK_STATUS }, steps: { type: 'array', items: { type: 'object', properties: { text, state: { type: 'string', enum: STEP_STATE } }, required: ['text'], additionalProperties: false } }, runners: { type: 'array', items: text }, next_runner: { anyOf: [text, { type: 'null' }] }, summary: text, links: { type: 'array', items: linkItem }, user_said: text, blocked_on: { anyOf: [BLOCKED_SCHEMA, { type: 'null' }] }, ...OUTCOME_SCHEMA }, additionalProperties: false },
     run: (caller, args) => api.upsert(caller.orch, args.summary === undefined ? args : { ...args, summary: line(args.summary, 'summary', RICH.result, 'a report') }) });
   defineTool({ name: 'decision_log', roles: ['orchestrator'],
-    description: 'Note a decision worth remembering beyond this conversation: what the user decided, a constraint you learned, why a runner or a model was chosen. One or two sentences (up to 600 characters). overview returns the latest ones, so they survive a compaction or a restart of this chat. task_id: the task it belongs to, if any.',
-    inputSchema: { type: 'object', properties: { decision: text, task_id: text }, required: ['decision'], additionalProperties: false },
+    description: 'Note a decision worth remembering beyond this conversation: what the user decided, a constraint you learned, why a runner or a model was chosen. One or two sentences (up to 600 characters). overview returns the latest ones, so they survive a compaction or a restart of this chat. task_id: the task it belongs to, if any. settles: when the decision is what the user settled by answering a card (they chose, approved or ruled something out), "last" for the card they answered most recently, or its id: the decision then is ONE line of what is now fixed, and the screen of the work shows it under their own words in the line of what they decided. picked: with settles, the pictures of what they chose as { report, blocks } (1 to 6 blocks of one report: only the chosen ones, never the ones they passed over).',
+    inputSchema: { type: 'object', properties: { decision: text, task_id: text, settles: text, picked: EVIDENCE_SCHEMA }, required: ['decision'], additionalProperties: false },
     run: (caller, args) => api.decide(caller.orch, args) });
   defineTool({ name: 'orchestrator_rename', roles: ['orchestrator'],
     description: 'Give this orchestrator a short name (up to about 20 characters, in the user\'s language) that says what the conversation is about, as soon as the work is clear. It is the name in the user\'s list and tabs; change it only when the subject really changes, and never when the user named it themselves.',
