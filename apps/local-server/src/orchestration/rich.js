@@ -4,7 +4,7 @@
 // Pure checks: nothing here reads the ledger. A link to a report or a task is an id; the screen shows no chip for one that is gone.
 import { fault } from '../files.js';
 
-export const RICH = { title: 80, summary: 140, result: 200, label: 40, links: 6, facts: 6, evidence: 4, steps: 6, then: 6, note: 600, command: 200, points: 4, point: 160 };
+export const RICH = { title: 80, summary: 140, result: 200, label: 40, links: 6, facts: 6, evidence: 4, steps: 6, then: 6, note: 600, detail: 600, command: 200, points: 4, point: 160 };
 const TONES = ['ok', 'warn', 'err', 'info'], ID = /^[\w-]{4,64}$/;
 
 // A one-line text: refused when it is longer than `max`, with what to do about it.
@@ -63,7 +63,7 @@ export function evidence(value, name = 'evidence') {
 // stays a help, the blocks that decide go into `evidence`. Returns the reason to refuse, or '' when the card is enough.
 const POINTS = /보고서|리포트|\breport\b|아티팩트|artifact|스크린샷|screenshot|전·후 화면|before and after/i;
 export function cardGap({ decision, summary, detail, facts, evidence, prose, reports }) {
-  if (decision && !summary && !detail && !facts?.length && !evidence) return 'A question with choices must hold what decides it, or the user has to go and look: give "summary" (one line of what hangs on it) and "detail" (what changed, what was checked and what was not, what each choice costs), or "facts" or "evidence".';
+  if (decision && !summary && !detail && !facts?.length && !evidence) return 'A question with choices must hold what decides it, or the user has to go and look: give "summary" (one line of what hangs on it) and "detail" (up to 600 characters, shown with it: what changed, what was checked and what was not, what each choice costs), or "facts" or "evidence".';
   if (reports > 0 && !evidence && POINTS.test(prose ?? '')) return 'Your text sends the user to a report. Show it instead: put the blocks that decide this into "evidence" { report, blocks } (the report_block numbers of the pictures, the diff or the numbers) and say in a sentence what they show. A link alone does not stand in for the content.';
   return '';
 }
