@@ -251,7 +251,9 @@ export const SERVICE_SETTLE_MS = 2000;
 // `api`: the executor (start, stop, waitEnd, isRunning); `store` reads a step's output; `write(line)` adds to the run's log; `progress(nodes, vars)`
 // keeps the run's record of its nodes. Resolves to { status, error?, nodes, vars }.
 // `confirms`: the executor's table of nodes that wait for a person (`${run}\0${node}` -> answer(decision)), which `sched/confirm` answers.
-export function runWorkflow({ command, run, api, store, host, write, progress, now, setTimer, clearTimer, zone = '', depth = 0, pollMs = 1000, confirms = new Map() }) {
+// `resume`: a run the app's restart cut off goes on from the nodes that were running then ({ nodes, vars, from: [node ids] } of that run):
+// what ended before stays as it was, and the steps it ran are read again from their runs for ${steps.x...}.
+export function runWorkflow({ command, run, api, store, host, write, progress, now, setTimer, clearTimer, zone = '', depth = 0, pollMs = 1000, confirms = new Map(), resume = null }) {
   const flow = command.workflow, byId = new Map(flow.nodes.map(node => [node.id, node]));
   const out = (id, handle) => flow.edges.filter(edge => edge.from === id && edge.handle === handle);
   const incoming = id => flow.edges.filter(edge => edge.to === id);
@@ -394,8 +396,8 @@ export function runWorkflow({ command, run, api, store, host, write, progress, n
     }
   }
 
-  // A phase runs from an entry node until no path is left; joins that wait for paths that will never come go on with what came.
-  function runPhase(entry) {
+  // A phase runs from its entry nodes until no path is left; joins that wait for paths that will never come go on with what came.
+  function runPhase(...entries) {
     return new Promise(resolve => {
       const phase = { pending: 0, halted: false, cancels: new Set(), joins: new Map(), result: null, error: null };
       current = phase;
@@ -439,10 +441,10 @@ export function runWorkflow({ command, run, api, store, host, write, progress, n
         await write(`[${new Date(started).toLocaleTimeString('ko-KR')}] ${TYPE_WORD[node.type]}${label(node) === TYPE_WORD[node.type] ? '' : ` ${label(node)}`}`);
         delete context.steps[node.name ?? '\0'];
         const next = handle ?? await act(phase, node), step = node.type === 'command' ? context.steps[node.name]?.status : undefined;
-        mark(node.id, { status: step ? (step === 'done' ? 'done' : step === 'stopped' ? 'stopped' : 'failed') : next === null && phase.halted && node.type !== 'end' ? 'stopped' : 'done', endedAt: now() });
+        mark(node.id, { status: step ? (step === 'done' ? 'done' : step === 'stopped' || step === 'interrupted' ? 'stopped' : 'failed') : next === null && phase.halted && node.type !== 'end' ? 'stopped' : 'done', endedAt: now() });
         if (next !== null && !phase.halted) await leave(node, next);
       }
-      go(entry.id, null);
+      for (const entry of entries) go(entry.id, null);
     });
   }
 
@@ -454,7 +456,20 @@ export function runWorkflow({ command, run, api, store, host, write, progress, n
       context.state = { ...await store.stateOf?.(command.id) };
       if (flow.timeoutSec) { timer = setTimer(() => { timedOut = true; if (current) halt(current, 'timeout'); }, flow.timeoutSec * 1000); timer.unref?.(); }
       if (context.depth > WORKFLOW_LIMITS.depth) return { status: 'failed', error: `워크플로 안의 워크플로는 ${WORKFLOW_LIMITS.depth}단계까지 실행합니다.`, nodes, vars: context.vars };
-      const main = await runPhase(entry('start'));
+      if (resume) {
+        Object.assign(nodes, resume.nodes);
+        Object.assign(context.vars, resume.vars);
+        for (const node of flow.nodes) {
+          const was = resume.nodes[node.id];
+          if (node.type !== 'command' || !was?.runId || was.status === 'running' || was.status === 'stopped') continue;
+          const ran = await store.run(was.commandId, was.runId).catch(() => null);
+          if (!ran) continue;
+          const output = plainText(await store.readOutput(was.commandId, was.runId).catch(() => ''));
+          context.steps[node.name] = { status: ran.status, exit: ran.exitCode ?? null, output: output.slice(-256 * 1024), answer: String(ran.answer ?? '').slice(-256 * 1024) };
+        }
+        await write(`앱이 다시 시작되어 ${resume.from.map(id => `"${label(byId.get(id))}"`).join(', ')}부터 이어서 합니다.`);
+      }
+      const main = await runPhase(...(resume ? resume.from.map(id => byId.get(id)) : [entry('start')]));
       let status = stopWhy ? 'stopped' : timedOut ? 'timeout' : main.result ?? 'done', error = main.error ?? (timedOut ? `전체 제한 시간 ${flow.timeoutSec}초가 지났습니다.` : null);
       if ((status === 'failed' || status === 'timeout') && entry('failure') && !stopWhy) { await write('실패 처리 경로를 실행합니다.'); await runPhase(entry('failure')); }
       if (timer) clearTimer(timer);

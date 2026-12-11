@@ -21,13 +21,13 @@
 //   queue: the work that was put off (queue.js), as the user cancels it or runs it now
 //   limits: limits.js, for the account readings the status bar shows
 //   rules: the user's standing rules (rules.js): the list with its history, the user's own edits, taking one change back
-import { markSeen, unreadOf } from './seen.js';
+import { awaitsReview, markSeen, unreadOf } from './seen.js';
 import path from 'node:path';
 import { fault, text } from '../files.js';
 import { noticeHead } from './wake.js';
 import { proposal, describeOrchestrators } from './suggest.js';
 import { ORCH_AGENTS, effective, orchConfig } from './settings.js';
-import { pick } from './ledger.js';
+import { pick, reviewed } from './ledger.js';
 import { changesOf, fileDiff } from './changes.js';
 import { createTopicView } from './topic-view.js';
 import { hourlySpend, SPEND_WEEK } from './spend.js';
@@ -175,12 +175,19 @@ export function createOrchRoutes({ store, host, inbox, ledger: board, runners, r
     // The user opened reports or finished tasks (ids), or marks all of them (`unseen`: a finished task put back among the new ones): their marks go in every window and on the phone.
     if (action === 'orch/seen') {
       const ids = value => Array.isArray(value) ? value.filter(item => typeof item === 'string').slice(0, 500) : [];
+      // A result the user checked by name (확인함, its answer) has its review step done: the step is the user's turn on the task, and this ends it.
+      const checked = ids(input.tasks);
+      let reviewedNow = false;
+      if (checked.length && (await store.ledger(id)).tasks.some(task => checked.includes(task.id) && awaitsReview(task))) {
+        await store.mutate(id, draft => { for (const task of draft.tasks) if (checked.includes(task.id) && reviewed(task)) { task.updatedAt = Date.now(); reviewedNow = true; } });
+      }
       const ledger = await store.ledger(id);
-      let changed = false;
+      let changed = reviewedNow;
       const next = await store.updateSeen(id, before => {
-        const after = markSeen(ledger, before, { reports: ids(input.reports), tasks: ids(input.tasks), unseen: ids(input.unseen), all: input.all === true });
-        changed = JSON.stringify(after) !== JSON.stringify(before);
-        return changed ? after : before;
+        const after = markSeen(ledger, before, { reports: ids(input.reports), tasks: checked, unseen: ids(input.unseen), all: input.all === true });
+        const differs = JSON.stringify(after) !== JSON.stringify(before);
+        changed ||= differs;
+        return differs ? after : before;
       });
       if (changed) host.changed();
       return { unread: unreadOf(ledger, next) };

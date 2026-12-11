@@ -118,6 +118,10 @@ function PreBuildRow() {
   const look = () => { void bridge?.preBuildStatus?.().then(setPre, () => setPre({ state: 'error', version: null, current: '' })); };
   useEffect(look, []); // eslint-disable-line react-hooks/exhaustive-deps
   if (!bridge?.preBuildStatus || !bridge.installPreBuild) return null;
+  // Running a pre-beta build (1.2.3-beta4.pre.5): it sorts above the release it came from, so no update check offers that release; this button does.
+  if (pre && /^\d+\.\d+\.\d+-[0-9A-Za-z]+\.pre\.\d+$/.test(pre.current) && bridge.installOfficialBuild) return <Row title="정식 버전으로 되돌아가기" hint="지금 pre-beta 빌드를 쓰고 있습니다. 베타 업데이트 받기 설정에 맞는 최신 정식(또는 베타) 버전을 받아 설치하고 다시 시작합니다. 현재 빌드보다 낮은 버전일 수 있습니다.">
+    <button type="button" disabled={busy} onClick={() => { setBusy(true); void bridge.installOfficialBuild!().finally(() => { setBusy(false); look(); }); }}><Icon name="undo" />{busy ? '확인 중…' : '되돌아가기'}</button>
+  </Row>;
   return <Row title="pre-beta 받기" hint={`${preReason(pre)} 아직 확인하지 않은 master 빌드입니다. 서명이 없고, 데이터 형식이 앞서 바뀔 수 있으며, 되돌리려면 정식 버전을 다시 설치해야 합니다. 한 번만 적용하고 이후에는 원래 채널로 돌아갑니다.`}>
     <button type="button" disabled={busy || pre?.state !== 'available'} onClick={() => { setBusy(true); void bridge.installPreBuild!().finally(() => { setBusy(false); look(); }); }}><Icon name="download" />{busy ? '받는 중…' : '받기'}</button>
   </Row>;

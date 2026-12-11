@@ -34,6 +34,7 @@ function setup(t, start = '2026-12-04T10:30:00Z') {
     },
     async stop(commandId) { const ids = [...live.values()].filter(run => run.commandId === commandId).map(run => run.id); for (const id of ids) await executor.end(id, 'stopped'); return { stopped: ids.length }; },
     blocked: async commandId => [...live.values()].some(run => run.commandId === commandId) ? 'busy' : '',
+    isRunning: commandId => [...live.values()].some(run => run.commandId === commandId),
     onEnd: listener => { listeners.add(listener); return () => listeners.delete(listener); },
     live
   };
@@ -155,4 +156,21 @@ test('a schedule is checked when saved, and an agent cannot touch a Bypass chat\
   // Deleting the Command deletes its schedules.
   await store.remove(bypass.id);
   assert.deepEqual(await store.schedules(bypass.id), []);
+});
+
+test('a time that comes while a one-at-a-time Command runs waits for that run (one at most), a button run included', async t => {
+  const { store, executor, move, settle, runs, command } = setup(t);
+  const job = await command();
+  const schedule = await store.upsertSchedule({ commandId: job.id, cron: '*/10 * * * *', zone: 'UTC', missed: 'skip' });
+  const button = await executor.start(job.id, { trigger: 'button' });
+  await move('2026-12-04T10:40:10Z');
+  assert.equal((await runs(job.id)).length, 1, 'the 10:40 time waits instead of a skipped run');
+  assert.equal((await store.scheduleState(schedule.id)).backlog, 1);
+  await move('2026-12-04T10:50:10Z');
+  let list = await runs(job.id);
+  assert.equal(list.length, 2); assert.equal(list[1].status, 'skipped', 'a second time while one waits is skipped');
+  await executor.end(button.id); await settle(); await settle();
+  list = await runs(job.id);
+  assert.equal(list.length, 3); assert.equal(list[2].status, 'running'); assert.equal(list[2].scheduleId, schedule.id);
+  assert.equal((await store.scheduleState(schedule.id)).backlog, 0);
 });

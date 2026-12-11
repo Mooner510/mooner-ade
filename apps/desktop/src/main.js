@@ -23,7 +23,7 @@ import { createKeychainGuide } from './keychain-guide.js';
 import { clearRendezvous, markHostCopy, newEndpoint, prepareHostCopy, processAlive, readRendezvous, sweepHostCopies, writeRendezvous } from './pty-host-files.js';
 import { describeReasons, isPrerelease, normalizeReport, QUIT_CANCEL, QUIT_KEEP, quitPrompt, unknownReport } from './update-policy.js';
 import { bundledNodePath } from './installed-build.js';
-import { applyDownloadedUpdate, applyStagedUpdate, checkForUpdate, clearRemoteStatusCache, discardPendingUpdate, installPreBuild, onUpdateStatus, preBuildStatus, remoteUpdate, remoteUpdateStatus, stagedUpdateVersion, sweepStaleUpdates, updateRestartPending, updateStatus, UPDATE_CHECK_INTERVAL_MS } from './updater.js';
+import { applyDownloadedUpdate, applyStagedUpdate, checkForUpdate, clearRemoteStatusCache, discardPendingUpdate, installOfficialBuild, installPreBuild, onUpdateStatus, preBuildStatus, remoteUpdate, remoteUpdateStatus, stagedUpdateVersion, sweepStaleUpdates, updateRestartPending, updateStatus, UPDATE_CHECK_INTERVAL_MS } from './updater.js';
 import { confirmMacRemoteRestart, MAC_UPDATE_WORK } from './update-mac.js';
 
 // Keep the existing profile when changing the displayed product name. ADE_USER_DATA_DIR gives a copy of the app started from a shell
@@ -555,6 +555,8 @@ ipcMain.handle('ade:check-update', event => fromMainWindow(event) && checkForUpd
 // "pre-beta 받기" (settings): whether a pre-beta build is there, and installing it once. Never from a remote device (the plugin API is frozen).
 ipcMain.handle('ade:pre-build-status', event => fromMainWindow(event) ? preBuildStatus(updateTarget()).catch(error => ({ state: 'error', version: null, current: app.getVersion(), message: error?.message ?? String(error) })) : null);
 ipcMain.handle('ade:install-pre-build', event => fromMainWindow(event) && installPreBuild(updateTarget(true)));
+// "정식 버전으로 되돌아가기" (settings, only while a pre-beta build runs): the newest regular release of the chosen channel, even if older.
+ipcMain.handle('ade:install-official-build', event => fromMainWindow(event) && installOfficialBuild(updateTarget(true)));
 ipcMain.handle('ade:update-status', event => fromMainWindow(event) ? updateStatus() : null);
 // A remote device (through the remote-access plugin) checks and installs this app's update without a dialog here (updater.js remoteUpdate).
 const remoteAppAction = async (action, input, { apiVersion, pluginId }) => {
