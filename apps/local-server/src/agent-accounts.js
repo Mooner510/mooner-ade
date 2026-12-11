@@ -3,6 +3,7 @@ import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { fault } from './files.js';
 import { keepCorrupt } from './keep-corrupt.js';
 import { personKeyOf } from './usage-accounts.js';
+import { codexHomeUsable, WINDOWS_LINK_UNSUPPORTED } from './codex-home.js';
 
 // The Claude, Codex and Cursor accounts a chat can run on: the CLI's own login (`cli`, always there), API keys, Claude subscription tokens
 // (`claude setup-token`) and Codex ChatGPT logins kept in their own CODEX_HOME (codex-home.js).
@@ -120,7 +121,9 @@ export function createAgentAccounts({ file, legacyFile = null, sealer = null, no
   const secretOf = (agent, id) => secrets[`${id}:${agent}`];
   const setSecret = (agent, id, value) => { if (value === undefined) delete secrets[`${id}:${agent}`]; else secrets[`${id}:${agent}`] = value; };
 
-  const publicAccount = (agent, account) => ({ ...account, ...(account.kind === 'key' && { hint: maskAgentKey(secretOf(agent, account.id) || account.hint || '') }), ...(locked && account.kind !== 'cli' && !HOME_KINDS.includes(account.kind) && { locked: true }) });
+  // Why an account cannot start a chat on this PC (shown beside it, and kept out of what runners may pick), or undefined.
+  const unusableReason = account => account.kind === 'codex-login' && !codexHomeUsable({ link: account.link }) ? WINDOWS_LINK_UNSUPPORTED : undefined;
+  const publicAccount = (agent, account) => ({ ...account, ...(unusableReason(account) && { unusable: unusableReason(account) }), ...(account.kind === 'key' && { hint: maskAgentKey(secretOf(agent, account.id) || account.hint || '') }), ...(locked && account.kind !== 'cli' && !HOME_KINDS.includes(account.kind) && { locked: true }) });
 
   const api = {
     async load() {
@@ -171,6 +174,7 @@ export function createAgentAccounts({ file, legacyFile = null, sealer = null, no
     authOf(agent, id) { return find(agent, id)?.kind === 'key' ? 'key' : 'login'; },
     // The key a chat asking for the older 'key' choice gets: the one new chats start on, else the first one.
     keyId(agent) { const preferred = find(agent, agents[agent]?.defaultId); return preferred?.kind === 'key' ? preferred.id : list(agent).find(account => account.kind === 'key')?.id ?? null; },
+    unusable(agent, id) { const account = find(agent, id); return account ? unusableReason(account) ?? null : null; },
     // The stable login a token or a ChatGPT account is (for the usage ledger), when it is known; null for keys and the CLI login (the ledger works those out).
     identity(agent, id) { const account = find(agent, id); return account && account.kind !== 'key' && account.identity?.accountKey ? { accountKey: account.identity.accountKey, ...(personKeyOf(account.identity.accountKey) && { legacyKey: personKeyOf(account.identity.accountKey) }), label: account.label, plan: account.identity.plan || '', ...(account.identity.org && { org: account.identity.org }), stable: true, provider: agent, auth: 'login' } : null; },
     // The secret of a token account, for reading its plan usage (usage.js); never sent to the page.

@@ -250,6 +250,34 @@ test('codex home: an account folder shares everything with the chat folder excep
   } finally { await removeDir(dir); }
 });
 
+test('codex home on Windows: folders are junctions, files copies (newer wins), databases and locks stay apart, an imported login is refused', { skip: process.platform !== 'win32' }, async () => {
+  const dir = await tempDir('ade-codex-home-win-');
+  try {
+    const source = path.join(dir, 'codex'), home = path.join(dir, 'account');
+    await fs.mkdir(path.join(source, 'sessions'), { recursive: true });
+    await fs.writeFile(path.join(source, 'config.toml'), 'model = "a"\n');
+    await fs.writeFile(path.join(source, 'state_5.sqlite'), 'db');
+    await fs.writeFile(path.join(source, 'auth.json'), '{"tokens":{"access_token":"cli"}}');
+    await fs.mkdir(home, { recursive: true });
+    await fs.writeFile(path.join(home, 'auth.json'), 'own');
+    await fs.writeFile(path.join(home, 'auth.lock'), '');
+    await ensureCodexHome({ home, source });
+    assert.ok((await fs.lstat(path.join(home, 'sessions'))).isSymbolicLink(), 'a folder is a junction');
+    await fs.writeFile(path.join(home, 'sessions', 'x'), 'turn');
+    assert.equal(await fs.readFile(path.join(source, 'sessions', 'x'), 'utf8'), 'turn', 'what the account writes lands in the shared folder');
+    assert.equal(await fs.readFile(path.join(home, 'config.toml'), 'utf8'), 'model = "a"\n');
+    await assert.rejects(fs.lstat(path.join(home, 'state_5.sqlite')), 'a database is never shared');
+    assert.equal(await fs.readFile(path.join(home, 'auth.json'), 'utf8'), 'own', 'the account keeps its own login');
+    await assert.rejects(fs.lstat(path.join(source, 'auth.lock')), 'a lock stays in the account');
+    await new Promise(resolve => setTimeout(resolve, 20));
+    await fs.writeFile(path.join(home, 'config.toml'), 'model = "b"\n');
+    await ensureCodexHome({ home, source });
+    assert.equal(await fs.readFile(path.join(source, 'config.toml'), 'utf8'), 'model = "b"\n', 'a newer copy goes back to the shared folder');
+    await assert.rejects(ensureCodexHome({ home, source, link: path.join(dir, 'other', 'auth.json') }), { code: 'UNSUPPORTED' });
+    await fs.unlink(path.join(home, 'sessions'));
+  } finally { await removeDir(dir); }
+});
+
 test('login output: the token and the sign-in address are found through colours and redraws', () => {
   const output = '\u001b[2J\u001b[32mBrowser didn\'t open? Use the url below to sign in:\u001b[0m\r\nhttps://claude.ai/oauth/authorize?code=true&client_id=x\r\n\u001b[1mYour OAuth token:\u001b[0m sk-ant-oat01-AbC_d-EfGhIjKlMnOpQrStUv\r\n';
   assert.equal(findToken(output), 'sk-ant-oat01-AbC_d-EfGhIjKlMnOpQrStUv');
