@@ -6,13 +6,21 @@ import type { UnitState } from './space-layout';
 export type Cell = { task: OrchTask; topic?: Topic; state: UnitState; owner: boolean; shared: boolean; turn?: Turn };
 export type Item = { kind: 'cell'; cell: Cell } | { kind: 'next'; job: BoardJob; task?: OrchTask };
 // `after`: 지금 일이 끝나면 이 러너가 맡을 작업(task.nextRunner), 같은 작업의 runner_send 예약이 items에 있으면 뺀다. `line`: 러너의 마지막 출력 한 줄(일하는 중에는 지금 하는 일).
-export type RackModel = { id: string; runner: BoardRunner; born: number; current?: Cell; items: Item[]; after: OrchTask[]; line?: string; mark?: 'need' | 'fresh' | 'stop' };
+// `handedOn`: the runner reported its part of the open task it is on done, and another runner is still on that task: the task is that runner's to show.
+export type RackModel = { id: string; runner: BoardRunner; born: number; current?: Cell; items: Item[]; after: OrchTask[]; line?: string; mark?: 'need' | 'fresh' | 'stop'; handedOn?: boolean };
 // What has no runner yet (jobs that start one, open work nobody holds), the work that ended with no runner found, and the runners that cannot come back.
 export type Flow = { racks: RackModel[]; jobs: BoardJob[]; waiting: Cell[]; ended: Cell[]; retired: BoardRunner[] };
 
 const OPEN: OrchTask['status'][] = ['active', 'waiting'];
 const USER_WAITS = ['user_decision', 'user_action'];
 const recent = (task: OrchTask) => task.closedAt ?? task.updatedAt;
+// A runner's stop (a blocked or failed report) that its task closed after: the orchestrator dealt with it (it closed the task, often because the user said to
+// drop what the runner waited for), so it is over. Left as a stop, the runner stood among the running ones with "멈춤 … 곧 결정으로" for days, and no decision
+// ever came (blocked.js asks only about open tasks). Seen: beta27 배포, its Hub note runner's blocked report, task closed seven minutes later.
+export const stopOver = (runner: Pick<BoardRunner, 'report'>, task: OrchTask | undefined) => {
+  const report = runner.report;
+  return Boolean(report && (report.status === 'blocked' || report.status === 'failed') && task && !OPEN.includes(task.status) && !task.following && (task.closedAt ?? task.updatedAt) >= report.at);
+};
 // 보관됐거나 사용자가 가져간 러너는 돌아오지 않는다: 랙 대신 아래 한 줄에 접는다.
 export const retiredRunner = (runner: BoardRunner) => runner.state === 'archived' || Boolean(runner.detached);
 
@@ -41,7 +49,12 @@ export function buildRacks(board: Board, topics: readonly Topic[]): Flow {
   };
   const plan = runners.map(runner => { const now = runner.taskId ? tasks.get(runner.taskId) : undefined; return { runner, now, past: pastOf(runner, now?.id) }; });
   const holders = new Map<string, string[]>(), seen = new Map<string, string>();
+  // Its part is done and another runner (one given work and not yet reported) goes on with the task: it is not running that task any more, and the task's
+  // buttons go to a runner still on it.
+  const handed = new Set(plan.filter(({ runner, now }) => now && OPEN.includes(now.status) && runner.report?.status === 'done'
+    && board.runners.some(other => other.id !== runner.id && other.taskId === now.id && !retiredRunner(other) && !other.report)).map(({ runner }) => runner.id));
   for (const { runner, now } of plan) if (now) holders.set(now.id, [...holders.get(now.id) ?? [], runner.id]);
+  for (const [task, ids] of holders) holders.set(task, [...ids.filter(id => !handed.has(id)), ...ids.filter(id => handed.has(id))]);
   for (const [task, ids] of holders) seen.set(task, ids[0]!);
   for (const { runner, past } of plan) for (const task of past) if (!seen.has(task.id)) seen.set(task.id, runner.id);
   const planned = board.tasks.filter(task => task.nextRunner && OPEN.includes(task.status) && plan.some(item => item.runner.id === task.nextRunner));
@@ -60,7 +73,8 @@ export function buildRacks(board: Board, topics: readonly Topic[]): Flow {
     const cells = past.filter(task => !after.some(item => item.id === task.id)).map(task => cellOf(task, runner.id));
     const items: Item[] = [...next.map(job => ({ kind: 'next' as const, job, ...(job.taskId && tasks.get(job.taskId) && { task: tasks.get(job.taskId)! }) })), ...cells.map(cell => ({ kind: 'cell' as const, cell }))];
     const mark = markOf([...(current ? [current] : []), ...cells]), line = runner.status === 'working' ? runner.liveLine : runner.lastLine; // 일하는 동안은 지금 하는 일만: 지난 턴의 답(lastLine)을 지금 하는 일처럼 보이지 않는다
-    return { id: runner.id, runner, born: runner.startedAt, ...(current && { current }), items, after, ...(line && { line }), ...(mark && { mark }) };
+    const handedOn = handed.has(runner.id);
+    return { id: runner.id, runner, born: runner.startedAt, ...(current && { current }), items, after, ...(line && { line }), ...(mark && { mark }), ...(handedOn && { handedOn }) };
   });
   // 대기열: 러너를 새로 시작할 예약, 실패한 예약, 있는 러너에게 갈 수 없는 메시지. 러너 확인(task_recheck)은 작업 칸의 남은 시간으로 보인다.
   const jobs = board.queue.filter(job => job.tool === 'runner_start' || (job.tool === 'runner_send' && (job.status === 'failed' || !live.has(job.target))));
@@ -70,12 +84,14 @@ export function buildRacks(board: Board, topics: readonly Topic[]): Flow {
 }
 // 다 완료된 러너: 쉬는 중이고, 사용자가 확인할 것(새 결과·결정·직접 할 일·승인·질문·로그인·멈춤)도, 이어서 할 일(다음 베이)도, 열린 지금 작업도 없다.
 // 이런 러너만 흐리게 그리고 완료 칸으로 보낸다: 쉬기만 하고 새 결과가 남았으면 아직 볼 것이 있다.
-export function settledRack(rack: Pick<RackModel, 'runner' | 'current' | 'items' | 'after' | 'mark'>): boolean {
+// A stop its task closed after is over (stopOver above), and so is the runner's part of an open task another runner goes on with (`handedOn`): seen, a
+// runner whose question the user said to drop, and four runners that had finished their parts of a shared task, all stood among the running ones for hours.
+export function settledRack(rack: Pick<RackModel, 'runner' | 'current' | 'items' | 'after' | 'mark' | 'handedOn'>): boolean {
   const runner = rack.runner;
   if (runner.state !== 'parked' || runner.status === 'working' || runner.status === 'attention' || runner.asked || runner.approvals || runner.loginRequired) return false;
-  if (runner.report?.status === 'blocked' || runner.report?.status === 'failed') return false;
+  if ((runner.report?.status === 'blocked' || runner.report?.status === 'failed') && !stopOver(runner, rack.current?.task)) return false;
   if (rack.mark || rack.after.length || rack.items.some(item => item.kind === 'next')) return false;
-  if (rack.current && (OPEN.includes(rack.current.task.status) || rack.current.task.following)) return false;
+  if (rack.current && (OPEN.includes(rack.current.task.status) || rack.current.task.following) && !rack.handedOn) return false;
   const cells = [...(rack.current ? [rack.current] : []), ...rack.items.flatMap(item => item.kind === 'cell' ? [item.cell] : [])];
   return !cells.some(cell => cell.owner && (cell.state === 'need' || cell.state === 'fresh' || cell.state === 'stop'));
 }

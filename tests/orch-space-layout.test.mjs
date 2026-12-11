@@ -136,10 +136,13 @@ test('다 완료된 러너: 쉬는 중이고 확인할 것·남은 일·열린 �
   assert.equal(of(next), false, '다음 베이(예약 메시지)가 있음');
   const after = rested(true); after.tasks = [...after.tasks, task('t9', 'waiting', [], { nextRunner: 'r1' })];
   assert.equal(of(after), false, '다음 베이(이어서 맡을 작업)가 있음');
-  for (const more of [{ approvals: 1 }, { asked: '지워도 될까요' }, { loginRequired: true }, { report: { status: 'failed', at: 1 } }]) {
+  // A failure reported after its task closed still stands; one the task closed after (t1 closed at 300) was dealt with (space-racks.ts stopOver).
+  for (const more of [{ approvals: 1 }, { asked: '지워도 될까요' }, { loginRequired: true }, { report: { status: 'failed', at: 301 } }]) {
     const shown = rested(true); shown.runners = shown.runners.map(item => item.id === 'r1' ? { ...item, ...more } : item);
     assert.equal(of(shown), false, JSON.stringify(more));
   }
+  const dealt = rested(true); dealt.runners = dealt.runners.map(item => item.id === 'r1' ? { ...item, report: { status: 'failed', at: 1 } } : item);
+  assert.equal(of(dealt), true, '실패 보고 뒤에 작업이 닫힘');
 });
 
 test('칸: 끝나지 않은 러너가 오케스트레이터 윗선부터, 다 완료된 러너는 그 아래 칸에 번호 순서로', () => {
