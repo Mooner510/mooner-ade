@@ -5,7 +5,7 @@
 import { memo, useState } from 'react';
 import { Icon } from '../Icon';
 import { modelFamily } from '../chat-model';
-import { ModelTag, money, runnerMark } from './Board';
+import { ModelTag, money, runnerMark, stepState, stepTip } from './Board';
 import { Dot, say, type DotKind } from './Decisions';
 import { PurgeButton } from './Closed';
 import { markOf, plainWait, roundOf, stepAt, stepWords, stepsOf, workAt, type Sub, type SubState, type Topic, type WorkStep } from './topics';
@@ -194,10 +194,11 @@ export function StepSection({ steps, folded = false }: { steps: WorkStep[]; fold
 function StepList({ steps, onFold }: { steps: WorkStep[]; onFold?(): void }) {
   // Only the steps left to do are listed; the finished ones are one line with their count that opens them (no names: there can be hundreds).
   const done = steps.filter(item => item.seen), round = roundOf(steps), [all, setAll] = useState(false), shown = all ? steps : round;
-  const kind = (state: WorkStep['state']) => state === 'done' ? 'done' : state === 'doing' ? 'work' : 'wait';
+  // A skipped step (or one left on a closed task) has its own quiet mark: it is not waiting, and must not look like it (it used to share the 대기 dot).
+  const kind = (state: WorkStep['state']): DotKind => state === 'done' ? 'done' : state === 'doing' ? 'work' : state === 'skipped' ? 'skip' : 'wait';
   if (!steps.length) return null;
   return <div className="wk-sec"><h4>단계{onFold && <button type="button" className="wk-more wk-shut" aria-label="단계 접기" onClick={onFold}><Icon name="chevronDown" size={12} /></button>}</h4>
     {done.length > 0 && <button type="button" className="wk-more" aria-expanded={all} onClick={() => setAll(value => !value)}><Dot kind="done" size={12} />완료 <b>{done.length}</b><Icon name={all ? 'chevronDown' : 'chevronRight'} size={12} /></button>}
-    {shown.length > 0 && <ol className="wk-steps">{shown.map((step, index) => <li key={`${step.task.id}:${index}:${step.text}`} data-s={step.state}><Dot kind={kind(step.state)} size={12} /><span className="wk-st-t">{step.text}</span>{step.added && <small>{hm(step.added)} 더함</small>}</li>)}</ol>}
+    {shown.length > 0 && <ol className="wk-steps">{shown.map((step, index) => { const state = stepState(step, step.task.status); return <li key={`${step.task.id}:${index}:${step.text}`} data-s={state} title={stepTip(state, step.note)}><Dot kind={kind(state)} size={12} /><span className="wk-st-t">{step.text}</span>{step.added && <small>{hm(step.added)} 더함</small>}</li>; })}</ol>}
   </div>;
 }

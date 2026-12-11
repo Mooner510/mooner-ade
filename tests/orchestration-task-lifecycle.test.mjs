@@ -35,7 +35,8 @@ test('a follow-up on a finished task opens the same card again however long ago 
   let [task] = await r.tasks();
   assert.equal(task.status, 'active'); assert.equal(task.closedAt, undefined); assert.equal(task.summary, undefined);
   // The user's check of the first result was a step of its own; the work going on leaves it behind (skipped), and the next result brings its own.
-  assert.deepEqual(task.steps.map(step => [step.text, step.state, step.kind ?? '']), [['화면', 'todo', ''], ['시험', 'todo', ''], ['보드에서 확인', 'skipped', 'review'], ['병합', 'todo', '']]);
+  // The steps never marked were skipped when it closed (ledger.js settleSteps) and stay so when it opens again: the new work is the new steps.
+  assert.deepEqual(task.steps.map(step => [step.text, step.state, step.kind ?? '']), [['화면', 'skipped', ''], ['시험', 'skipped', ''], ['보드에서 확인', 'skipped', 'review'], ['병합', 'todo', '']]);
   assert.ok(task.steps[3].at && !task.steps[0].at);
   assert.equal(task.results.length, 1);
   assert.deepEqual([task.results[0].summary, task.results[0].check, task.results[0].unverified, task.results[0].upTo, task.results[0].status], ['화면 끝', ['보드에서 확인'], ['폰'], 3, 'done']);
