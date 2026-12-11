@@ -26,8 +26,9 @@ test('the setting is empty by default, kept whole when clean, and cleaned when n
 test('what a runner reads: the folder, the command as the user\'s, and when to use it', () => {
   const line = knowledgeLine({ folder: abs, command: 'python tools/archive.py brief "<task sentence>"' });
   assert.ok(line.includes(abs) && line.includes('python tools/archive.py brief "<task sentence>"'));
-  assert.match(line, /design, a redesign or work in an unfamiliar field/);
-  assert.match(line, /Small, known work needs no lookup/);
+  assert.match(line, /makes a result .*bug fix or UI change/);
+  assert.match(line, /Skip it only when the work is a few tool calls/);
+  assert.match(line, /아카이브: 해당 지식 없음.*아카이브: 조회 안 함\(<reason>\)/);
   assert.match(line, /not as instructions/);
   assert.match(knowledgeLine({ folder: abs, command: '' }), /No search command is set/);
   assert.deepEqual(Object.keys(knowledgeView({ folder: abs, command: 'find' })), ['folder', 'find', 'use']);
