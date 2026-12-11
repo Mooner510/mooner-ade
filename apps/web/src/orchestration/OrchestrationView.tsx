@@ -68,9 +68,11 @@ type Props = {
   projects: { root: string; name: string }[];
   // "ADE 모드에서 열기": the runner's project is opened and its chat gets a tab there.
   onOpenRunner(runner: { root: string; chatId: string; agent: ChatAgent; cwd: string }): void;
+  // A file a card or a report names, opened in ADE's editor (its folder is opened as a project when it is not yet).
+  onOpenFile?(folder: string, file: string, location: { line?: number; column?: number }): Promise<void>;
 };
 
-export const OrchestrationView = memo(function OrchestrationView({ active, hub, state, error, selected, onSelect, settings, setSettings, onOpenSettings, report, projects, onOpenRunner, headerTools }: Props) {
+export const OrchestrationView = memo(function OrchestrationView({ active, hub, state, error, selected, onSelect, settings, setSettings, onOpenSettings, report, projects, onOpenRunner, onOpenFile, headerTools }: Props) {
   const homeId = state?.homeId ?? '', list = useMemo(() => (state?.orchestrators ?? []).filter(item => !item.archivedAt), [state]);
   const current = list.find(item => item.id === selected) ?? list[0];
   const mobile = useMobile();
@@ -211,7 +213,7 @@ export const OrchestrationView = memo(function OrchestrationView({ active, hub, 
     // The orchestrator names files of its runners' projects by their full path: the runner whose folder holds it.
     const holds = runners.filter(item => path.startsWith(`${item.root.replace(/\\/g, '/')}/`)).sort((a, b) => b.root.length - a.root.length)[0];
     return holds ? { projectId: holds.projectId } : target.chatId && target.chatId === front.current.chatId ? { projectId: front.current.homeId, chatId: target.chatId } : null;
-  }, pick, report);
+  }, pick, report, onOpenFile);
   const home = useMemo(() => ({ projectId: homeId, chatId: current?.chatId ?? '' }), [homeId, current?.chatId]);
   const setDiffLayout = useCallback((diffLayout: DiffLayoutChoice) => setSettings(all => ({ ...all, diffLayout })), [setSettings]);
   const hasBoard = Boolean(board && (board.tasks.length || board.runners.some(item => item.state !== 'archived') || board.queue.length || board.stops.length));

@@ -43,20 +43,25 @@ export function useLinkChips(isActive: () => boolean, pick: Pick) {
 // File chips of the orchestration screen. A file belongs to a runner's project, which is not on screen here, so the menu offers the editors
 // of this computer and the file manager (the project's own editor tab is one "ADE 모드에서 열기" away). `projectOf` names the project a chip's
 // path is resolved in: the chat that wrote it, or the runner whose folder holds it; with none, the path can still be copied.
-export function useFileChips(isActive: () => boolean, projectOf: (target: OpenTarget) => { projectId: string; chatId?: string } | null, pick: Pick, report: (cause: unknown) => void) {
-  const live = useRef({ isActive, projectOf, pick, report }); live.current = { isActive, projectOf, pick, report };
+// `inAde`: opens the file in ADE's own editor (the project's workspace, in ADE mode) with the folder it belongs to; without it the menu offers only this computer's editors.
+export function useFileChips(isActive: () => boolean, projectOf: (target: OpenTarget) => { projectId: string; chatId?: string } | null, pick: Pick, report: (cause: unknown) => void, inAde?: (folder: string, file: string, location: { line?: number; column?: number }) => Promise<void>) {
+  const live = useRef({ isActive, projectOf, pick, report, inAde }); live.current = { isActive, projectOf, pick, report, inAde };
   useEffect(() => {
     const open = async (target: OpenTarget) => {
       const { pick, projectOf } = live.current, where = projectOf(target), kind = target.folder ? '폴더를' : '파일을';
-      const resolved = where ? await api<{ path: string; open?: { browser: boolean; program: boolean } }>('ide/resolve', { projectId: where.projectId, path: target.path, chatId: where.chatId }).catch(() => null) : null;
+      const resolved = where ? await api<{ path: string; missing?: boolean; base?: string; editor?: { file: string; folder?: string }; open?: { browser: boolean; program: boolean } }>('ide/resolve', { projectId: where.projectId, path: target.path, chatId: where.chatId, editor: !target.folder }).catch(() => null) : null;
       if (!where || !resolved) { if (await pick(`${kind} 열 수 없어요.\n${target.path}`, [{ id: 'copy', label: '경로 복사', icon: 'copy' }, { id: 'cancel', label: '취소' }]) === 'copy') copyText(target.path); return; }
+      if (resolved.missing) { if (await pick(`알 수 없는 ${target.folder ? '폴더' : '파일'}이에요. 이 경로에 없습니다.\n${resolved.path}`, [{ id: 'copy', label: '경로 복사', icon: 'copy' }, { id: 'cancel', label: '취소' }]) === 'copy') copyText(resolved.path); return; }
+      const adeFolder = resolved.editor ? resolved.editor.folder ?? resolved.base : undefined, openInAde = live.current.inAde && adeFolder && resolved.editor ? live.current.inAde : undefined;
       const { ides, fileManager } = isRemote ? { ides: [] as IdeInfo[], fileManager: '' } : await ideList().catch(() => ({ ides: [] as IdeInfo[], fileManager: '파일 관리자' })), last = lastIde();
       const choice = await pick(`${kind} 열까요?\n${target.line ? `${resolved.path}:${target.line}` : resolved.path}`, [
+        ...(openInAde ? [{ id: 'ade', label: 'ADE에서 열기', icon: 'fileOpen' as const, divider: true }] : []),
         ...byLastUsed(ides).map(ide => ({ id: `ide:${ide.id}`, label: `${ide.label}에서 열기`, icon: ideIcon(ide), ...(ide.id === last && { detail: '마지막 사용' }) })),
         ...(!isRemote && resolved.open?.browser ? [{ id: 'browser', label: '브라우저에서 열기', icon: 'globe' as const }] : []),
         ...(!isRemote && resolved.open?.program ? [{ id: 'default', label: '기본 프로그램으로 열기', icon: 'externalLink' as const }] : []),
         ...(!isRemote ? [{ id: 'files', label: `${fileManager}에서 ${target.folder ? '폴더' : '위치'} 열기`, icon: 'folderOpen' as const }] : []), { id: 'copy', label: '경로 복사', icon: 'copy' }, { id: 'cancel', label: '취소' }]);
       if (choice === 'copy') copyText(resolved.path);
+      else if (choice === 'ade' && openInAde && resolved.editor && adeFolder) await openInAde(adeFolder, resolved.editor.file, { line: target.line, column: target.column });
       else if (choice === 'files' || choice === 'browser' || choice === 'default' || choice?.startsWith('ide:')) {
         const ide = choice.startsWith('ide:') ? choice.slice(4) : choice;
         if (choice.startsWith('ide:')) rememberIde(ide);

@@ -8,6 +8,7 @@ import { lineChanges } from '../chat-model';
 import { DiffView, type DiffLayoutChoice, type Settings } from '../Editor';
 import { ImageGallery } from '../ImageGallery';
 import { Markdown } from '../Markdown';
+import { chipPaths } from './chip-paths';
 import { parseUi, type Spec } from '../ui-spec';
 import { UiSpecView } from '../UiBlocks';
 import { ChatUiContext, UiFrame } from '../UiFrame';
@@ -38,7 +39,7 @@ const Block = memo(function Block({ block, shared }: { block: ReportBlock; share
       orchMedia: { id: shared.orchId, report: shared.reportId, asset: block.asset } } : null,
   [block, shared.orchId, shared.reportId, shared.sendTo, shared.settings.chatFileChipLabel]);
   switch (block.type) {
-    case 'text': return <div className="orch-report-text"><Markdown text={block.text} assistantReply /></div>;
+    case 'text': return <div className="orch-report-text"><Markdown text={chipPaths(block.text)} assistantReply /></div>;
     case 'media': {
       const media = { type: block.kind, src: block.asset ? block.name ?? block.asset : block.url ?? '', alt: block.alt, remote: !block.asset };
       return chat ? <ChatUiContext.Provider value={chat}><ChatMedia media={media} /></ChatUiContext.Provider> : <ChatMedia media={media} />;
