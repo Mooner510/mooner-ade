@@ -42,8 +42,15 @@ function send(orchId: string, marks: Marks, change: Map<string, boolean>) {
 const readNow = (orchId: string, reports: string[], tasks: string[]) => new Map<string, boolean>([...reports.filter(id => read.report(orchId, id)), ...tasks.filter(id => read.task(orchId, id))].map(id => [id, false]));
 export const markRead = (orchId: string, head: ReportHead) => { const reports = [head.id]; send(orchId, { reports }, readNow(orchId, reports, [])); };
 export const markAllRead = (orchId: string, heads: ReportHead[]) => { const reports = heads.map(head => head.id); send(orchId, { reports }, readNow(orchId, reports, [])); };
-// A finished task the user opened: its "새로 끝남" mark goes, and so does its place among the new results.
-export const markTaskSeen = (orchId: string, task: OrchTask) => markTasksSeen(orchId, [task.id]);
+// A result the user has to check (an open review step, ledger.js reviewStep): only the user's answer ends it, never opening it (seen.js awaitsReview).
+export const awaitsReview = (task: OrchTask) => task.steps.some(step => step.kind === 'review' && step.state === 'todo');
+// A finished task the user opened: its "새로 끝남" mark goes, and so does its place among the new results, unless it waits for the user's check: then only
+// its reports are read, and it stays among the new results until it is checked.
+export const markTaskSeen = (orchId: string, task: OrchTask) => {
+  if (!awaitsReview(task)) { markTasksSeen(orchId, [task.id]); return; }
+  const heads = boardOf(orchId)?.reports.filter(head => head.taskId === task.id) ?? [];
+  if (heads.length) markAllRead(orchId, heads);
+};
 // The server reads the reports of a checked result too (seen.js markSeen), so they are marked here at once as well.
 export const markTasksSeen = (orchId: string, tasks: string[]) => {
   const heads = boardOf(orchId)?.reports.filter(head => tasks.includes(head.taskId)).map(head => head.id) ?? [];
@@ -51,10 +58,10 @@ export const markTasksSeen = (orchId: string, tasks: string[]) => {
 };
 // A checked result put back among the new ones.
 export const markTaskUnseen = (orchId: string, task: string) => send(orchId, { unseen: [task] }, new Map([[task, true]]));
-// Every unread report and finished task of the orchestrator at once, without opening them one by one.
+// Every unread report and finished task of the orchestrator at once, without opening them one by one. A result still to check is left (seen.js markSeen).
 export function markEverythingRead(orchId: string) {
-  const unread = boardOf(orchId)?.unread;
-  send(orchId, { all: true }, new Map([...(unread?.reports ?? []), ...(unread?.tasks ?? [])].map(id => [id, false])));
+  const board = boardOf(orchId), unread = board?.unread, waiting = new Set(board?.tasks.filter(awaitsReview).map(task => task.id));
+  send(orchId, { all: true }, new Map([...(unread?.reports ?? []), ...(unread?.tasks ?? []).filter(id => !waiting.has(id))].map(id => [id, false])));
 }
 // How many of each the user has not opened (what the board shows, with what was just marked here).
 export const unreadCounts = (board: Board) => ({ reports: board.reports.filter(head => read.report(board.id, head.id)).length, tasks: board.tasks.filter(task => read.task(board.id, task.id)).length });
