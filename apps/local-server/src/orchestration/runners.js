@@ -32,7 +32,7 @@ import path from 'node:path';
 import { fault } from '../files.js';
 import { EFFORTS, chatOptions } from '../../../desktop/builtin-plugins/agent-options.mjs';
 import { chatGit, digestEvents, finishLine, finishPolicy, hasRemotes, judge, stallOf, transcriptTail } from '../orchestrator.js';
-import { sharedPushLogin } from '../git-auth.js';
+import { refreshUserToken, sharedPushLogin } from '../git-auth.js';
 import { LIMITS, effective } from './settings.js';
 import { extraFolder, projectFolder } from './access.js';
 import { knowledgeLine, knowledgeView } from './knowledge.js';
@@ -329,9 +329,10 @@ export function createRunners({ store, host, now = Date.now, newId = randomUUID,
   }
   // The finish line for a runner in `folder`: no remote means no push; a remote that turns the saved GitHub login away means the runner is told so now.
   async function finish(policy, folder) {
+    await (host.refreshUserToken ?? refreshUserToken)();
     const remote = await remoteOf(folder), { policy: done } = finishPolicy(policy);
     const asks = remote && folder && host.git && (done === 'push' || done === 'pr') && await host.git(folder).catch(() => null);
-    return finishLine(policy, { remote, login: asks ? await (host.pushLogin ?? sharedPushLogin)(folder) : 'ok' });
+    return finishLine(policy, { remote, login: asks ? await (host.pushLogin ?? sharedPushLogin)(folder) : 'ok', token: !!process.env.GH_TOKEN });
   }
   // A folder that is no Git repository (or cannot be read) is taken as having a remote: its line stays the user's setting.
   const remoteOf = async folder => {
