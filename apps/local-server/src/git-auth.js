@@ -16,19 +16,43 @@ const probeGit = (cwd, args) => new Promise(resolve => execFile('git', ['-C', cw
 
 // 'ok' | 'rejected'. Anything else that goes wrong (no network, no remote, a detached HEAD, a timeout) counts as 'ok': this only warns when the login is
 // known to be the problem. `run(cwd, args)` -> { ok, text } is replaceable for tests.
-export async function pushLogin(cwd, { run = probeGit } = {}) {
+export async function pushLogin(cwd, { run = probeGit, platform, env, query } = {}) {
   try {
     const result = await run(cwd, PROBE_ARGS);
-    return !result.ok && isLoginFailure(result.text) ? 'rejected' : 'ok';
+    if (result.ok || !isLoginFailure(result.text)) return 'ok';
+    // The saved login is turned away: the user's GH_TOKEN (gh's credential helper prefers it) may still work. Try it before asking the user to sign in.
+    if (!await adoptUserToken({ platform, env, query })) return 'rejected';
+    const again = await run(cwd, PROBE_ARGS);
+    return again.ok || !isLoginFailure(again.text) ? 'ok' : 'rejected';
   } catch { return 'ok'; }
+}
+
+// ADE only reads the user's environment variables when it starts. A GH_TOKEN the user sets afterwards (Windows: System Properties) is in the registry but not in
+// ADE's process, so no runner it starts has it. `userGhToken` reads it from where the OS keeps it (Windows only: other systems have no such store to re-read
+// without a restart), and `adoptUserToken` puts it into ADE's own environment so the agents and git commands started from now on inherit it. The value is
+// never logged, never put in a command line or a prompt: it only lives in the environment of child processes, like any variable the user set.
+const regQuery = name => new Promise(resolve => execFile('reg', ['query', 'HKCU\\Environment', '/v', name], { windowsHide: true, timeout: 5000, maxBuffer: 1 << 16 }, (error, stdout) => resolve(error ? '' : String(stdout))));
+export async function userGhToken({ platform = process.platform, env = process.env, query = regQuery } = {}) {
+  if (env.GH_TOKEN) return env.GH_TOKEN;
+  if (platform !== 'win32') return '';
+  const match = /^\s*GH_TOKEN\s+REG_(?:EXPAND_)?SZ\s+(\S.*?)\s*$/m.exec(await query('GH_TOKEN').catch(() => ''));
+  return match ? match[1] : '';
+}
+// true when GH_TOKEN was missing from ADE's environment and now is there.
+export async function adoptUserToken({ env = process.env, ...options } = {}) {
+  if (env.GH_TOKEN) return false;
+  const token = await userGhToken({ ...options, env });
+  if (!token) return false;
+  env.GH_TOKEN = token;
+  return true;
 }
 
 // One answer per folder for a minute: every message to a runner asks, and a login does not change that fast.
 const kept = new Map(), KEEP_MS = 60_000;
-export function sharedPushLogin(cwd, { run, now = Date.now } = {}) {
+export function sharedPushLogin(cwd, { run, now = Date.now, ...rest } = {}) {
   const seen = kept.get(cwd);
   if (seen && now() - seen.at < KEEP_MS) return seen.promise;
-  const promise = pushLogin(cwd, { run });
+  const promise = pushLogin(cwd, { run, ...rest });
   kept.set(cwd, { at: now(), promise });
   if (kept.size > 64) kept.delete(kept.keys().next().value);
   return promise;
