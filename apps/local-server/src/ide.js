@@ -207,14 +207,31 @@ export function outsideTarget(root, requested) {
 export async function resolveIdeTarget(requested, roots) {
   const [root] = roots;
   const target = outsideTarget(root, requested);
-  if (roots.length === 1 || path.isAbsolute(requested)) return { root, target };
+  if (path.isAbsolute(requested)) return { root, target };
+  if (roots.length === 1 && await fs.promises.stat(target).then(() => true, () => false)) return { root, target };
   // A chat reply may use either its worktree or the original project as the base.
   for (const base of roots) {
     const candidate = base === root ? target : outsideTarget(base, requested);
     const found = await fs.promises.stat(candidate).then(() => true, error => error.code !== 'ENOENT' && error.code !== 'ENOTDIR');
     if (found) return { root: base, target: candidate };
   }
-  return { root, target };
+  return { root, target: (await findInSubfolder(roots, requested)) ?? target };
+}
+
+// A reply often names a file by its bare name while the file sits one folder down (a workspace of sibling repos). When no base holds it, look one level down
+// and use the match only when it is unambiguous: two folders with the same file name leave the guess to the user.
+async function findInSubfolder(roots, requested) {
+  if (path.isAbsolute(requested) || requested.split(/[\\/]/).includes('..')) return null;
+  const found = new Set();
+  for (const base of roots) {
+    const entries = await fs.promises.readdir(base, { withFileTypes: true }).catch(() => []);
+    for (const entry of entries) {
+      if (!entry.isDirectory() || entry.name.startsWith('.') || entry.name === 'node_modules') continue;
+      const candidate = path.join(base, entry.name, requested);
+      if (await fs.promises.stat(candidate).then(() => true, () => false)) found.add(candidate);
+    }
+  }
+  return found.size === 1 ? [...found][0] : null;
 }
 
 // Opens `target` (absolute; inside `root`, or outside the project, see outsideTarget) in editor `ideId`, in the file manager when `ideId` is 'files',

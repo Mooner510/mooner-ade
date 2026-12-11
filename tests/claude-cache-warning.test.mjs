@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { cacheSendWarning, cacheSendWarningText, isClaudeMessageText } from '../apps/web/src/claude-cache-warning.ts';
 
 const MINUTE = 60_000, now = 1_000_000_000_000;
-const options = { enabled: true, minutes: 10, working: false };
+const options = { cold: true, enabled: true, minutes: 10, working: false };
 // A 1-hour cache that was last written `age` ms ago.
 const hour = age => ({ at: now - age, ttl: 3600, tokens: 120_000 });
 const five = age => ({ at: now - age, ttl: 300, tokens: 50_000 });
@@ -12,6 +12,14 @@ test('a cold cache always warns', () => {
   assert.deepEqual(cacheSendWarning(hour(61 * MINUTE), now, options), { state: 'cold', left: 0, tokens: 120_000 });
   assert.equal(cacheSendWarning(five(6 * MINUTE), now, options)?.state, 'cold');
   assert.equal(cacheSendWarning(hour(60 * MINUTE), now, options)?.state, 'cold', 'expiring exactly now counts as cold');
+});
+
+test('an expired cache warns even with the "shortly before" warning off, and the setting off stays silent', () => {
+  const coldOnly = { ...options, enabled: false };
+  assert.equal(cacheSendWarning(hour(61 * MINUTE), now, coldOnly)?.state, 'cold');
+  assert.equal(cacheSendWarning(hour(55 * MINUTE), now, coldOnly), undefined, '5 minutes left is not asked about');
+  assert.equal(cacheSendWarning(hour(61 * MINUTE), now, { ...coldOnly, cold: false }), undefined);
+  assert.equal(cacheSendWarning(hour(55 * MINUTE), now, { ...options, cold: false })?.state, 'low');
 });
 
 test('a 1-hour cache warns once the time left is at or under the threshold', () => {
@@ -37,7 +45,7 @@ test('idle compaction moves the moment the warning counts towards', () => {
 
 test('nothing warns when disabled, mid-turn, after compaction or without a cache', () => {
   const cold = hour(2 * 60 * MINUTE);
-  assert.equal(cacheSendWarning(cold, now, { ...options, enabled: false }), undefined);
+  assert.equal(cacheSendWarning(cold, now, { ...options, cold: false, enabled: false }), undefined);
   assert.equal(cacheSendWarning(cold, now, { ...options, working: true }), undefined);
   assert.equal(cacheSendWarning({ ...cold, compacted: { at: now, trigger: 'auto' } }, now, options), undefined);
   assert.equal(cacheSendWarning(undefined, now, options), undefined);

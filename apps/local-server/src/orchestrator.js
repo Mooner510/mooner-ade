@@ -211,7 +211,7 @@ export function finishRequest(policy, flags = []) {
 // `login: 'rejected'`: ADE asked the remote just now and it turned the saved GitHub login away (git-auth.js): a push would fail, so the runner commits,
 // leaves the push, and asks the user to sign in again instead of finding that out at the end (a rejected login ends in "could not read Username").
 export const LOGIN_ASK = 'run `gh auth login -h github.com`';
-export function finishLine(policy, { remote = true, login = 'ok' } = {}) {
+export function finishLine(policy, { remote = true, login = 'ok', token = false } = {}) {
   const { policy: done, prBase, note } = finishPolicy(policy);
   if (!remote && (done === 'push' || done === 'pr')) return finishLine({ policy: 'commit', note }).replace('; do not push', '; this repository has no remote, so there is nothing to push');
   // The header of a message keeps 400 characters of this line (bus.mjs): the sentences stay short.
@@ -224,5 +224,7 @@ export function finishLine(policy, { remote = true, login = 'ok' } = {}) {
   }[done];
   // A push that ends in "could not read Username" or a 401 is the saved login being turned away: a runner that does not know that retries or stalls.
   const advice = done === 'push' || done === 'pr' ? ` (a push failing with "could not read Username" or a 401 means the saved GitHub login is rejected: stop, finish with task_done blocked_on user_action asking the user to ${LOGIN_ASK})` : '';
-  return note.trim() ? `${line}${advice}. The user's standing note: ${note.trim().replace(/\s+/g, ' ')}` : `${line}${advice}`;
+  // The user's GH_TOKEN is in ADE's environment, so a runner started after that has it: gh and git use it on their own, and nobody needs to look at its value.
+  const tokenNote = token && (done === 'push' || done === 'pr') ? '; GH_TOKEN in your environment is used by gh and git as is: never read, print or copy it' : '';
+  return note.trim() ? `${line}${advice}${tokenNote}. The user's standing note: ${note.trim().replace(/\s+/g, ' ')}` : `${line}${advice}${tokenNote}`;
 }

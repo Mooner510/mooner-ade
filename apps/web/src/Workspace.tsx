@@ -10,6 +10,7 @@ import { createPortal } from 'react-dom';
 import { useExit, useTipNotice } from './use-notice';
 import { Spotlight } from './Spotlight';
 import { PluginIcon, PluginPanel, pluginUpdateCount, usePluginsState } from './PluginSettings';
+import { useConsolePlugins } from './console-events';
 import { PluginBadges, RemoteClipButton } from './ClipboardShare';
 import { usageAccountView } from './usage-account';
 import { accountSources, barWindows, CodexCreditRow, codexCreditsLabel, CreditRow, defaultAccountDir, defaultUsageMeters, headlinePercent, missingMeters, money, placeAbove, UsageRows, usageHueStyle, usageStatusShort, useUsage, type Usage, type UsageStyle } from './Usage';
@@ -266,7 +267,7 @@ export const Workspace = memo(forwardRef<WorkspaceHandle, WorkspaceProps>(functi
   }, []);
   const feedback = useFeedback();
   // Plugins that declare `header` add one button to the top bar; it opens the plugin's panel in the right-panel slot.
-  const pluginsState = usePluginsState(), pluginUpdates = pluginUpdateCount(pluginsState);
+  const pluginsState = usePluginsState(), pluginUpdates = pluginUpdateCount(pluginsState), consolePlugins = useConsolePlugins();
   const headerPlugins = (pluginsState?.plugins ?? []).filter(plugin => plugin.header && plugin.state === 'running');
   const pluginShown = headerPlugins.find(plugin => plugin.id === pluginOpen) ?? null;
   const mobileTools = useId();
@@ -428,8 +429,8 @@ export const Workspace = memo(forwardRef<WorkspaceHandle, WorkspaceProps>(functi
   // Like a link, only the visible project answers a click.
   const askOpen = async (target: OpenTarget) => {
     // A remote device cannot see this computer's screen: its editors, browser, default program and file manager would open out of sight, so only ADE (here) and the path are offered.
-    type Resolved = { path: string; open?: { browser: boolean; program: boolean }; editor?: { file: string; folder?: string } };
-    const [{ ides, fileManager }, { path, editor, open }] = await Promise.all([
+    type Resolved = { path: string; missing?: boolean; open?: { browser: boolean; program: boolean }; editor?: { file: string; folder?: string } };
+    const [{ ides, fileManager }, { path, editor, open, missing }] = await Promise.all([
       isRemote ? { ides: [] as IdeInfo[], fileManager: '' } : ideList().catch(() => ({ ides: [] as IdeInfo[], fileManager: '파일 관리자' })),
       // A device paired for viewing may not ask the PC to find the file (`ide/resolve`): the menu then only offers the path.
       can('ide/resolve') ? call<Resolved>('ide/resolve', { path: target.path, chatId: target.chatId, editor: !target.folder })
@@ -437,6 +438,7 @@ export const Workspace = memo(forwardRef<WorkspaceHandle, WorkspaceProps>(functi
     ]);
     const inAde = editor?.file && !readOnly && can('files/read') && (!editor.folder || !isRemote) ? editor : undefined;
     const last = lastIde(), where = target.line ? `${path}:${target.line}` : path, kind = target.folder ? '폴더를' : '파일을';
+    if (missing) { if (await pick(`알 수 없는 ${target.folder ? '폴더' : '파일'}이에요. 이 경로에 없습니다.\n${path}`, [{ id: 'copy', label: '경로 복사', icon: 'copy' }, { id: 'cancel', label: '취소' }]) === 'copy') copyText(path); return; }
     const choice = await pick(`${kind} 열까요?
 ${where}`, [
       ...(inAde ? [{ id: 'ade', label: 'ADE에서 열기', icon: 'fileOpen' as const, divider: true }] : []),
@@ -737,7 +739,7 @@ ${where}`, [
     if (leaf.kind === 'editor') return leaf.active ? basename(leaf.active.startsWith('file:') ? leaf.active.slice(5) : leaf.active.split(':').pop() || leaf.active) : '편집기';
     if (leaf.kind === 'launcher') return '새 창';
     if (leaf.kind === 'chat') return titles[leaf.id] || `${leaf.agent === 'codex' ? 'Codex' : leaf.agent === 'cursor' ? 'Cursor' : leaf.agent === 'grok' ? 'Grok Build' : 'Claude'} 채팅`;
-    if (leaf.kind === 'console') return pluginsState?.plugins.find(plugin => plugin.id === leaf.plugin)?.name ?? '콘솔';
+    if (leaf.kind === 'console') return consolePlugins?.find(plugin => plugin.id === leaf.plugin)?.name ?? '콘솔';
     const title = titles[leaf.id] || fallbackTitle, cwd = project?.terminals.find(terminal => terminal.id === leaf.id)?.cwd;
     // Windows shells title themselves with their executable path; show just the program name.
     const clean = title && /^[A-Za-z]:[\\/]|^\//.test(title) ? basename(title.replace(/\\/g, '/')).replace(/\.exe$/i, '') : title;
@@ -1896,7 +1898,7 @@ ${where}`, [
     <button ref={compactHeader ? launcherButton : undefined} className="bar-button new-tab" aria-label="새 터미널 탭" onClick={() => run(() => newTab())}><Icon name="plus" /><span>새 탭</span></button>
     {!compactHeader && <button ref={launcherButton} className="bar-button caret" data-tip={withKey('새 탭 종류 선택', showAppKey(appKeysOf(settings), 'launcher'))} aria-label="새 탭 종류 선택" aria-haspopup="dialog" aria-expanded={menuOpen} onPointerDown={event => { if (menuOpen) event.preventDefault(); }} onKeyDown={event => { if (event.key === 'ArrowDown') { event.preventDefault(); setMenuOpen(true); } }} onClick={() => { if (menuOpen) closeLauncherMenu(); else setMenuOpen(true); }}><Icon name="chevronDown" size={14} /></button>}
     {menuOpen && <><button className="context-dismiss" aria-label="메뉴 닫기" tabIndex={-1} onClick={closeLauncherMenu} />
-      <LauncherMenu mode={settings.defaultMode} items={launchers} nudge={settings.chatTipPending} consoles={tabPlugins(pluginsState?.plugins).map(({ plugin, command, detail }) => ({ id: plugin.id!, name: plugin.name, icon: <PluginIcon plugin={plugin} size={18} />, command, detail }))} onModeChange={onModeChange} onClose={closeLauncherMenu} onLaunch={command => { closeLauncherMenu(); run(() => launch(command, 'tab')); }} /></>}
+      <LauncherMenu mode={settings.defaultMode} items={launchers} nudge={settings.chatTipPending} consoles={tabPlugins(consolePlugins).map(({ plugin, command, detail }) => ({ id: plugin.id!, name: plugin.name, icon: <PluginIcon plugin={plugin} size={18} />, command, detail }))} onModeChange={onModeChange} onClose={closeLauncherMenu} onLaunch={command => { closeLauncherMenu(); run(() => launch(command, 'tab')); }} /></>}
   </div>;
   const settingsButton = <IconButton icon="settings" tip="header" label={pluginUpdates ? `설정 (플러그인 업데이트 ${pluginUpdates}개)` : '설정'} count={pluginUpdates} keys={showAppKey(appKeysOf(settings), 'settings')} className="bar-icon" onClick={onOpenSettings} />;
   const panelActions = <>

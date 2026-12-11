@@ -2,7 +2,8 @@
 // and the remote-access plugin. It injects the app's `AdeRemoteNative` (main frame only, like the app's web message listener), loads
 // the page with a hello of the chosen scope, and answers the page's requests through the real allowlist of the plugin
 // (remote/lib/dispatch.js in mooner-ade-plugins) before they reach this session's server, the way a paired phone's would.
-// Usage: VERIFY_TAB=<이름> node scripts/verify/t-remote-ui.mjs [control|view] [--plugins <mooner-ade-plugins>] [--seconds 600] [--csp]
+// Usage: VERIFY_TAB=<이름> node scripts/verify/t-remote-ui.mjs [control|view] [--plugins <mooner-ade-plugins>] [--seconds 600] [--csp] [--console]
+//   --console: a pretend console plugin on the PC ("관리자 셸"), answered here the way MoonerADE and the remote plugin would (console tabs on a remote device).
 //   Keeps answering for --seconds (default 600), then leaves the tab as it is. Every request and refusal is logged.
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -41,6 +42,48 @@ if (argv.includes('--csp')) {
 }
 const deliver = value => c.send('Runtime.evaluate', { expression: `window.__harnessDeliver?.(${JSON.stringify(JSON.stringify(value))})` }).catch(() => {});
 
+// --console: listed by plugins/list; its first command asks to be unlocked (the confirmation the device answers), then every command echoes.
+// A viewer cannot send, so the PC's window "runs" one command a second after the viewer starts watching.
+const fakeConsole = argv.includes('--console');
+const shell = { watching: false, unlocked: false, waiting: null, confirms: 0 };
+const shellEvent = event => { if (shell.watching) deliver({ k: 'message', text: JSON.stringify({ type: 'plugin/console', event: { plugin: 'admin-shell', ...event } }) }); };
+function shellRun(run, command) {
+  shellEvent({ run, op: 'started' });
+  setTimeout(() => { shellEvent({ run, op: 'out', fd: 1, data: `${command} 결과\n` }); shellEvent({ run, op: 'exit', code: 0, signal: null, timedOut: false, durationMs: 12 }); }, 200);
+}
+function shellLocal(action, input) {
+  if (action === 'plugins/list') return { plugins: [{ id: 'admin-shell', name: '관리자 셸', version: '1.0.0', description: '', state: 'running', error: null, builtin: false, enabled: true, self: false, update: null, console: true, icon: null }] };
+  if (action === 'console/watch') {
+    const first = input.on && !shell.watching;
+    shell.watching = input.on;
+    if (first) { shellEvent({ op: 'link', state: 'ready', who: 'root@test' }); if (scope === 'view') setTimeout(() => { shellEvent({ op: 'command', run: 'pc-1', command: 'uptime' }); shellRun('pc-1', 'uptime'); }, 1000); }
+    return { on: input.on };
+  }
+  const request = input.request;
+  if (request.op === 'warm') { shellEvent({ op: 'link', state: 'ready', who: 'root@test' }); return { ok: true }; }
+  if (request.op === 'run') {
+    shellEvent({ op: 'command', run: request.run, command: request.command });
+    if (shell.unlocked) shellRun(request.run, request.command);
+    else {
+      const id = `c${++shell.confirms}`;
+      shell.waiting = { id, run: request.run, command: request.command };
+      shellEvent({ run: request.run, op: 'phase', phase: 'confirm' });
+      shellEvent({ op: 'confirm', id, message: '관리자 셸을 열까요?', detail: 'root@test에서 관리자 계정으로 명령을 실행합니다.\n직접 입력한 명령인지 확인하세요.', confirmLabel: '열기' });
+    }
+    return { ok: true };
+  }
+  if (request.op === 'confirm') {
+    const waiting = shell.waiting;
+    if (!waiting || waiting.id !== request.id) throw Object.assign(new Error('이미 끝난 확인 요청입니다.'), { code: 'NOT_FOUND' });
+    shell.waiting = null;
+    shellEvent({ op: 'confirmed', id: request.id });
+    if (request.ok) { shell.unlocked = true; shellRun(waiting.run, waiting.command); } else shellEvent({ run: waiting.run, op: 'error', message: '취소했습니다.' });
+    return { ok: true };
+  }
+  if (request.op === 'signal') { shellEvent({ run: request.run, op: 'exit', code: null, signal: `SIG${request.signal}`, timedOut: false, durationMs: 5 }); return { ok: true }; }
+  return { ok: true };
+}
+
 let socket = null;
 async function api(action, input) {
   const response = await fetch(`${origin}/api/${action}`, { method: 'POST', headers: { 'Content-Type': 'application/json', Origin: origin, Cookie: cookie }, body: JSON.stringify(input ?? {}) });
@@ -55,7 +98,7 @@ c.ws.on('message', async raw => {
   if (message.k === 'call') {
     try {
       const request = remoteApi(message.action, message.input, scope);
-      const value = await api(request.action, request.input);
+      const value = fakeConsole && (request.action === 'plugins/list' || request.action.startsWith('console/')) ? shellLocal(request.action, request.input) : await api(request.action, request.input);
       log('api ok  ', message.action); deliver({ k: 'result', id: message.id, ok: true, value });
     } catch (error) {
       log('api FAIL', message.action, error.code, error.message); deliver({ k: 'result', id: message.id, ok: false, error: { code: error.code, message: error.message } });

@@ -141,6 +141,23 @@ test('release coverage: a PR is covered by an item\'s prs or the entry\'s leftOu
   assert.deepEqual(mergedPrs('t', 'HEAD', () => log), [{ number: 7, title: 'First title' }, { number: 8, title: 'Second' }]);
 });
 
+// A PR only a signed-in Hub account sees is listed in "hubOnly" instead of "leftOut", and then the release needs the Hub note's reference ("hubNote"): the beta27 release shipped without its Hub note because "leftOut" asked for nothing.
+test('release coverage: a Hub-only PR counts as covered only together with a hubNote', async () => {
+  const { uncovered, hubNoteProblem, check } = await import('../scripts/release-coverage.mjs');
+  const prs = [{ number: 1, title: 'a' }, { number: 2, title: 'hub' }];
+  assert.deepEqual(uncovered({ items: [{ prs: [1] }], hubOnly: [2] }, prs), []);
+  assert.equal(hubNoteProblem({ version: 'v', items: [], leftOut: [2] }), null, 'an entry with no Hub-only PR needs no Hub note (beta26, beta27 stay valid)');
+  assert.equal(hubNoteProblem({ version: 'v', hubOnly: [] }), null);
+  assert.match(hubNoteProblem({ version: '0.7.0-beta28', hubOnly: [574, 576] }), /#574, #576 are Hub-only.*no "hubNote"/);
+  assert.match(hubNoteProblem({ version: 'v', hubOnly: [2], hubNote: '   ' }), /no "hubNote"/);
+  assert.equal(hubNoteProblem({ version: 'v', hubOnly: [2], hubNote: 'mooner-ade-hub#12' }), null);
+  const git = (...args) => args[0] === 'tag' ? ['v1', ''].join(String.fromCharCode(10)) : args[0] === 'merge-base' ? '' : ['h', 'Merge pull request #2 from x/y', 'hub fix'].join(String.fromCharCode(9));
+  assert.equal(check('v2', [{ version: 'v2', items: [], hubOnly: [2] }], git).missing.length, 0);
+  assert.match(check('v2', [{ version: 'v2', items: [], hubOnly: [2] }], git).hubNote, /no "hubNote"/);
+  assert.equal(check('v2', [{ version: 'v2', items: [], hubOnly: [2], hubNote: 'mooner-ade-hub#12' }], git).hubNote, null);
+  for (const entry of changelog) assert.equal(hubNoteProblem(entry), null, `${entry.version} keeps passing`);
+});
+
 test('release coverage: the current entry names its PRs (beta20 range)', async () => {
   const { check } = await import('../scripts/release-coverage.mjs');
   const entry = changelog.find(item => item.version === '0.7.0-beta20');

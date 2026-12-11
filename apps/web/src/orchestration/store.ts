@@ -40,12 +40,17 @@ export function useOrchestration(enabled: boolean): Snapshot {
 }
 // What waits on the user across every orchestrator: the number on the mode switch.
 // Reports not read yet count too: reading them is what the user is asked to do. A finished task is only marked on its row (not counted).
-export const needsCount = (state: OrchState | null) => (state?.orchestrators ?? []).reduce((sum, item) => sum + (item.archivedAt ? 0 : item.needs + (item.status === 'attention' ? 1 : 0) + (item.unread?.reports ?? 0)), 0);
+// "확인 필요" over every orchestrator, for the mode switch's badge: the screen's own count (topic-nav.ts needOf, `built`) where it has built the board,
+// else the server's (the questions and approvals waiting). Unread reports are not something to decide: they are not counted.
+export const needsCount = (state: OrchState | null, built: Record<string, number> = {}) => (state?.orchestrators ?? []).reduce((sum, item) => sum + (item.archivedAt ? 0 : built[item.id] ?? item.needs + (item.status === 'attention' ? 1 : 0)), 0);
 // A change the user made: the answer is applied by the reload the server's `orch/changed` triggers; this reload covers a window that missed it.
 export const orchCall = <T = any>(action: string, input: object = {}) => api<T>(action, input).finally(() => { void refreshOrchestration(); });
 
 // The board of one orchestrator (orchestration/ledger.js `board`): its tasks, its runners as they stand, what was asked and decided.
-export type TaskStep = { text: string; state: 'todo' | 'doing' | 'done' | 'skipped' };
+// by: the runner that marked it last; owner: who it is given to (a runner id, or 'user' for the user's review of a result); note: one line on what is done in it;
+// kind 'review': the user's check of the task's result (task.check), open until the user answers it (seen.js, ledger.js reviewStep).
+export type TaskStep = { text: string; state: 'todo' | 'doing' | 'done' | 'skipped'; at?: number; by?: string; owner?: string; note?: string; kind?: 'review'; unmarked?: boolean };
+export type TaskResult = { at: number; status: OrchTask['status']; summary?: string; check?: string[]; unverified?: string[]; evidence?: { report: string; blocks: number[] }; links?: Link[]; upTo?: number; runnerIds?: string[]; report?: string; asked?: string };
 // Why a task waits (orchestration/ledger.js blockedOn): the user's decision, something the user does, a time, someone else, an error.
 // What a card or a line of work points to: another page, a report or a task of the board (orchestration/rich.js links).
 export type Link = { label: string; url?: string; report?: string; task?: string };
@@ -53,21 +58,26 @@ export type Fact = { label: string; value: string; sub?: string; tone?: string }
 export type BlockedOn = { kind: 'user_decision' | 'user_action' | 'until_time' | 'external' | 'error'; what: string; who?: string; since: number; recheckAt?: number; checks?: number;
   // A thing the user does, told in parts (rich.js): why in a line, what to do (a command in a box), what follows, anything else.
   summary?: string; steps?: { text: string; command?: string }[]; then?: string[]; note?: string; links?: Link[] };
-export type OrchTask = { id: string; title: string; status: 'active' | 'waiting' | 'done' | 'failed' | 'cancelled'; steps: TaskStep[]; runnerIds: string[]; reportIds: string[]; summary?: string; links?: Link[]; createdAt: number; updatedAt: number; closedAt?: number;
+// `following`: the orchestrator is still taking up what the user said about it (an answer to its question, a word about its result): in progress, whatever its status.
+export type OrchTask = { following?: boolean; id: string; title: string; status: 'active' | 'waiting' | 'done' | 'failed' | 'cancelled'; steps: TaskStep[]; runnerIds: string[]; reportIds: string[]; summary?: string; links?: Link[]; createdAt: number; updatedAt: number; closedAt?: number;
   // Why it waits, and that nobody has looked at it for a long time though it waits for nothing (blocked.js sweep).
   blockedOn?: BlockedOn; neglectedAt?: number;
   // What its result tells the user beside the summary (rich.js outcome): what to check ([] for nothing), what was not verified, the report blocks that show it.
   check?: string[]; unverified?: string[]; evidence?: { report: string; blocks: number[] };
   // The commits each runner made for it (ledger.js report): read as files and diffs with `orch/task/changes` (Changes.tsx).
-  changes?: { runner: string; branch: string; from: string; to: string }[] };
+  changes?: { runner: string; branch: string; from: string; to: string }[];
+  // Its earlier results, oldest first: a task that opened again keeps what it had answered (ledger.js archiveResult).
+  results?: TaskResult[] };
 export type BoardRunner = {
   id: string; title: string; task: string; state: 'live' | 'parked' | 'archived'; status: string; agent: ChatAgent; account?: string; model: string | null; effort: string | null;
-  projectId: string; chatId: string; root: string; cwd: string; turns: number; costUsd: number; startedAt: number; lastTurnAt?: number; adopted?: boolean; detached?: boolean; taskId?: string; contextTokens?: number; tokens?: { input: number; output: number; cacheRead: number; cacheCreate: number }; lastLine?: string; loginRequired?: boolean; asked?: string; approvals?: number;
+  projectId: string; chatId: string; root: string; cwd: string; project?: string; worktree?: boolean; turns: number; costUsd: number; startedAt: number; lastTurnAt?: number; adopted?: boolean; detached?: boolean; taskId?: string; contextTokens?: number; tokens?: { input: number; output: number; cacheRead: number; cacheCreate: number }; lastLine?: string; loginRequired?: boolean; asked?: string; approvals?: number;
   // How many of its own subagents (the agent's Task/Agent calls) run right now.
   subagents?: number;
   report?: { status: 'done' | 'blocked' | 'failed'; summary: string; at: number };
   // Its auto compact window as set (0: off), where its context is compacted by itself right now, and what its compactions did.
-  compactWindow?: number; compactAt?: number; compactions?: number; lastCompact?: { at: number; trigger: string; pre: number | null; post: number | null };
+  compactWindow?: number; compactAt?: number; compactions?: number; swaps?: number; lastSwap?: { at: number; tokens?: number }; swapLog?: { at: number; why: 'size' | 'idle'; tokens?: number }[]; lastCompact?: { at: number; trigger: string; pre: number | null; post: number | null };
+  // The subagents it runs right now (orchestration/subagents.js): what each was given, its kind, the model its call named, what it does now.
+  agents?: { id: string; text: string; type?: string; model?: string; now?: string }[];
 };
 // A report (docs/ORCHESTRATOR.md, "보고서"): the board carries one line per report, the blocks are read when it is shown.
 export type ReportBy = { kind: 'orchestrator' } | { kind: 'runner'; id: string; title: string };
@@ -103,7 +113,7 @@ export type Efficiency = {
   topics: EfficiencyTopic[];
   signals: { id: string; level: 'warn'; text: string; topic?: string }[];
 };
-export type Board = { efficiency?: Efficiency; id: string; rev: number; tasks: OrchTask[]; runners: BoardRunner[]; reports: ReportHead[]; unread?: { reports: string[]; tasks: string[] }; projects: BoardProject[]; claims: BoardClaim[]; stops: BoardStop[]; queue: BoardJob[]; decisions: { at: number; text: string; task?: string }[]; totals: { costUsd: number; turns: number } };
+export type Board = { efficiency?: Efficiency; id: string; rev: number; topics?: { id: string; title: string; taskIds: string[] }[]; tasks: OrchTask[]; runners: BoardRunner[]; reports: ReportHead[]; unread?: { reports: string[]; tasks: string[] }; projects: BoardProject[]; claims: BoardClaim[]; stops: BoardStop[]; queue: BoardJob[]; decisions: { at: number; text: string; task?: string }[]; totals: { costUsd: number; turns: number } };
 // One copy of each board for the whole window: the sidebar (its task rows) and the screen (the selected task) read the same one, and a change
 // of the orchestration state is one request for both (the second caller sees the first one's request for that state still on its way).
 const boards = new Map<string, Board>(), loading = new Map<string, OrchState>(), boardListeners = new Set<() => void>();
@@ -186,4 +196,9 @@ export function reportLink(chatId: string, title: string | undefined, read: { re
 }
 // The board as last read, for what is drawn outside the orchestration screen (report-read.ts).
 export const boardOf = (orchId: string) => boards.get(orchId);
+// What the server answered to a mark of reports or tasks read (`orch/seen`), put into the board at once: the window need not wait for the next read of the board.
+export function setUnread(orchId: string, unread: NonNullable<Board['unread']>) {
+  const board = boards.get(orchId);
+  if (board) { boards.set(orchId, { ...board, unread }); boardChanged(); }
+}
 export const useBoardTick = () => useSyncExternalStore(listener => { boardListeners.add(listener); return () => { boardListeners.delete(listener); }; }, () => boardVersion);

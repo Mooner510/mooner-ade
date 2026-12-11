@@ -27,6 +27,7 @@ import { toast } from './toast';
 import type { PaletteEntry, PaletteHost } from './palette';
 import { AppUpdate, RemoteUpdateLayer, remoteUpdateReconnected, setRemoteUpdate } from './AppUpdate';
 import { onPluginChatOpen, onPluginNotice, onPluginsOpen, usePluginUpdateCount, type PluginChatNotice } from './PluginSettings';
+import { remoteConsoleEvent, remoteConsoleReconnected } from './console-events';
 import { AppVersion, Modal } from './views';
 import { CacheTimer } from './Panes';
 import { expiredCacheTabIds } from './cache-timer-state';
@@ -63,7 +64,9 @@ import './mobile.css';
 import { WorktreeRowMark } from './ChatWorktree';
 import { OrchestratorList, newOrchestrator } from './orchestration/OrchestratorList';
 import { needsCount, onOrchEvent, refreshOrchestration, tellOrchEvents, useOrchestration } from './orchestration/store';
+import { useNeeds } from './orchestration/topic-nav';
 import { orchNotice } from './orchestration/notify';
+import { goResult } from './orchestration/topic-nav';
 import { deviceView, keepDeviceView, orchBack, orchHere, orchSettingsHere, orchSettingsOf, sameOrchSettings } from './orchestration/remote';
 import { SchedulerView, newCommand } from './scheduler/SchedulerView';
 import { SchedulerList } from './scheduler/SchedulerList';
@@ -159,6 +162,8 @@ function useHub(enabled: boolean, onSettings: (changed: Partial<Settings>) => vo
       if (message.type === 'sched/changed') { onSchedChanged(message); return; }
       // The PC's own update (a remote device draws its countdown and restart from this; the PC's window has its own bridge).
       if (message.type === 'app/update') { if (isRemote) setRemoteUpdate(message.state); return; }
+      // A console tab's events on a remote device (the remote-access plugin sends them while a tab is open; the PC's window has its bridge).
+      if (message.type === 'plugin/console') { if (isRemote) remoteConsoleEvent(message.event); return; }
       if (message.type === 'usage/changed') {
         if ((message.provider === 'claude' || message.provider === 'codex' || message.provider === 'cursor' || message.provider === 'grok') && typeof message.account === 'string') refreshUsageMeters(message.provider, message.account);
         return;
@@ -174,6 +179,7 @@ function useHub(enabled: boolean, onSettings: (changed: Partial<Settings>) => vo
       if (!open) { setConnection('연결 끊김, 재연결 중'); return; }
       setConnection('연결됨');
       remoteUpdateReconnected();
+      remoteConsoleReconnected();
       // A session that saves data turns it on before its first subscription (each new session of the link starts with it off).
       void startDataSaver().then(() => {
         if (stopped || opening !== generation || !state.current.events) return;
@@ -456,7 +462,7 @@ function Shell() {
   const schedSeen = useRef(false); if (scheduling) schedSeen.current = true;
   const setMode = useCallback((next: Settings['appMode']) => setSettings(all => all.appMode === next ? all : { ...all, appMode: next }), []);
   const orch = useOrchestration(booted && orchHere);
-  const orchNeeds = needsCount(orch.state);
+  const builtNeeds = useNeeds(), orchNeeds = needsCount(orch.state, builtNeeds);
   const [orchSelected, setOrchSelected] = useState(() => { try { return localStorage.getItem('ade-orch-selected') ?? ''; } catch { return ''; } });
   const selectOrch = useCallback((id: string) => { setOrchSelected(id); try { localStorage.setItem('ade-orch-selected', id); } catch { /* private mode */ } }, []);
   // A chat was handed to an orchestrator (orchestration/SuggestCard.tsx): its screen comes to the front with that orchestrator.
@@ -644,7 +650,7 @@ function Shell() {
         if (Notification.permission === 'default') void Notification.requestPermission();
         if (Notification.permission === 'granted') {
           const popup = new Notification(notice.title, { body: notice.body, tag: `ade:orch:${event.orchId}:${event.kind}` });
-          popup.onclick = () => { window.focus(); setMode('orchestration'); selectOrch(event.orchId); popup.close(); };
+          popup.onclick = () => { window.focus(); setMode('orchestration'); selectOrch(event.orchId); if (event.kind === 'done' && event.taskId) goResult(event.orchId, event.taskId); popup.close(); };
         }
       }
       if (settings.notifySound) playSound(notice.sound === 'done' ? settings.soundDone : settings.soundAttention, settings.soundVolume);
@@ -941,9 +947,9 @@ function Shell() {
         </div>
         : <div className="mode-switch" role="tablist" aria-label="모드">
           {/* Three screens do not fit as words in the sidebar: the one in front is named, the others are their icons (named on hover). */}
-          <button type="button" role="tab" aria-selected={mode === 'ade'} aria-label="ADE" data-tip="ADE" onClick={() => setMode('ade')}><Icon name="layers" size={14} />{(mode === 'ade' || !(orchHere && schedHere)) && <span className="mode-label">ADE</span>}</button>
-          {orchHere && <button type="button" role="tab" aria-selected={orchestrating} aria-label="오케스트레이션" data-tip="오케스트레이션" onClick={() => setMode('orchestration')}><Icon name="hub" size={14} />{(orchestrating || !schedHere) && <span className="mode-label">오케스트레이션</span>}{orchNeeds > 0 && <em className="mode-count" aria-label={`확인 필요 ${orchNeeds}개`}>{orchNeeds}</em>}</button>}
-          {schedHere && <button type="button" role="tab" aria-selected={scheduling} aria-label="스케줄러" data-tip="스케줄러" onClick={() => setMode('scheduler')}><Icon name="clock" size={14} />{(scheduling || !orchHere) && <span className="mode-label">스케줄러</span>}{schedNeeds > 0 && <em className="mode-count" aria-label={`확인 필요 ${schedNeeds}개`}>{schedNeeds > 99 ? '99+' : schedNeeds}</em>}</button>}
+          <button type="button" role="tab" aria-selected={mode === 'ade'} aria-label="ADE" data-tip="ADE" onClick={() => setMode('ade')}><span className="mode-ico"><Icon name="layers" size={14} /></span>{(mode === 'ade' || !(orchHere && schedHere)) && <span className="mode-label">ADE</span>}</button>
+          {orchHere && <button type="button" role="tab" aria-selected={orchestrating} aria-label="오케스트레이션" data-tip="오케스트레이션" onClick={() => setMode('orchestration')}><span className="mode-ico mode-ico-hub"><Icon name="hub" size={12} />{orchNeeds > 0 && <em className="mode-count" aria-label={`확인 필요 ${orchNeeds}개`}>{orchNeeds > 99 ? '99+' : orchNeeds}</em>}</span>{(orchestrating || !schedHere) && <span className="mode-label">오케스트레이션</span>}</button>}
+          {schedHere && <button type="button" role="tab" aria-selected={scheduling} aria-label="스케줄러" data-tip="스케줄러" onClick={() => setMode('scheduler')}><span className="mode-ico"><Icon name="clock" size={14} />{schedNeeds > 0 && <em className="mode-count" aria-label={`확인 필요 ${schedNeeds}개`}>{schedNeeds > 99 ? '99+' : schedNeeds}</em>}</span>{(scheduling || !orchHere) && <span className="mode-label">스케줄러</span>}</button>}
         </div>)}
       <div className={`projects-head${scheduling ? ' sched-head' : ''}`}>
         {!compact && <strong>{orchestrating ? '오케스트레이터' : scheduling ? 'Command' : '프로젝트'}</strong>}<span className="spacer" />

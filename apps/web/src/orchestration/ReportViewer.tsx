@@ -28,7 +28,7 @@ const ReportCard = memo(function ReportCard({ orchId, head, open, focus, onToggl
   orchId: string; head: ReportHead; open: boolean; focus: boolean; onToggle(id: string): void; author: { projectId: string; chatId: string }; sendTo: string; settings: Settings; onDiffLayout(layout: DiffLayoutChoice): void;
 }) {
   const { report, failed } = useReport(orchId, head, open), unread = isUnread(useReadMap(), orchId, head), card = useRef<HTMLElement>(null);
-  // Open is read (on this device only); a report that changes afterwards is unread again.
+  // Open is read (on every device); a report that changes afterwards is unread again.
   useEffect(() => { if (open) markRead(orchId, head); }, [open, orchId, head.id, head.updatedAt]);
   useEffect(() => { if (focus && open) card.current?.scrollIntoView({ block: 'nearest' }); }, [focus, open]);
   return <article ref={card} className="orch-report" data-open={open || undefined} data-unread={unread || undefined}>
@@ -57,13 +57,13 @@ export const TaskReports = memo(function TaskReports({ board, task, home, settin
 });
 
 const TIME = (at: number) => { const date = new Date(at), today = new Date(); return date.toDateString() === today.toDateString() ? date.toLocaleTimeString('ko-KR', { hour: 'numeric', minute: '2-digit' }) : date.toLocaleDateString('ko-KR', { month: 'numeric', day: 'numeric' }); };
-// Every report of the orchestrator in one list, the newest first: what has been reported, by which task, and what is still unread (kept on this device).
+// Every report of the orchestrator in one list, the newest first: what has been reported, by which task, and what is still unread (the server keeps it, so every device agrees).
 export const ReportCenter = memo(function ReportCenter({ board, onOpen, onClose }: { board: Board; onOpen(taskId: string, reportId: string): void; onClose(): void }) {
   const read = useReadMap(), [unreadOnly, setUnreadOnly] = useState(false);
   const all = useMemo(() => reportRows(board, read, false), [board, read]), rows = unreadOnly ? all.filter(row => row.unread) : all, unread = all.filter(row => row.unread).length;
   const missing = board.tasks.filter(task => task.status === 'done' && !board.reports.some(item => item.taskId === task.id));
   return <section className="orch-detail orch-rcenter" aria-label="보고서 모음">
-    <header className="orch-pane-head"><strong>보고서</strong><small title="이 기기에서 읽은 기준이에요">{all.length}개{unread > 0 ? `, 읽지 않음 ${unread}` : ''}</small>
+    <header className="orch-pane-head"><strong>보고서</strong><small>{all.length}개{unread > 0 ? `, 읽지 않음 ${unread}` : ''}</small>
       <button type="button" className="orch-rc-all secondary" disabled={!unread} onClick={() => markAllRead(board.id, all.filter(row => row.unread).map(row => row.head))}>모두 읽음</button>
       <IconButton icon="x" className="orch-detail-close" label="닫기" onClick={onClose} /></header>
     <div className="orch-rc-filter" role="tablist" aria-label="보고서 거르기">

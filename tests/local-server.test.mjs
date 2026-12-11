@@ -867,7 +867,8 @@ test('IDE paths resolve from the chat worktree or project and can be copied as a
     path: target, open: opens, editor: { folder: join(worktree, 'src'), file: 'b.ts' }
   });
   assert.deepEqual(await call('ide/resolve', { path: '.' }), { path: repo, open: { browser: false, program: false } }, 'a folder has no browser or default program entry');
-  assert.deepEqual(await call('ide/resolve', { path: 'gone.html' }), { path: join(repo, 'gone.html'), open: { browser: false, program: false } }, 'a file that is not there offers nothing');
+  assert.deepEqual(await call('ide/resolve', { path: 'gone.html' }), { path: join(repo, 'gone.html'), open: { browser: false, program: false }, missing: true }, 'a file that is not there offers nothing and is marked missing');
+  assert.deepEqual(await call('ide/resolve', { path: 'gone.html', editor: true }), { path: join(repo, 'gone.html'), open: { browser: false, program: false }, missing: true }, 'no "open in ADE" for it either');
   await call('ide/resolve', { path: '//server/share/file.txt', chatId }, 400);
 
   // Lookup of the editor happens after the file is found. Use an unavailable editor to avoid launching a GUI.

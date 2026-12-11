@@ -64,7 +64,7 @@ export function clientMessage(value) {
 const stateFields = 'agent capabilities status model effort worktree addDirs permissionMode sandbox network runEverything' +
   ' configuring restartPending sessionId costUsd turns durationMs contextTokens contextWindow contextUsageSource autoCompact' +
   ' tokens slashCommands commandInfo tools pending error recoverable startedAt turnStartedAt segmentTitles chatTitle liveTasks cwd' +
-  ' limit limitOptions idleCompact apiKey auth mcpServers lastAuth apiCostUsd cache role account lastAccount lastAccountLabel autoPlan planHandoff';
+  ' limit limitOptions idleCompact apiKey auth mcpServers lastAuth apiCostUsd cache role account lastAccount lastAccountLabel autoPlan planHandoff chrome';
 function chatState(value) {
   const out = pick(value, stateFields);
   if (!out) return out;
@@ -169,7 +169,7 @@ export function event(value) {
 
 const settingFields = [
   'accentColor agentDrawerWidth agentsMuted agentsOff animateInBackground appKeys artifactAlways boldBright',
-  'cacheSendWarn cacheSendWarnMinutes cacheTimer cacheWarn chatAutoScroll chatComposerMax chatDarker',
+  'cacheColdWarn cacheSendWarn cacheSendWarnMinutes cacheTimer cacheWarn chatAutoScroll chatComposerMax chatDarker',
   'chatDefaultEffort chatDefaultPermission chatFontSize chatKeys chatModelPins chatModesOff chatPermissionAutoSet',
   'chatSendKey chatSmoothStream chatStatusItems chatStatusLeft chatStatusRight chatStatusSeparator',
   'chatThinkingOpen chatTipPending chatToolDisplay chatToolsOpen chatWidth claudeArgs claudeSession cli',
@@ -252,6 +252,7 @@ const resultFields = new Map(Object.entries({
   'chat/rewind': '',
   'chat/set': '',
   'chat/plan-flow': '',
+  'chat/chrome': '',
   'chat/plan-handoff': '',
   'chat/stop-task': '',
   'chat/warm': '',

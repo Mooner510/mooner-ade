@@ -22,11 +22,11 @@ export const chipWindows = (windows: UsageWindowLine[] = [], choice?: { meters?:
   return (plan.length ? plan : usable).slice(0, 2);
 };
 const useKey = (agent: string, account: string) => `${agent}:${account}`;
-// How many live runners each account carries ("agent:account"). A runner with no account of its own (adopted before accounts were kept) runs on its agent's default.
+// How many runners at work each account carries ("agent:account"); one that rests between turns uses nothing. A runner with no account of its own (adopted before accounts were kept) runs on its agent's default.
 export function accountUse(accounts: UsageAccount[], board: Board | null) {
   const use = new Map<string, number>(), defaults = new Map<string, string>(accounts.filter(item => item.default).map(item => [item.agent, item.account]));
   for (const runner of board?.runners ?? []) {
-    if (runner.state !== 'live') continue;
+    if (runner.state !== 'live' || runner.status !== 'working') continue;
     const account = runner.account ?? defaults.get(runner.agent);
     if (account) use.set(useKey(runner.agent, account), (use.get(useKey(runner.agent, account)) ?? 0) + 1);
   }
@@ -37,9 +37,12 @@ export function accountUse(accounts: UsageAccount[], board: Board | null) {
 export const spendable = (accounts: UsageAccount[]) => accounts.filter(account => account.billing === 'subscription' || account.credit?.allowed);
 export const chipAccounts = (accounts: UsageAccount[], use: Map<string, number>) => spendable(accounts).filter(account => account.default || use.has(useKey(account.agent, account.account)));
 export const accountRunners = (use: Map<string, number>, account: UsageAccount) => use.get(useKey(account.agent, account.account)) ?? 0;
-// How the runners stand: live out of the most allowed, those at work, those that rest between turns, and those that wait on the user.
+// How the runners stand: those at work out of the most allowed (the places the limit holds, which a runner resting between turns still holds in ADE's own count
+// but does not use here), those that wait on the user, and those that rest. `live` is every open session; the screen shows `working` as what is running.
 export function runnerCounts(board: Board | null, max: number) {
   const live = (board?.runners ?? []).filter(item => item.state === 'live');
   const asking = live.filter(item => item.approvals || item.asked || item.status === 'attention').length, working = live.filter(item => item.status === 'working').length;
-  return { live: live.length, max, working, asking, waiting: Math.max(0, live.length - working - asking) };
+  // The places ADE's limit holds (runners.js occupies): a runner at rest still holds one unless it reported its work done (a handed-over chat only while it works).
+  const held = live.filter(item => item.adopted ? item.status === 'working' || item.status === 'attention' : !(item.report?.status === 'done' && item.status !== 'working' && item.status !== 'attention')).length;
+  return { live: live.length, held, max, working, asking, waiting: Math.max(0, live.length - working - asking) };
 }

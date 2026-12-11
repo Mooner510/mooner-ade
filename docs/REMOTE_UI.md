@@ -150,7 +150,18 @@ ADE, 그다음 플러그인이다. 앱 변경은 없다(페이지 CSP는 매니�
 
 ## 오케스트레이션 모드
 
-원격 창과 폰도 PC와 같은 오케스트레이션 화면을 쓴다. 권한, 기기별 모드, 전역 설정 저장, 보고서 미디어(`orch/media`), 폰 배치, 푸시는 docs/ORCHESTRATOR.md "원격과 폰"에 있다. `can('orch/state')`가 거짓인 옛 플러그인에서는 스위치가 숨는다. 오케스트레이터의 규칙 변경 제안 카드는 `orch/ask/answer`로 폰에서도 눌리고, 설정의 "지속 규칙"(`orch/rules`, `orch/rules/set`, `orch/rules/revert`)은 플러그인의 허용 목록에 들어가기 전까지 `can()`으로 숨는다. 배포는 ADE, 그다음 플러그인이다.
+원격 창과 폰도 PC와 같은 오케스트레이션 화면을 쓴다. 권한, 기기별 모드, 전역 설정 저장, 보고서 미디어(`orch/media`), 폰 배치, 푸시는 docs/ORCHESTRATOR.md "원격과 폰"에 있다. `can('orch/state')`가 거짓인 옛 플러그인에서는 스위치가 숨는다. 오케스트레이터의 규칙 변경 제안 카드는 `orch/ask/answer`로 폰에서도 눌리고, 설정의 "지속 규칙"(`orch/rules`, `orch/rules/set`, `orch/rules/revert`), 효율의 비용(`orch/spend`), 작업 지우기(`orch/task/remove`), 넘기기와 떼기(`orch/promote`, `orch/detach`)도 PC와 같이 쓴다(옛 플러그인에서는 `can()`으로 숨는다). 배포는 ADE, 그다음 플러그인이다.
+
+## 원격에서 막는 것
+
+원격 화면은 PC 창과 같은 기능을 쓴다. 허용 목록(`remote/lib/dispatch.js`)에서 빠진 것은 다음뿐이다.
+
+- PC 창 자체에 작용하는 것: 프로젝트 닫기, 창의 서랍·포커스·열린 목록(`ui`, `app/state`의 `state`), 시스템 폴더 선택 창, IDE 열기(`ide/open`).
+- AI 계정의 로그인과 키(`agent-accounts/*`의 로그인·추가·가져오기). 프롬프트 캐시 유지 시간(`agent-accounts/cache-ttl`)은 바꿀 수 있다.
+- 플러그인 설치·승인·비밀값, PC 창이 Hub와 맞추는 사용량 장부(`usage/ledger/*`), 검증용 요청.
+- 보기 권한 기기의 비밀 파일 경로(`.env`, 키 파일 등). 메시지 전용(`peer`) 기기는 버스만 쓴다.
+
+터미널 수는 PC와 같다(프로젝트마다 32개, 전체 128개). 플러그인 콘솔 탭(관리자 셸, 서버 셸)도 원격에서 열린다(docs/PLUGINS.md "콘솔 탭").
 
 ## PC 업데이트 (원격에서)
 

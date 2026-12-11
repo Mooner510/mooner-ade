@@ -112,20 +112,21 @@ try {
 
   await openTab('결과물');
   await shot('results', '.tp-panel');
-  const lines = await c.ev(`return [...document.querySelectorAll('.tp-panel .tp-line')].map(el => { const copy = el.cloneNode(true); copy.querySelectorAll('.icon').forEach(i => i.remove()); return copy.textContent.replace(/\\s+/g, ' ').trim(); })`);
-  check('L1 the line of a result with no check says there is nothing to check', lines.some(line => line.includes('원격 대주제·효율 병합') && line.includes('확인할 것 없음')));
-  check('L2 the line of an old result says its outcome (the first sentence of its summary)', lines.some(line => line.includes('피드백 제보 점검') && line.includes('제보 전체는 못 읽고')));
+  // Every new result is open as a card (Decisions.tsx useFolds): found by its title.
+  const resultOf = title => `[...document.querySelectorAll('.tp-panel .tp-res')].find(el => el.querySelector('.tp-res-title')?.textContent.includes(${JSON.stringify(title)}))`;
+  const resultText = title => c.ev(`return (${resultOf(title)})?.textContent.replace(/\\s+/g, ' ') ?? ''`);
+  check('L1 a result with no check says there is nothing to check', await c.ev(`return [...(${resultOf('원격 대주제·효율 병합')})?.querySelectorAll('.tp-res-n') ?? []].map(el => el.textContent.trim())`), ['확인할 것 없음']);
+  check('L2 an old result says its outcome (its summary)', (await resultText('피드백 제보 점검')).includes('제보 전체는 못 읽고'));
   const card = await text('.tp-panel .tp-res');
   check('C1 the open result says what was asked', card.includes('맡긴 일') && card.includes('결정 카드에 결정에 필요한 근거를 담게 하라'));
   check('C2 its outcome comes first (the report verdict)', card.includes('PR #525·#526 올림, 병합 안 함'));
   check('C3 what to check is a list', await c.ev(`return document.querySelectorAll('.tp-panel .tp-res .tp-res-check li').length`), 2);
   check('C4 what was not verified is apart', (await text('.tp-panel .tp-res .tp-res-gap')).includes('실제 AI 러너가'));
   check('C5 the report blocks it named are in the card', await waitFor(`[...document.querySelectorAll('.tp-panel .tp-res .tp-evidence')].some(el => el.textContent.includes('6/6'))`, 8000));
-  check('C6 the line counts what to check and what was not verified', await c.ev(`return [...document.querySelectorAll('.tp-panel .tp-res .tp-dec-head .tp-res-n')].map(el => el.textContent.trim())`), ['확인할 것 2', '못 한 것 1']);
+  check('C6 its head counts what to check and what was not verified', await c.ev(`return [...document.querySelector('.tp-panel .tp-res').querySelectorAll('.tp-dec-head .tp-res-n')].map(el => el.textContent.trim())`), ['확인할 것 2', '못 한 것 1']);
   await shot('result-new', '.tp-panel .tp-res');
-  await clickIn('.tp-panel .tp-line', '피드백 제보 점검');
-  check('O1 an old result shows what was asked, from its runner', (await text('.tp-panel .tp-res')).includes('무너에이드 피드백 제보를 읽고'));
-  check('O2 an old result shows the numbers of its report by itself', await waitFor(`[...document.querySelectorAll('.tp-panel .tp-res .tp-evidence')].some(el => el.textContent.includes('적용 권고'))`, 8000));
+  check('O1 an old result shows what was asked, from its runner', (await resultText('피드백 제보 점검')).includes('무너에이드 피드백 제보를 읽고'));
+  check('O2 an old result shows the numbers of its report by itself', await waitFor(`[...((${resultOf('피드백 제보 점검')})?.querySelectorAll('.tp-evidence') ?? [])].some(el => el.textContent.includes('적용 권고'))`, 8000));
   await shot('result-old', '.tp-panel .tp-res');
 
   await openTab('작업');
@@ -133,7 +134,7 @@ try {
   const wait = await c.ev(`const el = [...document.querySelectorAll('.tp-panel .tp-tr')].find(e => e.textContent.includes('결정 카드 수정 병합')); return el ? el.textContent.replace(/\\s+/g, ' ') : ''`);
   check('W1 a waiting line says what, who and when it is looked at again', wait.includes('병합 러너') && wait.includes('다시 봐요'));
 
-  await openTab('내 차례');
+  await openTab('확인 필요');
   if (!await has('.tp-panel .tp-dec')) await clickIn('.tp-panel .tp-line[data-t=problem]');
   await shot('problem', '.tp-panel');
   check('P1 a problem says at which step it stopped', (await text('.tp-panel .tp-dec')).includes('4/5'));

@@ -5,7 +5,8 @@ import { parseChatSlashCommand, type Item, type ToolResultValue } from './chat-m
 // Where the orchestrator took the user's last message: a runner it started or sent it to (runners.js `runner_start`, `runner_send`, `runner_amend`).
 // `runner` and `task` come from the tool's answer (its JSON names both), else from what the call asked for; the screen finds their topic on the board.
 export type OrchRoute = { tool: 'start' | 'send'; runner?: string; task?: string };
-export type OrchLast = { from: 'me' | 'orch'; text: string; routes?: OrchRoute[] };
+// `hud` and `working` are added by the chat pane for the screen's stream (orchestration/hud.ts): the last exchange and whether the turn still runs.
+export type OrchLast = { from: 'me' | 'orch'; text: string; routes?: OrchRoute[]; hud?: HudSaid | null; working?: boolean };
 
 const ownWords = (item: Extract<Item, { kind: 'user' }>) => !parseBusMessages(item.text) && !parseAdeNotice(item.text) && !parseChatSlashCommand(item.text);
 const flat = (text: string) => text.replace(/\s+/g, ' ').trim();
@@ -46,4 +47,22 @@ export function lastSaid(items: Item[], results?: Record<string, ToolResultValue
     }
   }
   return routes.length ? { ...said, routes } : said;
+}
+
+// What the orchestration screen's stream (orchestration/hud.ts) shows: the user's last own message, as written, and every piece of text the main agent wrote
+// after it (no tools, no sub-agents), as markdown. `key` is the message's own key, so the same message is recognised while the answer grows.
+export type HudSaid = { key: string; mine: string; answer: string };
+export function hudSaid(items: Item[]): HudSaid | null {
+  for (let at = items.length - 1; at >= 0; at--) {
+    const item = items[at];
+    if (item.kind !== 'user' || !item.text.trim()) continue;
+    // A message another chat sent over the agent bus (an orchestrator talking to this one) is an exchange of its own: the user reads this stream, not the
+    // conversation, so who wrote and what the orchestrator did with it must show here.
+    const bus = ownWords(item) ? null : parseBusMessages(item.text);
+    if (!bus && !ownWords(item)) continue;
+    const mine = bus ? bus.map(message => `${message.title ? `「${message.title}」` : `${message.agent} 채팅`}의 메시지: ${flat(message.text).slice(0, 160)}`).join(' / ') : item.text.trim();
+    const answer = items.slice(at + 1).flatMap(entry => entry.kind === 'assistant' && !entry.sub ? entry.blocks.flatMap(block => block.type === 'text' && block.text.trim() ? [block.text.trim()] : []) : []).join('\n\n');
+    return { key: item.key, mine, answer };
+  }
+  return null;
 }

@@ -38,6 +38,7 @@ test('cut(ms) drops open connections, refuses new ones meanwhile, and listens ag
   await relay.start();
   try {
     const open = net.connect(port, '127.0.0.1');
+    open.on('error', () => {}); // the relay may drop it with a reset, which is the point
     await new Promise(resolve => open.once('connect', resolve));
     const closed = new Promise(resolve => open.once('close', resolve));
     const cut = relay.cut(400);

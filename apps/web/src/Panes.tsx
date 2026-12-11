@@ -28,7 +28,8 @@ import { Icon, IconButton, SplitButton, type IconName } from './Icon';
 import { CacheTimer, type ClaudeCache } from './CacheTimer';
 import { ChatPane, type ChatCtx } from './ChatPane';
 import { ConsolePane } from './ConsolePane';
-import { PluginIcon, usePluginsState, type PluginInfo } from './PluginSettings';
+import { PluginIcon, type PluginInfo } from './PluginSettings';
+import { useConsolePlugins } from './console-events';
 import { menuKeys, useFitMenu } from './use-fit-menu';
 import { PINNED_TAB_EVENT } from './tab-pin';
 import { copyText, toastPasted, toastAttached, setToastAnchor } from './toast';
@@ -121,14 +122,14 @@ type Props = {
 export { launchers } from './launchers';
 export const CHAT_COMMAND = 'ade:chat:claude';
 // The plugins the launchers offer as a tab of their own: console tabs (plugin API v2).
-export const tabPlugins = (plugins: PluginInfo[] = []) => plugins.filter(plugin => plugin.id && plugin.console).map(plugin => ({ plugin, command: `ade:console:${plugin.id}`, detail: '콘솔' }));
+export const tabPlugins = <T extends Pick<PluginInfo, 'id' | 'console'>>(plugins: T[] = []) => plugins.filter(plugin => plugin.id && plugin.console).map(plugin => ({ plugin, command: `ade:console:${plugin.id}`, detail: '콘솔' }));
 // `ade:console:<plugin id>` opens that plugin's console tab.
 export const consolePlugin = (command: string) => /^ade:console:([a-z0-9][a-z0-9-]{1,39})$/.exec(command)?.[1];
 export const chatAgent = (command: string): Agent | undefined => ({ 'ade:chat:claude': 'claude', 'ade:chat:codex': 'codex', 'ade:chat:cursor': 'cursor', 'ade:chat:grok': 'grok' } as Record<string, Agent>)[command];
 // The centered picker shown by an empty tab and by a fresh split; the shell button takes focus so Enter opens a plain terminal.
 export function Launchers({ title, onLaunch, autoFocus, hidden = [], mode, shell, onModeChange, nudge }: { onModeChange(mode: AgentMode): void; shell: string; mode: AgentMode; title?: string; onLaunch(command: string): void; autoFocus?: boolean; hidden?: string[]; nudge?: boolean }) {
   const hide = useHiddenAgents(hidden, true), shells = useShells(), greeting = useMemo(() => pickGreeting(), []);
-  const consoles = tabPlugins(usePluginsState()?.plugins);
+  const consoles = tabPlugins(useConsolePlugins());
   return <div className="empty-tab" data-mode={mode}>
     <div className="launcher-heading"><LauncherModes mode={mode} onChange={onModeChange} nudge={nudge} /><h2>{greeting}</h2></div>
     <div className="launchers">{launchersFor(mode, shellLabel(shells, shell)).filter(item => !hide.includes(item.id)).map((item, index) =>
@@ -300,7 +301,7 @@ function TerminalPane({ id, send, followUpInput, confirmSend, bus, visible, live
     // Send warning: a message about to reach a Claude whose prompt cache is cold (or nearly) needs the user's OK first, and
     // without it nothing is sent. Enter is held in onData; the follow-up queue skips onData, so flushQueue asks on its own.
     let sendGate = false, queueAsking = false, queueHold = '', queueAllowed = '', lastTyped = 0;
-    const sendWarning = () => cacheSendWarning(cachesRef.current[id], Date.now(), { enabled: settingsRef.current.cacheSendWarn, minutes: settingsRef.current.cacheSendWarnMinutes, working });
+    const sendWarning = () => cacheSendWarning(cachesRef.current[id], Date.now(), { cold: settingsRef.current.cacheColdWarn, enabled: settingsRef.current.cacheSendWarn, minutes: settingsRef.current.cacheSendWarnMinutes, working });
     const enterWarning = () => {
       if (sshRef.current || asking || replays || callbacks.current.agentOf(id) !== 'claude') return;
       const warning = sendWarning(); if (!warning) return;

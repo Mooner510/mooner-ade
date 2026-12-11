@@ -14,6 +14,10 @@ const HOST_ID = /^[\w-]{1,64}$/;
 const BUS_SCOPES = ['control', 'peer'];
 // The pairings that keep a message link: message-only ones, and control ones the person turned it on for.
 export const keepsLink = host => host?.scope === 'peer' || (host?.scope === 'control' && host.bus === true);
+const FULL_SCOPES = ['view', 'control'];
+// What the person can do about a PC whose plugin answers a message link with its full scope (from before message links, or one that does not
+// know the link a control pairing keeps): only an update there helps. Said where to do it, since the plugin is updated on that PC.
+export const UPDATE_PLUGIN = '그 PC의 원격 접속 플러그인이 메시지 연결을 지원하지 않습니다. 그 PC에서 설정 → 플러그인 → 원격 접속을 최신 버전으로 업데이트하세요.';
 
 export function createPeerLinks({ remote, marker, onPeer, onChange = () => {}, setTimer = setTimeout, clearTimer = clearTimeout, restartMs = RESTART_MS, healthMs = HEALTH_MS, backoff = BACKOFF }) {
   const entries = new Map(); // hostId -> { hostId, name, link, state: 'connecting' | 'open' | 'ended', reason, timer }
@@ -41,8 +45,16 @@ export function createPeerLinks({ remote, marker, onPeer, onChange = () => {}, s
       link = remote.link(host.hostId, {
         state: open => {
           if (entry.link !== link) return;
-          // A PC whose plugin does not know message links answers with its full scope: this link is not for that, so it ends here.
-          if (open && link.hello?.scope !== 'peer') { entry.link = null; entry.state = 'ended'; entry.reason = '그 PC의 원격 접속 플러그인을 업데이트하세요.'; try { link.close(); } catch { /* closed */ } onChange(); return; }
+          // Any other scope than message-only: this link is not for that, so it ends here. Either that PC's person changed this PC's scope there
+          // (a message-only pairing that now has view or control: the pairing follows and the person opens a window, as for any such PC), or its plugin
+          // does not know message links and answered with its full scope.
+          if (open && link.hello?.scope !== 'peer') {
+            entry.link = null; entry.state = 'ended';
+            try { link.close(); } catch { /* closed */ }
+            const given = link.hello?.scope, paired = remote.pairedHost(host.hostId);
+            if (paired?.scope === 'peer' && FULL_SCOPES.includes(given) && remote.setScope?.(host.hostId, given)) { entries.delete(host.hostId); api.sync({ force: true }); return; }
+            entry.reason = UPDATE_PLUGIN; onChange(); return;
+          }
           entry.state = open ? 'open' : 'connecting'; onChange();
         },
         // What the other PC's agents ask of this one: only over a link that offers the bus, with peer or control, and only `peers` and `send` (the app's
@@ -82,7 +94,7 @@ export function createPeerLinks({ remote, marker, onPeer, onChange = () => {}, s
     onChange();
   }
 
-  return {
+  const api = {
     // Looks at the pairings and brings the links in line: one for each message-only PC, none for the rest. Reads the sealed store, so it runs
     // when something has just paired or signed in, and at start only when the marker names a PC.
     sync({ force = false } = {}) {
@@ -113,4 +125,5 @@ export function createPeerLinks({ remote, marker, onPeer, onChange = () => {}, s
     stateOf(hostId) { const entry = entries.get(hostId); return entry ? { state: entry.state, reason: entry.reason } : null; },
     close() { closed = true; stopAll(false); }
   };
+  return api;
 }

@@ -662,7 +662,12 @@ export function createPluginManager({ dir, builtinDir = null, dataRoot, stagingR
       disabled: [...prefs.disabled]
     };
   }
-  const changed = () => { onChange(snapshot()); emitFeedback(); };
+  // What the window and the watchers make of a change is theirs: a failure there is logged, never the outcome of the install, check or
+  // start that changed something (a throwing clipboard watcher failed every plugin update a phone asked for, and left checks at "checking").
+  const changed = () => {
+    try { onChange(snapshot()); } catch (error) { log.warn?.(`플러그인 상태를 알리지 못했습니다: ${error?.message ?? error}`); }
+    emitFeedback();
+  };
   // Whether feedback can be submitted now, and through which plugin's account. Pushed to the server only when it changes.
   let lastFeedback = '', feedbackSequence = 0;
   function feedbackStatus() {
@@ -784,7 +789,7 @@ export function createPluginManager({ dir, builtinDir = null, dataRoot, stagingR
     host.feedback = null;
   }
   function onHostExit(host, code) {
-    if (host.id === 'mooner-remote' && hosts.get(host.id) === host) { busDevices.clear(); pushPeers(); }
+    if (host.id === 'mooner-remote' && hosts.get(host.id) === host) { busDevices.clear(); pushPeers(); remoteConsole.watching = false; dropRemoteConfirms(); }
     for (const { reject } of host.pending.values()) reject(fail('플러그인이 종료되었습니다.', 'PLUGIN_STOPPED'));
     host.pending.clear();
     endFeedback(host, '플러그인이 종료되었습니다.');
@@ -803,8 +808,8 @@ export function createPluginManager({ dir, builtinDir = null, dataRoot, stagingR
     else host.error = `${host.error} 계속 종료되어 다시 시작하지 않습니다.`;
     changed();
   }
-  // Output of a command run from a console tab: straight to the window, never through snapshot().
-  const emitConsole = (host, event) => onConsole({ plugin: host.id, ...event });
+  // Output of a command run from a console tab: straight to the window, never through snapshot(), and to the remote devices that have one open.
+  const emitConsole = (host, event) => { const full = { plugin: host.id, ...event }; onConsole(full); toRemoteConsole(full); };
   const hostContext = { ask, changed, dataRoot, discoverTools, emitConsole, emitFeedback, emitTerminal, log, notify,
     relayWorkspace, sendHost, store, terminalNode, writeStorageFile };
 
@@ -819,6 +824,11 @@ export function createPluginManager({ dir, builtinDir = null, dataRoot, stagingR
     if (host.id === 'mooner-remote' && (message.type === 'bus/devices' || message.type === 'bus/in' || message.type === 'bus/out-result')) { onRemotePluginBus(host, message); return; }
     // The remote-access plugin says it reached the Hub: an update of it asked from a phone stays (see selfUpdate).
     if (message.type === 'remote/online' && host.id === 'mooner-remote') { selfUpdateOnline(host); return; }
+    // Console tabs on a remote device: whether one is open, and what it asks of a console plugin.
+    if (host.id === 'mooner-remote' && message.type === 'console/watch') { remoteConsole.watching = message.on === true; if (!remoteConsole.watching) dropRemoteConfirms(); return; }
+    if (host.id === 'mooner-remote' && message.type === 'console/request') { remoteConsoleRequest(host, message); return; }
+    // A console plugin asks to confirm something its last request (from a remote device) set off: the device answers it, not a dialog nobody sits at.
+    if (message.type === 'confirm' && host.item.manifest.console && remoteConfirm(host, message)) return;
     host.contract.host.onMessage(host, message, hostContext);
     if (message.type === 'ready' && host.id === 'agent-bus') pushPeers();
   }
@@ -987,6 +997,8 @@ export function createPluginManager({ dir, builtinDir = null, dataRoot, stagingR
         plugins: snapshot().plugins.filter(item => item.id).map(item => ({
           id: item.id, name: item.name, version: item.version, description: item.description, state: item.state, error: item.error, builtin: item.builtin,
           enabled: item.builtin ? item.builtinEnabled !== false : item.state === 'running', self: item.id === host.id,
+          // A console tab it offers (running, API v2 `console`), with its icon for the tab: a remote device opens it like the window does.
+          ...(item.console && { console: true, icon: item.icon ?? null }),
           update: item.update ? { available: Boolean(item.update.available), latest: item.update.latest ?? null, status: item.update.status ?? null } : null
         }))
       };
@@ -1206,17 +1218,67 @@ export function createPluginManager({ dir, builtinDir = null, dataRoot, stagingR
     return snapshot();
   }
   // A request from the plugin's console tab (API v2 `console`): run a command, signal it, or answer its password prompt.
-  function consoleRequest(id, request) {
+  // `from`: the window ('pc') or a remote device ('remote'); a confirmation the request sets off goes back the same way.
+  function consoleRequest(id, request, from = 'pc') {
     const host = hosts.get(id);
     if (!host || host.status !== 'running' || !host.child?.connected) throw fail('플러그인이 실행 중이 아닙니다.', 'PLUGIN_STOPPED');
     if (!host.item.manifest.console || !host.contract.host.consoleRequest) throw fail('이 플러그인은 콘솔 탭을 쓰지 않습니다.', 'PLUGIN_NO_CONSOLE');
-    sendHost(host, host.contract.host.consoleRequest(request));
+    const message = host.contract.host.consoleRequest(request);
+    host.consoleFrom = from;
+    sendHost(host, message);
+    // A remote device's tab shows the commands run from anywhere (a viewer starts none of its own), so the command line goes to it too.
+    if (message.op === 'run') toRemoteConsole({ plugin: id, op: 'command', run: message.run, command: message.command });
   }
+  // ---- console tabs on a remote device (the remote-access plugin carries them; docs/PLUGINS.md "콘솔 탭") ---------------------
+  // The events go to that plugin only while a device has a console tab open (`console/watch`), and it hands them to those devices.
+  const REMOTE_CONFIRM_MS = 2 * 60_000;
+  const remoteConsole = { watching: false, confirms: new Map() }; // `${plugin}\n${id}` -> timer: a confirmation a device answers
+  function toRemoteConsole(event) {
+    if (!remoteConsole.watching) return;
+    const remote = liveHost('mooner-remote');
+    if (remote) sendHost(remote, { type: 'console/event', event });
+  }
+  function remoteConsoleRequest(remote, message) {
+    if (!Number.isSafeInteger(message.id)) return;
+    const answer = (ok, error) => { if (remote.child?.connected) sendHost(remote, { type: 'console/result', id: message.id, ok, ...(error && { error }) }); };
+    try {
+      const id = String(message.plugin ?? ''), request = message.request;
+      if (id === 'mooner-remote') throw fail('이 플러그인은 콘솔 탭을 쓰지 않습니다.', 'PLUGIN_NO_CONSOLE');
+      if (request?.op === 'confirm') answerRemoteConfirm(id, request);
+      else consoleRequest(id, request, 'remote');
+      answer(true);
+    } catch (error) { answer(false, { code: typeof error?.code === 'string' ? error.code : 'FAILED', message: String(error?.message ?? error).slice(0, 300) }); }
+  }
+  function remoteConfirm(host, message) {
+    if (host.consoleFrom !== 'remote' || !remoteConsole.watching || !liveHost('mooner-remote') || typeof message.id !== 'string' || !/^[\w-]{1,64}$/.test(message.id)) return false;
+    const key = `${host.id}\n${message.id}`;
+    // Unanswered (the device went away): refused, so the plugin never waits on it for good.
+    const timer = setTimeout(() => settleRemoteConfirm(key, false), REMOTE_CONFIRM_MS);
+    timer.unref?.();
+    remoteConsole.confirms.set(key, timer);
+    toRemoteConsole({ plugin: host.id, op: 'confirm', id: message.id, message: String(message.message ?? '').slice(0, 300) || '계속할까요?',
+      detail: String(message.detail ?? '').slice(0, 2000), confirmLabel: String(message.confirmLabel ?? '').slice(0, 30) || '확인' });
+    return true;
+  }
+  function settleRemoteConfirm(key, ok) {
+    const timer = remoteConsole.confirms.get(key);
+    if (timer === undefined) return false;
+    clearTimeout(timer); remoteConsole.confirms.delete(key);
+    const [id, confirm] = key.split('\n'), host = hosts.get(id);
+    if (host?.child?.connected) sendHost(host, { type: 'confirm-result', id: confirm, ok });
+    toRemoteConsole({ plugin: id, op: 'confirmed', id: confirm });
+    return true;
+  }
+  function answerRemoteConfirm(id, request) {
+    if (typeof request.id !== 'string' || !settleRemoteConfirm(`${id}\n${request.id}`, request.ok === true)) throw fail('이미 끝난 확인 요청입니다.', 'NOT_FOUND');
+  }
+  function dropRemoteConfirms() { for (const key of [...remoteConsole.confirms.keys()]) settleRemoteConfirm(key, false); }
   // `item` is the id of a view.lists item whose button was pressed.
   async function action(id, actionId, values, item) {
     const host = hosts.get(id);
     if (!host || host.status !== 'running' || !host.child?.connected) throw fail('플러그인이 실행 중이 아닙니다.', 'PLUGIN_STOPPED');
     const clean = host.contract.host.actionValues(actionId, values, item);
+    host.consoleFrom = 'pc'; // what this sets off is confirmed here, in the window
     const requestId = randomUUID();
     const message = await new Promise((resolve, reject) => {
       const timer = setTimeout(() => { host.pending.delete(requestId); reject(fail('플러그인이 응답하지 않습니다.', 'PLUGIN_TIMEOUT')); }, ACTION_TIMEOUT_MS);
@@ -1382,10 +1444,17 @@ export function createPluginManager({ dir, builtinDir = null, dataRoot, stagingR
     let status = !entry ? (available ? 'available' : 'idle') : ['latest', 'available'].includes(entry.status) ? (available ? 'available' : 'latest') : entry.status;
     // A Hub plugin cannot be checked until the Hub sign-in is back: the page says so instead of showing an old answer.
     if (kind === 'hub' && !hubSignedIn() && !['checking', 'downloading', 'installing'].includes(status)) status = 'needs-login';
+    // Signed in, a plugin that names only GitHub is not checked while the Hub's list cannot be read (checkAll, checkUpdates). Without this it
+    // looks checked and up to date (`idle`, no newer version), here and on a remote device: say that it could not be checked, and why.
+    let error = entry?.error ?? null;
+    if (kind === 'github' && hubSignedIn() && !hubCatalogRaw && hubCatalogStatus === 'error' && !available && ['idle', 'latest'].includes(status)) {
+      status = 'error';
+      error = `MoonerADE Hub의 플러그인 목록을 받지 못해 업데이트를 확인하지 못했습니다.${hubCatalogError ? ` (${hubCatalogError})` : ''}`;
+    }
     return {
       source: kind === 'hub' ? { kind } : { kind, github: source.github, asset: source.asset },
       status, current: version, latest, available, apiVersion: candidate?.apiVersion ?? null, sha256: candidate?.sha256 ?? null,
-      checkedAt: entry?.checkedAt ?? null, error: entry?.error ?? null, via: entry?.found?.via ?? null, viaLabel: credentialLabel(entry?.found?.via ?? null),
+      checkedAt: entry?.checkedAt ?? null, error, via: entry?.found?.via ?? null, viaLabel: credentialLabel(entry?.found?.via ?? null),
       review: available ? entry?.review ?? [] : []
     };
   }

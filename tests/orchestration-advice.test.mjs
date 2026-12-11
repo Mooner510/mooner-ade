@@ -165,3 +165,17 @@ test('pack: a second session does not start in a folder where another works with
     await r.settled();
   }
 });
+
+test('a message from another chat over the agent bus to an orchestrator is written in its journal (who and how long, never the words)', async t => {
+  const r = await orchRig(t, {});
+  const home = r.projects.get('home').chats.get(r.entry.chatId);
+  const text = '[ADE agent bus] Message from "아카이브" (claude), chat id 3d71abd4-0000.\nAnother AI agent sent this.\n---\n비밀 내용';
+  r.runners.onChatEvent('home', r.entry.chatId, { kind: 'user', text, by: 'plugin' });
+  r.runners.onChatEvent('home', r.entry.chatId, { kind: 'user', text: '그냥 사용자의 말', by: undefined });
+  r.runners.onChatEvent('home', r.entry.chatId, { kind: 'user', text, by: undefined });
+  await r.settled();
+  const lines = await journalOf(r, 'bus_in');
+  assert.ok(home);
+  assert.deepEqual(lines.map(line => [line.from, line.chars]), [['3d71abd4-0000', text.length]]);
+  assert.ok(!JSON.stringify(lines).includes('비밀'));
+});
