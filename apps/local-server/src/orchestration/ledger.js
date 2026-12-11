@@ -167,6 +167,24 @@ export const leftNote = left => left.length ? { left_without_runner: left.map(it
 export function createLedger({ store, host, now = Date.now, newId = randomUUID }) {
   // A change of a task's reason to wait reaches the card and the recheck (blocked.js); a failure there never undoes what the ledger holds.
   const sync = (orchId, taskId, before, extra) => Promise.resolve(host.blocked?.(orchId, taskId, before, extra)).catch(() => {});
+  // Tasks closed before closing settled their steps (settleSteps) kept them open in the ledger: seen 13 steps on 4 closed tasks, one closed after the fix was
+  // merged but by an older app. Settled here as a close would have (a step being done is done on a done task, the rest skipped and marked unmarked); the
+  // user's open review is left. Steps already settled keep their marks. Written only when something changes.
+  async function settleClosed(orchId) {
+    const open = task => CLOSED.includes(task.status) && task.steps.some(step => step.kind !== REVIEW && (step.state === 'todo' || step.state === 'doing'));
+    if (!(await store.ledger(orchId)).tasks.some(open)) return 0;
+    const count = await store.mutate(orchId, ledger => {
+      let settled = 0;
+      for (const task of ledger.tasks.filter(open)) for (const step of task.steps) {
+        if (step.kind === REVIEW || (step.state !== 'todo' && step.state !== 'doing')) continue;
+        if (step.state === 'doing' && task.status === 'done') step.state = 'done'; else { step.state = 'skipped'; step.unmarked = true; }
+        settled++;
+      }
+      return settled;
+    });
+    if (count) host.changed?.();
+    return count;
+  }
   const api = {
     // task_upsert: a new task (no `task`), or a change to one. `steps` replaces the list; `runners` names who works on it.
     // `quiet` (ADE's own calls only, never a tool's input): no alert for a task that is made closed, as when the user hands over a finished chat.
@@ -305,7 +323,11 @@ export function createLedger({ store, host, now = Date.now, newId = randomUUID }
     },
     // Every orchestrator: closed tasks past the keep time (settings tasks.keepDays) are removed. Run at the start of the server and every hour.
     async sweep() {
-      for (const entry of await store.list()) { if (entry.archivedAt) continue; const keep = await host.keepMs?.(entry.id); if (keep) await api.remove(entry.id, { olderThan: now() - keep }).catch(() => {}); }
+      for (const entry of await store.list()) {
+        if (entry.archivedAt) continue;
+        const keep = await host.keepMs?.(entry.id); if (keep) await api.remove(entry.id, { olderThan: now() - keep }).catch(() => {});
+        await settleClosed(entry.id).catch(() => {});
+      }
     },
     // `reopen: false`: the runner joins a task that is closed on purpose (a handed-over chat's answered task is put on the board as done); only a follow-up reopens one.
     async link(orchId, taskId, runnerId, { reopen = true } = {}) {
