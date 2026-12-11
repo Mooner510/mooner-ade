@@ -59,6 +59,19 @@ export function lineCounts(from, to) {
   return { added: m, removed: n };
 }
 
+// The pictures and videos a chat message shows: an ade-media fence ({ type, src, alt }) or a Markdown image alone on its line. [{ path | url, alt? }]
+const FENCE = /```ade-media[^\n]*\n([\s\S]*?)```/g, IMAGE = /^[ \t]*!\[([^\]\n]*)\]\(([^)\s]+)\)[ \t]*$/gm;
+export function chatShown(text) {
+  const shown = [], value = String(text ?? '');
+  const push = (src, alt) => {
+    if (typeof src !== 'string' || !src.trim() || /^(?:http|data|file|blob):/i.test(src.trim())) return;
+    shown.push({ ...(/^https:\/\//i.test(src.trim()) ? { url: src.trim() } : { path: src.trim() }), ...(typeof alt === 'string' && alt.trim() && { alt: alt.replace(/\s+/g, ' ').trim().slice(0, 300) }) });
+  };
+  for (const match of value.matchAll(FENCE)) { try { const item = JSON.parse(match[1]); push(item?.src, item?.alt); } catch { /* not a picture the chat drew either */ } }
+  for (const match of value.replace(FENCE, '').matchAll(IMAGE)) push(match[2], match[1]);
+  return shown;
+}
+
 export function createReports({ store, host, now = Date.now, newId = randomUUID }) {
   const queue = serial();
   const folder = (orchId, reportId) => { if (!REPORT_ID.test(reportId)) throw fault('NOT_FOUND', '보고서를 찾을 수 없습니다.', 404); return path.join(store.reportsDir(orchId), reportId); };
@@ -205,6 +218,28 @@ export function createReports({ store, host, now = Date.now, newId = randomUUID 
     if (!entry || entry.archivedAt) throw fault('NOT_FOUND', 'This orchestrator no longer exists.', 404);
   }
 
+  // report_block: blocks added to the report of the task the runner is on. The first call makes the report. A report with no room for the call's blocks is
+  // not a dead end (seen: a runner refused three times at 40 blocks showed its pictures in its chat only, where no card and no report held them): the blocks
+  // open the next report of the same task, and `new_report: true` opens one on purpose (a new round, another subject).
+  async function add(caller, args) {
+    await alive(caller.orch);
+    const ledger = await store.ledger(caller.orch), runner = ledger.runners.find(item => item.id === caller.chatId && item.projectId === caller.projectId);
+    if (!runner) throw fault('FORBIDDEN', 'This chat is not a runner of this orchestrator.', 403);
+    if (!runner.taskId || !ledger.tasks.some(task => task.id === runner.taskId)) throw fault('NO_TASK', 'You are on no task of the board, so there is no report to add to. Say the result in your last message; your orchestrator reads it.', 409);
+    if (args.new_report !== undefined && typeof args.new_report !== 'boolean') throw fault('INVALID_INPUT', '"new_report" must be true or false.');
+    const head = runner.reportId ? (ledger.reports ?? []).find(item => item.id === runner.reportId && item.taskId === runner.taskId) : null, held = head ? await load(caller.orch, head.id) : null;
+    const list = args.blocks ?? (args.block === undefined ? undefined : [args.block]);
+    const full = Boolean(held && Array.isArray(list) && held.blocks.length + list.length > REPORTS.blocks), old = full || args.new_report === true ? null : held;
+    const id = old?.id ?? newId(), blocks = await build(caller, id, list, REPORTS.perCall), title = optional(args.title, 'title', 120);
+    const nth = (ledger.reports ?? []).filter(item => item.taskId === runner.taskId && item.by?.id === runner.id).length + 1;
+    const verdict = args.verdict === undefined ? old?.verdict : line(args.verdict, 'verdict', REPORTS.verdict, 'the report'), report = { id, orchId: caller.orch, taskId: runner.taskId, title: title ?? old?.title ?? flat(held ? `${held.title} (${nth})` : runner.title, 120), ...(verdict && { verdict }), by: { kind: 'runner', id: runner.id, title: runner.title }, createdAt: old?.createdAt ?? now(), updatedAt: now(), blocks: [...(old?.blocks ?? []), ...blocks] };
+    await save(caller.orch, report);
+    await record(caller.orch, report, draft => { const item = draft.runners.find(found => found.id === runner.id); if (item) item.reportId = id; });
+    host.changed();
+    const next = held && !old ? `${full ? `Your report ${held.id} had no room for these (a report holds ${REPORTS.blocks} blocks), so they` : 'These'} opened a new report of the same task, ${id}: its blocks are numbered from 1, and a card that shows them names this id in "evidence". ` : '';
+    return { report: id, blocks: report.blocks.length, added: blocks.length === 1 ? String(report.blocks.length) : `${report.blocks.length - blocks.length + 1}-${report.blocks.length}`, ...(next && { new_report: true }), note: `${next}The user sees it on the board now. Do not repeat it in a message.` };
+  }
+
   const api = {
     // Reports of removed tasks: their files go (the ledger's lines went with the task, ledger.js remove).
     async drop(orchId, ids) { await Promise.all(ids.map(id => fs.rm(folder(orchId, id), { recursive: true, force: true }))); },
@@ -223,20 +258,50 @@ export function createReports({ store, host, now = Date.now, newId = randomUUID 
       return { report: id, task: task.id, blocks: blocks.length };
     }),
     // report_block, from a runner: blocks added to the report of the task it is on. The first call makes the report.
-    append: (caller, args) => queue(async () => {
-      await alive(caller.orch);
-      const ledger = await store.ledger(caller.orch), runner = ledger.runners.find(item => item.id === caller.chatId && item.projectId === caller.projectId);
-      if (!runner) throw fault('FORBIDDEN', 'This chat is not a runner of this orchestrator.', 403);
-      if (!runner.taskId || !ledger.tasks.some(task => task.id === runner.taskId)) throw fault('NO_TASK', 'You are on no task of the board, so there is no report to add to. Say the result in your last message; your orchestrator reads it.', 409);
-      const head = runner.reportId ? (ledger.reports ?? []).find(item => item.id === runner.reportId && item.taskId === runner.taskId) : null, old = head ? await load(caller.orch, head.id) : null;
-      const list = args.blocks ?? (args.block === undefined ? undefined : [args.block]);
-      if (old && Array.isArray(list) && old.blocks.length + list.length > REPORTS.blocks) throw fault('REPORT_LIMIT', `A report holds ${REPORTS.blocks} blocks and yours has ${old.blocks.length}. Keep what matters.`, 409);
-      const id = old?.id ?? newId(), blocks = await build(caller, id, list, REPORTS.perCall), title = optional(args.title, 'title', 120);
-      const verdict = args.verdict === undefined ? old?.verdict : line(args.verdict, 'verdict', REPORTS.verdict, 'the report'), report = { id, orchId: caller.orch, taskId: runner.taskId, title: title ?? old?.title ?? flat(runner.title, 120), ...(verdict && { verdict }), by: { kind: 'runner', id: runner.id, title: runner.title }, createdAt: old?.createdAt ?? now(), updatedAt: now(), blocks: [...(old?.blocks ?? []), ...blocks] };
-      await save(caller.orch, report);
-      await record(caller.orch, report, draft => { const item = draft.runners.find(found => found.id === runner.id); if (item) item.reportId = id; });
+    append: (caller, args) => queue(() => add(caller, args)),
+    // The pictures the reports of a task hold, newest report first: [{ report, title, blocks: [numbers] }]. A decision about pictures must show some of
+    // them (rich.js cardGap), and its refusal names these numbers.
+    async pictures(orchId, taskId) {
+      const found = [];
+      for (const head of (await heads(orchId)).filter(item => item.taskId === taskId).sort((a, b) => b.updatedAt - a.updatedAt)) {
+        const report = await load(orchId, head.id).catch(() => null), blocks = (report?.blocks ?? []).flatMap((block, index) => block.type === 'media' ? [index + 1] : []);
+        if (blocks.length) found.push({ report: head.id, title: flat(head.title, 60), blocks });
+      }
+      return found;
+    },
+    // A runner's turn ended (runners.js): the pictures and videos its last message shows (chatShown) that no report of its task holds go into its report, so
+    // what it showed only in its chat is on the board too. A decision of that task that waits with no evidence gets them as its evidence: they are what the
+    // runner showed with the question. A file that is gone, or that a report may not hold, is left out. Returns { report, blocks } or null.
+    chatMedia: (orchId, runner, text) => queue(async () => {
+      const shown = chatShown(text);
+      if (!shown.length || !runner?.taskId) return null;
+      const held = new Set();
+      for (const head of (await heads(orchId)).filter(item => item.taskId === runner.taskId)) for (const block of (await load(orchId, head.id).catch(() => null))?.blocks ?? []) if (block.type === 'media') held.add(block.url ?? String(block.name ?? '').toLowerCase());
+      const key = item => item.url ?? path.basename(item.path.replaceAll('\\', '/')).toLowerCase(), caller = { orch: orchId, role: 'runner', projectId: runner.projectId, chatId: runner.id };
+      let report = null, numbers = [];
+      for (const item of shown.slice(0, REPORTS.perCall)) {
+        if (held.has(key(item))) continue;
+        held.add(key(item));
+        const done = await add(caller, { blocks: [{ type: 'media', ...(item.url ? { url: item.url } : { path: item.path }), ...(item.alt && { alt: item.alt }) }] }).catch(() => null);
+        if (!done) continue;
+        if (done.report !== report) { report = done.report; numbers = []; }
+        numbers.push(done.blocks);
+      }
+      if (!report) return null;
+      const proof = { report, blocks: numbers.slice(0, RICH.evidence) };
+      await store.mutate(orchId, draft => {
+        const task = draft.tasks.find(item => item.id === runner.taskId), waits = task?.blockedOn?.kind === 'user_decision' && !task.blockedOn.evidence;
+        if (waits) task.blockedOn.evidence = proof;
+        for (const ask of draft.asks ?? []) {
+          const mine = ask.taskId === runner.taskId ? waits : ask.by === runner.id && ask.options?.length;
+          if (!mine || ask.evidence || !['open', 'queued'].includes(ask.state)) continue;
+          ask.evidence = proof;
+          if (ask.extra) ask.extra.evidence = proof;
+        }
+      });
+      await store.journal(orchId, { kind: 'chat_media', runner: runner.id, task: runner.taskId, report, blocks: numbers.length }).catch(() => {});
       host.changed();
-      return { report: id, blocks: report.blocks.length, added: blocks.length === 1 ? String(report.blocks.length) : `${report.blocks.length - blocks.length + 1}-${report.blocks.length}`, note: 'The user sees it on the board now. Do not repeat it in a message.' };
+      return { report, blocks: numbers };
     }),
     // ADE's own words on a task, as one text block (autopost.js, runners.js): the answer an orchestrator gave in words only, or a runner's last words when it made
     // no report. With `runner` (the runner whose report this is) nothing is made when the task already has a report.
@@ -275,7 +340,7 @@ export function createReports({ store, host, now = Date.now, newId = randomUUID 
 
   const text = { type: 'string' };
   const blockSchema = { type: 'object', properties: { type: { type: 'string', enum: BLOCK_TYPES }, text, path: text, url: text, alt: text, title: text, html: text, spec: {}, items: { type: 'array', items: { type: 'object' } }, base: text, head: text, before: text, after: text, runner: text, label: text, report: text, task: text, note: text, fold: text }, required: ['type'] };
-  const BLOCKS = `Blocks, each { type, ... }: "text" { text } Markdown, a few lines (up to ${REPORTS.plain} characters unless it is in a fold); "media" { path, alt } a picture or video file (png, jpg, gif, webp, avif, mp4, webm) of the working folder or of $ADE_MEDIA_DIR, copied into the report (or { url } for an https address); "ui" { spec } the JSON array of a \`\`\`ui fence (stats, chart, steps); "html" { html } one self-contained fragment as in an \`\`\`ade-ui fence, for something the user can try; "app" { url, title } an app that is running on this computer (http://localhost:PORT/...), shown live while it runs; "diff" { path, base, head } what changed in a file, read now and kept (base defaults to HEAD, head to the file as it is on disk; for a change already committed use base "HEAD~1", head "HEAD"; without Git give "before" and "after" texts); "metrics" { items: [{ label, value, sub, tone }] } numbers, tone one of ${TONES.join(', ')}; "link" { label, url | report | task, note? } a chip that opens an https page, another report or a task: link instead of writing an address or "see the report". Any block may carry "fold": "a few words": blocks that follow one another with the same fold are folded behind one line the user opens, so the grounds, the process and the long text go there and what the user must see stays on top. The report's first block is its conclusion.`;
+  const BLOCKS = `Blocks, each { type, ... }: "text" { text } Markdown, a few lines (up to ${REPORTS.plain} characters unless it is in a fold); "media" { path, alt } a picture or video file (png, jpg, gif, webp, avif, mp4, webm) of the working folder or of $ADE_MEDIA_DIR, copied into the report (or { url } for an https address); "ui" { spec } the JSON array of a \`\`\`ui fence (stats, chart, steps); "html" { html } one self-contained fragment as in an \`\`\`ade-ui fence, for something the user can try; "app" { url, title } an app that is running on this computer (http://localhost:PORT/...), shown live while it runs; "diff" { path, base, head } what changed in a file, read now and kept (base defaults to HEAD, head to the file as it is on disk; for a change already committed use base "HEAD~1", head "HEAD"; without Git give "before" and "after" texts); "metrics" { items: [{ label, value, sub, tone }] } numbers (value up to 40 characters, sub up to 80), tone one of ${TONES.join(', ')}; "link" { label, url | report | task, note? } a chip that opens an https page, another report or a task: link instead of writing an address or "see the report". Any block may carry "fold": "a few words" (up to ${REPORTS.fold} characters): blocks that follow one another with the same fold are folded behind one line the user opens, so the grounds, the process and the long text go there and what the user must see stays on top. The report's first block is its conclusion.`;
   // What a block that is not text comes to in report_read: its kind and where it is (its number and, for a file, its name), not its content.
   const outline = (block, number) => {
     const head = { number, type: block.type };
@@ -321,8 +386,8 @@ export function createReports({ store, host, now = Date.now, newId = randomUUID 
     inputSchema: { type: 'object', properties: { task_id: text, title: text, verdict: text, report: text, blocks: { type: 'array', items: blockSchema } }, required: ['task_id', 'title', 'blocks'], additionalProperties: false },
     run: (caller, args) => api.publish(caller, args) });
   defineTool({ name: 'report_block', roles: ['runner'],
-    description: `Add blocks to the report of your task: the user sees them on the board at once, without your orchestrator in between. Show the result instead of describing it, as you go: a screenshot or a recording of it working, something to try, the running app, numbers, the diff, with the conclusion as the first block and the grounds in folds. blocks: 1 to ${REPORTS.perCall} per call (a report holds ${REPORTS.blocks}); title: a few words for the report (first call); verdict: the report's result in one line of up to ${REPORTS.verdict} characters, shown in the list. The answer names the number of each block you added: a card can show those blocks (ask_user evidence). ${BLOCKS}`,
-    inputSchema: { type: 'object', properties: { title: text, verdict: text, blocks: { type: 'array', items: blockSchema } }, required: ['blocks'], additionalProperties: false },
+    description: `Add blocks to the report of your task: the user sees them on the board at once, without your orchestrator in between. Show the result instead of describing it, as you go: a screenshot or a recording of it working, something to try, the running app, numbers, the diff, with the conclusion as the first block and the grounds in folds. blocks: 1 to ${REPORTS.perCall} per call, so a longer report takes several calls (a report holds ${REPORTS.blocks}; blocks that do not fit open the next report of the same task by themselves, and new_report: true opens one on purpose, for a new round or another subject: the answer names the report they went to); title: a few words for the report (first call); verdict: the report's result in one line of up to ${REPORTS.verdict} characters, shown in the list. The answer names the number of each block you added: a card can show those blocks (ask_user evidence). ${BLOCKS}`,
+    inputSchema: { type: 'object', properties: { title: text, verdict: text, new_report: { type: 'boolean' }, blocks: { type: 'array', items: blockSchema } }, required: ['blocks'], additionalProperties: false },
     run: (caller, args) => api.append(caller, args) });
   return api;
 }

@@ -12,6 +12,7 @@ import { ChatUiContext } from '../UiFrame';
 import { useFlip, usePresence, type Present } from './motion';
 import { PurgeButton } from './Closed';
 import { aboutTask, Command, Evidence, FactTiles, isTyping, LinkChips, Prose, Reply, speakAbout } from './Rich';
+import { Pages, pagesOf } from './Pages';
 import type { InboxApi, InboxApproval, InboxAsk } from './Inbox';
 import type { LaterApi, useSeen } from './topics-data';
 import { ago, checkOf, currentReport, gapsOf, outcomeOf, reportOf, resultCounts, taskName, type Turn, type TurnKind, type Topic } from './topics';
@@ -40,7 +41,15 @@ const approvalLine = (approval: InboxApproval['approval']) => {
   const input = approval.input ?? {};
   return String(input.command ?? input.file_path ?? input.notebook_path ?? input.url ?? input.pattern ?? input.path ?? '') || JSON.stringify(input).slice(0, 400);
 };
-const approvalName = (approval: InboxApproval['approval']) => approval.mcp ? `${approval.mcp.server} ${approval.mcp.tool}` : approval.tool;
+// The chips of a question: the asker's own, then a way to the whole report its pictures come from. A question that shows no evidence (asked before a decision
+// about pictures had to show them, or about no picture at all) still leads to the newest reports of its task, so "the reference is nowhere" cannot happen.
+export function askLinks(ask: Pick<InboxAsk, 'links' | 'evidence' | 'taskId'>, board: Pick<Board, 'reports'>) {
+  const given = ask.links ?? [], linked = new Set(given.map(link => link.report));
+  const more = ask.evidence ? board.reports.filter(report => report.id === ask.evidence!.report).map(report => ({ label: '보고서 전체 보기', report: report.id }))
+    : ask.taskId ? board.reports.filter(report => report.taskId === ask.taskId).sort((a, b) => b.updatedAt - a.updatedAt).slice(0, 2).map(report => ({ label: `보고서: ${report.title.length > 24 ? `${report.title.slice(0, 23)}…` : report.title}`, report: report.id })) : [];
+  return [...given, ...more.filter(link => !linked.has(link.report))];
+}
+const approvalName =(approval: InboxApproval['approval']) => approval.mcp ? `${approval.mcp.server} ${approval.mcp.tool}` : approval.tool;
 // Whether allowing can also switch the runner to auto mode, as the chat's own approval card offers (ChatPane: Claude at once, Codex from its next turn).
 const autoOf = (item: InboxApproval) => item.modes.includes('auto') && item.permissionMode !== 'auto' ? item.runner.agent === 'claude' ? 'now' as const : item.runner.agent === 'codex' ? 'nextTurn' as const : undefined : undefined;
 // An approval the decision card answers with allow or deny; the rest (a plan to approve, the agent's own questions) keep the chat's own card inside it.
@@ -139,6 +148,7 @@ const Card = memo(function Card(props: CardProps) {
         {summary && <Prose className="tp-res-sum" text={summary} />}</div>
       {check?.length ? <div className="tp-res-check"><small>확인할 것</small><ul>{check.map((item, index) => <li key={index}><Prose text={item} /></li>)}</ul></div> : null}
       {gaps?.length ? <div className="tp-res-gap"><small>확인하지 못한 것</small><ul>{gaps.map((item, index) => <li key={index}><Prose text={item} /></li>)}</ul></div> : null}
+      <Pages pages={pagesOf([task])} />
       {shown && <Evidence board={board} orch={orch} evidence={shown} settings={settings} noText />}
       <LinkChips links={links} board={board} orch={orch} />
       <Reply sendKey={settings.chatSendKey} draft={turn.key} label="이 결과에 대해 쓰기" placeholder="이 결과에 대해 묻거나 고칠 것을 쓰세요" actions={[{ label: '묻기', run: words => tell(`${aboutTask(task)}에 대해 묻습니다: ${words}`) }, { label: '다시 시키기', run: redo }]} />
@@ -188,7 +198,7 @@ const Card = memo(function Card(props: CardProps) {
     {explain && <Prose className="tp-dec-sum" text={explain} />}
     <FactTiles facts={ask.facts} />
     {ask.evidence && <Evidence board={board} orch={orch} evidence={ask.evidence} settings={settings} />}
-    <LinkChips links={ask.links} board={board} orch={orch} />
+    <LinkChips links={askLinks(ask, board)} board={board} orch={orch} />
     {ask.steps?.length ? <ol className="tp-do">{ask.steps.map((step, index) => <li key={index}><Prose text={step.text} />{step.command && <Command text={step.command} />}</li>)}</ol> : null}
     {ask.then?.length ? <div className="tp-then"><small>이어서 하는 일</small><div>{ask.then.map((item, index) => <span key={index}>{item}</span>)}</div></div> : null}
   </>;

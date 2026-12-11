@@ -10,7 +10,8 @@ import path from 'node:path';
 import { promisify } from 'node:util';
 import { createOrchStore } from '../apps/local-server/src/orchestration/store.js';
 import { createLedger } from '../apps/local-server/src/orchestration/ledger.js';
-import { createReports, lineCounts, REPORTS } from '../apps/local-server/src/orchestration/reports.js';
+import { chatShown, createReports, lineCounts, REPORTS } from '../apps/local-server/src/orchestration/reports.js';
+import { RICH, cardGap, evidence } from '../apps/local-server/src/orchestration/rich.js';
 import { appFrameCsp, appFrameHtml, appUrl } from '../apps/local-server/src/orchestration/app-frame.js';
 import { orchConfig } from '../apps/local-server/src/orchestration/settings.js';
 import { callTool, toolsFor } from '../apps/local-server/src/orchestration/tools.js';
@@ -37,7 +38,7 @@ async function rig(t) {
   const chatAt = cwd => ({ cwd, mediaDir: null, state: () => ({ cwd }) });
   chats.set(`home|${entry.chatId}`, chatAt(store.homeDir(entry.id))); chats.set('p1|run-1', chatAt(repo));
   await fs.mkdir(store.homeDir(entry.id), { recursive: true });
-  createLedger({ store, host: { runners: async () => [], changed: () => {} } });
+  createLedger({ store, host: { runners: async () => [], changed: () => {}, pictures: (orchId, taskId) => reports.pictures(orchId, taskId) } });
   const reports = createReports({ store, now: () => ++clock, newId: () => `report-${++ids}`, host: {
     chat: (projectId, chatId) => chats.get(`${projectId}|${chatId}`),
     media: (place, wanted) => openProjectMedia(new LocalWorkspace(place.cwd), wanted, place.activeCwd),
@@ -90,7 +91,8 @@ test('a runner\'s blocks make the report of its task, and later calls add to it'
   assert.equal((await r.reports.read(r.entry.id, 'report-1')).blocks.length, 4);
   // A report has room for so many blocks.
   for (let at = 0; at < 3; at++) await r.block({ blocks: Array.from({ length: 12 }, (_, index) => ({ type: 'text', text: `줄 ${at}-${index}` })) });
-  await assert.rejects(r.block({ blocks: [{ type: 'text', text: '넘침' }] }), { code: 'REPORT_LIMIT' });
+  // Blocks that do not fit open the next report of the task instead of being refused.
+  assert.equal((await r.block({ blocks: [{ type: 'text', text: '넘침' }] })).new_report, true);
 });
 
 test('a runner on no task has no report; one moved to another task starts a new report', async t => {
@@ -288,4 +290,87 @@ test('a report leads with its conclusion: a one-line verdict, long text behind a
   // Without a verdict, the first sentence of the first text is the one line.
   const second = await r.reports.read(r.entry.id, made.report);
   assert.ok(second.title);
+});
+test('a full report is not a dead end: the next blocks open another report of the same task, and new_report opens one on purpose', async t => {
+  const r = await rig(t);
+  for (let at = 0; at < 4; at++) await r.block({ blocks: Array.from({ length: 10 }, (_, index) => ({ type: 'text', text: `줄 ${at}-${index}` })) });
+  const first = (await r.store.ledger(r.entry.id)).runners[0].reportId;
+  assert.equal((await r.reports.read(r.entry.id, first)).blocks.length, REPORTS.blocks);
+  // Seen: a runner refused here three times showed its pictures in its chat only. Now the blocks go on in a second report, numbered from 1.
+  await fs.writeFile(path.join(r.repo, 'render.png'), PNG);
+  const more = await r.block({ blocks: [{ type: 'text', text: '컨셉 3안 렌더' }, { type: 'media', path: 'render.png', alt: '렌더' }] });
+  assert.notEqual(more.report, first);
+  assert.deepEqual([more.blocks, more.added, more.new_report], [2, '1-2', true]);
+  assert.match(more.note, /had no room[\s\S]*numbered from 1[\s\S]*"evidence"/);
+  let ledger = await r.store.ledger(r.entry.id);
+  assert.deepEqual(ledger.tasks[0].reportIds, [first, more.report]);
+  assert.equal(ledger.runners[0].reportId, more.report);
+  assert.match(ledger.reports.find(item => item.id === more.report).title, /\(2\)$/);
+  assert.equal((await r.reports.read(r.entry.id, first)).blocks.length, REPORTS.blocks, 'the full report is untouched');
+  // The next call goes on in the new one.
+  assert.deepEqual([(await r.block({ blocks: [{ type: 'text', text: '이어서' }] })).report, (await r.reports.read(r.entry.id, more.report)).blocks.length], [more.report, 3]);
+  // On purpose: a new round gets its own report, with the title given.
+  const round = await r.block({ new_report: true, title: '2차 시안', blocks: [{ type: 'text', text: '새 라운드' }] });
+  ledger = await r.store.ledger(r.entry.id);
+  assert.deepEqual([round.new_report, round.blocks, ledger.reports.find(item => item.id === round.report).title, ledger.tasks[0].reportIds.length], [true, 1, '2차 시안', 3]);
+  await assert.rejects(r.block({ new_report: 'yes', blocks: [{ type: 'text', text: 'x' }] }), { code: 'INVALID_INPUT' });
+  // The pictures of the task's reports, newest report first, by block number.
+  assert.deepEqual((await r.reports.pictures(r.entry.id, 'task-aaaa')).map(item => [item.report, item.blocks]), [[more.report, [2]]]);
+  assert.deepEqual(await r.reports.pictures(r.entry.id, 'task-bbbb'), []);
+});
+
+test('pictures a runner showed only in its chat go into its report, and onto the decision that waits without evidence', async t => {
+  const r = await rig(t), fence = (src, alt) => ['```ade-media', JSON.stringify({ type: 'image', src, alt }), '```'].join('\n');
+  assert.deepEqual(chatShown(`렌더입니다.\n\n${fence('a.png', '평소')}\n\n![크리스마스](b.png)\n\n글 안의 ![x](c.png) 는 아니다\n${fence('http://x/y.png')}\n![웹](https://example.com/z.png)`),
+    [{ path: 'a.png', alt: '평소' }, { path: 'b.png', alt: '크리스마스' }, { url: 'https://example.com/z.png', alt: '웹' }]);
+  await fs.writeFile(path.join(r.repo, 'a.png'), PNG); await fs.writeFile(path.join(r.repo, 'b.png'), PNG); await fs.writeFile(path.join(r.outside, 'secret.png'), PNG);
+  await r.block({ blocks: [{ type: 'text', text: '결론' }, { type: 'media', path: 'a.png' }] });
+  await r.store.mutate(r.entry.id, ledger => {
+    ledger.tasks[0].status = 'waiting'; ledger.tasks[0].blockedOn = { kind: 'user_decision', what: '컨셉 고르기', since: 1 };
+    ledger.asks.push({ id: 'ask-1', kind: 'question', by: 'orchestrator', taskId: 'task-aaaa', question: '컨셉 고르기', options: [{ label: 'A' }, { label: 'B' }], extra: {}, state: 'open', at: 1 },
+      { id: 'ask-2', kind: 'question', by: 'orchestrator', taskId: 'task-bbbb', question: '다른 일', options: [{ label: 'A' }, { label: 'B' }], state: 'open', at: 1 });
+  });
+  const runner = (await r.store.ledger(r.entry.id)).runners[0];
+  // a.png is in the report already; the file outside the folder and the one that is gone are left out; b.png goes in.
+  const moved = await r.reports.chatMedia(r.entry.id, runner, `${fence('a.png')}\n${fence(path.join(r.repo, 'b.png'), '크리스마스')}\n${fence(path.join(r.outside, 'secret.png'))}\n${fence('gone.png')}`);
+  assert.deepEqual(moved, { report: 'report-1', blocks: [3] });
+  const report = await r.reports.read(r.entry.id, 'report-1'), ledger = await r.store.ledger(r.entry.id);
+  assert.deepEqual([report.blocks.length, report.blocks[2].type, report.blocks[2].name, report.blocks[2].alt], [3, 'media', 'b.png', '크리스마스']);
+  assert.deepEqual(ledger.tasks[0].blockedOn.evidence, { report: 'report-1', blocks: [3] });
+  assert.deepEqual([ledger.asks[0].evidence, ledger.asks[0].extra.evidence, ledger.asks[1].evidence], [{ report: 'report-1', blocks: [3] }, { report: 'report-1', blocks: [3] }, undefined]);
+  // Shown again, or nothing to show: nothing changes. A decision that already names its evidence keeps it.
+  assert.equal(await r.reports.chatMedia(r.entry.id, runner, fence('b.png')), null);
+  assert.equal(await r.reports.chatMedia(r.entry.id, runner, '그림 없음'), null);
+  assert.equal((await r.reports.read(r.entry.id, 'report-1')).blocks.length, 3);
+});
+
+test('a decision about pictures shows them: the card is refused with the block numbers to put in evidence', () => {
+  const pictures = [{ report: 'f97a4fa0', title: '로비 컨셉 웹 이미지 레퍼런스', blocks: [3, 4, 5, 14, 23] }];
+  // The card the user could not decide from (real case): one line that points at pictures, no evidence, no link.
+  const seen = { decision: true, summary: '컨셉 3안 렌더와 웹 레퍼런스 21장을 보고 방향을 정해 주세요.', prose: '컨셉 3안 렌더와 웹 레퍼런스 21장을 보고 방향을 정해 주세요. 레퍼런스가 가장 풍부하고 4차안과 잘 맞음', reports: 3 };
+  assert.match(cardGap({ ...seen, pictures }), /about pictures[\s\S]*"evidence"[\s\S]*report f97a4fa0 "로비 컨셉 웹 이미지 레퍼런스": blocks 3, 4, 5, 14, 23/);
+  assert.equal(cardGap({ ...seen, pictures, evidence: { report: 'f97a4fa0', blocks: [3, 14, 23] } }), '');
+  // Not a decision about pictures, or a task with none: nothing to show.
+  assert.equal(cardGap({ ...seen, pictures: [] }), '');
+  assert.equal(cardGap({ decision: true, summary: 'PR #12를 병합할까요?', prose: 'PR #12를 병합할까요? 시험은 통과했습니다', reports: 1, pictures }), '');
+  assert.equal(cardGap({ decision: false, summary: '렌더를 올렸습니다', prose: '렌더를 올렸습니다', reports: 1, pictures }), '');
+  // A card shows up to six blocks.
+  assert.equal(RICH.evidence, 6);
+  assert.deepEqual(evidence({ report: 'f97a4fa0', blocks: [3, 4, 5, 14, 15, 23] }).blocks.length, 6);
+  assert.throws(() => evidence({ report: 'f97a4fa0', blocks: [1, 2, 3, 4, 5, 6, 7] }), { code: 'INVALID_INPUT' });
+});
+test('task_upsert and task_done refuse a decision about pictures that shows none, and take it with evidence', async t => {
+  const r = await rig(t);
+  await fs.writeFile(path.join(r.repo, 'a.png'), PNG);
+  await r.block({ title: '컨셉 렌더', blocks: [{ type: 'text', text: '결론' }, { type: 'media', path: 'a.png' }, { type: 'media', path: 'a.png' }] });
+  const call = (caller, name, args) => callTool(caller, name, args).then(answer => answer.value);
+  const wait = { kind: 'user_decision', what: '로비 전체 컨셉 고르기', summary: '컨셉 3안 렌더와 웹 레퍼런스 21장을 보고 방향을 정해 주세요.', options: [{ label: 'A', description: '중세' }, { label: 'B', description: '판타지' }] };
+  const refused = { code: 'INVALID_INPUT', message: /about pictures[\s\S]*report report-1 "컨셉 렌더": blocks 2, 3/ };
+  await assert.rejects(call(r.orch, 'task_upsert', { task: 'task-aaaa', blocked_on: wait }), refused);
+  await assert.rejects(call(r.runner, 'task_done', { summary: '렌더를 올림', blocked_on: wait }), refused);
+  // A task with no picture, and a decision that is not about one, are asked as before.
+  assert.equal((await call(r.orch, 'task_upsert', { task: 'task-bbbb', blocked_on: wait })).status, 'waiting');
+  const shown = await call(r.orch, 'task_upsert', { task: 'task-aaaa', blocked_on: { ...wait, evidence: { report: 'report-1', blocks: [2, 3] } } });
+  assert.equal(shown.status, 'waiting');
+  assert.deepEqual((await r.store.ledger(r.entry.id)).tasks[0].blockedOn.evidence, { report: 'report-1', blocks: [2, 3] });
 });

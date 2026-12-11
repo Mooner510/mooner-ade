@@ -4,7 +4,7 @@
 // Pure checks: nothing here reads the ledger. A link to a report or a task is an id; the screen shows no chip for one that is gone.
 import { fault } from '../files.js';
 
-export const RICH = { title: 80, summary: 140, result: 200, label: 40, links: 6, facts: 6, evidence: 4, steps: 6, then: 6, note: 600, detail: 600, command: 200, points: 4, point: 160 };
+export const RICH = { title: 80, summary: 140, result: 200, label: 40, links: 6, facts: 6, evidence: 6, steps: 6, then: 6, note: 600, detail: 600, command: 200, points: 4, point: 160 };
 const TONES = ['ok', 'warn', 'err', 'info'], ID = /^[\w-]{4,64}$/;
 
 // A one-line text: refused when it is longer than `max`, with what to do about it.
@@ -62,9 +62,15 @@ export function evidence(value, name = 'evidence') {
 // no grounds at all (no summary, no detail, no numbers, no pictures) is refused, and so is a text that sends the user to a report instead of showing it: the link
 // stays a help, the blocks that decide go into `evidence`. Returns the reason to refuse, or '' when the card is enough.
 const POINTS = /보고서|리포트|\breport\b|아티팩트|artifact|스크린샷|screenshot|전·후 화면|before and after/i;
-export function cardGap({ decision, summary, detail, facts, evidence, prose, reports }) {
+// Words for something the user has to see to choose (seen: "컨셉 3안 렌더와 웹 레퍼런스 21장을 보고 방향을 정해 주세요" on a card with no picture and no link,
+// while the task's reports held 37 pictures). A decision whose text is about pictures, on a task whose reports hold some, shows them: `pictures` is that list
+// (reports.js pictures: [{ report, title, blocks }]), and the refusal names the block numbers so the asker has nothing to look up.
+const PICTURES = /그림|이미지|사진|영상|렌더|시안|목업|레퍼런스|캡처|녹화|\b(?:images?|pictures?|photos?|videos?|renders?|mock-?ups?|recordings?|references?)\b/i;
+const listed = pictures => pictures.slice(0, 4).map(item => `report ${item.report} "${item.title}": blocks ${item.blocks.slice(0, 24).join(', ')}`).join('; ');
+export function cardGap({ decision, summary, detail, facts, evidence, prose, reports, pictures }) {
   if (decision && !summary && !detail && !facts?.length && !evidence) return 'A question with choices must hold what decides it, or the user has to go and look: give "summary" (one line of what hangs on it) and "detail" (up to 600 characters, shown with it: what changed, what was checked and what was not, what each choice costs), or "facts" or "evidence".';
   if (reports > 0 && !evidence && POINTS.test(prose ?? '')) return 'Your text sends the user to a report. Show it instead: put the blocks that decide this into "evidence" { report, blocks } (the report_block numbers of the pictures, the diff or the numbers) and say in a sentence what they show. A link alone does not stand in for the content.';
+  if (decision && !evidence && pictures?.length && PICTURES.test(prose ?? '')) return `Your text is about pictures the user has to see to choose, and the card shows none: the user decides from the card alone. Put the ones that decide into "evidence" { report, blocks } (up to ${RICH.evidence} blocks of one report; the rest stays a chip away). Pictures of this task: ${listed(pictures)}. A picture that is in no report yet goes into one first (a runner: report_block; an orchestrator: report_publish with "runner").`;
   return '';
 }
 

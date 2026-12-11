@@ -13,6 +13,7 @@ import { useFolds } from './Decisions';
 import { Now, SeatChip, TopicChips, topicTint, hm as when } from './TopicParts';
 import { nowOf } from './TopicBoard';
 import { ContentTab, StepsTab } from './WorkTabs';
+import { Pages, pagesOf } from './Pages';
 import type { LaterApi, useSeen } from './topics-data';
 import { parseBrief, reportOf, roundOf, seatOf, seatTask, stepsOf, SUB_LABEL, type SubState, type Topic, type Turn } from './topics';
 import type { Board, Orchestrator } from './store';
@@ -47,6 +48,7 @@ export const TopicView = memo(function TopicView({ orch, board, topic: whole, ta
   const topic = useMemo(() => narrowTopic(whole, taskId, board), [whole, taskId, board]), only = topic !== whole ? topic.subs[0] : undefined;
   const tab = shownTab(asked);
   const tasks = whole.subs.filter(sub => sub.task), verdict = only?.task ? reportOf(board, only.task.id)?.verdict : undefined;
+  const pages = useMemo(() => pagesOf(topic.subs.map(sub => sub.task)), [topic]);
   const brief = useMemo(() => parseBrief(topic.record?.understanding ?? ''), [topic.record?.understanding]);
   const live = topic.turns.filter(turn => !turn.later);
   const round = roundOf(stepsOf(topic)), seat = seatOf(topic);
@@ -81,6 +83,8 @@ export const TopicView = memo(function TopicView({ orch, board, topic: whole, ta
     </nav>}
     {only?.task && tasks.length > 1 && <section className="tp-taskbox" aria-label="이 작업"><h4>이 작업 <small>{SUB_LABEL[only.state]}</small></h4>{(verdict || only.task.summary || only.line) && <p>{verdict || only.task.summary?.split('\n')[0] || only.line}</p>}</section>}
     {def && <p className="tp-lede">{def}</p>}
+    {/* Pages published for this work (an Artifact): its result as the user opens it, above the tabs while the work goes on and after. */}
+    <Pages pages={pages} />
     {/* The step the work is on is a line of progress: when something waits on the user (a decision, a new result) that comes first and the step is left to the 단계 tab. */}
     {!live.length && <div className="tp-stat">
       <Now topic={topic} line={nowOf(topic)} />

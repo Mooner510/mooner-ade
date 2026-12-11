@@ -70,7 +70,15 @@ test('the tools: tasks and decisions for an orchestrator, task_done for a runner
   // What a chat uses every turn comes with the session instead of a tool search first.
   for (const [role, name] of [['orchestrator', 'runner_start'], ['orchestrator', 'overview'], ['runner', 'task_step'], ['runner', 'task_done']]) assert.deepEqual(toolsFor(role).find(tool => tool.name === name)._meta, { 'anthropic/alwaysLoad': true }, name);
   assert.equal(toolsFor('orchestrator').find(tool => tool.name === 'runner_limits')._meta, undefined, 'a rare one is still searched for');
-  assert.match(RUNNER_PROMPT, /call task_done with one or two lines/);
+  assert.match(RUNNER_PROMPT, /call task_done with a one-line summary/);
+  // The prompts and the tools say the same thing once: a summary is one line everywhere (a longer one is refused), and a task is not "one per request".
+  for (const prompt of [RUNNER_PROMPT, ORCHESTRATOR_PROMPT]) assert.doesNotMatch(prompt, /summary of a line or two|task_done with one or two lines/);
+  const described = (role, name) => toolsFor(role).find(tool => tool.name === name).description;
+  assert.doesNotMatch(described('orchestrator', 'task_upsert'), /one task per request of the user/);
+  // A limit that refuses a call is written where the call is made (seen in real runs: "facts.sub" over 40 characters and more than 4 evidence blocks were refused 20 times).
+  for (const [role, name] of [['orchestrator', 'task_upsert'], ['runner', 'task_done']]) assert.match(described(role, name), /label and value up to 24 characters, sub up to 40[\s\S]*1 to 6 block numbers/, name);
+  assert.match(described('orchestrator', 'task_upsert'), /to-do list \(up to 30\)/);
+  assert.match(described('orchestrator', 'decision_log'), /up to 600 characters/);
   // One runner per repository: a runner never reaches into another one (measured: 117 of 120 commands started with cd in a runner that did three).
   assert.match(ORCHESTRATOR_PROMPT, /One runner works in one repository[^\n]*one runner per repository[^\n]*task_id for the others/);
   assert.match(RUNNER_PROMPT, /You work in this one repository[^\n]*never edit it\. Never make a git worktree yourself[^\n]*task_done/);
