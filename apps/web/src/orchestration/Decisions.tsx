@@ -117,7 +117,8 @@ const Card = memo(function Card(props: CardProps) {
     // to check, what could not be checked) and the numbers or pictures that show it. What the orchestrator told the runner ("맡긴 일"), an earlier round's
     // report, and the lines that only say what was not to be done or prove the worker's own step stay on the task's page ("결과 보기").
     const task = turn.task, report = reportOf(board, task.id), now = currentReport(board, task), links = [...(task.links ?? []), ...(report && !task.links?.some(link => link.report === report.id) ? [{ label: '보고서', report: report.id }] : [])];
-    const line = task.outcome || now?.verdict, summary = task.summary && task.summary.trim() !== line?.trim() ? task.summary : undefined;
+    // The headline: what is in place, else this round's report conclusion, else the summary itself; the summary under it only when it says more.
+    const line = task.outcome || now?.verdict || task.summary, summary = task.summary && task.summary.trim() !== line?.trim() ? task.summary : undefined;
     const check = checkOf(task), gaps = gapsOf(task), counts = resultCounts(task);
     // The blocks that show it: the ones it named, else (written before results named them) this result's report's first numbers and picture.
     const shown = task.evidence ?? (now && now.blocks > 0 ? { report: now.id, blocks: 'auto' as const } : undefined);
