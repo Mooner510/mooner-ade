@@ -5,7 +5,8 @@ import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { chatFolder } from './chat.js';
 import { fault } from './files.js';
-import { commitWorktree, conflictPrompt, integrateBranches, listChatWorktrees, mergePreview, mergeWorktree, predictConflicts, readOwnWorktree, removeWorktree, samePath, worktreeDiff, worktreeStatus, writeOwnWorktree } from './chat-worktree.js';
+import { commitWorktree, conflictPrompt, detectWorktree, integrateBranches, listChatWorktrees, mergePreview, mergeWorktree, predictConflicts, readOwnWorktree, removeWorktree, samePath, unpushedCount, worktreeDiff, worktreeStatus, writeOwnWorktree } from './chat-worktree.js';
+import { worktreeVerdict } from './orchestration/lifecycle.js';
 
 // A refused merge is an answer, not a failure: the screen shows why and what to do (and the agent bus passes it on).
 const BLOCKED = new Set(['MERGE_CONFLICT', 'ORIGIN_DIRTY', 'ORIGIN_BUSY', 'ORIGIN_DETACHED', 'ORIGIN_SAME_BRANCH', 'WORKTREE_DIRTY', 'WORKTREE_BUSY', 'WORKTREE_DETACHED', 'MERGE_FAILED']);
@@ -44,6 +45,27 @@ export function peerWorktree(chat) {
   if (!info) return null;
   const status = info.status ?? {};
   return { branch: info.branch, path: info.path, origin: info.origin, originBranch: status.originBranch ?? '', inside: info.inside, managed: info.managed, ahead: status.ahead ?? 0, behind: status.behind ?? 0, dirty: status.dirty ?? 0, merged: status.merged === true, conflicted: status.conflicted?.length ?? 0 };
+}
+
+// An ended runner's own worktree (orchestration/lifecycle.js): removed with its branch when nothing in it would be lost, else left with the reason.
+// The chat is opened only to move its conversation out of the worktree first (Claude's transcript follows it, so continuing it later works) and is
+// closed again when it was not open before. `open()` opens the chat in `project`, `close()` closes it.
+export async function tidyChatWorktree(project, chatId, { open, close }) {
+  const root = chatFolder(project.directory, chatId), own = await readOwnWorktree(root);
+  if (!own) return { none: true };
+  const found = await detectWorktree(own.path).catch(() => null);
+  if (!found || !samePath(found.path, own.path)) { await writeOwnWorktree(root, null); return { gone: true }; }
+  const info = { ...found, base: found.base || own.base || '' }, status = await worktreeStatus(info);
+  const verdict = worktreeVerdict(status, status.exists ? await unpushedCount(info, status.originHead) : 0);
+  if (verdict.gone) { await writeOwnWorktree(root, null); return { gone: true }; }
+  const branch = own.branch || found.branch;
+  if (verdict.keep) return { kept: verdict.keep, path: own.path, branch };
+  const wasOpen = project.chats.has(chatId);
+  await open();
+  try {
+    const done = await chatWorktreeRoute('chat/worktree/remove', { id: chatId, deleteBranch: true, by: 'agent' }, project);
+    return { removed: true, path: own.path, branch, branchDeleted: done.branchDeleted === true };
+  } finally { if (!wasOpen) await close().catch(() => {}); }
 }
 
 export async function chatWorktreeRoute(action, input, project) {

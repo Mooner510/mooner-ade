@@ -8,7 +8,7 @@ import { Background, BackgroundVariant, ControlButton, Controls, ReactFlow, Reac
 import '@xyflow/react/dist/style.css';
 import { basename } from '../api';
 import { Icon } from '../Icon';
-import { money, runnerMark, stepState, tokens, WAIT_KIND } from './Board';
+import { money, restMark, runnerMark, stepState, tokens, WAIT_KIND } from './Board';
 import { MOTION, reducedMotion } from './motion';
 import { clock, queueAct, SpendStops, WINDOW } from './QueueList';
 import { waitWords } from './TopicParts';
@@ -17,7 +17,7 @@ import { runnerCounts } from './status-model';
 import { retryBoard, type Board, type BoardJob, type BoardRunner, type OrchTask, type Orchestrator } from './store';
 import type { useSeen } from './topics-data';
 import { ago, roundOf, stepAt, stepWords, stepsOf, workAt, type Topic, type Turn } from './topics';
-import { buildRacks, runnerNumbers, settledRack, type Cell, type Item } from './space-racks';
+import { buildRacks, retiredRunner, runnerNumbers, settledRack, type Cell, type Item } from './space-racks';
 import { arrange, bayHeight, SECTION_HEAD, SECTION_PAD, type Slot, coreGrow, displayHeight, columnFor, listHeight, perColumn, plan, rackHeight, rowsOf, settle, titleHeight, wires, BAY, CORE_H, CORE_SCREEN, CORE_ID, CORE_W, CROWD, DONE_ID, LIGHTS_ID, ROWS, lightsHeight, LINES_PAD, QUEUE_ID, RETIRED_ID, UNIT_W, type Point, type Rack, type UnitState } from './space-layout';
 import { canvasMeasure, fitTitle, titleLines, type Measure } from './space-text';
 import { can } from '../transport';
@@ -154,6 +154,7 @@ function build(orch: Orchestrator, board: Board, topics: Topic[], turns: Turn[],
   const queueOpen = open.includes(QUEUE_ID), doneOpen = open.includes(DONE_ID), queueRaw = linesOf(queued, QUEUE_ROWS, queueOpen), doneRaw = linesOf(ended.map(cell => cellView(cell, now)), DONE_ROWS, doneOpen);
   const queue = { ...queueRaw, lines: queueRaw.lines.map((line, index, all) => ({ ...line, fit: fit.queue(line, Boolean(line.job) && can('orch/queue/run'), foldLabel(line, index === all.length - 1, queueOpen, Math.max(0, queued.length - QUEUE_ROWS))) })) };
   const done = { ...doneRaw, lines: doneRaw.lines.map((line, index, all) => ({ ...line, fit: fit.bay(line, foldLabel(line, index === all.length - 1, doneOpen, Math.max(0, ended.length - DONE_ROWS))) })) };
+  const alive = board.runners.filter(runner => !retiredRunner(runner));
   const crowded = racks.length > CROWD, rowCount = rowsOf(crowded), numbers = runnerNumbers(board.runners), tag = (runner: BoardRunner) => `R${numbers.get(runner.id) ?? '?'}`;
   // 랙 높이는 담은 것에 맞춘다: 그래서 먼저 각 랙의 내용을 만들고 그 모양으로 높이를 센다.
   // 베이에는 그 러너의 작업이 모두 꽂힌다: 맨 위가 지금 작업(표시창이 읽어 띄우는 베이), 그 아래 다음(예약된 메시지·이어서 맡을 작업), 맨 아래 지난 작업.
@@ -173,8 +174,8 @@ function build(orch: Orchestrator, board: Board, topics: Topic[], turns: Turn[],
     return { lines: shown.lines.map((line, index) => ({ ...line, slot: String(index + 1).padStart(2, '0') })), hidden: all.length - (expanded ? all.length : shown.lines.length) };
   };
   const built = racks.map(rack => {
-    // 스페이스 보기에서 쉬는 러너는 '완료'가 아니라 쉬는 중으로 읽힌다(Board.tsx runnerMark의 쉬는 중 문구).
-    const runner = rack.runner, mark = runner.state === 'parked' ? { label: '쉬는 중', tone: 'rest' as const, tip: '세션을 닫아 두었어요. 일을 다시 받으면 대화를 이어 갑니다' } : runnerMark(runner, rack.current?.task), bays = baysOf(rack, open.includes(rack.id));
+    // 스페이스 보기에서 쉬는 러너는 '완료'가 아니라 고정·쉬는 중으로 읽힌다(Board.tsx restMark). 끝난 러너는 서버가 종료해 랙이 없다.
+    const runner = rack.runner, mark = runner.state === 'parked' ? restMark(runner) : runnerMark(runner, rack.current?.task), bays = baysOf(rack, open.includes(rack.id));
     let lines = bays.lines;
     // 러너 채팅 이름은 작업 이름을 따라 붙어 작업 제목과 같아지기 쉽다: 머리줄에는 러너의 폴더 이름(목록·RunnerDrawer와 같은 값)을 쓴다.
     const rackMore = open.includes(rack.id) ? Math.max(0, baysOf(rack, false).hidden) : bays.hidden;
@@ -207,7 +208,7 @@ function build(orch: Orchestrator, board: Board, topics: Topic[], turns: Turn[],
   const settled = built.filter(item => item.settled).map(item => item.rack.id), inDone = new Set(placed ?? settled);
   const sized: Rack[] = built.map(item => ({ id: item.rack.id, born: item.rack.born, h: item.h, ...(inDone.has(item.rack.id) && { settled: true }) }));
   const slots = plan(sized, crowded, { ...(queued.length && { queue: listHeight(queue.lines.length, grown(queue.lines)) }), ...(ended.length && { done: listHeight(done.lines.length, grown(done.lines)) }),
-    ...(retired.length && { retired: open.includes(RETIRED_ID) ? listHeight(retired.length) : listHeight(0) - LINES_PAD }), ...(board.runners.length && { lights: lightsHeight(board.runners.length) }) });
+    ...(retired.length && { retired: open.includes(RETIRED_ID) ? listHeight(retired.length) : listHeight(0) - LINES_PAD }), ...(alive.length && { lights: lightsHeight(alive.length) }) });
   const byId = new Map(built.map(item => [item.rack.id, item]));
   const itemsOf = (cells: Partial<CellView & QueueLine>[]) => cells.map(cell => ({ ...(cell.topicId && { topicId: cell.topicId }), ...(cell.taskId && { taskId: cell.taskId }), ...(cell.state && !cell.next && { state: cell.state }), owner: Boolean(cell.owner) }));
   const strongest = (tones: (UnitState | undefined)[]) => (['stop', 'need', 'fresh'] as const).find(tone => tones.includes(tone));
@@ -220,7 +221,7 @@ function build(orch: Orchestrator, board: Board, topics: Topic[], turns: Turn[],
         items: queue.lines.map(line => ({ ...(line.topicId && { topicId: line.topicId }), ...(line.taskId && { taskId: line.taskId }), ...(line.tone && { state: line.tone }), owner: true })) };
     }
     if (slot.id === DONE_ID) return { id: DONE_ID, view: { kind: 'rack', name: '끝난 작업', label: '', tip: '', lines: done.lines, more: Math.max(0, ended.length - DONE_ROWS), open: open.includes(DONE_ID), crowded, count: ended.length }, state: 'done', title: '끝난 작업', h: slot.h, items: itemsOf(done.lines) };
-    if (slot.id === RETIRED_ID) return { id: RETIRED_ID, view: { kind: 'retired', open: open.includes(RETIRED_ID), runners: retired.map(runner => ({ id: runner.id, number: tag(runner), name: nameOf(runner), chat: runner.title, label: runnerMark(runner).label })) }, state: 'done', title: '종료된 러너', h: slot.h,
+    if (slot.id === RETIRED_ID) return { id: RETIRED_ID, view: { kind: 'retired', open: open.includes(RETIRED_ID), runners: retired.map(runner => ({ id: runner.id, number: tag(runner), name: nameOf(runner), chat: runner.title, label: runnerMark(runner).label, ...(runner.worktreeKept && { kept: runner.worktreeKept.why }) })) }, state: 'done', title: '종료된 러너', h: slot.h,
       items: open.includes(RETIRED_ID) ? retired.map(runner => ({ runnerId: runner.id })) : [] };
     const item = byId.get(slot.id)!;
     return { id: slot.id, view: item.view, state: item.state, ...(item.rack.mark && { mark: item.rack.mark }), title: item.name, wired: true, h: slot.h, items: itemsOf(item.items) };
@@ -251,10 +252,10 @@ function build(orch: Orchestrator, board: Board, topics: Topic[], turns: Turn[],
   // 확인할 것이 새 결과뿐이면 초록, 결정·물음(멈춘 사용 한도 포함)이 하나라도 있으면 주황.
   const fresh = chips.filter(chip => chip.kind === 'fresh').length, ask: UnitState = need > fresh ? 'need' : 'fresh', led: UnitState = need ? ask : counts.working || orch.status === 'working' ? 'run' : 'wait';
   // 불 하나가 러너 하나다: 그 러너가 서 있는 상태(Board.tsx runnerMark)의 색.
-  // 러너 표시등 판: 번호 순서로 모든 러너(종료된 러너는 꺼진 등으로 자리를 지켜 번호가 1부터 이어진다). 마우스를 올리면 어느 러너인지와 상태.
-  const lights = [...board.runners].sort((a, b) => (numbers.get(a.id) ?? 0) - (numbers.get(b.id) ?? 0)).map(runner => {
-    const gone = runner.state === 'archived' || Boolean(runner.detached), mark = runnerMark(runner, board.tasks.find(task => task.id === runner.taskId));
-    return { id: runner.id, n: tag(runner), ...(!gone && TONE[mark.tone] && { state: TONE[mark.tone] }), gone, tip: `${tag(runner)} ${nameOf(runner)}: ${gone ? mark.label : runner.state === 'parked' ? '쉬는 중' : mark.label}` };
+  // 러너 표시등 판: 번호 순서로 보드에 있는 러너만(종료된 러너는 아래 '종료된 러너' 칸에 접힌다. 번호는 종료된 러너까지 세어 바뀌지 않는다). 마우스를 올리면 어느 러너인지와 상태.
+  const lights = alive.sort((a, b) => (numbers.get(a.id) ?? 0) - (numbers.get(b.id) ?? 0)).map(runner => {
+    const mark = runner.state === 'parked' ? restMark(runner) : runnerMark(runner, board.tasks.find(task => task.id === runner.taskId));
+    return { id: runner.id, n: tag(runner), ...(TONE[mark.tone] && { state: TONE[mark.tone] }), gone: false, tip: `${tag(runner)} ${nameOf(runner)}: ${mark.label}` };
   });
   const running = board.tasks.filter(task => task.status === 'active' && !task.blockedOn).length;
   // 진행 줄 제목도 두 줄까지 접고, 늘어난 만큼 오케스트레이터가 아래로 길어진다.
@@ -340,7 +341,8 @@ function Legend() {
       <li>왼쪽 = 들어올 일, 가운데 = 오케스트레이터, 오른쪽 = 러너</li>
       <li>랙 = 러너, 큰 칸 = 지금 작업, 얇은 줄 = 다음과 지난 작업</li>
       <li>R번호 = 러너를 만든 순서(쉬거나 종료돼도 그대로)</li>
-      <li>흐린 랙 = 다 끝난 러너(쉬는 중이고 확인할 것과 남은 일 없음), 아래 '끝난 러너' 칸에</li>
+      <li>일을 끝낸 러너는 종료돼 랙이 사라지고 아래 '종료된 러너' 칸에 접힌다(대화는 남음)</li>
+      <li>흐린 랙 = 고정해 둔 러너로 확인할 것과 남은 일이 없음</li>
       <li>랙 테두리 = 러너 상태, 작업 칸 테두리 = 작업 상태</li>
       <li><span className="sp-legend-leds"><i className="sp-led" data-s="need" />결정<i className="sp-led" data-s="fresh" />새 결과<i className="sp-led" data-s="stop" />멈춤<i className="sp-led" data-s="run" />진행 중<i className="sp-led" data-s="ok" />끝남<i className="sp-led" />쉼</span></li>
     </ul>}

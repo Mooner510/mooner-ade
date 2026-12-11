@@ -575,10 +575,10 @@ test('next_runner: a resting runner takes no plan (nothing would remind the orch
   const r = await orchRig(t);
   const one = await r.call('runner_start', { project: r.allowed, task: '하나', new_task: { title: '하나' } });
   const two = await made(r, '둘');
-  // Done: ADE parks the runner (a notice of its report is all that was left to say).
+  // Done: ADE ends the runner (its task closed and nothing waits for it); it is continued with runner_send like a parked one.
   await (await r.runnerCall(r, one.runner))('task_done', { check: [], status: 'done', summary: '끝' });
   r.runners.onChatEvent('p-allowed', one.runner, { kind: 'result', status: 'success', costUsd: 0.1, seq: 1, at: r.now() });
-  await r.until(async () => (await r.store.ledger(r.entry.id)).runners.find(item => item.id === one.runner)?.state === 'parked');
+  await r.until(async () => (await r.store.ledger(r.entry.id)).runners.find(item => item.id === one.runner)?.state === 'archived');
   await assert.rejects(r.call('task_upsert', { task: two, next_runner: one.runner }), { code: 'INVALID_INPUT', message: /resting: give it the task now with runner_send/ });
   assert.equal((await task(r, two)).nextRunner, undefined);
 });

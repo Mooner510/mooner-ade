@@ -16,7 +16,9 @@
 //     message({ from, to, text, relation, finish }) -> the text ADE sends (agent-bus formatMessage)
 //     changed(events?)                             tells the windows
 //     waiting(orchId)                              -> { own: [{ ask, question }], byRunner: Map(runner id -> question) }: what waits for the user's answer (inbox.js)
-//     retired(orchId, runnerId)                    a runner was retired for good
+//     retired(orchId, runnerId)                    a runner ended (archived): what waited for it goes
+//     tidy(runner)                                 -> an ended runner's own worktree removed or kept (chat-worktree-routes.js tidyChatWorktree)
+//     queuedFor(orchId)                            -> the runner ids (or their starts) that a waiting runner_send of the queue is for
 //     findTask(orchId, token) / linkTask(orchId, taskId, runnerId, { reopen })   a runner is put on a task of the board (ledger.js)
 //     addSteps(orchId, taskId, steps, owner?)      more steps for the same work, below the task's old ones (runner_send / runner_start "steps")
 //     createTask(orchId, { title, steps, status, summary }, { quiet }?) -> { task }: a new task (runner_start new_task, ledger.js upsert; quiet: no alert)
@@ -48,6 +50,7 @@ import { dropNext, leftNote, pick } from './ledger.js';
 import { THIN, changesSince, primerText, swapDue } from './thin.js';
 import { efficiencyOf, firstRequest, prefixOf } from './stats.js';
 import { createStartGate, gateKeyOf } from './start-gate.js';
+import { IDLE_DONE_MS, RECHECK_KEPT_MS, keepReason } from './lifecycle.js';
 import { createLiveLines } from './live-line.js';
 
 // The runner tools ADE serves, as the CLI receives them: an app update that changes one changes every runner's prefix (stats.js prefixOf).
@@ -277,11 +280,13 @@ export function createRunners({ store, host, now = Date.now, newId = randomUUID,
     const lastUser = events.findLast(item => item.kind === 'user'), ownCompact = lastUser?.text === '/compact' && lastUser.by === 'ade';
     const asked4compact = compactAsked.delete(runner.id);
     const quiet = !report && !asked && event.status === 'success' && ((ownCompact && !asked4compact) || (runner.report?.told && runner.report.status === 'done'));
-    // Done and quiet: the runner is parked (its conversation stays, runner_send continues it), so it holds no place and leaves nothing running that
-    // could end another turn later. One that still runs something (a server the report points to) keeps its session; it holds no place either.
+    // Done and quiet: the runner's session ends (its conversation stays, runner_send continues it), so it holds no place and leaves nothing running
+    // that could end another turn later. It ends for good when nothing comes back to it (lifecycle.js: its task closed, not pinned, nothing planned
+    // or queued for it), else it is parked. One that still runs something (a server the report points to) keeps its session; it holds no place either.
     // Amendments held while it worked are its next turn (mailbox.js): a runner that got one is not parked.
     const mailed = event.status === 'success' ? await flushMail(mine.orchId, runner) : 0;
     const park = !mailed && !runner.adopted && runner.report?.status === 'done' && event.status === 'success' && !asked && Boolean(chat) && !chat.busy?.() && !(chat.replay?.().approvals?.length);
+    const settled = park ? await settleAs(mine.orchId, runner) : null;
     if (!quiet) {
       // A runner that spent its budget was stopped by ADE: the notice says how much went and what to weigh, because the next step is the orchestrator's.
       const spent = runner.budget && chat?.state().limit?.stop ? chat.state() : null;
@@ -299,7 +304,7 @@ export function createRunners({ store, host, now = Date.now, newId = randomUUID,
         : task?.status === 'waiting' && task.blockedOn ? waitLine(task)
         : task?.status === 'active' && task.heldWait?.runner === runner.id ? heldLine(task)
         : task?.status === 'active' ? ` Its task "${clip(task.title, 60).replaceAll('"', "'")}" is still open on the user's board: close it with task_upsert when nothing is left, or keep its steps current.`
-        : task?.status === 'done' && report.status === 'done' ? ` ADE closed its task "${clip(task.title, 60).replaceAll('"', "'")}" on the board${park ? ' and parked the runner' : ''}: unless more work follows from it, there is nothing to do.${unmarkedLine(task)}${task.topicId ? doneMergeLine(await doneOf(mine.orchId, task.topicId)) : ''}` : '';
+        : task?.status === 'done' && report.status === 'done' ? ` ADE closed its task "${clip(task.title, 60).replaceAll('"', "'")}" on the board${settled === 'archived' ? ' and ended the runner (its conversation is kept: runner_send continues it)' : settled ? ' and parked the runner' : ''}: unless more work follows from it, there is nothing to do.${unmarkedLine(task)}${task.topicId ? doneMergeLine(await doneOf(mine.orchId, task.topicId)) : ''}` : '';
       // The task its orchestrator planned for it next (task_upsert next_runner) is named once it is done: the plan does not get lost in a long conversation.
       const planned = report?.status === 'done' ? (await store.ledger(mine.orchId)).tasks.filter(item => item.nextRunner === runner.id && !CLOSED_TASK.includes(item.status)).sort((a, b) => a.createdAt - b.createdAt) : [];
       // Every task planned for it is named, not only one: the rest would be lost the same way.
@@ -309,7 +314,7 @@ export function createRunners({ store, host, now = Date.now, newId = randomUUID,
 
       waker.note(mine.orchId, runner.id, `runner ${runner.id.slice(0, 8)} "${clip(runner.title, 60)}" (${runner.agent}, ${path.basename(runner.root)}) ${how}.${taskLine}${nextLine}${spent ? BUDGET_HINT : ''}${mailed ? ` ADE then gave it the ${mailed} amendment${mailed === 1 ? '' : 's'} you sent while it worked, as its next turn: do not send them again.` : ''}${event.status === 'success' && last && !report ? ` Its last words: "${clipEnd(last.text, 300).replaceAll('"', "'")}"` : ''}${event.status === 'success' && last && !report && !asked && endsWithQuestion(last.text) ? ` Its last words end with a question: when the user's request and the ledger settle it, answer it with runner_send; ask_user only when only the user can decide.` : ''}${asked ? ` It asked the user "${clip(asked, 160).replaceAll('"', "'")}" and waits for that answer: the user sees the question, so do not answer it for them.` : ''}`);
     }
-    if (park) await rest(mine.orchId, runner, 'parked', 'done');
+    if (settled) await rest(mine.orchId, runner, settled, 'done');
     else { host.changed(); if (runner.report?.status === 'done') void Promise.resolve(host.slotFreed?.(mine.orchId)).catch(() => {}); }
   }
   // A runner whose turn ended with steps of its task still open, and nothing asked of the user, is told to the orchestrator once more when it has been idle
@@ -388,9 +393,34 @@ export function createRunners({ store, host, now = Date.now, newId = randomUUID,
     await patch(orchId, runner.id, { state: next, closedAt: now() });
     await host.released?.(orchId, runner.id); // a runner that rests edits nothing
     await store.journal(orchId, { kind: 'runner_close', runner: runner.id, state: next, ...(by && { by }) });
-    if (next === 'archived') await host.retired?.(orchId, runner.id);
+    if (next === 'archived') { await host.retired?.(orchId, runner.id); void tidy(orchId, runner.id); }
     host.changed();
     void Promise.resolve(host.slotFreed?.(orchId)).catch(() => {});
+  }
+  // Ended or resting (lifecycle.js): a runner that nothing comes back to ends now instead of resting until the keep time.
+  const queuedFor = async orchId => { try { return await host.queuedFor?.(orchId) ?? []; } catch { return []; } };
+  const settleAs = async (orchId, runner) => keepReason(runner, { tasks: (await store.ledger(orchId)).tasks, queued: await queuedFor(orchId) }) ? 'parked' : 'archived';
+  // An ended runner's own worktree goes, unless it holds work that would be lost (lifecycle.js worktreeVerdict): then the board says why it stayed.
+  // One at a time: a sweep after an update may find many.
+  let tidying = Promise.resolve();
+  function tidy(orchId, runnerId) {
+    tidying = tidying.then(async () => {
+      const runner = (await store.ledger(orchId).catch(() => null))?.runners.find(item => item.id === runnerId);
+      if (!runner || runner.state !== 'archived' || runner.adopted || runner.detached || !host.tidy) return;
+      let done;
+      try { done = await host.tidy(runner); } catch (error) { done = { kept: `지우지 못해 남겨 두었어요: ${clip(error?.message ?? String(error), 120)}` }; }
+      if (!done) return;
+      await patch(orchId, runnerId, item => {
+        const next = { tidiedAt: now(), worktreeKept: undefined };
+        if (done.kept) next.worktreeKept = { why: done.kept, ...(done.path && { path: done.path }), ...(done.branch && { branch: done.branch }) };
+        if (done.removed) next.worktreeRemoved = { ...(done.branch && { branch: done.branch }), branchDeleted: done.branchDeleted === true, at: now() };
+        return { ...next, ...(item.worktreeRemoved && !done.removed && { worktreeRemoved: item.worktreeRemoved }) };
+      });
+      if (done.removed) await store.journal(orchId, { kind: 'worktree_tidy', runner: runnerId, removed: true, branchDeleted: done.branchDeleted === true }).catch(() => {});
+      else if (done.kept && !runner.worktreeKept) await store.journal(orchId, { kind: 'worktree_tidy', runner: runnerId, kept: true }).catch(() => {});
+      if (done.removed || (done.kept && runner.worktreeKept?.why !== done.kept)) host.changed();
+    }).catch(() => {});
+    return tidying;
   }
   const letGo = async (runner, chat = host.chat(runner.projectId, runner.chatId)) => {
     if (!chat || chat.orch() !== runner.orchId) return;
@@ -482,6 +512,21 @@ export function createRunners({ store, host, now = Date.now, newId = randomUUID,
     // The amendment is work after what it reported: that report is no longer its word.
     await patch(orchId, runner.id, { report: undefined, state: 'live' });
     return items.length;
+  }
+
+  // An ended runner takes work again: its session opens on its kept conversation. One whose own worktree was removed when it ended gets a new one
+  // (from the default branch) so it does not edit the shared project folder; the orchestrator is told where it works now.
+  async function revive(orchId, runner) {
+    const chat = await session(runner, { open: true }), gone = runner.worktreeRemoved;
+    let note = 'It had ended; its conversation continues where it stopped.';
+    if (gone && runner.worktree && chat.enterWorktree) {
+      const branch = gone.branch ? ` (its old branch ${gone.branch} ${gone.branchDeleted ? 'was merged and deleted' : 'is kept'})` : '';
+      try { const info = await chat.enterWorktree(); note += ` Its worktree was removed when it ended${branch}; it now works in a new worktree${info?.branch ? ` on ${info.branch}` : ''} from the default branch.`; }
+      catch (error) { note += ` Its worktree was removed when it ended${branch} and a new one could not be made (${clip(error?.message ?? String(error), 160)}): it works in the project folder.`; }
+    }
+    await patch(orchId, runner.id, { worktreeRemoved: undefined, worktreeKept: undefined, tidiedAt: undefined });
+    await store.journal(orchId, { kind: 'runner_revive', runner: runner.id }).catch(() => {});
+    return note;
   }
 
   // The first part of the message that starts an orchestrator's swapped session (thin.js): what ADE's records say, not what a model remembers.
@@ -601,7 +646,7 @@ export function createRunners({ store, host, now = Date.now, newId = randomUUID,
       ...(!costed(runner.agent) && { cost: usedTokens(runner.tokens) ? 'not reported by this agent; tokens shows what it used' : 'not reported by this agent', ...(usedTokens(runner.tokens) && { tokens: runner.tokens }) }),
       startedAt: runner.startedAt, lastEventAt: digest.lastEventAt || runner.startedAt, ...(state?.contextTokens !== undefined && { contextTokens: state.contextTokens }),
       ...(digest.lastAnswer && { lastAnswer: clipEnd(digest.lastAnswer.text, 400) }), ...(repo && { git: repo }), ...(digest.limitStop && { limit: digest.limitStop }), ...(digest.error && { error: digest.error }), ...(asked && { asked }), ...(runner.taskId && { task: runner.taskId }), ...(runner.report && { report: { status: runner.report.status, summary: runner.report.summary } }),
-      ...(own && { worktree: true }), ...(claims && { claims }), ...compactView(runner), ...await adviceView(runner, state) };
+      ...(own && { worktree: true }), ...(runner.keep && { pinned: true }), ...(claims && { claims }), ...compactView(runner), ...await adviceView(runner, state) };
   }
   // continue or fresh (advice.js): on a runner's line in overview. Not where the context rules are off.
   async function adviceView(runner, state) {
@@ -664,6 +709,7 @@ export function createRunners({ store, host, now = Date.now, newId = randomUUID,
     return list.length ? { topics: list } : {};
   }
 
+  let sweepTimer = null; // api.soon
   const api = {
     topics, primer, thinSessions, swapForModel, efficiency,
     // task_done's closeout (topics.js): kept for the topic of the runner's task (a task moved to another topic takes its closeouts there; the runner's own
@@ -796,7 +842,6 @@ export function createRunners({ store, host, now = Date.now, newId = randomUUID,
     },
     async send(orchId, args) {
       const runner = await active(orchId, args.runner), text = str(args.message, 'message', 20_000);
-      if (runner.state === 'archived') throw fault('NOT_FOUND', 'That runner was retired. Start a new one.', 404);
       // New work for a runner that rests is a choice against a new session (advice.js): kept for the statistics, and in 'pack' mode held until the
       // orchestrator says why it goes on with this one although a new one is cheaper.
       const chat = host.chat(runner.projectId, runner.chatId), newWork = args.new_task !== undefined || args.task_id !== undefined, resting = !working(chat);
@@ -825,6 +870,8 @@ export function createRunners({ store, host, now = Date.now, newId = randomUUID,
         else if (current && current.status === 'waiting' && current.blockedOn?.kind === 'error') taskId = current.id;
       }
       await host.allow?.(orchId, { agent: runner.agent, account: runner.account });
+      // An ended runner is continued like a parked one (lifecycle.js): its conversation is where it stopped.
+      const revived = runner.state === 'archived' ? await revive(orchId, runner) : '';
       const budget = await budgetFor(orchId, runner, args);
       if (args.new_task !== undefined) taskId = (await host.createTask(orchId, { ...newTask(args.new_task), status: 'active' })).task;
       // More of the same work on its task: the new steps go below the old ones, on the same card (the user sees one piece of work, not one card per request).
@@ -841,7 +888,7 @@ export function createRunners({ store, host, now = Date.now, newId = randomUUID,
       // What it was given to do now (the result card's 맡긴 일): the start's words were shown for every later round of work on the task.
       if (taskId) await patch(orchId, runner.id, { task: clip(text, 400) });
       if (runner.state !== 'live' || taskId || runner.report) host.changed();
-      return { runner: runner.id, status: how, ...(taskId && { task: taskId }), ...(budget && { budget }), ...leftNote(linked?.left ?? []),
+      return { runner: runner.id, status: how, ...(taskId && { task: taskId }), ...(budget && { budget }), ...(revived && { continued: revived }), ...leftNote(linked?.left ?? []),
         ...(how === 'queued' ? { note: `It works, so ADE did not break into its turn: it reads this in the result of its next task_step or at the start of its next turn, and ADE folds it in as an amendment after ${MAIL.delayMs / 60_000} minutes at the latest. Do not send it again. (impact "stops" goes in at once.)` }
           : args.new_task !== undefined ? { note: ONE_RUNNER_WHY } : {}) };
     },
@@ -865,7 +912,6 @@ export function createRunners({ store, host, now = Date.now, newId = randomUUID,
       } else {
         const runner = await active(orchId, args.runner);
         str(args.message, 'message', 20_000);
-        if (runner.state === 'archived') throw fault('NOT_FOUND', 'That runner was retired. Queue a runner_start instead.', 404);
         if (args.task_id !== undefined) await host.findTask(orchId, args.task_id);
         if (args.new_task !== undefined) newTask(args.new_task);
       }
@@ -897,12 +943,15 @@ export function createRunners({ store, host, now = Date.now, newId = randomUUID,
       await chat.interrupt();
       return { runner: runner.id, status: 'stopped' };
     },
-    // Parked: the session ends, the conversation stays and can be continued. Retired (`archive`): it is out of the way for good.
+    // Parked: the session ends, the conversation stays and the runner stays on the board, pinned, for work that comes back to it (lifecycle.js).
+    // Ended (`archive`): it leaves the board; its conversation stays and runner_send still continues it.
     async close(orchId, args) {
       const runner = await find(orchId, args.runner), next = args.archive === true ? 'archived' : 'parked';
       if (working(host.chat(runner.projectId, runner.chatId))) throw fault('CHAT_BUSY', 'This runner is still working. Stop it first (runner_stop) or wait for its turn to end.', 409);
+      if (runner.state === 'archived' && next === 'archived') return { runner: runner.id, state: next };
+      await patch(orchId, runner.id, { keep: next === 'parked' ? true : undefined });
       await rest(orchId, runner, next);
-      return { runner: runner.id, state: next };
+      return { runner: runner.id, state: next, ...(next === 'parked' && { pinned: true }) };
     },
     async set(orchId, args) {
       const runner = await active(orchId, args.runner), picked = chatOptions(runner.agent, { model: args.model, effort: args.effort });
@@ -914,8 +963,17 @@ export function createRunners({ store, host, now = Date.now, newId = randomUUID,
       if (window !== undefined && acp(runner.agent)) throw fault('INVALID_INPUT', `A ${runner.agent} runner has no auto compact window to set. Compact it yourself between tasks (runner_compact).`);
       if (idle !== undefined && typeof idle !== 'boolean') throw fault('INVALID_INPUT', '"idle_compact" must be true or false.');
       if (idle !== undefined && runner.agent !== 'claude') throw fault('INVALID_INPUT', 'Only a claude runner is compacted while idle.');
-      if (!Object.keys(picked).length && window === undefined && idle === undefined && asked === undefined && args.account === undefined) throw fault('INVALID_INPUT', 'Name what to change: "model", "effort", "account", "compact_window", "idle_compact", "budget_usd".');
-      if (runner.state === 'archived') throw fault('NOT_FOUND', 'That runner was retired.', 404);
+      if (args.keep !== undefined && typeof args.keep !== 'boolean') throw fault('INVALID_INPUT', '"keep" must be true or false.');
+      if (!Object.keys(picked).length && window === undefined && idle === undefined && asked === undefined && args.account === undefined && args.keep === undefined) throw fault('INVALID_INPUT', 'Name what to change: "model", "effort", "account", "compact_window", "idle_compact", "budget_usd", "keep".');
+      if (runner.state === 'archived') throw fault('NOT_FOUND', 'That runner has ended. runner_send continues it (its conversation is kept).', 404);
+      // Pinned (lifecycle.js): it rests instead of ending once its work is done, for work that comes back to it. Unpinned, it ends when nothing waits for it.
+      if (args.keep !== undefined) {
+        await patch(orchId, runner.id, { keep: args.keep ? true : undefined });
+        await store.journal(orchId, { kind: 'runner_keep', runner: runner.id, keep: args.keep }).catch(() => {});
+        host.changed();
+        if (!args.keep) api.soon();
+        if (!Object.keys(picked).length && window === undefined && idle === undefined && asked === undefined && args.account === undefined) return { runner: runner.id, keep: args.keep };
+      }
       // Only an account the user allowed for runners (the same list as a start), whatever the chat's own account chip would take.
       if (args.account !== undefined) await host.account(runner.agent, args.account.trim());
       if (runner.state === 'parked') await roomFor(orchId, (await config(orchId)).effective);
@@ -936,7 +994,7 @@ export function createRunners({ store, host, now = Date.now, newId = randomUUID,
     // runner_compact: the runner summarizes its conversation now. It is a turn of the runner: its orchestrator is told when it ends.
     async compact(orchId, args) {
       const runner = await active(orchId, args.runner);
-      if (runner.state === 'archived') throw fault('NOT_FOUND', 'That runner was retired.', 404);
+      if (runner.state === 'archived') throw fault('NOT_FOUND', 'That runner has ended: there is nothing to compact. runner_send continues it.', 404);
       if (!(runner.turns > 0)) throw fault('INVALID_INPUT', 'This runner has not finished a turn yet: there is nothing to compact.');
       if (runner.state === 'parked') await roomFor(orchId, (await config(orchId)).effective);
       await host.allow?.(orchId, { agent: runner.agent, account: runner.account }); // a compact spends too
@@ -958,7 +1016,9 @@ export function createRunners({ store, host, now = Date.now, newId = randomUUID,
           // The account it runs on (the chat's own, which can be switched), so the status bar names the accounts in use.
           ...((state?.account?.id ?? runner.account) && { account: state?.account?.id ?? runner.account }),
           ...(digest && loginPending(digest, state?.account?.id ?? runner.account) && state?.status !== 'working' && { loginRequired: true }),
-          ...(runner.adopted && { adopted: true }), ...(runner.detached && { detached: true }),
+          ...(runner.adopted && { adopted: true }), ...(runner.detached && { detached: true }), ...(runner.keep && { keep: true }),
+          // An ended runner's worktree that stayed because it holds work that would be lost, and why (lifecycle.js).
+          ...(runner.worktreeKept && { worktreeKept: runner.worktreeKept }),
           // 쉬거나 닫힌 때: 쉬는 러너가 언제 종료되는지(sweep의 keepDays) 화면이 셀 수 있게.
           ...(runner.closedAt && { closedAt: runner.closedAt }),
           ...(runner.lastTurnAt && { lastTurnAt: runner.lastTurnAt }), ...(runner.taskId && { taskId: runner.taskId }), ...(state?.contextTokens !== undefined && { contextTokens: state.contextTokens }), ...(usedTokens(state?.tokens) ?? usedTokens(runner.tokens) ? { tokens: usedTokens(state?.tokens) ?? usedTokens(runner.tokens) } : {}),
@@ -1064,22 +1124,45 @@ export function createRunners({ store, host, now = Date.now, newId = randomUUID,
           detail: stall.tool ? `${stall.tool.name} 도구가 ${toolFor}분째 실행 중입니다. 오래 도는 도구일 수 있습니다.` : String(quiet) }]);
       }
     },
-    // A parked runner nobody went back to is retired after the keep time (`runners.keepDays`): its conversation stays to be read and searched, it only
-    // leaves the board. Checked at the start of the server and every hour.
-    async sweep() {
+    // Runners whose work is over end (lifecycle.js), checked at the start of the server, every hour and soon after the board changes (a task closed):
+    //   a parked runner nothing comes back to any more (its task closed since, the plan for it went), and every parked runner after the keep time
+    //   (`runners.keepDays`): its conversation stays to be read, searched and continued, it only leaves the board;
+    //   a live runner that reported done and sat idle (its turn's end could not park it): it ends or is parked the same way;
+    //   an ended runner's worktree that was not tidied yet, or was kept for work that would be lost (looked at again: it may be pushed by now).
+    // What an older version left (runners parked for days after their task closed) is settled by the first sweep of this one.
+    // `wait`: return only when the worktrees it found are tidied too (tests); the server's start does not wait for them.
+    async sweep({ wait = false } = {}) {
       let changed = false;
       for (const entry of await store.list()) {
         if (entry.archivedAt) continue;
         const keepMs = effective(host.settings(), await store.config(entry.id)).runners.keepDays * 86_400_000;
-        for (const runner of (await store.ledger(entry.id)).runners) {
-          if (runner.state !== 'parked' || now() - (runner.closedAt ?? runner.lastTurnAt ?? runner.startedAt ?? now()) < keepMs) continue;
-          await patch(entry.id, runner.id, { state: 'archived' });
-          await store.journal(entry.id, { kind: 'runner_close', runner: runner.id, state: 'archived', by: 'keep' });
-          await host.retired?.(entry.id, runner.id);
-          changed = true;
+        const ledger = await store.ledger(entry.id), queued = await queuedFor(entry.id);
+        for (const runner of ledger.runners) {
+          if (runner.state === 'parked') {
+            const old = now() - (runner.closedAt ?? runner.lastTurnAt ?? runner.startedAt ?? now()) >= keepMs;
+            if (!old && keepReason(runner, { tasks: ledger.tasks, queued })) continue;
+            await patch(entry.id, runner.id, { state: 'archived' });
+            await store.journal(entry.id, { kind: 'runner_close', runner: runner.id, state: 'archived', by: old ? 'keep' : 'ended' });
+            await host.retired?.(entry.id, runner.id);
+            void tidy(entry.id, runner.id);
+            changed = true;
+          } else if (runner.state === 'live') {
+            const chat = host.chat(runner.projectId, runner.chatId);
+            if (runner.adopted || runner.report?.status !== 'done' || !chat || working(chat) || chat.busy?.() || chat.replay?.().approvals?.length) continue;
+            if (now() - (runner.lastTurnAt ?? runner.report.at ?? runner.startedAt ?? now()) < IDLE_DONE_MS) continue;
+            if ((await host.waiting?.(entry.id))?.byRunner.get(runner.id)) continue;
+            await rest(entry.id, runner, keepReason(runner, { tasks: ledger.tasks, queued }) ? 'parked' : 'archived', 'idle');
+          } else if (runner.state === 'archived' && !runner.adopted && !runner.detached && (!runner.tidiedAt || (runner.worktreeKept && now() - runner.tidiedAt >= RECHECK_KEPT_MS))) void tidy(entry.id, runner.id);
         }
       }
       if (changed) host.changed();
+      if (wait) await tidying;
+    },
+    // A task closed or a plan changed: the runners that ended with it leave the board soon after, not at the next hourly sweep.
+    soon() {
+      if (sweepTimer) return;
+      sweepTimer = setTimeout(() => { sweepTimer = null; void api.sweep().catch(() => {}); }, 30_000);
+      sweepTimer.unref?.();
     },
     // The orchestrator's own limits, changed because the user told it to (the window changes them with `orch/config/set`).
     async limits(orchId, args) {
@@ -1193,7 +1276,7 @@ export function createRunners({ store, host, now = Date.now, newId = randomUUID,
       new_task: { type: 'object', description: 'A new task for the board, made in this same call: a short title and its steps (texts).', properties: { title: { type: 'string' }, steps: { type: 'array', items: { type: 'string' } } }, required: ['title'], additionalProperties: false },
       base: { type: 'string', description: 'With its own worktree: the branch it starts from (default: the repository\'s default branch, fetched first), or "current" for the commit the project folder is on.' },
       reason: { type: 'string', description: 'Why this task needs opus, effort xhigh or max, or more than the user\'s runner default (one line). Required for those.' }, budget_usd: { type: 'number', description: 'Dollars this work may cost from now on, subagents included (default: the budgetStart of overview). Start short, about what you expect the first stretch to cost; when it is spent you are told and decide to give more.' } }, ['project', 'task'], (orchId, args) => api.start(orchId, args));
-  tool('runner_send', 'Send a runner more work, an answer or a correction. New work goes on a task: task_id names the one it carries on, with the steps this work adds in "steps" (also a finished task, however long ago: a merge, a fix or a retry of its result, the next round of the same subject opens again on the same card, its old steps and result kept), new_task makes one for different work in the same call; a runner whose task is closed takes nothing without either. A parked runner is continued (its conversation is kept). overview shows, for a runner that rests, advice "continue" or "fresh" with its reason (the size of its conversation, how long its prompt cache lasts): new work goes to the runner the advice favors, and a fresh runner on the same topic starts from its layers. A runner that works is not broken into: the message waits in its mailbox and it reads it in the result of its next task_step or at the start of its next turn (status "queued"; for a project the user switched to contextMode off it is folded into the running turn as before, except for a grok or cursor runner, which takes no message mid-turn: wait for its turn to end). For something meant for what it is doing now use runner_amend.', { runner: runnerArg, message: { type: 'string' }, impact: { type: 'string', enum: IMPACT, description: 'Only for a runner that works: adds (default), changes or stops (see runner_amend).' }, task_id: { type: 'string', description: 'Put the runner on this task of the board: the task the work carries on. A finished one (to merge or fix its result, or more of the same subject) is opened again here however long ago it closed, so give its id instead of new_task.' }, steps: { type: 'array', items: { type: 'string' }, description: 'With task_id: the steps this work adds below the task\'s old ones (each a short label).' },
+  tool('runner_send', 'Send a runner more work, an answer or a correction. New work goes on a task: task_id names the one it carries on, with the steps this work adds in "steps" (also a finished task, however long ago: a merge, a fix or a retry of its result, the next round of the same subject opens again on the same card, its old steps and result kept), new_task makes one for different work in the same call; a runner whose task is closed takes nothing without either. A parked or ended runner is continued (its conversation is kept; one whose worktree was removed when it ended gets a new one). overview shows, for a runner that rests, advice "continue" or "fresh" with its reason (the size of its conversation, how long its prompt cache lasts): new work goes to the runner the advice favors, and a fresh runner on the same topic starts from its layers. A runner that works is not broken into: the message waits in its mailbox and it reads it in the result of its next task_step or at the start of its next turn (status "queued"; for a project the user switched to contextMode off it is folded into the running turn as before, except for a grok or cursor runner, which takes no message mid-turn: wait for its turn to end). For something meant for what it is doing now use runner_amend.', { runner: runnerArg, message: { type: 'string' }, impact: { type: 'string', enum: IMPACT, description: 'Only for a runner that works: adds (default), changes or stops (see runner_amend).' }, task_id: { type: 'string', description: 'Put the runner on this task of the board: the task the work carries on. A finished one (to merge or fix its result, or more of the same subject) is opened again here however long ago it closed, so give its id instead of new_task.' }, steps: { type: 'array', items: { type: 'string' }, description: 'With task_id: the steps this work adds below the task\'s old ones (each a short label).' },
     new_task: { type: 'object', description: 'Different work: a task for the board made in this same call, a short title and its steps (texts). Not for a follow-up of the runner\'s own task (its merge, a fix of its result): that is task_id. It joins the runner\'s topic.', properties: { title: { type: 'string' }, steps: { type: 'array', items: { type: 'string' } } }, required: ['title'], additionalProperties: false }, budget_usd: { type: 'number', description: 'Dollars this work may cost from now on, subagents included. Without it a runner that has no budget gets the default, and one that spent its own takes nothing until you raise it (here or with runner_set).' },
     continue_reason: { type: 'string', description: 'Why this runner goes on with new work although overview says advice "fresh" for it (what it holds that a new runner would not get). In contextMode pack that advice is otherwise followed: the call is refused.' } }, ['runner', 'message'], (orchId, args) => api.send(orchId, args));
   tool('runner_amend', `Change or add to what a runner is doing now, without breaking into it. A runner that works reads the amendment in the result of its next task_step, or at the start of its next turn, and ADE folds it into the running turn after ${MAIL.delayMs / 60_000} minutes unread, framed as an amendment that cancels nothing. Never send it twice. impact: adds (more for the same work), changes (a different direction for what it is doing), stops (stop something: it goes in at once). Use it when the user's new words concern work a runner has under way; independent work goes to a new runner (runner_start) instead, and a runner that rests is simply continued (this then does what runner_send does).`,
@@ -1210,9 +1293,10 @@ export function createRunners({ store, host, now = Date.now, newId = randomUUID,
       host.changed();
       return { task: task.id, topic: topic.id, title: topic.title, ...(topic.created && { created: true, definition: NEW_TOPIC }) };
     });
-  tool('runner_close', 'Park a runner that has nothing to do (its session ends, its conversation stays and runner_send continues it), or retire it for good with archive: true. ADE parks a runner by itself once it reported its work done and its turn ended; close the others you no longer need.', { runner: runnerArg, archive: { type: 'boolean' } }, ['runner'], (orchId, args) => api.close(orchId, args));
+  tool('runner_close', 'End a runner you no longer need with archive: true (its session ends and it leaves the board; its conversation stays and runner_send still continues it), or park it without archive: its session ends but it stays on the board, pinned (runner_set keep), for work that will come back to it. ADE ends a runner by itself once it reported its work done, its turn ended and nothing comes back to it (its task closed, nothing planned or queued for it); one whose task still waits (the user\x27s decision, a merge) is parked until that task closes.', { runner: runnerArg, archive: { type: 'boolean' } }, ['runner'], (orchId, args) => api.close(orchId, args));
   tool('runner_set', `Change what a runner works with: its model or effort (from its next turn on), its account (account: an id from usage, so only an account the user allowed for runners; the conversation continues on it from the runner's next message, also for a handed-over chat; refused while the runner works, so wait for its turn to end or stop it; use it when a runner reports login_required, its account is used up, or the work should be spread over the accounts), its auto compact window (compact_window: tokens, ${LIMITS.compactMin} to ${LIMITS.compactMax}, capped at the model's own window; 0 turns auto compact off; claude and codex only, codex cannot turn it off), and whether it is compacted while idle before its cache goes cold (idle_compact, claude only). Raise the window or turn compacting off before one large task that must not lose its working state half-way. budget_usd: its budget from now on, in dollars (more or less than it has): how a runner that spent its budget is given more.`,
-    { runner: runnerArg, model: { type: 'string' }, effort: { type: 'string', enum: EFFORTS }, compact_window: { type: 'integer' }, idle_compact: { type: 'boolean' }, reason: { type: 'string', description: 'Why it needs opus, effort xhigh or max, or more than the user\'s runner default (one line). Required for those.' }, budget_usd: { type: 'number', description: 'Dollars this runner may cost from now on, subagents included.' }, account: { type: 'string', description: 'Move the runner to this account (an id from usage).' } }, ['runner'], (orchId, args) => api.set(orchId, args));
+    { runner: runnerArg, model: { type: 'string' }, effort: { type: 'string', enum: EFFORTS }, compact_window: { type: 'integer' }, idle_compact: { type: 'boolean' }, reason: { type: 'string', description: 'Why it needs opus, effort xhigh or max, or more than the user\'s runner default (one line). Required for those.' }, budget_usd: { type: 'number', description: 'Dollars this runner may cost from now on, subagents included.' }, account: { type: 'string', description: 'Move the runner to this account (an id from usage).' },
+      keep: { type: 'boolean', description: 'true pins the runner: once its work is done it rests on the board instead of ending, for work you will give it again (it still ends after keep_days unused). false lets it end when nothing waits for it. Pin only a runner you mean to come back to: every pinned one stays on the user\x27s board.' } }, ['runner'], (orchId, args) => api.set(orchId, args));
   tool('runner_compact', 'Have a runner summarize its conversation now, between tasks: its context shrinks and its next turns cost less, at the price of detail it no longer has. Use it when the runner goes on with related work and its context is large (overview shows contextTokens and the last compaction); retire it instead (runner_close) when the next work is unrelated. Not while it works.', { runner: runnerArg }, ['runner'], (orchId, args) => api.compact(orchId, args));
   tool('runner_limits', `Read or change your own runner limits: how many may be live at once (max_active, 1 to ${LIMITS.maxActive}) and after how many days a parked runner is retired (keep_days, 1 to ${LIMITS.keepDays}; its conversation stays readable). Change them only when the user told you to: these are the user's limits, not yours to raise for convenience. Without arguments it only reads.`,
     { max_active: { type: 'integer' }, keep_days: { type: 'integer' } }, [], (orchId, args) => api.limits(orchId, args));

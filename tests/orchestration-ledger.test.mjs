@@ -171,13 +171,14 @@ test('a runner is put on a task as it starts, moves with new work, and its task_
   assert.equal(r.orchChat.sent.length, 1);
   assert.match(r.orchChat.sent[0].text, /runner runner-\d "로그인 러너" \(claude, allowed\) reported done: "간격을 '8px'로 맞추고 푸시했습니다\."\./);
   assert.doesNotMatch(r.orchChat.sent[0].text, /Its last words/, 'the report is the news, not the chat\'s last message');
-  assert.match(r.orchChat.sent[0].text, /ADE closed its task "로그인" on the board and parked the runner: unless more work follows from it, there is nothing to do\./, 'its only runner is done: ADE closes the task');
+  assert.match(r.orchChat.sent[0].text, /ADE closed its task "로그인" on the board and ended the runner \(its conversation is kept: runner_send continues it\): unless more work follows from it, there is nothing to do\./, 'its only runner is done: ADE closes the task');
   let ledgerNow = await r.store.ledger(r.entry.id);
-  assert.deepEqual([ledgerNow.tasks[0].status, ledgerNow.tasks[0].summary, ledgerNow.runners[0].state], ['done', '간격을 "8px"로 맞추고 푸시했습니다.', 'parked'], 'closed with the runner\'s summary, and the runner rests');
+  assert.deepEqual([ledgerNow.tasks[0].status, ledgerNow.tasks[0].summary, ledgerNow.runners[0].state], ['done', '간격을 "8px"로 맞추고 푸시했습니다.', 'archived'], 'closed with the runner\'s summary, and the runner ended (nothing comes back to it)');
   assert.ok(r.notices().some(event => event.kind === 'done' && event.detail === '로그인'), 'the user is told the task is done without waiting for the orchestrator');
   assert.equal(r.projects.get('p-allowed').chats.get(one.runner), undefined, 'its session ended: nothing left running to end another turn');
   const seen = await r.call('overview');
-  assert.deepEqual([seen.runners[0].task, seen.runners[0].report, seen.limits.live], [first.task, { status: 'done', summary: '간격을 "8px"로 맞추고 푸시했습니다.' }, 0]);
+  assert.deepEqual([seen.runners.length, seen.archived, seen.limits.live], [0, 1, 0], 'off the list: it ended');
+  assert.deepEqual([ledgerNow.runners[0].taskId, ledgerNow.runners[0].report.summary], [first.task, '간격을 "8px"로 맞추고 푸시했습니다.'], 'its task and report stay in the ledger');
 
   // New work for another task: the runner moves (its session opens again), and its old report is no longer its word.
   const moved = await r.call('runner_send', { runner: one.runner, message: '이제 결제 화면도 봐라', task_id: second.task });

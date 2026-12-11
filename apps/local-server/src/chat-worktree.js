@@ -151,6 +151,14 @@ export async function worktreeStatus(info) {
   return { exists: true, at, branch, head, ahead, behind, merged, dirty: files.length, files: files.slice(0, MAX_FILES), conflicted, midMerge, originBranch, originHead, originDirty: originFiles.length, originFiles: originFiles.slice(0, 50).map(file => file.path), originBusy };
 }
 
+// Commits of the worktree's HEAD that no remote-tracking branch has and that are not in the branch its repository has checked out (`originHead`):
+// the work that would be lost with the worktree and its branch. Infinity when git cannot tell, so nothing is removed on a guess.
+export async function unpushedCount(info, originHead) {
+  const result = await git(info.path, ['rev-list', '--count', 'HEAD', '--not', '--remotes', ...(originHead ? [originHead] : [])], { ok: [0, 128] }).catch(() => null);
+  const count = result?.exitCode === 0 ? Number(result.stdout.trim()) : NaN;
+  return Number.isFinite(count) ? count : Infinity;
+}
+
 // Files that would conflict if `theirs` were merged into `ours` (both commits), from `git merge-tree --write-tree` (git 2.38+), without touching any worktree.
 export async function predictConflicts(repo, ours, theirs) {
   if (!ours || !theirs) return [];
@@ -230,6 +238,24 @@ export async function integrateBranches(info, branches) {
   return { done, stopped: null };
 }
 
+// The links inside a worktree (symlinks, and on Windows junctions: an agent often points `node_modules` at another checkout's) are unlinked before
+// git removes the folder: `git worktree remove` on Windows follows a junction and deletes what it points to (seen: another worktree's node_modules
+// emptied). Only the link goes, never what it points to; `.git` is not entered. A folder too large to look through is not removed.
+const LINK_SCAN_MAX = 300_000;
+async function unlinkLinks(top) {
+  const folders = [top];
+  let seen = 0;
+  while (folders.length) {
+    const folder = folders.pop();
+    for (const entry of await fs.readdir(folder, { withFileTypes: true }).catch(() => [])) {
+      if (++seen > LINK_SCAN_MAX) throw fault('WORKTREE_TOO_LARGE', 'worktree 폴더가 너무 커서 안의 링크를 다 확인하지 못해 지우지 않았습니다.', 409);
+      const full = path.join(folder, entry.name);
+      if (entry.isSymbolicLink()) await fs.unlink(full).catch(() => fs.rmdir(full));
+      else if (entry.isDirectory() && !(folder === top && entry.name === '.git')) folders.push(full);
+    }
+  }
+}
+
 // Gives the worktree up. Without `discard` git refuses a worktree with uncommitted changes and a branch that is not merged yet (`-d`), so
 // nothing is lost by accident; `discard` (asked for with a confirmation) forces both.
 export async function removeWorktree(info, { deleteBranch = false, discard = false } = {}) {
@@ -237,6 +263,7 @@ export async function removeWorktree(info, { deleteBranch = false, discard = fal
   const exists = await fs.stat(info.path).then(() => true, () => false);
   if (listed && exists) {
     if (!discard && (await worktreeStatus(info)).dirty) throw fault('WORKTREE_DIRTY', 'worktree에 커밋하지 않은 변경이 있습니다. 합치거나 버리기를 고르세요.', 409);
+    await unlinkLinks(info.path);
     await git(info.origin, ['worktree', 'remove', ...(discard ? ['--force'] : []), '--', info.path]);
   } else await git(info.origin, ['worktree', 'prune'], { ok: [0, 128] });
   await fs.rm(sidecarOf(info.path), { force: true });

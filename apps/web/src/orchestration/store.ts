@@ -76,7 +76,9 @@ export type OrchTask = { following?: boolean; id: string; title: string; status:
   results?: TaskResult[] };
 export type BoardRunner = {
   id: string; title: string; task: string; state: 'live' | 'parked' | 'archived'; status: string; agent: ChatAgent; account?: string; model: string | null; effort: string | null;
-  projectId: string; chatId: string; root: string; cwd: string; project?: string; worktree?: boolean; turns: number; costUsd: number; startedAt: number; lastTurnAt?: number; closedAt?: number; adopted?: boolean; detached?: boolean; taskId?: string; contextTokens?: number; tokens?: { input: number; output: number; cacheRead: number; cacheCreate: number }; lastLine?: string; loginRequired?: boolean; asked?: string; approvals?: number;
+  projectId: string; chatId: string; root: string; cwd: string; project?: string; worktree?: boolean; turns: number; costUsd: number; startedAt: number; lastTurnAt?: number; closedAt?: number; adopted?: boolean; detached?: boolean; taskId?: string;
+  // 고정(다시 쓰려고 남겨 둠): 일을 끝내도 종료되지 않고 쉰다. worktreeKept: 종료된 러너의 작업 폴더를 지우지 않은 까닭(커밋 안 된 변경, 푸시 안 된 커밋).
+  keep?: boolean; worktreeKept?: { why: string; path?: string; branch?: string }; contextTokens?: number; tokens?: { input: number; output: number; cacheRead: number; cacheCreate: number }; lastLine?: string; loginRequired?: boolean; asked?: string; approvals?: number;
   // How many of its own subagents (the agent's Task/Agent calls) run right now.
   subagents?: number;
   // 일하는 동안 지금 하는 일 한 줄(도구 호출이나 쓰는 중인 글). 턴이 끝나면 없다.

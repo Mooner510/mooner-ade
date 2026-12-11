@@ -88,7 +88,7 @@ import { createInlineStore } from './scheduler/inline.js';
 import { formatMessage as busMessage } from '../../desktop/builtin-plugins/agent-bus/bus.mjs';
 import { finishLine, sharedGitState } from './orchestrator.js';
 import { headOf as taskHead, taskMark } from './orchestration/changes.js';
-import { builtinWorkspaceRequest, chatWorktreeRoute, peerWorktree } from './chat-worktree-routes.js';
+import { builtinWorkspaceRequest, chatWorktreeRoute, peerWorktree, tidyChatWorktree } from './chat-worktree-routes.js';
 import { pluginPrompt, withPluginCommands } from './slash-commands.js';
 import { createChatTextStore } from './chat-text.js';
 import { MAX_CHAT_IMAGES, MAX_CHAT_SEND_BODY, MAX_IMAGE_BASE64, MAX_PREVIEW_CHARS } from './image-limit.js';
@@ -805,6 +805,22 @@ const orchRunners = createRunners({ store: orchStore, host: {
   changed: orchChanged,
   waiting: orchId => orchInbox.waiting(orchId),
   retired: (orchId, runnerId) => orchInbox.dropRunner(orchId, runnerId),
+  // An ended runner's own worktree (orchestration/lifecycle.js). A runner whose chat never had one is answered from its folder, without opening the project.
+  tidy: async runner => {
+    if (!/^[\w-]{1,128}$/.test(runner.projectId ?? '') || !/^[\w-]{1,128}$/.test(runner.chatId ?? '')) return { none: true };
+    if (!(await fs.stat(path.join(dataRoot, runner.projectId, 'chat', runner.chatId, 'worktree.json')).then(() => true, () => false))) return { none: true };
+    const project = projects.get(runner.projectId) ?? await openProject(runner.root, { headless: true });
+    try {
+      return await tidyChatWorktree(project, runner.chatId, {
+        open: () => project.chatOpen(async () => project.chats.get(runner.chatId) ?? openChat(project, runner.chatId, { cwd: runner.cwd, agent: runner.agent, defaults: {} })),
+        close: async () => { const chat = project.chats.get(runner.chatId); if (chat) { project.chats.delete(runner.chatId); await chat.close({ forget: false }); } },
+      });
+    } finally {
+      // A project only this look opened is let go again.
+      if (project.headless && !project.chats.size && !project.terminals.size) await closeProject(project, { force: true }).catch(() => {});
+    }
+  },
+  queuedFor: async orchId => (await orchQueue.board(orchId)).filter(job => job.tool === 'runner_send' && job.status === 'waiting').map(job => job.target),
   prefs: root => orchNotes.prefs(root),
   excerpt: root => orchNotes.excerpt(root),
   notesText: async root => (await orchNotes.get(root)).notes,
@@ -828,7 +844,7 @@ const orchRunners = createRunners({ store: orchStore, host: {
   lastWords: (orchId, runner, text) => orchReports.auto(orchId, { taskId: runner.taskId, title: runner.title, by: { kind: 'runner', id: runner.id, title: runner.title }, text, runner: runner.id })
 } });
 // The board's contents (orchestration/ledger.js): tasks with their steps, what runners report, decisions.
-const orchLedger = createLedger({ store: orchStore, host: { keepMs: async orchId => effective(orchSettings, await orchStore.config(orchId)).tasks.keepDays * 86_400_000, dropReports: (orchId, ids) => orchReports.drop(orchId, ids), runners: orchId => orchRunners.brief(orchId), changed: orchChanged, released: (orchId, runnerId) => orchClaims.dropRunner(orchId, runnerId),
+const orchLedger = createLedger({ store: orchStore, host: { keepMs: async orchId => effective(orchSettings, await orchStore.config(orchId)).tasks.keepDays * 86_400_000, dropReports: (orchId, ids) => orchReports.drop(orchId, ids), runners: orchId => orchRunners.brief(orchId), changed: (...args) => { orchChanged(...args); orchRunners.soon(); }, released: (orchId, runnerId) => orchClaims.dropRunner(orchId, runnerId),
   // The amendments held for a runner are read in the result of its task_step (orchestration/mailbox.js).
   mail: caller => orchRunners.mailAtStep(caller),
   // What a finished session adds to its topic (orchestration/topics.js).

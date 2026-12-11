@@ -27,6 +27,7 @@ export async function orchRig(t, { access: mode = 'manual', maxActive = 4, git =
   const dev = path.join(root, 'dev'), allowed = path.join(dev, 'allowed'), other = path.join(dev, 'other'), inner = path.join(dev, 'deep', 'inner'), outside = path.join(root, 'outside'), data = path.join(root, 'data');
   for (const folder of [allowed, path.join(other, '.git'), path.join(inner, '.git'), outside, path.join(allowed, 'src')]) await fs.mkdir(folder, { recursive: true });
   let clock = 1_000_000, ids = 0;
+  const tidied = [], tidyAnswer = new Map();
   const settings = orchestrationSettings({ devFolders: [dev], devFoldersSet: true, runners: { maxActive, keepDays: 7 }, ...(contextMode && { contextMode }) });
   const store = createOrchStore({ root: path.join(data, 'orchestration'), now: () => clock });
   const projects = new Map(), timers = [], changes = [], known = [];
@@ -70,7 +71,10 @@ export async function orchRig(t, { access: mode = 'manual', maxActive = 4, git =
       prefs: folder => notes.prefs(folder), excerpt: folder => notes.excerpt(folder), notesText: async folder => (await notes.get(folder)).notes, grant: (orchId, folder) => access.grant(orchId, folder), released: (orchId, runnerId) => claims.dropRunner(orchId, runnerId), claimCount: (orchId, runnerId) => claims.count(orchId, runnerId),
       reach: async orchId => { const scope = await scopeOf({ settings, config: await store.config(orchId) }); return [...scope.projects, ...scope.devFolders]; },
       createTask: (orchId, args, options) => ledger.upsert(orchId, args, options), stepsText: (orchId, taskId) => ledger.stepsText(orchId, taskId),
-      enqueue: (orchId, job) => queue.waitForSlot(orchId, job), slotFreed: orchId => queue.slotFreed(orchId) } });
+      enqueue: (orchId, job) => queue.waitForSlot(orchId, job), slotFreed: orchId => queue.slotFreed(orchId),
+      // An ended runner's worktree (lifecycle.js): the rig records the call and answers what the test set (default: the chat had none).
+      tidy: async runner => { tidied.push(runner.id); return tidyAnswer.get(runner.id) ?? { none: true }; },
+      queuedFor: async orchId => (await queue.board(orchId)).filter(job => job.tool === 'runner_send' && job.status === 'waiting').map(job => job.target) } });
   ledger = createLedger({ store, now: () => clock, host: { runners: orchId => runners.brief(orchId), changed, released: (orchId, runnerId) => claims.dropRunner(orchId, runnerId), blocked: (orchId, taskId, before, extra) => blocked.sync(orchId, taskId, before, extra), mail: caller => runners.mailAtStep(caller), closeout: (caller, input, options) => runners.closeout(caller, input, options), topicOutcome: (orchId, topicId, line) => runners.topics.outcome(orchId, topicId, line),
     places: async (orchId, list) => { const config = await store.config(orchId), roots = [...new Set([...config.projects, ...list.map(item => item.root)])]; return { projects: await Promise.all(roots.map(async folder => ({ root: folder, listed: config.projects.includes(folder), worktree: (await notes.prefs(folder)).worktree, notes: await notes.size(folder) }))), claims: await claims.board(orchId, roots) }; },
     spending: async orchId => ({ stops: (await limits.view(orchId)).stops, queue: await queue.board(orchId) }),
@@ -108,5 +112,5 @@ export async function orchRig(t, { access: mode = 'manual', maxActive = 4, git =
   const settled = () => new Promise(resolve => setTimeout(resolve, 120));
   // What a chat event sets off runs on its own: wait for its outcome instead of for a time.
   const until = async check => { for (let tries = 0; tries < 300 && !await check(); tries++) await new Promise(resolve => setTimeout(resolve, 10)); };
-  return { root, dev, allowed, other, inner, outside, data, settings, store, runners, inbox, ledger, access, notes, claims, limits, queue, blocked, queueOptions, queueTimers, usage, usageReads, accounts, route, projects, projectAt, fakeChat, chatAt, known, changes, orchestrator, runnerCall, fire, settled, until, tick: ms => { clock += ms; }, now: () => clock, ...first };
+  return { tidied, tidyAnswer, root, dev, allowed, other, inner, outside, data, settings, store, runners, inbox, ledger, access, notes, claims, limits, queue, blocked, queueOptions, queueTimers, usage, usageReads, accounts, route, projects, projectAt, fakeChat, chatAt, known, changes, orchestrator, runnerCall, fire, settled, until, tick: ms => { clock += ms; }, now: () => clock, ...first };
 }

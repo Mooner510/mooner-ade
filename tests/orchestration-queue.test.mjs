@@ -194,13 +194,13 @@ test('a start that finds every runner place taken waits, and runs as soon as a p
   assert.deepEqual([job.slot, job.action.args.task_id, job.action.args.new_task, job.note], [true, waits.task, undefined, '나중 할 일']);
   assert.equal((await r.queue.board(r.entry.id))[0].slot, true, 'the board says it waits for a place, not for a time');
 
-  // The first runner reports done and its turn ends: it is parked, and the start that waited runs at once.
+  // The first runner reports done and its turn ends: it ends (its task closed), and the start that waited runs at once.
   const done = await r.runnerCall(r, busy.runner);
   await done('task_done', { check: [], summary: '끝냈습니다.' });
   r.runners.onChatEvent('p-allowed', busy.runner, { kind: 'result', status: 'success' });
   await r.until(async () => (await saved(r))[0].status === 'done');
   ledger = await r.store.ledger(r.entry.id);
-  assert.deepEqual(ledger.runners.map(item => item.state), ['parked', 'live']);
+  assert.deepEqual(ledger.runners.map(item => item.state), ['archived', 'live']);
   assert.deepEqual([ledger.tasks.find(task => task.id === waits.task).status, ledger.runners[1].taskId], ['active', waits.task]);
   assert.equal((await saved(r))[0].status, 'done');
   await r.settled(); await r.fire();
@@ -217,12 +217,14 @@ test('a job that cannot run fails with its reason, and an orchestrator that is g
   const runner = await r.call('runner_start', { project: r.allowed, task: '먼저' });
   const job = await r.call('queue_add', { action: 'runner_send', args: { runner: runner.runner, message: '내일 이어서' }, note: '이어 하기', in_minutes: 10 });
   await r.call('runner_close', { runner: runner.runner, archive: true });
+  // An ended runner alone would be continued (lifecycle.js); one the user took back takes no more work.
+  await r.store.mutate(r.entry.id, ledger => { ledger.runners.find(item => item.id === runner.runner).detached = true; });
   r.tick(10 * MINUTE);
   await r.queue.tick();
   const failed = (await saved(r)).find(item => item.id === job.job);
-  assert.equal(failed.status, 'failed'); assert.match(failed.error, /retired/);
+  assert.equal(failed.status, 'failed'); assert.match(failed.error, /took this chat back/);
   await r.fire();
-  assert.match(r.chat.sent.at(-1).text, /the queued job "이어 하기" \(send runner runner-1 a message\) could not run: That runner was retired/);
+  assert.match(r.chat.sent.at(-1).text, /the queued job "이어 하기" \(send runner runner-1 a message\) could not run: The user took this chat back/);
   assert.ok(r.changes.flat().some(event => event.kind === 'failed' && event.reason === 'queue' && event.detail === '이어 하기'));
 
   // Archived: its jobs are cancelled when they come due. Deleted: they are removed.

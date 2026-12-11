@@ -29,7 +29,7 @@ export type View =
   | { kind: 'lights'; lights: { id: string; n: string; state?: UnitState; gone: boolean; tip: string }[] }
   | RackView
   | { kind: 'queue'; lines: QueueLine[]; more: number; open: boolean; count: number; tone?: UnitState }
-  | { kind: 'retired'; runners: { id: string; number: string; name: string; chat: string; label: string }[]; open: boolean };
+  | { kind: 'retired'; runners: { id: string; number: string; name: string; chat: string; label: string; kept?: string }[]; open: boolean };
 // `picked`: 옆 패널에 열린 작업(작업 id, 없으면 주제 id로만 맞춘다). `cursor`, `at`: 방향키가 선 칸과 그 안의 몇 번째 작업인지.
 export type SpaceNode = Node<{ view: View; h: number; picked?: { topic: string; task?: string }; cursor?: boolean; at?: number }>;
 type Picked = SpaceNode['data']['picked'];
@@ -141,7 +141,7 @@ export const Unit = memo(function Unit({ id, data }: NodeProps<SpaceNode>) {
   if (view.kind === 'retired') return <div className="sp-unit sp-rack sp-retired" style={{ height: data.h }} data-cursor={(data.cursor && (!view.open || data.at === -1)) || undefined} aria-label="종료된 러너">
     <div className="sp-head"><button type="button" className="sp-rack-name nodrag" aria-expanded={view.open} onClick={() => acts.onFold(id)}><Led /><span className="sp-folder" data-title="">종료된 러너</span><Icon name={view.open ? 'chevronDown' : 'chevronRight'} size={12} /></button><span className="sp-r"><code className="sp-count">{view.runners.length}</code></span></div>
     {view.open && <div className="sp-lines">{view.runners.map((runner, index) => <div key={runner.id} className="sp-line" data-state="done" data-cursor={(data.cursor && data.at === index) || undefined}>
-      <button type="button" className="sp-name nodrag" title={`${runner.chat}\n러너 대화 보기`} onClick={() => acts.onRunner(runner.id)}><code className="sp-num">{runner.number}</code> {runner.name}</button><span className="sp-r"><span className="sp-word">{runner.label}</span></span>
+      <button type="button" className="sp-name nodrag" title={`${runner.chat}\n러너 대화 보기`} onClick={() => acts.onRunner(runner.id)}><code className="sp-num">{runner.number}</code> {runner.name}</button><span className="sp-r">{runner.kept ? <span className="sp-word" data-kept="" title={runner.kept}>폴더 남김</span> : <span className="sp-word">{runner.label}</span>}</span>
     </div>)}</div>}
   </div>;
   // 러너 표시등 판: 등 하나가 러너 하나, 아래에 번호를 새긴다. 종료된 러너는 꺼진 등으로 자리를 지키고, 많으면 줄을 바꿔 늘어난다.
