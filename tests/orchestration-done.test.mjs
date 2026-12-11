@@ -34,11 +34,16 @@ test('a finished result is a line of "## Done" at once, and stays one when the f
   assert.equal(record.version, 0, 'the understanding (and the prompt cache of the topic\'s sessions) is not rewritten for it');
   let [task] = (await r.store.ledger(r.entry.id)).tasks;
   assert.equal(task.outcome, '설정 화면에 다크 모드 토글이 있음', 'the task keeps it with its result');
-  // A blocked report adds nothing; a second and a third result fold all of them.
+  // Results alone do not fold (each fold makes the topic's next session write its instructions to the cache again): they wait, shown, and ride along
+  // with the next fold.
   const two = await start(r, { topic: one.topic.id, new_task: { title: '언어 설정', steps: [] } });
   await two.as('task_done', { check: [], summary: '언어 목록을 바꿨습니다. 영어와 한국어입니다.' });
   const three = await start(r, { topic: one.topic.id, new_task: { title: '다시', steps: [] } });
   await three.as('task_done', { check: [], summary: '끝', outcome: '설정 화면에 다크 모드 토글이 있음' });
+  record = await recordOf(r, one.topic.id);
+  assert.equal(record.version, 0, 'three results alone wait');
+  assert.equal(record.done.length, 3);
+  await r.runners.topics.fold(r.entry.id, one.topic.id);
   record = await recordOf(r, one.topic.id);
   assert.deepEqual(record.done, [], 'all folded');
   const today = day(r.now());

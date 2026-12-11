@@ -67,7 +67,7 @@ test('a runner on no task and no topic starts as before', async t => {
   assert.equal(await exists(topicsDir(r)), false);
 });
 
-test('task_done with a closeout: kept, shown in the next session\'s state, folded at three, none keeps the version', async t => {
+test('task_done with a closeout: kept, shown in the next session\'s state, folded at three that add to it, none keeps the version and rides along', async t => {
   const r = await orchRig(t, { contextMode: 'auto' });
   const one = await start(r);
   const done = await one.as('task_done', { check: [], summary: '앞단 끝', closeout });
@@ -84,9 +84,14 @@ test('task_done with a closeout: kept, shown in the next session\'s state, folde
   const quiet = await next.as('task_done', { check: [], summary: '끝', closeout: { none: '바꾼 것 없음' } });
   assert.equal(quiet.closeout, 'kept');
   assert.equal((await r.call('overview')).topics[0].version, 0);
-  // A third one folds all three into what is understood.
+  // A closeout that adds nothing does not count toward a fold: after a third that adds to it, all still wait.
   const third = await start(r, { topic: one.topic.id, new_task: { title: '시험', steps: [] } });
-  const folded = await third.as('task_done', { check: [], summary: '시험 끝', closeout: { decided: ['시험은 CI에서'], open: ['배포 확인'] } });
+  assert.equal((await third.as('task_done', { check: [], summary: '시험 끝', closeout: { decided: ['시험은 CI에서'] } })).closeout, 'kept');
+  assert.equal((await r.call('overview')).topics[0].version, 0);
+  // The third that adds to what is understood folds all four.
+  const fourth = await start(r, { topic: one.topic.id, new_task: { title: '배포', steps: [] } });
+  assert.match(fourth.chat.sent[0].text, /nothing to add \(바꾼 것 없음\)[\s\S]*decided 시험은 CI에서/, 'the state tells every closeout that waits');
+  const folded = await fourth.as('task_done', { check: [], summary: '배포 끝', closeout: { open: ['배포 확인'] } });
   assert.equal(folded.closeout, 'kept and folded into what is understood');
   const read = await r.call('topic_read', { topic: one.topic.id });
   assert.equal(read.version, 1);
@@ -234,6 +239,38 @@ test('what the user asked is kept in their words, once, from the orchestrator\'s
   await start(r, { topic: one.topic.id, new_task: { title: '또', steps: [] } });
   const read = await r.call('topic_read', { topic: one.topic.id });
   assert.deepEqual(read.requests.trim().split('\n'), ['- 첫 요청', '- 둘째 요청'], 'no repeat');
+});
+
+test('the layers stay fixed until the next fold: the user\'s new words and new note lines are told in the state, then move up with the fold', async t => {
+  const r = await orchRig(t, { contextMode: 'auto', maxActive: 10 });
+  await r.notes.set(r.allowed, '# 메모\n- 시험은 node --test');
+  r.chat.asked.push({ text: '첫 요청', at: 1 });
+  const one = await start(r);
+  const layers = value => value.slice(value.indexOf('[Context kept'), value.indexOf('## L3'));
+  const first = one.chat.sent[0].text;
+  // The user says more and a runner adds a note line: the next session's instructions are the same bytes, and its state has both.
+  r.chat.asked.push({ text: '캐시도 다시 봐 달라', at: 2 });
+  await r.notes.set(r.allowed, '# 메모\n- 시험은 node --test\n- 새 메모 줄');
+  const two = await start(r, { topic: one.topic.id, new_task: { title: '둘', steps: [] } });
+  const text = two.chat.sent[0].text;
+  assert.equal(layers(text), layers(first), 'L1 and L2 did not change');
+  assert.match(text, /## L3 State now\nWhat the user asked since the context above was written[^\n]*\n- "캐시도 다시 봐 달라"\nLines added to the project's notes since then:\n- 새 메모 줄/);
+  assert.match((await r.call('topic_read', { topic: one.topic.id })).requests, /캐시도 다시 봐 달라/, 'the words are kept with the topic at once');
+  // A fold fixes the layers again: the words and the line are in L2 and L1 now, and no longer in the state.
+  for (let n = 0; n < TOPIC.foldAt; n++) await r.runners.topics.closeout(r.entry.id, { id: `r${n}`, title: '세션', topicId: one.topic.id }, { decided: [`결정 ${n}`] });
+  const three = (await start(r, { topic: one.topic.id, new_task: { title: '셋', steps: [] } })).chat.sent[0].text;
+  assert.match(layers(three), /## L1 Project base[\s\S]*새 메모 줄[\s\S]*## L2 Topic: 로그인 개편 \(understanding v1\)[\s\S]*"캐시도 다시 봐 달라"/);
+  assert.doesNotMatch(three.slice(three.indexOf('## L3')), /What the user asked since|Lines added to the project/);
+  // What came after that would not fit the state any more fixes them at once.
+  const long = from => Array.from({ length: 3 }, (_, n) => ({ text: `긴 요청 ${from + n} ${'다'.repeat(390)}`, at: 10 + from + n }));
+  r.chat.asked.push(...long(0));
+  const four = (await start(r, { topic: one.topic.id, new_task: { title: '넷', steps: [] } })).chat.sent[0].text;
+  assert.equal(layers(four), layers(three));
+  assert.match(four.slice(four.indexOf('## L3')), /What the user asked since[\s\S]*긴 요청 2/);
+  r.chat.asked.push(...long(3));
+  const five = (await start(r, { topic: one.topic.id, new_task: { title: '다섯', steps: [] } })).chat.sent[0].text;
+  assert.match(layers(five), /긴 요청 5/);
+  assert.doesNotMatch(five.slice(five.indexOf('## L3')), /What the user asked since/);
 });
 
 test('the orchestrator finds its own earlier words with history_search', async t => {

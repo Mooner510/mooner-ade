@@ -29,12 +29,15 @@ const warmMiss = (runner, runners, now) => runner.first?.prefix && runner.first.
   && runners.some(other => other !== runner && other.agent === runner.agent && (other.model ?? null) === (runner.model ?? null) && other.first?.prefix === runner.first.prefix
     && other.startedAt < runner.startedAt && Math.max(other.lastTurnAt ?? 0, other.first?.at ?? 0) >= runner.startedAt - SIGNALS.warmMs);
 // The prefix a session starts from, from the tool list its CLI reported (the `session` event) and the definitions of the runner tools ADE serves: a short hash, and whether
-// the Artifact tools were on. MCP tools other than ADE's are left out: they are deferred (searched for), so they do not move the prefix (one that connected late did not).
+// the Artifact tools were on. The MCP servers a session starts with count, ADE's own and the ones the user set up in ADE: one more of them (or new tools of one) made
+// runners of the same hash start from nothing (2026-12-11/12, scheduler and map_factory). Left out are the ones that connect late and are searched for, Claude Code's
+// plugins and the claude.ai connectors: whether they were there did not change what a runner read from the cache.
+const LATE = /^mcp__(?:plugin_|claude_ai_)/;
 export function prefixOf(events, definitions = '') {
   const tools = events.find(event => event?.kind === 'session' && Array.isArray(event.tools))?.tools;
   if (!tools) return null;
   const artifact = tools.some(name => String(name).startsWith('mcp__claude-artifacts__'));
-  const core = tools.filter(name => !String(name).startsWith('mcp__') || String(name).startsWith('mcp__orchestrator__'));
+  const core = tools.filter(name => !LATE.test(String(name)));
   return { prefix: createHash('sha1').update(JSON.stringify([core, artifact, definitions])).digest('hex').slice(0, 10), artifact };
 }
 // Messages that broke into a running turn, one per break-in: the mailbox writes a line for each item it folded in at once (journals written before it wrote one line),
