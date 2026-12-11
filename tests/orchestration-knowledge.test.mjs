@@ -211,3 +211,17 @@ test('runner_start and new work in runner_send carry the search answer, and the 
   assert.match(r.projects.get('p-allowed').chats.get(failing.runner).sent[0].text, /Search it with the user's command/, 'a failed search: the runner searches itself');
   assert.equal(failing.knowledge.status, 'failed');
 });
+
+test('the orchestrator asks the store before picking an agent (knowledge_find) and is told to weigh other companies', async t => {
+  assert.match(ORCHESTRATOR_PROMPT, /claude, codex and grok are candidates for every task/);
+  assert.match(ORCHESTRATOR_PROMPT, /knowledge_find/);
+  assert.match(ORCHESTRATOR_PROMPT, /ask the user once/);
+  assert.match(ORCHESTRATOR_PROMPT, /low-confidence note is a hint/);
+  const r = await orchRig(t);
+  assert.equal((await r.call('knowledge_find', { query: '이미지 생성 모델' })).status, 'none', 'no store: a plain answer, not an error');
+  const store = await fakeStore(path.join(r.root, 'store'));
+  Object.assign(r.settings, { knowledge: store });
+  const found = await r.call('knowledge_find', { query: '설정 화면을 다시 설계하라' });
+  assert.equal(found.status, 'found');
+  assert.match(found.answer, /screen-review-procedure/);
+});
