@@ -81,6 +81,7 @@ test('a question returns at once and the answer reaches the orchestrator as the 
   await assert.rejects(r.call('ask_user', { question: '어디에?', summary: '근거 한 줄', options: ['하나'] }), { code: 'INVALID_INPUT' }, 'one choice is no choice');
   await assert.rejects(r.call('ask_user', { question: '어디에?', summary: '근거 한 줄', options: ['a', 'a'] }), { code: 'INVALID_INPUT' });
   await assert.rejects(r.call('ask_user', { question: '어디에?', summary: '근거 한 줄', options: Array.from({ length: ASKS.options + 1 }, (_, at) => `o${at}`) }), { code: 'INVALID_INPUT' });
+  await assert.rejects(r.call('ask_user', { question: '어디에?', summary: '근거 한 줄', detail: '가'.repeat(601), options: ['a', 'b'] }), { code: 'INVALID_INPUT', message: /report/ }, 'the explanation is always shown, so a long one goes in a report'); // RICH.detail
   const made = await r.call('ask_user', { question: '어느 브랜치에 올릴까요?', options: [{ label: 'develop', description: '권장' }, 'main'], detail: '릴리스 직전입니다.' });
   assert.match(made.note, /arrives later as a message from the user/);
   assert.deepEqual(r.orchChat.sent, [], 'nothing is sent until the user answers');

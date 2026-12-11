@@ -115,6 +115,8 @@ MoonerADE 안드로이드 앱(`mooner-webapps/apps/ade`)은 PC가 이 화면을 
 
 채팅의 ` ```ade-media ` 그림과 영상은 로컬 창에서는 `GET /chat-media`로 읽는다. 원격 화면은 네트워크에 직접 닿지 못하므로(`connect-src 'none'`) 같은 파일을 `chat/media` action으로 링크를 거쳐 받고 `blob:` URL로 보여 준다. 허용 목록은 `chat/open`처럼 PC에 이미 열린 채팅만 읽게 하고(`existing-chat`), 경로 검사는 `/chat-media`와 같은 함수(`openChatMedia`)를 쓴다. 옛 PC나 옛 플러그인은 `can('chat/media')`가 거짓이라 "로컬 ADE에서 볼 수 있어요" 문구를 보인다.
 
+` ```ade-compare ` 이전/이후 쌍(`ChatCompare.tsx`)은 원격 화면에서 슬라이더와 전환 없이 두 장을 나란히 놓고, 각 장을 위와 같은 `ChatMedia`(`chat/media`)로 받는다. 겹쳐 보기는 파일을 로컬 URL로 읽는 창에서만 쓴다.
+
 ### 요청 (`remote-media.js`)
 
 - `{ projectId, id, path, info: true }`: 크기, 형식, 버전만 돌려준다.
@@ -157,8 +159,9 @@ ADE, 그다음 플러그인이다. 앱 변경은 없다(페이지 CSP는 매니�
 원격 화면은 PC 창과 같은 기능을 쓴다. 허용 목록(`remote/lib/dispatch.js`)에서 빠진 것은 다음뿐이다.
 
 - PC 창 자체에 작용하는 것: 프로젝트 닫기, 창의 서랍·포커스·열린 목록(`ui`, `app/state`의 `state`), 시스템 폴더 선택 창, IDE 열기(`ide/open`).
-- AI 계정의 로그인과 키(`agent-accounts/*`의 로그인·추가·가져오기). 프롬프트 캐시 유지 시간(`agent-accounts/cache-ttl`)은 바꿀 수 있다.
+- AI 계정의 로그인과 키(`agent-accounts/*`의 로그인·추가·가져오기)와 계정 편집(`default`, `update`, `remove`, `refresh`, `discover`). 설정의 AI 툴은 계정 목록을 읽기 전용으로 보이고(편집 줄은 `can()`이 거짓이면 숨는다) 채팅마다 쓰는 계정만 채팅 상태바에서 바꾼다. 프롬프트 캐시 유지 시간(`agent-accounts/cache-ttl`)은 바꿀 수 있다.
 - 플러그인 설치·승인·비밀값, PC 창이 Hub와 맞추는 사용량 장부(`usage/ledger/*`), 검증용 요청.
+- 계약(`apps/plugin-api/v1/workspace.js`, `workspace-requests.json`)에 없는 필드, 이벤트, 상태 키는 조용히 떨어진다. 웹이 새로 쓰는 것은 계약에도 같이 더하고 `tests/remote-contract-gaps.test.mjs` 꼴로 확인한다(턴의 바뀐 파일 카드와 파일 되돌리기, 라이브 비용, 컨텍스트 방식, 스케줄러 결과 조치 등이 이 때문에 폰에서 빠졌었다).
 - 보기 권한 기기의 비밀 파일 경로(`.env`, 키 파일 등). 메시지 전용(`peer`) 기기는 버스만 쓴다.
 
 터미널 수는 PC와 같다(프로젝트마다 32개, 전체 128개). 플러그인 콘솔 탭(관리자 셸, 서버 셸)도 원격에서 열린다(docs/PLUGINS.md "콘솔 탭").

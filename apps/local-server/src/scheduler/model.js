@@ -14,6 +14,7 @@ import path from 'node:path';
 import { fault } from '../files.js';
 import { cleanWorkflow } from './workflow.js';
 import { josa } from './josa.js';
+import { userRegex } from './conditions.js';
 
 export const KINDS = ['shell', 'service', 'ade', 'chat', 'workflow'];
 export const ONCE_KINDS = ['shell', 'ade', 'chat', 'workflow'];
@@ -156,8 +157,14 @@ export function clean(input, { by = 'user', previous = null, newId, now = Date.n
     // after it was turned on: `autoSince` is when, kept while it stays on.
     const job = object(value.job);
     if (bool(job.auto)) command.job = { auto: true, autoSince: previous?.job?.auto && Number.isFinite(previous.job.autoSince) ? previous.job.autoSince : now };
+    const jobs = jobRules(value.jobs);
+    if (jobs) command.jobs = jobs;
   }
-  if (kind === 'shell') command.shell = script(value.shell, 'shell');
+  if (kind === 'shell') {
+    command.shell = script(value.shell, 'shell');
+    const rules = resultRules(value.result);
+    if (rules.length) command.result = { rules };
+  }
   if (kind === 'service') {
     const service = object(value.service), restart = object(service.restart);
     command.service = {
@@ -193,3 +200,79 @@ export function clean(input, { by = 'user', previous = null, newId, now = Date.n
 
 // The folder a Command runs in: its own setting, else its project's root, else the home folder.
 export const workFolder = (command, home) => command.shell?.cwd || command.service?.cwd || command.chat?.folder || (command.scope.type === 'project' ? command.scope.root : home);
+
+// A change to only some of a Command (sched/command/patch), merged into what is stored, which is then checked whole as on a save: an object merges
+// key by key, null takes a field away, any other value (an array too) replaces. A list whose items have an id (workflow nodes and edges, result
+// rules) merges item by item when the change's items have ids too: a known id is merged, a new one is added at the end, { id, remove: true } goes.
+const plain = value => Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+const byIds = items => Array.isArray(items) && items.length > 0 && items.every(item => plain(item) && typeof item.id === 'string' && item.id);
+export function mergePatch(base, change, depth = 0) {
+  if (depth > 12) throw fault('INVALID_INPUT', '바꿀 내용이 너무 깊습니다.');
+  if (Array.isArray(change) && Array.isArray(base) && byIds(change) && base.every(item => plain(item) && typeof item.id === 'string')) {
+    const out = base.map(item => ({ ...item }));
+    for (const item of change) {
+      const at = out.findIndex(entry => entry.id === item.id);
+      if (item.remove === true) { if (at >= 0) out.splice(at, 1); continue; }
+      if (at >= 0) out[at] = mergePatch(out[at], item, depth + 1); else out.push(item);
+    }
+    return out;
+  }
+  if (!plain(change) || !plain(base)) return change;
+  const out = { ...base };
+  for (const [key, value] of Object.entries(change)) {
+    if (key === '__proto__' || key === 'constructor' || key === 'prototype') continue;
+    if (value === null) delete out[key];
+    else out[key] = plain(value) && plain(out[key]) ? mergePatch(out[key], value, depth + 1) : Array.isArray(value) ? mergePatch(out[key], value, depth + 1) : value;
+  }
+  return out;
+}
+
+// How the Job cards of the tasks this Command reports read (jobs.js): the words in a task's status that mean done or in progress, besides the usual
+// ones, and which Command takes a jobType (`*`: any task no other entry names) instead of the one named like it.
+const JOB_TYPE = /^(?:\*|[A-Za-z0-9_-]{1,40})$/;
+export function jobRules(value) {
+  if (value === undefined || value === null) return null;
+  const input = object(value);
+  const words = (list, name) => {
+    if (list === undefined) return [];
+    if (!Array.isArray(list) || list.length > 10) throw bad(`Job 규칙의 ${name} 단어는 10개까지 목록으로 줍니다.`);
+    return [...new Set(list.map(item => line(item, 20)).filter(Boolean))];
+  };
+  const handlers = {};
+  for (const [type, id] of Object.entries(object(input.handlers)).slice(0, 20)) {
+    if (!JOB_TYPE.test(type)) throw bad(`Job 종류 "${line(type, 40)}"가 올바르지 않습니다(영문, 숫자, _, -, 또는 *).`);
+    if (typeof id !== 'string' || !ID.test(id)) throw bad(`Job 종류 "${type}"를 맡을 Command id가 올바르지 않습니다.`);
+    handlers[type] = id;
+  }
+  const out = { done: words(input.done, '완료'), doing: words(input.doing, '진행') };
+  if (Object.keys(handlers).length) out.handlers = handlers;
+  return out.done.length || out.doing.length || out.handlers ? out : null;
+}
+
+// A script Command's result rules (result.js judgeRun): { id?, match? (a pattern its output holds), exit? (exit codes), outcome: done | failed | attention,
+// title?, ask? (the question an attention shows, required there), actions? [{ label, commandId }] }. Each needs a pattern or exit codes.
+export function resultRules(value) {
+  const list = object(value).rules;
+  if (list === undefined || list === null) return [];
+  if (!Array.isArray(list) || list.length > 10) throw bad('결과 판정 규칙은 10개까지 목록으로 줍니다.');
+  const ids = new Set();
+  return list.map((item, index) => {
+    const input = object(item), where = `결과 판정 규칙 ${index + 1}`;
+    const id = typeof input.id === 'string' && /^[A-Za-z0-9_-]{1,40}$/.test(input.id) && !ids.has(input.id) ? input.id : `r${index + 1}`;
+    ids.add(id);
+    const match = line(input.match, 200);
+    if (match && !userRegex(match, 'im')) throw bad(`${where}: 찾을 문구(정규식)가 올바르지 않거나, (a+)+처럼 반복 안에 반복이 있습니다.`);
+    if (input.exit !== undefined && (!Array.isArray(input.exit) || input.exit.length > 10 || !input.exit.every(code => Number.isInteger(code) && code >= -1 && code <= 255))) throw bad(`${where}: 종료 코드는 0~255 정수 목록입니다.`);
+    const exit = input.exit ?? [];
+    if (!match && !exit.length) throw bad(`${where}: 찾을 문구나 종료 코드가 필요합니다.`);
+    if (!['done', 'failed', 'attention'].includes(input.outcome)) throw bad(`${where}: 결과는 done, failed, attention 중 하나입니다.`);
+    const ask = line(input.ask, 160), title = line(input.title, 200);
+    if (input.outcome === 'attention' && !ask) throw bad(`${where}: 확인 필요에는 사용자에게 물을 질문(ask)이 필요합니다.`);
+    const actions = (Array.isArray(input.actions) ? input.actions : []).slice(0, 3).map(action => {
+      const label = line(action?.label, 40), commandId = action?.commandId;
+      if (!label || typeof commandId !== 'string' || !ID.test(commandId)) throw bad(`${where}: 조치는 { label, commandId }입니다.`);
+      return { label, commandId };
+    });
+    return { id, ...(match && { match }), ...(exit.length && { exit }), outcome: input.outcome, ...(title && { title }), ...(ask && { ask }), ...(actions.length && { actions }) };
+  });
+}

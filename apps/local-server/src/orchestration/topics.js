@@ -22,11 +22,17 @@ import { fault, serial } from '../files.js';
 import { defineTool } from './tools.js';
 
 export const TOPIC = { title: 80, topics: 60, understanding: 8000, summary: 3000, requests: 4000, requestsShown: 1500, closeout: 2000, details: 6000, state: 1500, l1: 12_000,
-  detailsTotal: 300_000, hits: 3000, foldAt: 3, versions: 10, hints: 5, section: 1500 };
+  detailsTotal: 300_000, hits: 3000, foldAt: 3, versions: 10, hints: 5, section: 1500, outcome: 200, doneMerge: 8 };
 const ID = /^[\w-]{1,64}$/;
 const FIELDS = ['decided', 'learned', 'pitfalls', 'open']; // the closeout fields that fold into understanding.md
 // `next`: what the topic does next, in the order the orchestrator set (topic_write); no closeout writes it, a fold keeps it as it is.
-const HEADINGS = { decided: 'Decided', learned: 'Learned', pitfalls: 'Pitfalls', open: 'Open', next: 'Next', touched: 'Touched' };
+// `done`: what the work has come to, one dated line per finished result (its outcome, task_done "outcome"), first: the work screen's 내용 reads it. ADE adds
+// the lines; the orchestrator merges them when they pile up or say the same (TOPIC.doneMerge, runners.js tells it).
+const HEADINGS = { done: 'Done', decided: 'Decided', learned: 'Learned', pitfalls: 'Pitfalls', open: 'Open', next: 'Next', touched: 'Touched' };
+const DATED = /^\d{4}-\d{2}-\d{2} /;
+// Done lines are told apart by what they say, not by their date: the same outcome again moves to the end with its new date.
+const mergeDone = (list, add) => { let out = [...list]; for (const line of add) { const key = norm(line.replace(DATED, '')); out = [...out.filter(old => norm(old.replace(DATED, '')) !== key), line]; } return out; };
+export const doneCount = understanding => (/(?:^|\n)## Done\n([\s\S]*?)(?=\n## |$)/.exec(String(understanding ?? ''))?.[1] ?? '').split('\n').filter(line => ITEM.test(line)).length;
 const flat = (value, max) => { const text = String(value ?? '').replace(/\s+/g, ' ').trim(); return text.length > max ? `${text.slice(0, max - 1)}…` : text; };
 const clip = (value, max) => { const text = String(value ?? '').trim(); return text.length > max ? `${text.slice(0, max - 1)}…` : text; };
 const tail = (value, max) => { const text = String(value ?? '').trim(); return text.length > max ? `…${text.slice(text.length - max + 1)}` : text; };
@@ -60,7 +66,7 @@ export function cleanCloseout(input) {
 }
 
 // One finished session as a line of a state: what it decided, learned, found in its way and left open.
-export const lineOf = item => `- session "${flat(item.title, 60)}" ended: ${item.none ? `nothing to add (${item.none})` : item.auto ? `no closeout; it reported "${item.summary}"` : [item.decided?.length && `decided ${item.decided.join('; ')}`, item.learned?.length && `learned ${item.learned.join('; ')}`, item.pitfalls?.length && `pitfalls ${item.pitfalls.join('; ')}`, item.open?.length && `open ${item.open.join('; ')}`].filter(Boolean).join(' | ')}${item.touched ? ` [${item.touched}]` : ''}`;
+export const lineOf = item => item.kind === 'outcome' ? `- "${flat(item.title, 60)}" closed by the orchestrator: ${item.outcome}` : `- session "${flat(item.title, 60)}" ended: ${item.none ? `nothing to add (${item.none})` : item.auto ? `no closeout; it reported "${item.summary}"` : [item.decided?.length && `decided ${item.decided.join('; ')}`, item.learned?.length && `learned ${item.learned.join('; ')}`, item.pitfalls?.length && `pitfalls ${item.pitfalls.join('; ')}`, item.open?.length && `open ${item.open.join('; ')}`].filter(Boolean).join(' | ')}${item.touched ? ` [${item.touched}]` : ''}`;
 
 export function createTopics({ root, host, now = Date.now, newId = randomUUID }) {
   const write = serial(), base = orchId => path.join(root, 'o', orchId, 'topics'), dir = (orchId, topicId) => path.join(base(orchId), topicId);
@@ -124,6 +130,7 @@ export function createTopics({ root, host, now = Date.now, newId = randomUUID })
   const merge = (list, add) => { const seen = new Set(list.map(norm)); return [...list, ...add.filter(line => { const key = norm(line); if (seen.has(key)) return false; seen.add(key); return true; })]; };
   function folded(topic, current, items) {
     const parsed = parse(current);
+    parsed.known.done = mergeDone(parsed.known.done ?? [], items.flatMap(item => item.outcome ? [`${day(item.at)} ${item.outcome}`] : []));
     for (const name of ['decided', 'learned', 'pitfalls']) parsed.known[name] = merge(parsed.known[name] ?? [], items.flatMap(item => item[name] ?? []));
     // What is open is what the newest closeouts say is open: an older line may be done by now, and nothing here can tell.
     const opened = items.flatMap(item => item.open ?? []);
@@ -173,14 +180,25 @@ export function createTopics({ root, host, now = Date.now, newId = randomUUID })
       return fresh.length;
     }),
     // A session's closeout: kept as it is, its details to the detail records, and folded once enough of them wait.
-    closeout: (orchId, runner, input, { auto = {}, summary = '' } = {}) => write(async () => {
-      const topic = await need(orchId, runner.topicId), clean = cleanCloseout(input);
-      const id = newId(), record = { id, runner: runner.id, title: flat(runner.title, 80), at: now(), ...(clean ?? {}), ...(clean ? {} : { auto: true, summary: flat(summary, 300) }), ...(auto.touched && { touched: auto.touched }), packVersion: runner.pack?.l2 ?? 0, folded: false };
+    // `outcome`: the line its result adds to the topic's "## Done" (a finished result only; rich.js doneLine).
+    closeout: (orchId, runner, input, { auto = {}, summary = '', outcome = '' } = {}) => write(async () => {
+      const topic = await need(orchId, runner.topicId), clean = cleanCloseout(input), stands = flat(outcome, TOPIC.outcome);
+      const id = newId(), record = { id, runner: runner.id, title: flat(runner.title, 80), at: now(), ...(clean ?? {}), ...(clean ? {} : { auto: true, summary: flat(summary, 300) }), ...(auto.touched && { touched: auto.touched }), ...(stands && { outcome: stands }), packVersion: runner.pack?.l2 ?? 0, folded: false };
       await save(path.join(dir(orchId, topic.id), 'closeouts', `${id}.json`), JSON.stringify(record));
       await stat(orchId, topic.id, { kind: 'closeout', runner: runner.id, none: Boolean(clean?.none), auto: !clean, size: FIELDS.reduce((sum, name) => sum + (record[name]?.join('\n').length ?? 0), 0), feedback: Boolean(clean?.feedback) });
       if (clean?.details) await writeDetail(orchId, topic, record, clean.details);
       return { id, record, folded: await maybeFold(orchId, topic) };
     }),
+    // A result the orchestrator closed itself (task_upsert status done): its outcome waits for the next fold like a session's, with nothing else to add.
+    outcome: (orchId, topicId, { title, line }) => write(async () => {
+      const topic = await need(orchId, topicId), stands = flat(line, TOPIC.outcome);
+      if (!stands) return null;
+      const id = newId(), record = { id, kind: 'outcome', runner: 'orchestrator', title: flat(title, 80), at: now(), outcome: stands, folded: false };
+      await save(path.join(dir(orchId, topic.id), 'closeouts', `${id}.json`), JSON.stringify(record));
+      return { id, folded: await maybeFold(orchId, topic) };
+    }),
+    // The outcomes of finished results not folded yet, oldest first: the work screen shows them under "## Done" until the fold puts them there.
+    async pendingDone(orchId, topicId) { return (await closeouts(orchId, topicId)).filter(item => !item.folded && item.outcome).map(item => ({ at: item.at, text: item.outcome })); },
     // Folded now (an orchestrator asked, or the topic is closed), whatever the count.
     fold: (orchId, topicId, { by = 'ade' } = {}) => write(async () => api_fold(orchId, await need(orchId, topicId), by, true)),
     // Whoever rewrites understanding.md (the orchestrator, the user in the window) names the version it read; a newer one wins, and the text that lost is told back.
@@ -362,7 +380,7 @@ export function createTopics({ root, host, now = Date.now, newId = randomUUID })
     inputSchema: { type: 'object', properties: { topic: arg }, required: ['topic'], additionalProperties: false },
     run: async (caller, args) => { const found = await topicOf(caller, args), got = await api.get(caller.orch, found.id); return { topic: got.topic.id, title: got.topic.title, version: got.topic.version, understanding: got.understanding, requests: got.requests, closeouts: got.closeouts.map(item => ({ id: item.id, session: item.title, folded: item.folded, ...(item.none && { none: item.none }), ...(item.auto && { auto: true, summary: item.summary }), ...Object.fromEntries(FIELDS.filter(name => item[name]?.length).map(name => [name, item[name]])) })) }; } });
   defineTool({ name: 'topic_write', roles: ['orchestrator'],
-    description: `Replace what is understood about a topic (up to ${TOPIC.understanding} characters of Markdown: a "# title" line (the topic's name on the user's card: a different one renames the topic), free lines, then the sections "## Decided", "## Learned", "## Pitfalls", "## Open", "## Next", "## Touched" as bullet lists). Name the version you read (topic_read): when it is not the current one the write is refused and you get the current text. The first free line is the topic's one-line definition (the user's overview shows it first); the sections "## Why", "## Look" (how it stands now) and "## Map" (where things are) are kept and shown too. "## Next" is what the topic does next in the order you set, first what comes first: keep it current when that order changes. Closeouts fold into it by themselves; rewrite it only to correct or tidy what is there and to say what the topic is. The user's words are kept apart and never rewritten.`,
+    description: `Replace what is understood about a topic (up to ${TOPIC.understanding} characters of Markdown: a "# title" line (the topic's name on the user's card: a different one renames the topic), free lines, then the sections "## Decided", "## Learned", "## Pitfalls", "## Open", "## Next", "## Touched" as bullet lists). Name the version you read (topic_read): when it is not the current one the write is refused and you get the current text. The first free line is the topic's one-line definition: what this work is for, in the user's language (the user's 내용 tab shows it first; write it when a topic is new). "## Done" is what the work has come to, one dated line per finished result, added by ADE from each result's outcome: when it passes ${TOPIC.doneMerge} lines or lines say the same, merge them into fewer lines that each say what is in place (keep the newest date), never a list of what was done step by step. The sections "## Why", "## Look" (how it stands now) and "## Map" (where things are) are kept and shown too. "## Next" is what the topic does next in the order you set, first what comes first: keep it current when that order changes. Closeouts fold into it by themselves; rewrite it only to correct or tidy what is there and to say what the topic is. The user's words are kept apart and never rewritten.`,
     inputSchema: { type: 'object', properties: { topic: arg, text: arg, version: { type: 'integer' } }, required: ['topic', 'text', 'version'], additionalProperties: false },
     run: async (caller, args) => {
       const found = await topicOf(caller, args);

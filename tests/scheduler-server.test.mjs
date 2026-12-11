@@ -65,6 +65,15 @@ test('the server keeps Commands, runs them, and a service turns on and off', { s
   assert.equal((await api('sched/state/clear', { id: keeper.id })).cleared, 1);
   assert.deepEqual((await api('sched/state', { id: keeper.id })).state, {});
   assert.equal((await call('sched/state', { id: 'no-such-command' })).status, 404);
+  // A patch changes one node and adds one by id, takes a field away with null, keeps the rest, and is checked whole.
+  const patched = (await api('sched/command/patch', { id: keeper.id, set: { description: '유지', notes: null, workflow: { nodes: [{ id: 'k', label: '기록' }, { id: 'e', type: 'end' }], edges: [{ id: 'k-e', from: 'k', to: 'e' }] } } })).command;
+  assert.equal(patched.description, '유지'); assert.equal(patched.name, 'keeper');
+  assert.equal(patched.workflow.nodes.find(item => item.id === 'k').label, '기록');
+  assert.equal(patched.workflow.nodes.find(item => item.id === 'k').assign.length, 2, 'what the patch did not name stays');
+  assert.deepEqual(patched.workflow.nodes.map(item => item.id), ['s', 'k', 'e']);
+  assert.equal(patched.workflow.edges.length, 2);
+  assert.equal((await call('sched/command/patch', { id: keeper.id, set: { workflow: { nodes: [{ id: 's', remove: true }] } } })).status, 400, 'a patch that breaks the whole is refused');
+  assert.equal((await call('sched/command/patch', { id: 'no-such-command', set: { name: 'x' } })).status, 404);
   await api('sched/command/delete', { id: keeper.id });
   // The cooldown and second-run rules answer a person with 409.
   await api('sched/command/upsert', { command: { ...command, shell: { ...command.shell, script: 'sleep 3' } } });

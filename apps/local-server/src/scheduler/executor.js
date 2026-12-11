@@ -29,7 +29,7 @@ import { josa } from './josa.js';
 import { digestEvents } from '../orchestrator.js';
 import { clean, workFolder } from './model.js';
 import { artifactMarks, collectArtifacts, ARTIFACT_LIMITS } from './artifacts.js';
-import { asks, decisionPrompt, parseResult, resultGuide, waitsDecision } from './result.js';
+import { asks, decisionPrompt, judgeRun, parseResult, resultGuide, waitsDecision } from './result.js';
 import { plainText, runWorkflow, substitute, substituteDeep, workflowRefs } from './workflow.js';
 import { jobContext, jobStatus, parseTasks } from './jobs.js';
 
@@ -139,6 +139,11 @@ export function createExecutor({ store, host, now = Date.now, newId = randomUUID
     await held.output?.close().catch(() => {});
     // What the run printed (an AI chat: its answer): its files (artifacts.js) and the tasks it reported (jobs.js) are read from it.
     const text = command.kind === 'workflow' || command.kind === 'service' ? '' : plainText(await store.readOutput(command.id, runId).catch(() => ''));
+    // A script's own result rules may turn its end into a failure, a success or a question (result.js judgeRun).
+    if (command.kind === 'shell' && command.result?.rules?.length && (status === 'done' || status === 'failed')) {
+      const judged = judgeRun(command.result.rules, text, extra.exitCode ?? null);
+      if (judged) { status = judged.status; extra = { ...extra, result: judged.result }; }
+    }
     const artifacts = await artifactsOf(command, text, extra.nodes);
     // The tasks are kept before the run reads as ended, so whoever waits for the end finds its cards.
     let reported = false;
@@ -405,8 +410,14 @@ export function createExecutor({ store, host, now = Date.now, newId = randomUUID
   // sub-commands, one at its own level, its parent), or one inside `viewer`, the Command whose screen shows the card (a workflow whose steps reported the task
   // may hold the handler as its own sub-command). Order: the source's own sub-commands, then the viewer's, then one in the source's project, then a global one.
   const slug = name => String(name).trim().toLowerCase().replace(/\s+/g, '-');
+  // A Command's Job rules (model.js jobRules) may name the handler of a jobType, or of any (`*`): the source's own first, then the viewer's.
   const handlerFor = async (source, jobType, viewer = source) => {
     const inViewer = new Set(viewer.id === source.id ? [] : (await store.subtree(viewer.id)).filter(id => id !== viewer.id));
+    for (const rules of [source.jobs, viewer.jobs]) {
+      const id = rules?.handlers?.[jobType] ?? rules?.handlers?.['*'];
+      const named = id && id !== source.id ? await store.get(id) : null;
+      if (named && named.kind !== 'service' && (inViewer.has(named.id) || await store.allows(source.id, named.id))) return named;
+    }
     const named = [];
     for (const item of await store.all()) {
       if (item.id !== source.id && item.kind !== 'service' && slug(item.name) === slug(jobType) && (inViewer.has(item.id) || await store.allows(source.id, item.id))) named.push(item);
@@ -570,9 +581,9 @@ export function createExecutor({ store, host, now = Date.now, newId = randomUUID
         const held = await store.jobsOf(source.id), doneIds = new Set();
         const cards = await Promise.all(Object.values(held.items).map(async item => {
           const runs = (await Promise.all(item.runs.map(async ref => { const run = await store.run(ref.commandId, ref.runId); return run && { commandId: ref.commandId, runId: run.id, status: run.status, startedAt: run.startedAt, ...(run.endedAt && { endedAt: run.endedAt }), ...(run.artifacts?.length && { artifacts: run.artifacts.length }) }; }))).filter(Boolean);
-          const status = jobStatus(item.task, runs);
+          const status = jobStatus(item.task, runs, source.jobs ?? command.jobs);
           if (status === 'done') doneIds.add(item.task.id);
-          const handler = item.task.jobType ? await handlerFor(source, item.task.jobType, command) : null;
+          const handler = item.task.jobType || source.jobs?.handlers?.['*'] || command.jobs?.handlers?.['*'] ? await handlerFor(source, item.task.jobType ?? '*', command) : null;
           return { sourceId: source.id, id: item.task.id, task: item.task, status, current: item.seen === held.report?.runId, firstSeen: item.firstSeen, lastSeen: item.lastSeen, runs, ...(handler && { handler: { id: handler.id, name: handler.name } }) };
         }));
         for (const card of cards) out.push({ ...card, blocked: (card.task.blockedBy ?? []).filter(id => !doneIds.has(id)) });

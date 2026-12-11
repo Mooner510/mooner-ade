@@ -852,11 +852,22 @@ export const permissionLabel = (mode: string, agent?: string) => (isAcpAgent(age
 // 설정 › 채팅 › 권한 모드: which modes the picker offers, per Provider. Plan, Auto (Cursor's agent mode), Bypass and Ask (Cursor only) always stay; only these can be hidden.
 // The mode a chat is in is always listed, so the picker never shows a value it cannot name.
 export const hideableModes = (agent?: string) => isAcpAgent(agent) ? [] : ['default', 'acceptEdits'];
-export const shownModes = (offered: string[], agent: string | undefined, off: readonly string[] | undefined, current?: string) => {
-  const hidden = new Set((off ?? []).filter(mode => hideableModes(agent).includes(mode)));
+// The simplified picker (설정 › AI 도구 › Claude·Codex › 모드 간소화, on by default): Auto, Plan, Bypass in that order. Cursor and Grok Build have no Auto mode,
+// so they always list Agent, Ask, Plan (their ACP offers exactly these three: Cursor's Debug and Multitask exist only inside its IDE, not over ACP).
+export const simpleModeOrder = (agent?: string) => isAcpAgent(agent) ? ['default', 'ask', 'plan'] : ['auto', 'plan', 'bypassPermissions'];
+export const shownModes = (offered: string[], agent: string | undefined, off: readonly string[] | undefined, current?: string, simple = false) => {
+  const order = simpleModeOrder(agent), acp = isAcpAgent(agent);
+  // A mode outside the order (the one a Claude or Codex chat is in, or one a future ACP adds) goes first for Claude and Codex and last for ACP, in its own order.
+  const rank = (mode: string) => order.includes(mode) ? order.indexOf(mode) : acp ? order.length : -1;
+  const sort = (list: string[]) => list.map((mode, index) => ({ mode, index })).sort((a, b) => rank(a.mode) - rank(b.mode) || a.index - b.index).map(item => item.mode);
+  if (acp) return sort(offered);
+  const hidden = new Set(simple ? offered.filter(mode => !order.includes(mode)) : (off ?? []).filter(mode => hideableModes(agent).includes(mode)));
   const shown = offered.filter(mode => !hidden.has(mode) || mode === current);
-  return shown.length ? shown : offered;
+  return shown.length ? (simple ? sort(shown) : shown) : offered;
 };
+// The plan card's approvals (Claude Code's two): "auto" (the CLI decides) and "edits allowed". Each shows only while the picker lists its mode, so the simplified
+// picker (모드 간소화) leaves one: auto. Without auto mode the edit choice stays, as the primary one. The buttons and the keys use this same answer.
+export const planApprovals = (modes: readonly string[]) => { const auto = modes.includes('auto'); return { auto, edits: modes.includes('acceptEdits') || !auto }; };
 export const modeIcons: Record<string, string> = { default: 'front_hand', acceptEdits: 'edit_note', plan: 'assignment', auto: 'bolt', bypassPermissions: 'lock_open', ask: 'help' };
 // Resolved on the chat pane via agent-scoped `--mode-*` vars in style.css (Claude Code theme.ts, Codex TUI, Cursor CLI).
 export const permissionModeColor = (mode: string) => `var(--mode-${mode}, var(--muted))`;

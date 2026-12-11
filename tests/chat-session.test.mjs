@@ -1185,7 +1185,7 @@ test('Cursor advertises agent/plan/ask and switches between them', async t => {
   const ctx = await setup(t, 'cursor'), session = ctx.session;
   const info = await probeAgentModels(ctx.options);
   session.loadCatalog(info.catalog, info.models[''], info.configOptions);
-  assert.deepEqual(session.state().capabilities.permissionModes, ['default', 'plan', 'ask']);
+  assert.deepEqual(session.state().capabilities.permissionModes, ['default', 'ask', 'plan']);
   for (const permissionMode of ['plan', 'ask', 'default']) { await session.set({ permissionMode }); assert.equal(session.state().permissionMode, permissionMode); }
 });
 
@@ -1874,6 +1874,21 @@ test('Cursor: a rejected remembered model opens on the CLI default and is forgot
   assert.equal(picks.cursor.model, undefined);
   assert.equal(picks.cursor.effort, undefined);
   assert.equal(picks.cursor.permissionMode, 'plan');
+});
+
+test('a new chat takes the last sandbox, network and Run Everything, and bypassPermissions only when allowed', async t => {
+  for (const [agent, defaults, expected] of [
+    ['codex', { permissionMode: 'bypassPermissions', allowBypass: true, sandbox: 'workspace-write', network: true }, ['bypassPermissions', 'workspace-write', true, false]],
+    ['codex', { permissionMode: 'bypassPermissions', sandbox: 'nope', network: true }, ['default', null, true, false]],
+    ['claude', { permissionMode: 'bypassPermissions', allowBypass: true, sandbox: 'workspace-write', network: true, runEverything: true }, ['bypassPermissions', null, false, false]],
+    ['cursor', { permissionMode: 'plan', sandbox: 'disabled', network: true, runEverything: true }, ['plan', 'disabled', false, true]],
+    ['grok', { runEverything: true, sandbox: 'enabled' }, ['default', null, false, true]]]) {
+    const directory = await mkdtemp(path.join(os.tmpdir(), 'ade-chat-defaults-'));
+    const session = await openChatSession({ directory, id: 'fresh', cwd: directory, agent, executable: process.execPath, executableArgs: [fixture, agent], env: {}, defaults });
+    t.after(async () => { await session.close(); await rm(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); });
+    const state = session.state();
+    assert.deepEqual([state.permissionMode, state.sandbox, state.network, state.runEverything], expected, `${agent} ${JSON.stringify(defaults)}`);
+  }
 });
 
 test('Codex and Cursor: an open chat switches login and keeps the session', async t => {

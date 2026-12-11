@@ -48,7 +48,7 @@ ChatPane.tsx  ──WebSocket/RPC──▶  chat.js (세션·상태·저장)  �
 | 프롬프트 캐시 타이머 | ✅ | ❌ | ❌ | ❌ |
 | 터미널 → Chat 전환 | 유휴 로컬 | 중단 확인 후 같은 세션 | 대화 선택·중단 확인 후 복사본 | ❌ |
 | Chat → 터미널 전환 | ✅ | ✅ | ✅ | ✅ (`grok --resume <세션>`) |
-| 권한 모드 | default, acceptEdits, plan, auto, bypassPermissions | 같음 | default(agent), plan, ask (ACP가 알려 준 목록) | default, plan, ask (ACP가 알려 준 목록) |
+| 권한 모드 | default, acceptEdits, plan, auto, bypassPermissions (입력창에는 기본으로 자동, 계획, Bypass만 이 순서로. 설정 › AI 도구 › Claude의 ‘모드 간소화’를 끄면 전부) | 같음 (Codex의 ‘모드 간소화’) | default(agent), ask, plan 순서 (ACP가 알려 준 목록. Debug·Multitask는 Cursor IDE 전용이라 ACP에 없음) | default, ask, plan 순서 (ACP가 알려 준 목록) |
 | Effort | low, medium, high, xhigh, max | 모델 카탈로그가 알려 준 값 | ACP config option에서 찾은 값 | ACP config option `reasoning_effort` (Fast는 `fast` 옵션) |
 | 사용 한도 표시 | ✅ | ✅ | ✅ (`usage.js`의 Cursor 로그인 조회) | ✅ (`grok usage --json`의 플랜 한도) |
 | 에이전트 버스(다른 채팅과 메시지) | ✅ | ✅ | ✅ (Cursor는 응답이 끝난 뒤 전달) | ❌ (플러그인 대응 전) |
@@ -168,6 +168,7 @@ API 키는 설정 › AI 툴 › Claude Code·Codex·Cursor CLI 탭에서 한 �
 - 닫힌 `mermaid` 코드 펜스는 다이어그램 미리보기로 표시합니다. 클릭하면 확대 대화상자가 열리고, 복사 버튼은 Mermaid 원문을 복사합니다.
 - 로컬 ADE의 채팅 답변에서 닫힌 `ade-media` 펜스는 이미지나 영상으로 표시합니다. 이 저장소에서 `{"type":"image","src":"docs/images/chat-workspace.png","alt":"ADE 채팅 화면"}`을 넣으면 스크린샷을 클릭해서 확대할 수 있습니다. `type`에 `video`를 쓰면 재생과 탐색 컨트롤이 나타납니다. `alt`는 생략할 수 있습니다. 한 줄에 단독으로 쓴 마크다운 이미지 `![설명](경로)`도 같은 방식으로 표시하며, 확장자가 `.mp4`·`.webm`이면 영상으로 봅니다. 그림이 안 뜨면 그 자리에 이유(작업 폴더 밖, 지원하지 않는 형식, 파일 없음)가 나옵니다.
 - `src`는 채팅 작업 폴더 안의 파일 또는 직접 열 수 있는 HTTPS 미디어 URL입니다. 로컬 파일은 PNG, JPEG, GIF, WebP, AVIF, MP4, WebM을 지원합니다. 사진 검색 결과는 이미지 주소를 `src`에 넣고 출처 페이지를 Markdown 링크로 함께 표시할 수 있습니다. 새 Claude와 Codex 채팅과 Cursor 채팅에는 이 형식이 자동으로 안내됩니다.
+- 닫힌 `ade-compare` 펜스는 이전과 이후를 한 카드로 비교해 보여 줍니다. `{"title":"로그인 화면","before":"shots/a.png","after":"shots/b.png"}`처럼 쓰고, 각 쪽은 경로나 HTTPS 주소 문자열이거나 `{"src","alt","label"}` 객체입니다(`label`은 기본 칩 "이전"/"이후"를 바꿉니다). 이미지 전용이며 `src` 규칙은 `ade-media`와 같습니다. 카드 오른쪽 위에서 보기 방식을 고릅니다: **나란히**(기본, 두 장을 모두 보여 주고 누르면 크게 보기, 우클릭 메뉴), **슬라이더**(한 장 위에 다른 장을 겹쳐 손잡이를 끌거나 ←/→/Home/End로 경계를 옮김), **전환**(같은 자리에서 칩이나 그림을 눌러 이전/이후를 번갈아 봄). 한쪽이 불러와지지 않으면 이유와 함께 나란히 보기로 고정됩니다. 좁은 채팅 칸에서는 두 장을 위아래로 쌓고, 원격 화면에서는 두 장을 `ade-media`처럼 링크로 받아 나란히만 보여 줍니다. 사용자가 before/after나 "변경된 것 스크린샷/캡처"를 요청하면 쌍마다 이 펜스를 쓰도록 새 채팅의 시스템 지침(`MEDIA_PROMPT`)이 안내합니다.
 - 미지원: 일반 HTML, 3단계 이상 중첩 목록. (예외: ` ```ade-ui ` 펜스는 아래 "인터랙티브 UI"로 렌더링됩니다.)
 
 ### 인터랙티브 UI
@@ -508,7 +509,8 @@ API 키는 설정 › AI 툴 › Claude Code·Codex·Cursor CLI 탭에서 한 �
 | 채팅 › 입력 | 메시지 전송 키 | Enter | Enter 또는 Cmd/Ctrl+Enter |
 | 채팅 › 입력 | 입력창 최대 높이 | 220px | 120–600px |
 | 채팅 › 입력 | ADE에서 복사한 코드는 참조로 붙여넣기 (`chatPasteRefs`) | 켬 | ADE 편집기·파일 트리에서 복사한 것을 붙여넣으면 `@경로#줄` 참조로 넣음(§4). 원문은 Ctrl/⌘+Shift+V |
-| 채팅 › 새 채팅 기본값 | 권한 모드 | CLI 설정 따름 | CLI 설정 따름 · 기본(매번 확인) · 편집 자동 승인 · 계획 · 자동 |
+| 채팅 › 새 채팅 기본값 | 권한 모드 | 자동 | CLI 설정 따름 · 기본(매번 확인) · 편집 자동 승인 · 계획 · 자동. 단, 프로젝트·에이전트별로 마지막에 직접 고른 값(`<프로젝트 데이터>/last-picks.json`)이 우선합니다: 권한 모드(Bypass 포함), Codex·Cursor의 샌드박스, Codex의 네트워크, Cursor·Grok Build의 Run Everything(Bypass 버튼), 모델과 Effort. 계획 승인(직접 누른 '자동 모드로 승인'·'편집 허용으로 승인'과 자동 계획)으로 바뀐 모드도 마지막 선택으로 저장하지만, AI가 스스로 바꾼 모드는 저장하지 않습니다. Bypass는 이 마지막 선택에서만 이어지고 이 설정이나 플러그인·원격이 보낸 기본값으로는 시작되지 않습니다 |
+| AI 도구 › Claude, Codex | 모드 간소화 (`claudeSimpleModes`, `codexSimpleModes`) | 켬 | 입력창 권한 모드 목록을 자동, 계획, Bypass로 줄임. 끄면 기본, 편집 허용까지 전부 표시(그때 ‘권한 모드 목록’으로 기본, 편집 허용을 개별로 숨김). 지금 쓰는 모드는 항상 보임 |
 | 채팅 › 새 채팅 기본값 | Effort | CLI 설정 따름 | CLI 설정 따름 · low … max |
 | 채팅 › 대화 표시 | 글꼴 크기 | 13px | 11–20px |
 | 채팅 › 대화 표시 | 대화 너비 | 기본 | 좁게 · 기본 · 넓게 · 가득 |

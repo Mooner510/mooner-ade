@@ -40,6 +40,7 @@ const updates = {
   status: () => ipcRenderer.invoke('ade:update-status'),
   preBuildStatus: () => ipcRenderer.invoke('ade:pre-build-status'),
   installPreBuild: () => ipcRenderer.invoke('ade:install-pre-build'),
+  installOfficialBuild: () => ipcRenderer.invoke('ade:install-official-build'),
   apply: () => ipcRenderer.invoke('ade:apply-downloaded-update'),
   onStatus(listener) {
     const handler = (_event, status) => listener(status);

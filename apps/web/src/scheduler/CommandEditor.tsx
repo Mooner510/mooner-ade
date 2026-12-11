@@ -12,7 +12,7 @@ import { Group, Row } from '../settings-rows';
 import { Dropdown, Modal } from '../views';
 import { useMobile } from '../mobile';
 import { blankWorkflow, WorkflowEditor, WorkflowGraph } from './WorkflowEditor';
-import { KIND_ICON, KIND_LABEL, callableCommands, flattenCommands, schedCall, useScheduler, type AdeStep, type Command, type Notice, type SchedAgent, type SchedKind, type Script } from './store';
+import { KIND_ICON, KIND_LABEL, callableCommands, flattenCommands, schedCall, useScheduler, type AdeStep, type Command, type Notice, type ResultRule, type SchedAgent, type SchedKind, type Script } from './store';
 
 type Draft = Omit<Command, 'id' | 'createdBy' | 'createdAt' | 'updatedAt' | 'order'> & { id?: string };
 const KINDS: SchedKind[] = ['shell', 'service', 'ade', 'chat', 'workflow'];
@@ -197,6 +197,17 @@ function WorkflowFields({ draft, parentId, onChange }: { draft: Draft; parentId?
   </>;
 }
 
+// The rules an AI agent set (MCP), in a line each: what they look for and what they make of it.
+const OUTCOME_WORD = { done: '완료', failed: '실패', attention: '확인 필요' } as const;
+function ruleText(rule: ResultRule) {
+  const when = [rule.match && `출력에 "${rule.match}"`, rule.exit?.length && `종료 코드 ${rule.exit.join(', ')}`].filter(Boolean).join(', ');
+  return `${when} → ${OUTCOME_WORD[rule.outcome]}${rule.ask ? `: ${rule.ask}` : rule.title ? `: ${rule.title}` : ''}`;
+}
+function jobRulesText(rules: NonNullable<Command['jobs']>, commands: Command[]) {
+  const name = (id: string) => commands.find(item => item.id === id)?.name ?? '(없는 Command)';
+  return [rules.done.length && `완료로 볼 말: ${rules.done.join(', ')}`, rules.doing.length && `진행으로 볼 말: ${rules.doing.join(', ')}`,
+    ...Object.entries(rules.handlers ?? {}).map(([type, id]) => `${type === '*' ? '나머지 할 일' : type} → ${name(id)}`)].filter((line): line is string => Boolean(line));
+}
 type Props = { command: Command | null; kind?: SchedKind; projects: string[]; defaultRoot?: string; parentId?: string; onClose(): void; onSaved?(command: Command): void };
 export function CommandEditor({ command, kind, projects, defaultRoot, parentId, onClose, onSaved }: Props) {
   const [draft, setDraft] = useState<Draft | null>(() => command ? structuredClone(command) : kind ? blankCommand(kind, defaultRoot) : null);
@@ -221,6 +232,8 @@ export function CommandEditor({ command, kind, projects, defaultRoot, parentId, 
       </Group>
       <Group title={KIND_LABEL[draft.kind]}>
         {draft.shell && <ScriptFields value={draft.shell} service={false} onChange={shell => set({ shell })} />}
+        {draft.result?.rules.length ? <Row title="결과 판정 규칙" hint="AI 에이전트가 정한 규칙입니다. 위에서부터 처음 맞는 규칙이 결과를 정합니다. 바꾸려면 AI에게 말하세요.">
+          <ul className="sched-readonly">{draft.result.rules.map(rule => <li key={rule.id}>{ruleText(rule)}</li>)}</ul></Row> : null}
         {draft.service && <>
           <ScriptFields value={draft.service} service onChange={script => set({ service: { ...draft.service!, ...script } })} />
           <Row title="중복 실행" hint="켜진 동안 하나 더 켤 수 있습니다."><Switch label="중복 실행" checked={draft.service.multi} onChange={multi => set({ service: { ...draft.service!, multi } })} /></Row>
@@ -243,6 +256,7 @@ export function CommandEditor({ command, kind, projects, defaultRoot, parentId, 
         <Row title="연속 실행" hint="이전 실행이 끝나기 전에 또 실행할 수 있습니다."><Switch label="연속 실행" checked={draft.once.concurrent} onChange={concurrent => set({ once: { ...draft.once!, concurrent } })} /></Row>
         <Row title="쿨다운" hint="실행을 시작한 때부터 이 시간 동안 다시 실행하지 않습니다."><Num label="쿨다운" value={draft.once.cooldownSec} max={30 * 86_400} unit="초" onChange={cooldownSec => set({ once: { ...draft.once!, cooldownSec } })} /></Row>
         <Row title="보고된 할 일 바로 처리" hint="이 Command 이름을 jobType으로 가진 새 할 일이 보고되면 바로 실행합니다. 켠 뒤에 새로 보고된 일만, 한 번에 둘까지. 밖으로 보내는 일은 보고서에서 고른 뒤에만 하게 하세요."><Switch label="보고된 할 일 바로 처리" checked={draft.job?.auto === true} onChange={auto => set({ job: auto ? { auto: true, autoSince: draft.job?.autoSince ?? 0 } : undefined })} /></Row>
+        {draft.jobs && <Row title="Job 규칙" hint="AI 에이전트가 정한 규칙입니다. 바꾸려면 AI에게 말하세요."><ul className="sched-readonly">{jobRulesText(draft.jobs, flattenCommands(tree).map(item => item.command)).map(line => <li key={line}>{line}</li>)}</ul></Row>}
       </Group>}
       {/* A service has no success: it is turned on, turned off, or goes down by itself. */}
       <Group title="알림">
