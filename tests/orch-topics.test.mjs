@@ -300,3 +300,24 @@ test('finished steps are seen at once: out of the counts and the list, kept in t
   assert.deepEqual(roundOf(steps).map(step => step.text), ['지금', '다음']);
   assert.deepEqual(workAt(roundOf(steps)), { now: { at: 1, total: 2, text: '지금' }, done: 0, total: 2 });
 });
+
+// The real case (2026-12-11, task f6f04f60): an open task with two steps to do, its orchestrator's turn over, one resting runner whose "blocked" report was
+// answered an hour earlier and one that reported done. The stale report alone made the line 진행 중.
+test('서버가 멈췄다고 한 열린 작업은 진행 중이 아니다: 러너의 옛 멈춤 보고가 남아 있어도 대기로 세고 멈춤이라고 말한다', async () => {
+  const { stoppedTask, STOPPED } = await import('../apps/web/src/orchestration/topics.ts');
+  const steps = [{ text: '저장·표시 검증', state: 'done' }, { text: '내·외부 상세 구조도와 시안 확정', state: 'todo' }, { text: '모두 갖춰진 뒤 시공', state: 'todo' }];
+  const a = runner('6d8d2c20', { report: { status: 'blocked', summary: '저장 실패 원인은 못 찾음', at: T - 3_900_000 }, lastTurnAt: T - 3_900_000 }), b = runner('36d5b945', { report: { status: 'done', summary: '3-3 다시 그림', at: T - 60_000 }, lastTurnAt: T - 60_000 });
+  const lobby = more => task('f6f04f60', 'active', { steps, runnerIds: [a.id, b.id], updatedAt: T, ...more });
+  // What the board said before the server marked it: in progress.
+  assert.equal(subState(lobby(), [a, b]), 'work');
+  assert.equal(subState(lobby({ idle: true }), [a, b]), 'wait');
+  const [topic] = buildTopics(board([lobby({ idle: true })], [a, b]));
+  assert.deepEqual([topic.counts.work, topic.counts.wait, topic.rank], [0, 1, 4], '진행 중으로 세지 않는다');
+  assert.equal(stoppedTask(topic.subs[0].task), true);
+  assert.match(STOPPED.label, /멈춤/);
+  // What waits on the user comes first, and a task the orchestrator is taking up or one that is closed is not stopped.
+  assert.equal(subState(lobby({ idle: true }), [a, b], 1), 'ask');
+  assert.equal(stoppedTask(lobby({ idle: true, following: true })), false);
+  assert.equal(stoppedTask(task('x', 'done', { idle: true })), false);
+  assert.equal(stoppedTask(lobby()), false);
+});

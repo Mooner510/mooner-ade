@@ -15,12 +15,14 @@
 //     stopped(orchId)               -> true while a spending rule for the orchestrator as a whole holds (limits.js)
 //     note(orchId, key, line)       a line for the orchestrator's next notice (wake.js)
 //     busy(orchId)                  -> the ids of the runners at work now (runners.js): a task none of them is on is not in progress
+//     orchBusy(orchId)              -> true while the orchestrator's own turn is under way (it may be about to put a runner on the task)
 //     changed(events?)              tells the windows
 import { fault } from '../files.js';
 import { BLOCKED, BLOCKED_TIMED, BLOCKED_USER } from './ledger.js';
 
-// hours: a task on waiting with no reason; idleMinutes: an open (active) task with no runner on it, which is never meant to last (blocked.js sweep).
-export const NEGLECT = { hours: 12, idleMinutes: 30, everyMs: 10 * 60_000 };
+// hours: a task on waiting with no reason; idleMinutes: an open (active) task with no runner on it, which is never meant to last (blocked.js sweep);
+// leftMinutes: the same task when its orchestrator has ended a turn since it went quiet (it had its say and left the task as it was), so nothing else will move it.
+export const NEGLECT = { hours: 12, idleMinutes: 30, leftMinutes: 5, everyMs: 2 * 60_000 };
 // minutes: how long a stop (a runner's failed or blocked report, or a task on waiting as an error) may stand unhandled before the user is asked.
 export const STUCK = { minutes: 30 };
 const clip = (value, max) => { const flat = String(value ?? '').replace(/\s+/g, ' ').trim(); return flat.length > max ? `${flat.slice(0, max - 1)}…` : flat; };
@@ -58,9 +60,43 @@ export function createBlocked({ store, inbox, queue, host, now = Date.now }) {
   const ESCALATION = ['계속 기다리기', '그만두기'].map(label => ({ label }));
   const RETRY = ['다시 시도', '닫기'].map(label => ({ label }));
   const RESUME = ['이어서 진행', '닫기'].map(label => ({ label }));
+// Who is at each open task of an orchestrator, read once for the sweep, the board and a tool's result, so the three never disagree:
+  //   nobody(task)   it is open (active, no reason to wait) and nothing moves it: none of its runners has a turn under way, asks the user or is sent something,
+  //                  nothing is queued or planned for it, and no question about it is open.
+  //   left(task)     nobody, and its orchestrator is not in a turn now and has ended one since the task went quiet: it had its say and left the task as it
+  //                  was (seen: it took the user's answer, changed the steps, asked what to do next in words and ended its turn; the task stood "in progress"
+  //                  with every step still to do and both runners resting, and nothing was due to tell anyone for 30 minutes).
+  async function watch(orchId) {
+    // Something queued for the task (a start that waits for a place, a message to its runner) is a reason too.
+    const ledger = await store.ledger(orchId), jobs = (await queue.board(orchId)).filter(job => job.status === 'waiting'), queued = new Set(jobs.map(job => job.taskId).filter(Boolean)), sends = new Set(jobs.filter(job => job.tool === 'runner_send').map(job => job.target));
+    // So is a runner named to take it next (task_upsert next_runner) that is still there: it waits for that runner to be free.
+    const gone = new Set(ledger.runners.filter(runner => runner.state === 'archived').map(runner => runner.id));
+    const planned = task => Boolean(task.nextRunner) && ledger.runners.some(runner => runner.id === task.nextRunner) && !gone.has(task.nextRunner);
+    const busy = await Promise.resolve(host.busy?.(orchId)).catch(() => null) ?? new Set();
+    const askers = new Set((await inbox.waiting(orchId).catch(() => null))?.byRunner.keys() ?? []);
+    const following = await Promise.resolve(inbox.following?.(orchId, ledger.tasks)).catch(() => null) ?? new Set();
+    const askedAbout = new Set((ledger.asks ?? []).filter(ask => ask.state === 'open' || ask.state === 'queued').map(ask => ask.taskId ?? ask.about).filter(Boolean));
+    const quietSince = task => Math.max(task.updatedAt ?? 0, ...ledger.runners.filter(runner => task.runnerIds.includes(runner.id)).map(runner => runner.lastTurnAt ?? runner.startedAt ?? 0));
+    // still(task): the same without the word of the user the orchestrator is taking up (following): inside that very turn it is what the orchestrator must act on.
+    const still = task => task.status === 'active' && !task.blockedOn && !task.runnerIds.some(id => busy.has(id) || askers.has(id) || sends.has(id)) && !queued.has(task.id) && !planned(task) && !askedAbout.has(task.id);
+    const nobody = task => still(task) && !following.has(task.id);
+    const turning = Boolean(await Promise.resolve(host.orchBusy?.(orchId)).catch(() => false)), ended = inbox.turnEndedAt?.(orchId) ?? 0;
+    const left = task => nobody(task) && !turning && ended > quietSince(task);
+    return { ledger, queued, sends, gone, planned, quietSince, still, nobody, left };
+  }
   const openSteps = task => (task?.steps ?? []).filter(step => step.kind !== 'review' && (step.state === 'todo' || step.state === 'doing')).map(step => `"${clip(step.text, 60).replaceAll('"', "'")}"`);
   return {
     sync,
+    // The open tasks nothing moves and their orchestrator left that way (watch): the board shows them stopped, not in progress.
+    async left(orchId) { const seen = await watch(orchId); return new Set(seen.ledger.tasks.filter(seen.left).map(task => task.id)); },
+    // What task_upsert adds to its result when it leaves the task open with nothing moving it: the orchestrator reads it in the turn that did it,
+    // not half an hour later. Nothing for a task that is being worked on, waits for a stated reason, or has something queued, planned or asked.
+    async unmoved(orchId, taskId) {
+      const seen = await watch(orchId), task = seen.ledger.tasks.find(item => item.id === taskId);
+      if (!task || !seen.still(task)) return null;
+      const left = openSteps(task), resting = task.runnerIds.filter(id => !seen.gone.has(id));
+      return `Nothing moves this task now: ${resting.length ? `none of its runners has a turn under way (${resting.slice(0, 3).map(id => id.slice(0, 8)).join(', ')} rest)` : 'no runner is on it'}, and nothing is queued, planned or asked for it.${left.length ? ` Steps still open: ${left.slice(0, 3).join(', ')}${left.length > 3 ? ` and ${left.length - 3} more` : ''}.` : ''} Before you end this turn, send a runner on with what is left (runner_send task_id, or runner_start), put what only the user can decide before them as a card (task_upsert blocked_on user_decision: a question in your reply is not a card and leaves the task as it is), say what else it waits for (blocked_on), or close it. Left like this the board shows it stopped, and ADE tells you again in ${NEGLECT.leftMinutes} minutes.`;
+    },
     // The queue runs a recheck (queue.js host.run). Returns what it did; a throw is the queue's to retry or give up on.
     async recheck(orchId, { task: taskId }) {
       const entry = await store.get(orchId);
@@ -106,11 +142,7 @@ export function createBlocked({ store, inbox, queue, host, now = Date.now }) {
     async sweep() {
       for (const entry of await store.list()) {
         if (entry.archivedAt) continue;
-        // Something queued for the task (a start that waits for a place, a message to its runner) is a reason too.
-        const ledger = await store.ledger(entry.id), jobs = (await queue.board(entry.id)).filter(job => job.status === 'waiting'), queued = new Set(jobs.map(job => job.taskId).filter(Boolean)), sends = new Set(jobs.filter(job => job.tool === 'runner_send').map(job => job.target));
-        // So is a runner named to take it next (task_upsert next_runner) that is still there: it waits for that runner to be free.
-        const gone = new Set(ledger.runners.filter(runner => runner.state === 'archived').map(runner => runner.id));
-        const planned = task => Boolean(task.nextRunner) && ledger.runners.some(runner => runner.id === task.nextRunner) && !gone.has(task.nextRunner);
+        const { ledger, queued, sends, gone, planned, quietSince, nobody, left: leftBy } = await watch(entry.id);
         const late = ledger.tasks.filter(task => task.status === 'waiting' && !task.blockedOn && !task.neglectedAt && now() - task.updatedAt >= NEGLECT.hours * 3_600_000 && !queued.has(task.id) && !task.runnerIds.some(id => sends.has(id)) && !planned(task));
         for (const task of late) {
           await store.mutate(entry.id, draft => { const item = draft.tasks.find(other => other.id === task.id); if (item?.status === 'waiting' && !item.blockedOn) item.neglectedAt = now(); });
@@ -121,13 +153,9 @@ export function createBlocked({ store, inbox, queue, host, now = Date.now }) {
         // turn that left steps open. Seen: runners whose turns ended while ADE restarted stayed live and idle, and their tasks stood open with a step in progress
         // for good, because this check only counted retired runners. After NEGLECT.idleMinutes of quiet (the task's last change or its runners' last turn) the
         // orchestrator is told once; when nothing moves for STUCK.minutes more, the user is asked. A change to the task clears the mark (ledger.js upsert), and so does any move after it (a turn, an answer).
-        const busy = await Promise.resolve(host.busy?.(entry.id)).catch(() => null) ?? new Set();
-        const askers = new Set((await inbox.waiting(entry.id).catch(() => null))?.byRunner.keys() ?? []);
-        const following = await Promise.resolve(inbox.following?.(entry.id, ledger.tasks)).catch(() => null) ?? new Set();
-        const askedAbout = new Set((ledger.asks ?? []).filter(ask => ask.state === 'open' || ask.state === 'queued').map(ask => ask.taskId ?? ask.about).filter(Boolean));
-        const quietSince = task => Math.max(task.updatedAt ?? 0, ...ledger.runners.filter(runner => task.runnerIds.includes(runner.id)).map(runner => runner.lastTurnAt ?? runner.startedAt ?? 0));
-        const nobody = task => task.status === 'active' && !task.blockedOn && !task.runnerIds.some(id => busy.has(id) || askers.has(id) || sends.has(id)) && !queued.has(task.id) && !planned(task) && !following.has(task.id) && !askedAbout.has(task.id);
-        const idleMs = NEGLECT.idleMinutes * 60_000;
+        // A task its orchestrator itself left that way (it ended a turn after the task went quiet: watch) is told after NEGLECT.leftMinutes instead: no notice
+        // is on its way that would move it, and the board already shows it stopped.
+        const idleMs = NEGLECT.idleMinutes * 60_000, leftMs = NEGLECT.leftMinutes * 60_000;
         // A stop nobody dealt with: an error wait, or a runner's failed or blocked report that left its task with no reason to wait (several runners on it, or it
         // is not its runner's own task). The orchestrator was told when it happened; after STUCK.minutes the user is asked, once for each report, and not for one the task has moved on from (its wait ended, a step changed: updatedAt is later).
         const stuckMs = STUCK.minutes * 60_000;
@@ -146,7 +174,7 @@ export function createBlocked({ store, inbox, queue, host, now = Date.now }) {
           }
         }
         // After the stops above, from the ledger as they left it: a task they put before the user is not told about as well.
-        const idle = (await store.ledger(entry.id)).tasks.filter(task => nobody(task) && (!task.neglectedAt || quietSince(task) >= task.neglectedAt) && now() - quietSince(task) >= idleMs);
+        const idle = (await store.ledger(entry.id)).tasks.filter(task => nobody(task) && (!task.neglectedAt || quietSince(task) >= task.neglectedAt) && now() - quietSince(task) >= (leftBy(task) ? leftMs : idleMs));
         for (const task of idle) {
           await store.mutate(entry.id, draft => { const item = draft.tasks.find(other => other.id === task.id); if (item?.status === 'active') item.neglectedAt = now(); });
           const resting = task.runnerIds.filter(id => !gone.has(id)), left = openSteps(task), minutes = Math.round((now() - quietSince(task)) / 60_000);

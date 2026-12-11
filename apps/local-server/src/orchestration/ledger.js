@@ -285,7 +285,11 @@ export function createLedger({ store, host, now = Date.now, newId = randomUUID }
       await sync(orchId, task.id, was, { options: choices, quiet });
       host.changed(quiet ? [] : closing && task.status === 'done' ? [{ kind: 'done', orchId, title: entry.title, reason: 'done', detail: task.title, taskId: task.id }]
         : closing && task.status === 'failed' ? [{ kind: 'failed', orchId, title: entry.title, reason: 'task', detail: task.summary ? `${task.title}: ${flat(task.summary, 120)}` : task.title }] : []);
-      return { task: task.id, title: task.title, status: task.status, steps: progress(task), runners: task.runnerIds, ...(task.nextRunner && { next_runner: task.nextRunner }), ...(task.blockedOn && { blocked_on: blockedView(task.blockedOn) }), ...leftNote(left), ...skippedNote(skippedNow) };
+      // A change that leaves an existing task open with nothing moving it (no runner at work, nothing queued, planned or asked) says so in this result: the
+      // orchestrator that changes the steps after the user's word and ends its turn would leave it standing "in progress" (blocked.js unmoved). Not for a task
+      // made just now: its runner is started next.
+      const unmoved = args.task !== undefined && task.status === 'active' && !quiet ? await Promise.resolve(host.unmoved?.(orchId, task.id)).catch(() => null) : null;
+      return { task: task.id, title: task.title, status: task.status, steps: progress(task), runners: task.runnerIds, ...(task.nextRunner && { next_runner: task.nextRunner }), ...(task.blockedOn && { blocked_on: blockedView(task.blockedOn) }), ...leftNote(left), ...skippedNote(skippedNow), ...(unmoved && { nothing_moves: unmoved }) };
     },
     // Two jobs were merged (queue.js merge): the steps of the folded task move to the one that goes on, and the folded task is closed as cancelled with a
     // line saying where its work went, so the board holds the work once. A step already there (same text) is not copied.

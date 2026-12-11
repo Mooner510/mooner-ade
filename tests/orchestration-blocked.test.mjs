@@ -605,3 +605,91 @@ test('next_runner: naming the runner in runners puts it on the task and ends the
   await r.call('task_upsert', { task: two, next_runner: one.runner });
   assert.equal((await task(r, two)).nextRunner, undefined, 'it is on that task already');
 });
+
+// The real case (2026-12-11, task f6f04f60 "라이트 서버 로비 구조 계획도"), in the order its ledger and its orchestrator's conversation show:
+//   14:20 runner A reports blocked with a card for the user, the user answers it (the task is active again, A rests with that report)
+//   15:08 runner B is started on the same task and ends its turn; the orchestrator asks the user about B's result (a card about the task)
+//   15:26:43 the user answers: "무시하고 원래 갈래로". 15:26:47 the orchestrator rewrites the steps (two left to do), asks what to do next in words and ends its turn.
+//   15:40 the user: "진행중으로 표시되는데 단계들은 모두 대기고 러너는 쉬는 중". Nothing was due to tell anyone until 15:56 (30 minutes of quiet).
+test('an open task its orchestrator left with every step to do and its runners resting is not in progress: the tool result says so, the board marks it at once, and the orchestrator is told after minutes, not half an hour', async t => {
+  const r = await orchRig(t);
+  const board = async () => (await r.route('orch/board', { id: r.entry.id })).tasks.find(item => item.id === a.task);
+  const a = await r.call('runner_start', { project: r.allowed, task: '저장 검증', new_task: { title: '로비 구조 계획도', steps: ['저장·표시 검증'] } });
+  const chatA = r.chatAt('p-allowed', a.runner);
+  await (await r.runnerCall(r, a.runner))('task_done', { check: [], status: 'blocked', summary: '저장 실패 원인은 못 찾음', blocked_on: { kind: 'user_action', what: '페이지에서 저장 상태 문구 확인', summary: '오류 문구로만 알 수 있음', steps: [{ text: '새로고침하고 문구를 알려 주세요' }] } });
+  r.runners.onChatEvent('p-allowed', a.runner, chatA.answer('멈춥니다.'));
+  await r.until(async () => (await asks(r)).length === 1);
+  await r.route('orch/ask/answer', { id: r.entry.id, ask: (await asks(r))[0].id, answer: ['문제 있어요: 3-3도 선택했던 것 같다'] });
+  assert.equal((await task(r, a.task)).status, 'active', 'the answer ended the wait');
+  r.tick(40 * MINUTE);
+  const b = await r.call('runner_start', { project: r.allowed, task: '3-3 다시 그리기', task_id: a.task, steps: ['3-3 빛의 고리 다시 그리기'] });
+  const chatB = r.chatAt('p-allowed', b.runner);
+  chatB.work(); r.tick(17 * MINUTE);
+  r.runners.onChatEvent('p-allowed', b.runner, chatB.answer('다시 그렸습니다.'));
+  await r.settled();
+  r.chat.work(); // the orchestrator's turn for B's result: it asks the user, and its turn ends
+  const asked = await r.call('ask_user', { question: '3-3 빛의 고리 7안 중 고를 안', summary: '3-3을 다시 그려 올렸어요.', options: [{ label: '고름' }, { label: '아쉬움' }], task: a.task });
+  r.chat.rest(); r.inbox.onChatEvent('home', r.entry.chatId, { kind: 'result', status: 'success' });
+  await r.settled();
+  assert.equal((await board()).idle, undefined, 'a question about it is open: it waits for the user');
+  r.tick(MINUTE);
+  await r.route('orch/ask/answer', { id: r.entry.id, ask: asked.ask, answer: ['빛의 고리는 무시하고 원래 하던 갈래로 돌아오면 될듯.'] });
+  r.chat.work(); // the orchestrator takes the answer up: it only rewrites the steps
+  r.tick(4000);
+  const upsert = await r.call('task_upsert', { task: a.task, steps: [{ text: '저장·표시 검증', state: 'done' }, { text: '3-3 빛의 고리 다시 그리기', state: 'skipped' }, { text: '내·외부 상세 구조도와 시안 확정', state: 'todo' }, { text: '모두 갖춰진 뒤 시공', state: 'todo' }] });
+  // In the turn that leaves it so, the result of the call says that nothing moves the task and what to do before the turn ends.
+  assert.match(upsert.nothing_moves, /Nothing moves this task now: none of its runners has a turn under way .*Steps still open: "내·외부 상세 구조도와 시안 확정", "모두 갖춰진 뒤 시공"\. Before you end this turn, send a runner on .*a question in your reply is not a card/);
+  assert.equal((await board()).idle, undefined, 'the orchestrator is still in its turn: it may put a runner on it');
+  r.tick(2000);
+  r.chat.rest(); r.inbox.onChatEvent('home', r.entry.chatId, { kind: 'result', status: 'success' });
+  await r.settled();
+  // The moment its turn ends, the board says the task stands still (the window draws 멈춤, tests/orch-topics.test.mjs), with nothing else changed in the ledger.
+  const shown = await board();
+  assert.deepEqual([shown.status, shown.idle, shown.steps.filter(step => step.state === 'todo').length], ['active', true, 2]);
+  // The orchestrator is told after NEGLECT.leftMinutes, not after the 30 minutes of a task whose notice may still be on its way.
+  assert.ok(NEGLECT.leftMinutes <= 5 && NEGLECT.everyMs <= 2 * MINUTE);
+  await r.fire(); // the notices of the turns that ended above
+  const before = r.chat.sent.length;
+  r.tick(NEGLECT.leftMinutes * MINUTE - MINUTE);
+  await r.blocked.sweep(); await r.fire();
+  assert.equal(r.chat.sent.length, before, 'not in the first minutes: ' + r.chat.sent.slice(before).map(item => item.text).join(' / '));
+  r.tick(MINUTE);
+  await r.blocked.sweep(); await r.fire();
+  assert.equal((await task(r, a.task)).neglectedAt, r.now());
+  assert.match(r.chat.sent.slice(before).map(item => item.text).join('\n'), /the task "로비 구조 계획도" has been open for 5 minutes and none of its runners works on it .*Steps still open: "내·외부 상세 구조도와 시안 확정", "모두 갖춰진 뒤 시공"\. Decide now: send a runner on/);
+  // Told and still left: the user is asked (as before), and the task waits for their decision, so it is no longer marked.
+  r.chat.work(); r.chat.rest(); r.inbox.onChatEvent('home', r.entry.chatId, { kind: 'result', status: 'success' });
+  r.tick(STUCK.minutes * MINUTE);
+  await r.blocked.sweep(); await r.fire();
+  assert.deepEqual([(await task(r, a.task)).status, (await task(r, a.task)).blockedOn.kind], ['waiting', 'user_decision']);
+  assert.equal((await board()).idle, undefined);
+});
+
+test('a task is not marked stopped while something moves it: a runner at work or waiting for its own background work, the orchestrator in its turn, or no turn of the orchestrator since it went quiet', async t => {
+  const r = await orchRig(t);
+  const board = async id => (await r.route('orch/board', { id: r.entry.id })).tasks.find(item => item.id === id);
+  const endTurn = async () => { r.chat.rest(); r.inbox.onChatEvent('home', r.entry.chatId, { kind: 'result', status: 'success' }); await r.settled(); };
+  const start = await r.call('runner_start', { project: r.allowed, task: '일', new_task: { title: '일', steps: ['하나', '둘'] } });
+  const chat = r.chatAt('p-allowed', start.runner);
+  chat.work();
+  r.tick(MINUTE); await endTurn();
+  assert.equal((await board(start.task)).idle, undefined, 'its runner works');
+  // The runner's turn ends with steps open: its orchestrator has not had a turn since, so the notice of that end is still its to take up.
+  r.tick(MINUTE);
+  r.runners.onChatEvent('p-allowed', start.runner, chat.answer('하나는 했어요.'));
+  await r.settled();
+  assert.equal((await board(start.task)).idle, undefined, 'the orchestrator has not had its turn yet');
+  r.tick(MINUTE); r.chat.work();
+  assert.equal((await board(start.task)).idle, undefined, 'the orchestrator is in its turn');
+  // A task that stays active after a change, with its runner waiting for its own background work, gets no note and no mark.
+  chat.liveTasks = ['bg-1'];
+  assert.equal((await r.call('task_upsert', { task: start.task, summary: '진행 중' })).nothing_moves, undefined);
+  r.tick(1000); await endTurn();
+  assert.equal((await board(start.task)).idle, undefined, 'its runner waits for its own background work');
+  delete chat.liveTasks;
+  assert.equal((await board(start.task)).idle, true, 'the orchestrator had its turn and nothing moves it');
+  // A new task is not told off for having no runner yet, and one with a stated reason to wait is not stopped.
+  assert.equal((await r.call('task_upsert', { title: '새 일' })).nothing_moves, undefined);
+  await r.call('task_upsert', { task: start.task, blocked_on: { kind: 'until_time', what: '내일 아침', recheck_at: iso(r.now() + HOUR) } });
+  assert.equal((await board(start.task)).idle, undefined);
+});

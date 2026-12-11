@@ -1299,7 +1299,8 @@ export function createRunners({ store, host, now = Date.now, newId = randomUUID,
     // The runners at work now (a turn under way, or one that waits on an approval): a task none of them is on is not in progress (blocked.js sweep).
     async busy(orchId) {
       const ledger = await store.ledger(orchId);
-      return new Set(ledger.runners.filter(runner => runner.state === 'live' && working(host.chat(runner.projectId, runner.chatId))).map(runner => runner.id));
+      // One that ended its turn to wait for its own background work is at work too: that work starts its next turn.
+      return new Set(ledger.runners.filter(runner => { const chat = runner.state === 'live' ? host.chat(runner.projectId, runner.chatId) : null; return working(chat) || Boolean(chat?.state().liveTasks?.length); }).map(runner => runner.id));
     },
     // The amendments a runner reads in the result of its task_step (ledger.js).
     mailAtStep: caller => mailbox.forStep(caller.orch, caller.chatId),

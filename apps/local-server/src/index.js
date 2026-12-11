@@ -855,6 +855,7 @@ const orchLedger = createLedger({ store: orchStore, host: { pictures: (orchId, t
   topicOutcome: (orchId, topicId, line) => orchRunners.topics.outcome(orchId, topicId, line),
   // A task's reason to wait changed: its card for the user and its recheck follow (orchestration/blocked.js).
   blocked: (orchId, taskId, before, extra) => orchBlocked.sync(orchId, taskId, before, extra),
+  unmoved: (orchId, taskId) => orchBlocked.unmoved(orchId, taskId),
   // The commits a runner made for its task, from its own folder (its worktree, or the project folder); diffs are read from the project folder later.
   markOf: async ({ projectId, chatId }, since) => {
     const project = projects.get(projectId), state = project?.chats.get(chatId)?.state(), folder = state?.worktreeInfo?.path || state?.cwd;
@@ -959,9 +960,10 @@ const orchBlocked = createBlocked({ store: orchStore, inbox: orchInbox, queue: o
   stopped: async orchId => (await orchLimits.view(orchId)).stops.some(stop => stop.scope === 'all'),
   note: (orchId, key, line) => orchRunners.waker.note(orchId, key, line),
   busy: orchId => orchRunners.busy(orchId),
+  orchBusy: async orchId => ['working', 'attention'].includes((await orchGroupChat(orchId))?.state().status),
   changed: orchChanged
 } });
-const orchRoute = createOrchRoutes({ store: orchStore, host: orchHost, inbox: orchInbox, ledger: orchLedger, runners: orchRunners, reports: orchReports, notes: orchNotes, claims: orchClaims, queue: orchQueue, limits: orchLimits, rules: orchRules });
+const orchRoute = createOrchRoutes({ store: orchStore, host: orchHost, inbox: orchInbox, ledger: orchLedger, runners: orchRunners, reports: orchReports, notes: orchNotes, claims: orchClaims, queue: orchQueue, limits: orchLimits, rules: orchRules, blocked: orchBlocked });
 // ---- the scheduler (docs/SCHEDULER.md) ----
 // Commands the user runs from buttons, on a schedule, or through an agent's MCP tool: scripts, services, ADE's own tools, AI chats.
 const schedStore = createSchedulerStore({ root: path.join(dataRoot, 'scheduler'), retention: schedRetention });
