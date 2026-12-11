@@ -184,6 +184,49 @@ test('a task with several runners is not put on waiting by one of them', async t
   assert.match(answer.note, /other runners/);
   assert.deepEqual([(await task(r, one.task)).status, (await task(r, one.task)).blockedOn], ['active', undefined]);
   assert.equal(two.runner.length > 0, true);
+  // The wait is held, not dropped: the orchestrator is told it in full and that the user has no card yet.
+  assert.equal((await task(r, one.task)).heldWait.wait.what, '승인');
+  assert.equal((await asks(r)).length, 0);
+  r.runners.onChatEvent('p-allowed', one.runner, { kind: 'result', status: 'success', costUsd: 0.1, seq: 1, at: r.now() });
+  await r.settled(); await r.fire();
+  assert.match(told(r), /asked for its task "둘이서" to wait \(user_decision: "승인"\), but another runner is still on that task/);
+  // The other runner reports: nobody works on the task any more, so it waits for the held decision (with its card) instead of closing.
+  await (await r.runnerCall(r, two.runner))('task_done', { check: [], status: 'done', summary: '뒷단 끝' });
+  const after = await task(r, one.task);
+  assert.deepEqual([after.status, after.blockedOn?.kind, after.blockedOn?.what, after.heldWait], ['waiting', 'user_decision', '승인', undefined]);
+  assert.equal((await asks(r)).length, 1, 'the card follows');
+});
+
+// Seen (beta27 배포): the task kept its two earlier runners, both finished, and its third runner's task_done blocked_on user_decision was dropped as
+// "other runners"; the task stood active ("in progress") with no card for a day.
+test('runners that already reported do not keep a later runner\'s wait off the task', async t => {
+  const r = await orchRig(t);
+  const one = await r.call('runner_start', { project: r.allowed, task: '배포', new_task: { title: 'beta 배포' } });
+  await (await r.runnerCall(r, one.runner))('task_done', { check: [], status: 'done', summary: '배포 끝' });
+  const two = await r.call('runner_start', { project: r.allowed, task: 'Hub 노트', task_id: one.task });
+  await (await r.runnerCall(r, two.runner))('task_done', { check: [], status: 'blocked', summary: 'Hub 저장소를 못 찾음', blocked_on: { kind: 'user_decision', what: 'Hub 저장소 접근 방법 선택', summary: '소스가 없음', options: [{ label: '주소 알려주기' }, { label: '직접 추가' }] } });
+  const open = await task(r, one.task);
+  assert.deepEqual([open.status, open.blockedOn?.kind, open.blockedOn?.what], ['waiting', 'user_decision', 'Hub 저장소 접근 방법 선택']);
+  const cards = await asks(r);
+  assert.equal(cards.length, 1);
+  assert.deepEqual(cards[0].options.map(option => option.label), ['주소 알려주기', '직접 추가']);
+  // A runner sent more work on the waiting task does not end the user's wait, and its done does not close the task over the card.
+  await r.call('runner_send', { runner: one.runner, message: '병합해 주세요', task_id: one.task });
+  await (await r.runnerCall(r, one.runner))('task_done', { check: [], status: 'done', summary: '병합 끝' });
+  assert.deepEqual([(await task(r, one.task)).status, (await asks(r)).length], ['waiting', 1]);
+});
+
+test('a held wait is dropped when its runner is given more work or the orchestrator says what the task waits for', async t => {
+  const r = await orchRig(t);
+  const one = await r.call('runner_start', { project: r.allowed, task: '앞단', new_task: { title: '둘이서' } });
+  const two = await r.call('runner_start', { project: r.allowed, task: '뒷단', task_id: one.task });
+  await (await r.runnerCall(r, one.runner))('task_done', { check: [], status: 'blocked', summary: '막힘', blocked_on: { kind: 'user_action', what: '토큰 입력' } });
+  assert.ok((await task(r, one.task)).heldWait);
+  await r.call('task_upsert', { task: one.task, blocked_on: { kind: 'external', what: '팀 답장' } });
+  assert.equal((await task(r, one.task)).heldWait, undefined);
+  await r.call('task_upsert', { task: one.task, blocked_on: null });
+  await (await r.runnerCall(r, two.runner))('task_done', { check: [], status: 'done', summary: '뒷단 끝' });
+  assert.equal((await task(r, one.task)).blockedOn, undefined, 'nothing stale comes back');
 });
 
 test('external: ADE looks again on a schedule, tells the orchestrator each time, and asks the user after the last check', async t => {
