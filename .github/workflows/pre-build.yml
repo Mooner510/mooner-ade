@@ -5,6 +5,10 @@ name: Pre-beta build
 # and its tag is deleted (and a build that failed removes its own half-made release). Release.yml (v* tags) is not involved.
 on:
   workflow_dispatch:
+    inputs:
+      ref:
+        description: 'Branch or commit to build (default master). It must contain the latest master, so its version sorts after the pre build of master.'
+        default: master
 permissions:
   contents: write
 concurrency:
@@ -22,14 +26,20 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+          ref: ${{ inputs.ref || 'master' }}
       - id: release
+        env:
+          SOURCE_REF: ${{ inputs.ref || 'master' }}
         run: |
+          # A branch behind master has an older package.json version, so the app would call its build "not newer" than master's pre build (or hide it).
+          git fetch origin master
+          git merge-base --is-ancestor origin/master HEAD || { echo "::error::$SOURCE_REF does not contain the latest master; merge master into it first"; exit 1; }
           base="$(node -p "require('./package.json').version")"
           # 0.7.0-beta25 -> 0.7.0-beta25.pre.<run>: after that beta, before the next one. A stable version has no beta to follow.
           case "$base" in *-*) ;; *) echo "::error::package.json version $base is stable; a pre build needs a beta version (0.7.1-beta1)"; exit 1 ;; esac
           version="$base.pre.${{ github.run_number }}"
           tag="pre-$version"
-          gh release create "$tag" --target "$(git rev-parse HEAD)" --title "$tag" --prerelease --notes "Pre-beta build of master $(git rev-parse --short HEAD). Unverified, unsigned; installed only by the settings button. Not a release."
+          gh release create "$tag" --target "$(git rev-parse HEAD)" --title "$tag" --prerelease --notes "Pre-beta build of $SOURCE_REF $(git rev-parse --short HEAD). Unverified, unsigned; installed only by the settings button. Not a release."
           echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
   build:
