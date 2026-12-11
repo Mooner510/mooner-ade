@@ -724,6 +724,8 @@ function Shell() {
       setRequestedFile({ root: owner.entry.root, path: relative ? `${relative}/${path}` : path, location });
     } else await openEntry('project/open', { path: folder }, { folder, path, location });
   }, []);
+  // A file named in the orchestration screen: the project holding it opens in ADE mode with the file in its editor.
+  const openFileFromOrch = useCallback(async (folder: string, path: string, location: FileLocation) => { await openExternalFile(folder, path, location); setMode('ade'); }, [openExternalFile]);
   const closeProject = useCallback(async (root: string, forceAsk = false) => {
     const handle = handles.current.get(root); if (!handle) return;
     let closed = false;
@@ -1164,7 +1166,7 @@ function Shell() {
         requestedFile={requestedFile?.root === entry.root ? requestedFile : undefined} onOpenExternalFile={openExternalFile}
         onFileOpened={clearFileRequest} requestedChat={requestedChat?.root === entry.root ? requestedChat : undefined} onChatOpened={clearChatRequest}
         onLegacySettings={onLegacySettings} onStatus={onStatus} onFailed={onFailed} onOpenSettings={onOpenSettings} onOpenUsage={openUsage} onOpenRemotePc={canRemotePc ? openRemotePc : undefined} onOpenPlugins={onOpenPlugins} onAgentAlert={onAgentAlert} paletteHost={paletteHost} />)}
-      {orchHere && (orchestrating || orchSeen.current) && <Suspense fallback={orchestrating ? <p role="status" className="remote-boot">오케스트레이션 화면을 불러오는 중…</p> : null}><OrchestrationView active={orchestrating} hub={hub} state={orch.state} error={orch.error} selected={orchSelected} onSelect={selectOrch} settings={settings} setSettings={setSettings} onOpenSettings={onOpenSettings} report={orchReport} projects={orchProjects} onOpenRunner={onOpenRunner} headerTools={orchestrating && <div className="bar-tools" role="group" aria-label="패널과 설정">
+      {orchHere && (orchestrating || orchSeen.current) && <Suspense fallback={orchestrating ? <p role="status" className="remote-boot">오케스트레이션 화면을 불러오는 중…</p> : null}><OrchestrationView active={orchestrating} hub={hub} state={orch.state} error={orch.error} selected={orchSelected} onSelect={selectOrch} settings={settings} setSettings={setSettings} onOpenSettings={onOpenSettings} report={orchReport} projects={orchProjects} onOpenRunner={onOpenRunner} onOpenFile={openFileFromOrch} headerTools={orchestrating && <div className="bar-tools" role="group" aria-label="패널과 설정">
           <WelcomeFeedback settings={settings} setSettings={setSettings} open={orchFeedback} setOpen={setOrchFeedback} inHeader />
           {canRemotePc && <IconButton icon="laptop" tip="header" label="다른 PC에 접속" className="bar-icon" onClick={openRemotePc} />}
           <ErrorCorner scope="orchestration" inHeader />

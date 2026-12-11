@@ -12,6 +12,7 @@ import { ChatUiContext } from '../UiFrame';
 import { useFlip, usePresence, type Present } from './motion';
 import { PurgeButton } from './Closed';
 import { aboutTask, Command, Evidence, FactTiles, isTyping, LinkChips, Prose, Reply, speakAbout } from './Rich';
+import { Pages, pagesOf } from './Pages';
 import type { InboxApi, InboxApproval, InboxAsk } from './Inbox';
 import type { LaterApi, useSeen } from './topics-data';
 import { ago, checkOf, currentReport, gapsOf, outcomeOf, reportOf, resultCounts, taskName, type Turn, type TurnKind, type Topic } from './topics';
@@ -147,6 +148,7 @@ const Card = memo(function Card(props: CardProps) {
         {summary && <Prose className="tp-res-sum" text={summary} />}</div>
       {check?.length ? <div className="tp-res-check"><small>확인할 것</small><ul>{check.map((item, index) => <li key={index}><Prose text={item} /></li>)}</ul></div> : null}
       {gaps?.length ? <div className="tp-res-gap"><small>확인하지 못한 것</small><ul>{gaps.map((item, index) => <li key={index}><Prose text={item} /></li>)}</ul></div> : null}
+      <Pages pages={pagesOf([task])} />
       {shown && <Evidence board={board} orch={orch} evidence={shown} settings={settings} noText />}
       <LinkChips links={links} board={board} orch={orch} />
       <Reply sendKey={settings.chatSendKey} draft={turn.key} label="이 결과에 대해 쓰기" placeholder="이 결과에 대해 묻거나 고칠 것을 쓰세요" actions={[{ label: '묻기', run: words => tell(`${aboutTask(task)}에 대해 묻습니다: ${words}`) }, { label: '다시 시키기', run: redo }]} />
@@ -300,7 +302,9 @@ export const TurnList = memo(function TurnList(props: DeckProps & { turns: Turn[
 export const TurnCard = memo(function TurnCard(props: CardProps) {
   const { orch, board, inbox, settings, turn } = props;
   const ask = turn.ask ? inbox.asks.find(item => item.id === turn.ask) : undefined;
-  const runnerId = turn.runnerId ?? (ask?.from.kind === 'runner' ? ask.from.id : undefined), runner = runnerId ? board.runners.find(item => item.id === runnerId) : undefined;
+  // A result has no runner of its own on the turn: its task's last runner wrote it (the orchestrator's home project may not read files: `ide/resolve` is refused there).
+  const taskRunner = [...(turn.task?.runnerIds ?? [])].reverse().find(id => board.runners.some(item => item.id === id));
+  const runnerId = turn.runnerId ?? (ask?.from.kind === 'runner' ? ask.from.id : undefined) ?? taskRunner, runner = runnerId ? board.runners.find(item => item.id === runnerId) : undefined;
   const projectId = runner?.projectId ?? '', chatId = runner?.chatId ?? orch.chatId, label = settings.chatFileChipLabel;
   const chat = useMemo(() => ({ projectId, chatId, enabled: settings.interactiveUi, fileChipLabel: label, sendTo: orch.chatId }), [projectId, chatId, settings.interactiveUi, label, orch.chatId]);
   return <ChatUiContext.Provider value={chat}><Card {...props} /></ChatUiContext.Provider>;

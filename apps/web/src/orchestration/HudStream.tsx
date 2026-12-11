@@ -5,6 +5,7 @@
 // The whole conversation is one click away ("대화" on the status line).
 import { memo, useEffect, useRef, useState } from 'react';
 import { Markdown } from '../Markdown';
+import { chipPaths } from './chip-paths';
 import { hudDismiss, hudLeft, hudSeen, hudView, HUD_DISMISS_MS, HUD_FADE_MS, HUD_HOLD_MS, type HudExchange } from './hud';
 
 type Props = { item: HudExchange | null; where?: string; active: boolean; onChange(next: HudExchange): void; onOpen(): void };
@@ -49,7 +50,7 @@ export const HudStream = memo(function HudStream({ item, where, active, onChange
     onPointerEnter={() => setHeld(true)} onPointerLeave={release} onFocus={() => setHeld(true)} onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) release(); }}>
     <div key={item.key} className="orch-hud-in" role="log" aria-live="polite" aria-label="오케스트레이터의 답">
       <p className="orch-hud-mine"><span className="orch-hud-text">{item.mine}</span>{where && <span className="orch-hud-where">{where}</span>}</p>
-      {item.answer ? <div className="orch-hud-answer"><Markdown text={item.answer} assistantReply /></div> : !item.done && <p className="orch-hud-wait"><i aria-hidden="true" />생각하는 중</p>}
+      {item.answer ? <div className="orch-hud-answer"><Markdown text={chipPaths(item.answer)} assistantReply /></div> : !item.done && <p className="orch-hud-wait"><i aria-hidden="true" />생각하는 중</p>}
       {item.done && <button type="button" className="orch-hud-more" onClick={onOpen}>대화 전체 보기</button>}
     </div>
   </div>;

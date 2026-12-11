@@ -60,6 +60,7 @@ import { createGroup } from './orchestration/group.js';
 import { createAutoName } from './orchestration/autoname.js';
 import { createReports } from './orchestration/reports.js';
 import { createAutopost } from './orchestration/autopost.js';
+import { createArtifacts } from './orchestration/artifacts.js';
 import { appFrameCsp, appFrameHtml, appUrl } from './orchestration/app-frame.js';
 import { createOrchRoutes } from './orchestration/routes.js';
 import { LEGACY_MODEL, accountAllowed, effective, orchestrationSettings, validOrchestrationSettings } from './orchestration/settings.js';
@@ -613,7 +614,7 @@ async function openChat(project, id, { cwd, agent, defaults }) {
       const chat = project.chats.get(id), dir = chat?.usageDir?.();
       return verifyUsage?.(provider) ?? usage.status(provider, { ...options, project, account: chat?.accountId?.() ?? undefined, ...(dir && { dir }) });
     }, cursorModels: agent === 'cursor' || agent === 'grok' ? dir => { const cache = agent === 'grok' ? grokModels : cursorModels; return cache.bind(cache.key(dir, agentKeys.signature(agent))); } : null,
-    onEvent: event => { if (event.kind === 'tool_result' || event.kind === 'result') wakatime.markAiActivity(); chatEventOut(project, id, event); orchRunners.onChatEvent(project.id, id, event); schedExecutor.onChatEvent(project.id, id, event); orchInbox.onChatEvent(project.id, id, event); orchAutopost.onChatEvent(project.id, id, event); if (!project.internal) orchClaims.onChatEvent(project.id, id, event); }, onState: (state, patch) => { broadcast(project, { type: 'chat/state', id, state }, patch && { type: 'chat/state', id, state: patch, patch: true }); if ((state.role === 'runner' || state.role === 'orchestrator') && state.orch) orchGroup.touch(state.orch); if (state.role === 'orchestrator' && state.orch) void orchAutoName.touch(state.orch, state); },
+    onEvent: event => { if (event.kind === 'tool_result' || event.kind === 'result') wakatime.markAiActivity(); chatEventOut(project, id, event); orchRunners.onChatEvent(project.id, id, event); schedExecutor.onChatEvent(project.id, id, event); orchInbox.onChatEvent(project.id, id, event); orchAutopost.onChatEvent(project.id, id, event); orchArtifacts.onChatEvent(project.id, id, event); if (!project.internal) orchClaims.onChatEvent(project.id, id, event); }, onState: (state, patch) => { broadcast(project, { type: 'chat/state', id, state }, patch && { type: 'chat/state', id, state: patch, patch: true }); if ((state.role === 'runner' || state.role === 'orchestrator') && state.orch) orchGroup.touch(state.orch); if (state.role === 'orchestrator' && state.orch) void orchAutoName.touch(state.orch, state); },
     // A runner takes no message while a spending rule of its orchestrator covers it (orchestration/limits.js).
     guard: () => { const chat = project.chats.get(id); return chat?.role?.() === 'runner' ? orchLimits.guard(chat.orch(), id) : undefined; },
     prepare: chatLaunchFiles(dataRoot, { schedHint: async folders => schedulerHint(await schedStore.list(), folders), schedRoot: path.join(dataRoot, 'scheduler') }), recover: () => checkAgents({ force: true }), defaults, chatText, onPlanHandoff: input => handOffPlan(project, id, input),
@@ -914,6 +915,8 @@ const orchClaims = createClaims({ root: path.join(dataRoot, 'orchestration'), st
 } });
 // What an orchestrator answered in words only goes on the board as a finished task with one report (orchestration/autopost.js).
 const orchAutopost = createAutopost({ host: { chat: (projectId, chatId) => projects.get(projectId)?.chats.get(chatId), member: orchMember, createTask: (orchId, args, options) => orchLedger.upsert(orchId, args, options), reports: { auto: (orchId, args) => orchReports.auto(orchId, args) } } });
+// Pages an orchestrator or a runner published (claude.ai artifacts) go on their task, so the board shows them (orchestration/artifacts.js).
+const orchArtifacts = createArtifacts({ store: orchStore, host: { chat: (projectId, chatId) => projects.get(projectId)?.chats.get(chatId), member: orchMember, createTask: (orchId, args, options) => orchLedger.upsert(orchId, args, options), changed: () => orchChanged() } });
 // The ports that are ADE's own: its server and the servers its plugins give the agents. A report may not frame them as "an app of the project".
 const adePorts = () => [Number(new URL(origin).port || 80), ...[...JSON.stringify(agentMcpServerList()).matchAll(/(?:127\.0\.0\.1|localhost):(\d{2,5})/g)].map(match => Number(match[1]))];
 // What a task produced, as blocks the user looks at (orchestration/reports.js). A block's files are read with the refusals of a chat's own media.
@@ -2491,7 +2494,7 @@ async function route(action, input, project, plugin = null) {
         const relative = path.relative(workspace.root, target);
         if (!relative) return { path: target, open };
         const inProject = relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative);
-        return { path: target, open, editor: inProject
+        return { path: target, open, base: workspace.root, editor: inProject
           ? { file: relative.split(path.sep).join('/') }
           : { folder: await fs.realpath(path.dirname(target)).catch(() => path.dirname(target)), file: path.basename(target) } };
       }
