@@ -204,7 +204,7 @@ test('a runner works in a project without a window, its orchestrator is told whe
   // The chats are opened again right after the start, without a window asking.
   for (let tries = 0; tries < 100 && (await tool(again, 'overview').catch(() => null))?.runners[0]?.status !== 'idle'; tries++) await new Promise(resolve => setTimeout(resolve, 100));
   assert.deepEqual((await tool(again, 'overview')).runners.map(item => [item.state, item.status]), [['live', 'idle']]);
-  assert.deepEqual(await tool(again, 'runner_close', { runner: started.runner }), { runner: started.runner, state: 'parked' });
+  assert.deepEqual(await tool(again, 'runner_close', { runner: started.runner }), { runner: started.runner, state: 'parked', pinned: true }, 'parked by its orchestrator: pinned for more work');
   assert.deepEqual((await tool(again, 'overview')).runners.map(item => [item.state, item.status]), [['parked', 'closed']]);
   assert.equal((await tool(again, 'runner_search', { query: '러너가 한 일' })).hits.length > 0, true, 'a parked runner is still read');
   // Deleting the orchestrator takes its runners' conversations along.
