@@ -389,7 +389,7 @@ test('new work for a runner whose task is closed goes on a task (the same one wi
   assert.match(RUNNER_PROMPT, /in the language of the user's own messages[^\n]*even when your orchestrator writes to you in another: task_done's summary/, 'measured: runners reported in English to a Korean user');
   assert.match(ORCHESTRATOR_PROMPT, /When you still give them to one runner[^\n]*say why in a few words/);
   // Measured with a small orchestrator: the prompt alone did not make it say why; the note at the moment of its reply did.
-  assert.match(made.note ?? next.note, /gave them all to this one runner, say why/);
+  assert.match(made.note ?? next.note, /If you gave them all to this one runner, say why in a few words in your reply: which part needs which/);
   // Measured: a runner in a shared folder branched its next task from its earlier unmerged branch, and the two tasks' commits mixed.
   assert.match(RUNNER_PROMPT, /New work on a new task starts from the project's main branch, not from the branch of your earlier work/);
 });
