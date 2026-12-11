@@ -18,7 +18,7 @@
 //     waiting(orchId)                              -> { own: [{ ask, question }], byRunner: Map(runner id -> question) }: what waits for the user's answer (inbox.js)
 //     retired(orchId, runnerId)                    a runner was retired for good
 //     findTask(orchId, token) / linkTask(orchId, taskId, runnerId, { reopen })   a runner is put on a task of the board (ledger.js)
-//     addSteps(orchId, taskId, steps)              more steps for the same work, below the task's old ones (runner_send / runner_start "steps")
+//     addSteps(orchId, taskId, steps, owner?)      more steps for the same work, below the task's old ones (runner_send / runner_start "steps")
 //     createTask(orchId, { title, steps, status, summary }, { quiet }?) -> { task }: a new task (runner_start new_task, ledger.js upsert; quiet: no alert)
 //     stepsText(orchId, taskId)                    -> the task's steps as the runner reads them, numbered for task_step ('' without steps)
 //     ledgerView(orchId)                           -> { tasks, closed, decisions }: what an orchestrator reads back from its ledger
@@ -43,6 +43,7 @@ import { createWaker, wakeText } from './wake.js';
 import { IMPACT, MAIL, createMailbox, frame, impactOf } from './mailbox.js';
 import { createTopics, lineOf } from './topics.js';
 import { adviceOf } from './advice.js';
+import { liveSubagents } from './subagents.js';
 import { leftNote, pick } from './ledger.js';
 import { THIN, changesSince, primerText, swapDue } from './thin.js';
 import { efficiencyOf, firstRequest, prefixOf } from './stats.js';
@@ -100,8 +101,10 @@ const BUDGET_HINT = ' This is the check you asked ADE for, not a failure. Read i
 // A runner that ended its turn does nothing until it is sent on, and its orchestrator is the only one who can: measured, a task sat for a long time with
 // steps left because the notice said the turn ended and nothing more. So the notice names what is left and what to do, and a runner left idle with
 // steps open is reminded of once (tick).
-const openSteps = task => (task?.steps ?? []).filter(step => step.state === 'todo' || step.state === 'doing').map(step => `"${clip(step.text, 60).replaceAll('"', "'")}"`);
+const openSteps = task => (task?.steps ?? []).filter(step => step.kind !== 'review' && (step.state === 'todo' || step.state === 'doing')).map(step => `"${clip(step.text, 60).replaceAll('"', "'")}"`);
 const stepsLine = left => left.length ? ` Steps still open: ${left.slice(0, 3).join(', ')}${left.length > 3 ? ` and ${left.length - 3} more` : ''}. A runner that ended its turn does nothing until you send it on: when what is left needs nothing from the user, send it on now (runner_send, within its budget) instead of only reporting; ask the user (ask_user) only for what only they can decide.` : '';
+// Steps a task closed with that nobody started (ledger.js report skips them): the orchestrator decides whether that work is still to do.
+const unmarkedLine = task => { const left = (task?.steps ?? []).filter(step => step.unmarked && step.state === 'skipped').map(step => `"${clip(step.text, 60).replaceAll('"', "'")}"`); return left.length ? ` Its steps ${left.slice(0, 3).join(', ')}${left.length > 3 ? ` and ${left.length - 3} more` : ''} were never started, so the board shows them skipped, not done: if that work is still to do, give it to a runner (runner_send task_id with steps); if it was done, there is nothing to do.` : ''; };
 const TRAILING = new Set(['"', "'", ')', ']', '」', '』', ' ']);
 const endsWithQuestion = text => { const flat = String(text ?? '').trim(); let end = flat.length; while (end > 0 && TRAILING.has(flat[end - 1])) end--; return flat[end - 1] === '?' || flat[end - 1] === '？'; };
 const money = value => `$${(Math.round(value * 100) / 100).toFixed(2)}`;
@@ -721,7 +724,7 @@ export function createRunners({ store, host, now = Date.now, newId = randomUUID,
       const budget = await budgetFor(orchId, runner, args);
       if (args.new_task !== undefined) taskId = (await host.createTask(orchId, { ...newTask(args.new_task), status: 'active' })).task;
       // More of the same work on its task: the new steps go below the old ones, on the same card (the user sees one piece of work, not one card per request).
-      if (args.steps !== undefined) { if (args.task_id === undefined) throw fault('INVALID_INPUT', '"steps" adds to the task named by "task_id"; a new task takes its steps in "new_task".'); await host.addSteps(orchId, taskId, args.steps); }
+      if (args.steps !== undefined) { if (args.task_id === undefined) throw fault('INVALID_INPUT', '"steps" adds to the task named by "task_id"; a new task takes its steps in "new_task".'); await host.addSteps(orchId, taskId, args.steps, runner.id); }
       // New work on a task: its steps come with it, numbered for task_step (runner_start does the same).
       const steps = taskId ? await host.stepsText?.(orchId, taskId).catch(() => '') ?? '' : '';
       const linked = taskId ? await host.linkTask(orchId, taskId, runner.id) : undefined;
@@ -853,7 +856,7 @@ export function createRunners({ store, host, now = Date.now, newId = randomUUID,
           ...(digest && loginPending(digest, state?.account?.id ?? runner.account) && state?.status !== 'working' && { loginRequired: true }),
           ...(runner.adopted && { adopted: true }), ...(runner.detached && { detached: true }),
           ...(runner.lastTurnAt && { lastTurnAt: runner.lastTurnAt }), ...(runner.taskId && { taskId: runner.taskId }), ...(state?.contextTokens !== undefined && { contextTokens: state.contextTokens }), ...(usedTokens(state?.tokens) ?? usedTokens(runner.tokens) ? { tokens: usedTokens(state?.tokens) ?? usedTokens(runner.tokens) } : {}),
-          ...(last && { lastLine: clip(last.text.split('\n').find(line => line.trim()) ?? '', 200) }), ...(asked && { asked }), ...(state?.liveTasks?.length && { subagents: state.liveTasks.length }), ...(chat && { approvals: chat.replay(Number.MAX_SAFE_INTEGER).approvals?.length ?? 0 }),
+          ...(last && { lastLine: clip(last.text.split('\n').find(line => line.trim()) ?? '', 200) }), ...(asked && { asked }), ...(state?.liveTasks?.length && { subagents: state.liveTasks.length, agents: liveSubagents(chat.storedEvents(), state.liveTasks) }), ...(chat && { approvals: chat.replay(Number.MAX_SAFE_INTEGER).approvals?.length ?? 0 }),
           ...(runner.report && { report: { status: runner.report.status, summary: runner.report.summary, at: runner.report.at } }),
           // `compactAt`: where its context is compacted by itself, when that is below the model's own window (Claude says so itself; a codex window is taken as set).
           ...(runner.compactWindow !== undefined && { compactWindow: runner.compactWindow }), ...(compactAt(runner, state) && { compactAt: compactAt(runner, state) }),
@@ -963,7 +966,7 @@ export function createRunners({ store, host, now = Date.now, newId = randomUUID,
           const taskLine = silent ? (task?.status === 'active' ? ` It sent no task_done and its task "${clip(task.title, 60).replaceAll('"', "'")}" is still open: if its last words finish it, close it with task_upsert (status done, a summary); if not, tell it what is left.${stepsLine(openSteps(task))}` : '')
             : task?.status === 'waiting' && task.blockedOn ? waitLine(task)
             : task?.status === 'active' ? ` Its task "${clip(task.title, 60).replaceAll('"', "'")}" is still open on the user's board: close it with task_upsert when nothing is left, or keep its steps current.`
-            : task?.status === 'done' && report.status === 'done' ? ` ADE closed its task "${clip(task.title, 60).replaceAll('"', "'")}" on the board${park ? ' and parked the runner' : ''}: unless more work follows from it, there is nothing to do.` : '';
+            : task?.status === 'done' && report.status === 'done' ? ` ADE closed its task "${clip(task.title, 60).replaceAll('"', "'")}" on the board${park ? ' and parked the runner' : ''}: unless more work follows from it, there is nothing to do.${unmarkedLine(task)}` : '';
           waker.note(mine.orchId, runner.id, `runner ${runner.id.slice(0, 8)} "${clip(runner.title, 60)}" (${runner.agent}, ${path.basename(runner.root)}) ${how}.${taskLine}${spent ? BUDGET_HINT : ''}${mailed ? ` ADE then gave it the ${mailed} amendment${mailed === 1 ? '' : 's'} you sent while it worked, as its next turn: do not send them again.` : ''}${event.status === 'success' && last && !report ? ` Its last words: "${clipEnd(last.text, 300).replaceAll('"', "'")}"` : ''}${event.status === 'success' && last && !report && !asked && endsWithQuestion(last.text) ? ` Its last words end with a question: when the user's request and the ledger settle it, answer it with runner_send; ask_user only when only the user can decide.` : ''}${asked ? ` It asked the user "${clip(asked, 160).replaceAll('"', "'")}" and waits for that answer: the user sees the question, so do not answer it for them.` : ''}`);
         }
         if (park) await rest(mine.orchId, runner, 'parked', 'done');

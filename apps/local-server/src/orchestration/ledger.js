@@ -34,11 +34,14 @@ export function archiveResult(ledger, task) {
   const kept = { at: task.closedAt ?? task.updatedAt, status: task.status, ...(task.summary && { summary: task.summary }), ...(task.check && { check: task.check }), ...(task.unverified && { unverified: task.unverified }),
     ...(task.evidence && { evidence: task.evidence }), ...(task.links && { links: task.links }), upTo: task.steps.length, runnerIds: [...task.runnerIds], ...(report && { report: report.id }), ...(asked && { asked }) };
   task.results = [...(task.results ?? []), kept].slice(-RESULTS_KEPT);
+  // Its check goes with it: the work goes on, and the result it closes with next brings its own (an open review left here would ask about an old result).
+  for (const step of task.steps) if (step.kind === 'review' && step.state === 'todo') step.state = 'skipped';
   delete task.summary; delete task.check; delete task.unverified; delete task.evidence; delete task.links;
 }
 // Steps the orchestrator adds to a task for more of the same work (runner_send / runner_start task_id with steps): below the old ones, marked with when they came.
-export function addSteps(task, list, at) {
-  const added = steps(list).map(step => ({ ...step, at }));
+// `owner`: the runner the steps are given to (runner_send), so the board names who does each before it marks one.
+export function addSteps(task, list, at, owner) {
+  const added = steps(list).map(step => ({ ...step, at, ...(owner && { owner }) }));
   if (task.steps.length + added.length > TASKS.steps) throw fault('INVALID_INPUT', `A task holds up to ${TASKS.steps} steps; this one has ${task.steps.length}. Fold finished ones into fewer, or give the new work its own task.`);
   task.steps.push(...added);
   return added.length;
@@ -51,6 +54,32 @@ const flat = (value, max) => { const text = String(value ?? '').replace(/\s+/g, 
 const str = (value, name, max) => { if (typeof value !== 'string' || !value.trim() || value.length > max) throw fault('INVALID_INPUT', `"${name}" must be text of 1 to ${max} characters.`); return value.trim(); };
 const one = (value, name, list) => { if (!list.includes(value)) throw fault('INVALID_INPUT', `"${name}" must be one of ${list.join(', ')}.`); return value; };
 
+// A step: { text, state, by? (the runner that marked it last), owner? (who it is given to: a runner id, or 'user' for the user's review), note? (what the
+// runner is on or found, one line, task_step "note"), kind? ('review': the user checks a result, made by ADE, see reviewStep), at? }.
+export const STEP = { note: 160 };
+const REVIEW = 'review';
+// task_upsert sends the whole list again: a step it names again (same text) keeps who has it and what it says, and the user's open review steps, which
+// the orchestrator does not write, stay (they end with the user's answer, never by being left out of a list).
+function keepSteps(old, fresh) {
+  const byText = new Map(old.filter(step => step.kind !== REVIEW).map(step => [step.text, step]));
+  const kept = fresh.map(step => { const was = byText.get(step.text); return was ? { ...was, ...step } : step; });
+  const reviews = old.filter(step => step.kind === REVIEW && step.state === 'todo');
+  return [...kept, ...reviews].slice(-TASKS.steps);
+}
+// The user's check of a result, as a step of its task: what to look at (the result's check lines) is on the task, the step says it is the user's turn.
+// It ends only with the user's answer (seen.js markSeen naming the task, or the answer on a card), never by opening the result. One is open at a time.
+export function reviewStep(task, at, text) {
+  for (const step of task.steps) if (step.kind === REVIEW && step.state === 'todo') step.state = 'skipped'; // an earlier result's check, replaced by this one
+  task.steps.push({ text: flat(text, 300), state: 'todo', kind: REVIEW, owner: 'user', at });
+  while (task.steps.length > TASKS.steps) { const drop = task.steps.findIndex(step => step.state === 'done' || step.state === 'skipped'); task.steps.splice(drop < 0 ? 0 : drop, 1); }
+}
+// The user answered (a card, or 확인함 on the result): the open review step is done. Returns whether one was open.
+export function reviewed(task) {
+  let changed = false;
+  for (const step of task?.steps ?? []) if (step.kind === REVIEW && step.state === 'todo') { step.state = 'done'; changed = true; }
+  return changed;
+}
+export const openReview = task => (task?.steps ?? []).some(step => step.kind === REVIEW && step.state === 'todo');
 function steps(value) {
   if (!Array.isArray(value) || value.length > TASKS.steps) throw fault('INVALID_INPUT', `"steps" must be a list of up to ${TASKS.steps} steps.`);
   return value.map(item => {
@@ -150,7 +179,10 @@ export function createLedger({ store, host, now = Date.now, newId = randomUUID }
         if (was && BLOCKED_USER.includes(was.kind) && ends && args.user_said === undefined) throw fault('CONFLICT', 'The user was asked (a card in 확인 필요) and has not answered: that wait ends with their answer, so do not clear or change it. If the user told you in chat that it is done or decided, repeat it in "user_said"; to give the task up, close it (cancelled).', 409);
         // Opened again by the orchestrator (a closed task given an open status): its result goes to its results first, as link does.
         if (before && CLOSED.includes(before) && change.status && !CLOSED.includes(change.status)) archiveResult(ledger, found);
-        Object.assign(found, change, { updatedAt: now() });
+        const closesNow = change.status && CLOSED.includes(change.status) && !CLOSED.includes(found.status);
+        Object.assign(found, change, change.steps && { steps: keepSteps(found.steps, change.steps) }, { updatedAt: now() });
+        // The orchestrator closes it with what to check: the user's review is a step of the task until they answer (as a runner's task_done does).
+        if (closesNow && found.status === 'done' && found.check?.length) reviewStep(found, now(), found.check[0]);
         delete found.neglectedAt; // the orchestrator looked at it
         if (wait) {
           if (CLOSED.includes(found.status)) throw fault('CLOSED', 'This task is closed. Reopen it with status waiting (and blocked_on) or active first.', 409);
@@ -205,8 +237,8 @@ export function createLedger({ store, host, now = Date.now, newId = randomUUID }
       throw fault('CLOSED', `The task "${flat(task.title, 60).replaceAll('"', "'")}" was cancelled, so a follow-up does not go on that card: give "new_task" { title, steps } instead.`, 409);
     },
     // More steps for the same work on a task (runner_send / runner_start "steps" with task_id): added below the old ones.
-    async addSteps(orchId, taskId, list) {
-      const count = await store.mutate(orchId, ledger => { const task = ledger.tasks.find(item => item.id === taskId); if (!task) throw fault('NOT_FOUND', 'No such task.', 404); const added = addSteps(task, list, now()); task.updatedAt = now(); return added; });
+    async addSteps(orchId, taskId, list, owner) {
+      const count = await store.mutate(orchId, ledger => { const task = ledger.tasks.find(item => item.id === taskId); if (!task) throw fault('NOT_FOUND', 'No such task.', 404); const added = addSteps(task, list, now(), owner); task.updatedAt = now(); return added; });
       host.changed();
       return count;
     },
@@ -252,6 +284,9 @@ export function createLedger({ store, host, now = Date.now, newId = randomUUID }
         // A runner put on a task, or sent a message again (runner_send with task_id), does not end a wait for the USER: the user's card is what ends it, and the
         // orchestrator's follow-up must not close that card (seen: the board showed the task as in progress).
         const again = BLOCKED_USER.includes(task.blockedOn?.kind);
+        // The runner a task is given to alone has its steps that nobody has yet: the board names who does each before it marks one (runner_start's
+        // new_task, or steps added for it). On a shared task each runner's steps are named when they are added (runner_send) or when it marks them.
+        if (task.runnerIds.every(id => id === runnerId)) for (const step of task.steps) if (!step.owner && !step.by && step.kind !== 'review' && (step.state === 'todo' || step.state === 'doing')) step.owner = runnerId;
         if (!task.runnerIds.includes(runnerId)) task.runnerIds.push(runnerId);
         // A task that waited for a runner place is worked on now. So is one that waited for something else: a runner put on it goes on with it, and the
         // wait is over (its card for the user and its recheck go with it).
@@ -303,13 +338,18 @@ export function createLedger({ store, host, now = Date.now, newId = randomUUID }
           // "in progress" and the user was told only after one more of its turns. On a shared task a runner finishes only the steps it started.
           const over = task.runnerIds.every(id => { const item = ledger.runners.find(other => other.id === id); return item?.report?.status === 'done' && item.report.at >= task.createdAt; });
           const alone = task.runnerIds.length <= 1;
-          for (const step of task.steps) if ((step.state === 'doing' && (over || alone || step.by === found.id)) || (over && step.state === 'todo')) step.state = 'done';
+          // A step it was on is done. One never started is not: it used to be marked done with the task, so the board showed work nobody did as done
+          // (seen: the user's check and a cleanup step). When the task closes, such a step is skipped (the orchestrator is told which, runners.js).
+          for (const step of task.steps) if (step.kind !== 'review' && step.state === 'doing' && (over || alone || step.by === found.id)) step.state = 'done';
           task.updatedAt = now();
           if (over && !waits) {
             if (task.blockedOn) ended = structuredClone(task.blockedOn);
             delete task.blockedOn;
             Object.assign(task, { status: 'done', closedAt: now() });
+            for (const step of task.steps) { delete step.unmarked; if (step.kind !== 'review' && step.state === 'todo') { step.state = 'skipped'; step.unmarked = true; } }
             if (task.runnerIds.length <= 1 || !task.summary) { task.summary = summary; if (args.links?.length) task.links = richLinks(args.links); delete task.check; delete task.unverified; delete task.evidence; Object.assign(task, told); }
+            // What the user has to check is a step of the task until they answer it; a result with nothing to check ([]) needs no answer.
+            if (task.check?.length) reviewStep(task, now(), task.check[0]);
             closed = structuredClone(task);
           }
         }
@@ -341,7 +381,9 @@ export function createLedger({ store, host, now = Date.now, newId = randomUUID }
       const state = args.state === undefined ? undefined : one(args.state, 'state', STEP_STATE), added = args.add === undefined ? undefined : flat(str(args.add, 'add', 300), 300);
       if (args.step === undefined && added === undefined) throw fault('INVALID_INPUT', 'Name a step by its number ("step") with a "state", or add one ("add").');
       if (args.step !== undefined && (!Number.isInteger(args.step) || args.step < 1)) throw fault('INVALID_INPUT', '"step" is the step\'s number, from 1.');
-      if (args.step !== undefined && state === undefined) throw fault('INVALID_INPUT', `Give the step a "state": ${STEP_STATE.join(', ')}.`);
+      // `note`: one line on what it does in that step or what it found, shown under the step's name on the board.
+      const said = args.note === undefined || args.note === null || args.note === '' ? undefined : flat(str(args.note, 'note', STEP.note), STEP.note);
+      if (args.step !== undefined && state === undefined && said === undefined) throw fault('INVALID_INPUT', `Give the step a "state": ${STEP_STATE.join(', ')}.`);
       const task = await store.mutate(caller.orch, ledger => {
         const runner = ledger.runners.find(item => item.id === caller.chatId && item.projectId === caller.projectId);
         if (!runner) throw fault('FORBIDDEN', 'This chat is not a runner of this orchestrator.', 403);
@@ -351,16 +393,19 @@ export function createLedger({ store, host, now = Date.now, newId = randomUUID }
         if (args.step !== undefined) {
           const step = found.steps[args.step - 1];
           if (!step) throw fault('NOT_FOUND', `Your task has ${found.steps.length} steps.`, 404);
+          // The user's check of a result is theirs: it ends with their answer on the board, not with a runner's mark.
+          if (step.kind === 'review') throw fault('INVALID_INPUT', `Step ${args.step} is the user's check of a result; it ends with their answer. Leave it as it is.`);
           // Runners sharing a task (one per repository) each mark their own steps: a step another runner marked is theirs, and one nobody started
           // is not skipped by a runner whose work it is not (measured: each runner marked the other repository's step skipped).
           const shared = found.runnerIds.length > 1, mine = !step.by || step.by === runner.id;
           if (shared && !mine) throw fault('INVALID_INPUT', `Step ${args.step} is another runner's work on this task; leave it as it is.`);
           if (shared && state === 'skipped' && !step.by) throw fault('INVALID_INPUT', `Other runners share this task: skip only a step you started. Leave step ${args.step} to the runner whose work it is.`);
-          step.state = state; step.by = runner.id;
+          if (state !== undefined) { step.state = state; step.by = runner.id; }
+          if (said !== undefined) step.note = said;
         }
         if (added !== undefined) {
           if (found.steps.length >= TASKS.steps) throw fault('INVALID_INPUT', `A task holds up to ${TASKS.steps} steps.`);
-          found.steps.push({ text: added, state: args.step === undefined && state ? state : 'todo' });
+          found.steps.push({ text: added, state: args.step === undefined && state ? state : 'todo', owner: runner.id, ...(args.step === undefined && said !== undefined && { note: said }) });
         }
         found.updatedAt = now();
         return structuredClone(found);
@@ -374,7 +419,7 @@ export function createLedger({ store, host, now = Date.now, newId = randomUUID }
     async stepsText(orchId, taskId) {
       const task = taskId && (await store.ledger(orchId)).tasks.find(item => item.id === taskId);
       if (!task?.steps.length) return '';
-      return `Steps of your task (mark each with task_step as you start and finish it):\n${task.steps.map((step, index) => `${index + 1}. [${step.state === 'done' ? 'x' : step.state === 'doing' ? '~' : step.state === 'skipped' ? '-' : ' '}] ${step.text}`).join('\n')}`;
+      return `Steps of your task (mark each with task_step as you start and finish it):\n${task.steps.map((step, index) => `${index + 1}. [${step.state === 'done' ? 'x' : step.state === 'doing' ? '~' : step.state === 'skipped' ? '-' : ' '}] ${step.kind === 'review' ? `the user's check of the result (not yours): ${step.text}` : step.text}`).join('\n')}`;
     },
     async decide(orchId, args) {
       const text = flat(str(args.decision, 'decision', 600), 600), task = args.task_id === undefined ? undefined : await api.find(orchId, args.task_id);
@@ -388,9 +433,9 @@ export function createLedger({ store, host, now = Date.now, newId = randomUUID }
       const ledger = await store.ledger(orchId), open = ledger.tasks.filter(task => !CLOSED.includes(task.status));
       // The finished ones too, with their last result in a line: more of the same work goes on that task (it opens again however old), so it must be findable.
       const closed = ledger.tasks.filter(task => CLOSED.includes(task.status)).sort((a, b) => (b.closedAt ?? 0) - (a.closedAt ?? 0)).slice(0, 15);
-      return { tasks: open.map(task => ({ id: task.id, title: task.title, status: task.status, steps: task.steps.map(step => `[${step.state === 'done' ? 'x' : step.state === 'doing' ? '~' : step.state === 'skipped' ? '-' : ' '}] ${step.text}`), runners: task.runnerIds, ...(task.summary && { summary: task.summary }), ...(task.blockedOn && { blocked_on: blockedView(task.blockedOn) }),
+      return { tasks: open.map(task => ({ id: task.id, title: task.title, status: task.status, steps: task.steps.map(step => `[${step.state === 'done' ? 'x' : step.state === 'doing' ? '~' : step.state === 'skipped' ? '-' : ' '}] ${step.kind === 'review' ? `user's check: ${step.text}` : step.text}`), runners: task.runnerIds, ...(task.summary && { summary: task.summary }), ...(task.blockedOn && { blocked_on: blockedView(task.blockedOn) }),
         ...((ledger.reports ?? []).some(report => report.taskId === task.id) && { reports: ledger.reports.filter(report => report.taskId === task.id).map(report => ({ id: report.id, title: report.title, by: report.by.kind === 'runner' ? report.by.id : 'you', blocks: report.blocks })) }) })),
-        closed: closed.map(task => ({ id: task.id, title: task.title, status: task.status, ...(task.summary && { result: flat(task.summary, 100) }) })), decisions: await api.decisions(orchId) };
+        closed: closed.map(task => ({ id: task.id, title: task.title, status: task.status, ...(task.summary && { result: flat(task.summary, 100) }), ...(openReview(task) && { user_check: 'open' }) })), decisions: await api.decisions(orchId) };
     },
     // What the window draws. `asks` holds the settled questions too: what the user decided belongs to the task's history.
     async board(orchId) {
@@ -425,8 +470,8 @@ export function createLedger({ store, host, now = Date.now, newId = randomUUID }
     inputSchema: { type: 'object', properties: { name: text }, required: ['name'], additionalProperties: false },
     run: async (caller, args) => { const renamed = await store.update(caller.orch, { title: args.name }); host.changed(); return { name: renamed.title }; } });
   defineTool({ name: 'task_step', roles: ['runner'],
-    description: `Mark a step of your task on the user's board: step (its number, from 1) and state ${STEP_STATE.join(', ')}. Mark a step doing when you start it and done when it is finished; the user follows your progress here. add: a step the work turned out to need (state todo, or the state you give without a step).`,
-    inputSchema: { type: 'object', properties: { step: { type: 'integer' }, state: { type: 'string', enum: STEP_STATE }, add: text }, additionalProperties: false },
+    description: `Mark a step of your task on the user's board: step (its number, from 1) and state ${STEP_STATE.join(', ')}. Mark a step doing when you start it and done when it is finished; the user follows your progress here. add: a step the work turned out to need (state todo, or the state you give without a step). note: one short line shown under the step, what you do in it or what it found (up to ${STEP.note} characters); give it with the state as you start a step.`,
+    inputSchema: { type: 'object', properties: { step: { type: 'integer' }, state: { type: 'string', enum: STEP_STATE }, add: text, note: text }, additionalProperties: false },
     run: (caller, args) => api.step(caller, args) });
   defineTool({ name: 'task_done', roles: ['runner'],
     description: `Tell your orchestrator that your task is over, once: status ${REPORT_STATUS.join(', ')} (default done; blocked: you cannot go on without something), and a summary of ONE line (what was done, or what stops you: up to ${RICH.result} characters, a longer one is refused; the proof and the detail go in your report, and the links in "links"). Done and failed release what you claimed. ${OUTCOME_HELP} With status done and no blocked_on, check is required, and a summary that sends the user to your report needs evidence. blocked_on: when your part is finished or you are stopped, but the task is not over because of something that is not yours to do, say what it waits for: ${BLOCKED_HELP} For example, a draft is ready and the user has to approve it: status done with blocked_on { kind: user_decision, what: "Approve the draft" }; the task then stays open on the board with that reason instead of closing as done. Without blocked_on, done closes the task and blocked leaves it waiting as an error. Call it last, after the report blocks and after committing as your task's finish line says, then end your turn.`,
