@@ -47,8 +47,9 @@ import { TOPIC, createTopics, doneCount, lineOf } from './topics.js';
 import { adviceOf } from './advice.js';
 import { liveSubagents } from './subagents.js';
 import { dropNext, leftNote, pick } from './ledger.js';
-import { THIN, changesSince, primerText, swapDue } from './thin.js';
+import { THIN, changesSince, primerText, sessionBase, swapDue } from './thin.js';
 import { efficiencyOf, firstRequest, prefixOf } from './stats.js';
+import { fitOverview } from './overview-fit.js';
 import { createStartGate, gateKeyOf } from './start-gate.js';
 import { IDLE_DONE_MS, RECHECK_KEPT_MS, keepReason } from './lifecycle.js';
 import { createLiveLines } from './live-line.js';
@@ -604,7 +605,7 @@ export function createRunners({ store, host, now = Date.now, newId = randomUUID,
       const ledger = await store.ledger(entry.id), lastEventAt = chat.storedEvents?.().at(-1)?.at ?? 0, asked = (await host.waiting?.(entry.id).catch(() => null))?.own?.length ?? 0;
       // A model changed while the conversation was big waits for the end of the turn: the new session starts now (chat.js settleModel), else the CLI is told the model.
       if (chat.modelSwapDue?.()) { await chat.settleModel(); continue; }
-      const due = swapDue({ state: chat.state(), at: now(), lastEventAt, lastSwapAt: ledger.thin?.at ?? 0, asked });
+      const due = swapDue({ state: chat.state(), at: now(), lastEventAt, lastSwapAt: ledger.thin?.at ?? 0, asked, base: sessionBase(chat.storedEvents?.() ?? []) });
       if (!due) continue;
       await swapSession(entry.id, chat, due, lastEventAt);
     }
@@ -617,7 +618,7 @@ export function createRunners({ store, host, now = Date.now, newId = randomUUID,
       const chat = host.chat(runner.projectId, runner.chatId);
       if (!chat?.reset || chat.role?.() !== 'runner') continue;
       const task = runner.taskId ? ledger.tasks.find(item => item.id === runner.taskId) : null;
-      const due = swapDue({ state: chat.state(), at: now(), lastEventAt: chat.storedEvents?.().at(-1)?.at ?? 0, lastSwapAt: runner.swaps?.at ?? 0, asked: task?.status === 'waiting' ? 1 : 0 });
+      const due = swapDue({ state: chat.state(), at: now(), lastEventAt: chat.storedEvents?.().at(-1)?.at ?? 0, lastSwapAt: runner.swaps?.at ?? 0, asked: task?.status === 'waiting' ? 1 : 0, base: sessionBase(chat.storedEvents?.() ?? []) });
       if (!due) continue;
       try { await chat.reset({ swap: true }); } catch { continue; }
       await patch(orchId, runner.id, { swaps: { count: (runner.swaps?.count ?? 0) + 1, at: now(), tokens: due.tokens, log: [...(runner.swaps?.log ?? []), { at: now(), why: due.why, ...(due.tokens && { tokens: due.tokens }) }].slice(-SWAPS_KEPT) } });
@@ -1303,7 +1304,7 @@ export function createRunners({ store, host, now = Date.now, newId = randomUUID,
   // ---- the orchestrator's tools ----
   const runnerArg = { type: 'string', description: 'A runner id from overview (or its first 4+ characters).' };
   const tool = (name, description, properties, required, run, annotations) => defineTool({ name, roles: ['orchestrator'], description, inputSchema: { type: 'object', properties, required, additionalProperties: false }, ...(annotations && { annotations }), run: (caller, args) => run(caller.orch, args) });
-  tool('overview', 'Your runners and where each stands: what it works on, its status and flags (approval, question, stalled, limit, login_required, error, uncommitted, unpushed), its account, last words, turns and cost, "asked" when it waits for the answer of the user to a question (the user sees it; never answer for them), plus the projects you may use and how many more runners may be live. Also your ledger: the open tasks with their steps, the last closed ones, your latest decisions. Look here before starting a runner, when a notice arrives, and after this chat was compacted or restarted.', {}, [], orchId => api.overview(orchId), { readOnlyHint: true });
+  tool('overview', 'Your runners and where each stands: what it works on, its status and flags (approval, question, stalled, limit, login_required, error, uncommitted, unpushed), its account, last words, turns and cost, "asked" when it waits for the answer of the user to a question (the user sees it; never answer for them), plus the projects you may use and how many more runners may be live. Also your ledger: the open tasks with their steps, the last closed ones, your latest decisions. Look here before starting a runner, when a notice arrives, and after this chat was compacted or restarted.', {}, [], async orchId => fitOverview(await api.overview(orchId)), { readOnlyHint: true });
   tool('runner_start', `Start a runner: a new AI agent chat in a project folder, with the task as its first message. ADE adds the verified header (that you are its orchestrator, what it may do with finished work, the user's own recent words). The task must be complete in itself: the runner has none of your context. A runner works in its one project: work across several repositories gets one runner in each, on the same task. You are told when its turn ends. agent: ${AGENTS.join(', ')} (grok is Grok Build; cursor is legacy: only when the user names Cursor). model: claude takes opus, sonnet, haiku or a full id; codex, grok and cursor a model id as the agent lists it, never with the effort in it. effort: ${EFFORTS.join(', ')} (grok and cursor take the levels their model offers). Omit model and effort for the user's runner default (overview limits.runnerDefault); opus, xhigh, max and anything stronger than that default need a "reason". Every claude runner starts with a budget (codex, grok and cursor report no cost, so they have none; budget_usd: the dollars its work may cost from now on, default ${BUDGET.start}): when it is spent ADE stops the runner and tells you how much went, and you decide. Put it on a task: new_task { title, steps } makes the task in the same call, task_id names one that exists (with "steps" to add for this work; a finished one opens again); the runner gets the steps and marks them itself. Parts of a request that do not depend on each other go to separate runners (one runner_start each, in the same turn); when you give them to one runner, tell the user why in your reply.`,
     { project: { type: 'string', description: 'Absolute path of the project folder (one you may use, see overview), or "scratch" for work that belongs to no project (mail, wiki, trackers, research): a folder of your own, with the user\'s tools.' }, task: { type: 'string', description: 'What to do, what done looks like, what evidence belongs in the report.' }, title: { type: 'string', description: 'A short name for the board (default: the start of the task).' },
       worktree: { type: 'boolean', description: 'true: the runner gets its own git worktree and branch (several runners editing one light repository at once). Default false: it works in the project folder itself (a heavy project, or one runner). The user may have fixed a project to always or never (projects_find, notes_read); that wins.' },

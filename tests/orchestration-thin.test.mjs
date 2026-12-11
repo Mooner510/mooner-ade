@@ -4,7 +4,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { orchRig } from './orchestration-helpers.mjs';
-import { THIN, changesSince, primerText, swapDue } from '../apps/local-server/src/orchestration/thin.js';
+import { THIN, changesSince, primerText, sessionBase, swapDue } from '../apps/local-server/src/orchestration/thin.js';
 
 const MIN = 60_000;
 const journalOf = async (r, kind) => (await r.store.readJournal(r.entry.id)).filter(line => line.kind === kind);
@@ -24,6 +24,31 @@ test('the rule: quiet, big or long idle, nothing waiting on the user, not twice 
   assert.ok(swapDue({ state: idle(900_000), at, lastEventAt: 1, lastSwapAt: at - THIN.gapMs }));
   assert.equal(swapDue({ state: undefined, at }), null);
   assert.equal(swapDue({ state: { status: 'idle' }, at, lastEventAt: 1 }), null, 'no reading of its size, no guess');
+});
+
+// Seen: an orchestrator's session started at 61k tokens against a limit of 60k, so every session was swapped at its first quiet moment (134 times in two and a half days).
+test('the size is what the conversation grew by since its session started, and a quiet one is swapped only when its cache has run out', () => {
+  const at = 10_000_000, idle = (tokens, cache) => ({ status: 'idle', contextTokens: tokens, ...(cache && { cache }) }), base = 61_000;
+  assert.equal(swapDue({ state: idle(69_000), at, lastEventAt: at - MIN, base }), null, 'it started at 61k: 8k more is not big');
+  assert.equal(swapDue({ state: idle(base + THIN.maxTokens), at, lastEventAt: at - MIN, base }), null, 'the limit itself is still fine');
+  assert.deepEqual(swapDue({ state: idle(base + THIN.maxTokens + 1), at, lastEventAt: at - MIN, base }), { why: 'size', tokens: base + THIN.maxTokens + 1 });
+  for (const unknown of [undefined, 0, -5, NaN]) assert.deepEqual(swapDue({ state: idle(THIN.maxTokens + 1), at, lastEventAt: at - MIN, base: unknown }), { why: 'size', tokens: THIN.maxTokens + 1 }, `a start that is not known (${unknown}) counts as nothing`);
+  // An hour's cache written 12 minutes ago is warm: going on reads it, a new session would write its start again.
+  const hour = { at: at - 12 * MIN, ttl: 3600 }, five = { at: at - 12 * MIN, ttl: 300 };
+  assert.equal(swapDue({ state: idle(40_000, hour), at, lastEventAt: at - 12 * MIN, base }), null, 'quiet for 12 minutes on a cache that lasts the hour');
+  assert.deepEqual(swapDue({ state: idle(40_000, five), at, lastEventAt: at - 12 * MIN, base }), { why: 'idle', tokens: 40_000, idleMin: 12 }, 'a five minute cache has run out');
+  assert.deepEqual(swapDue({ state: idle(40_000, { at: at - 61 * MIN, ttl: 3600 }), at, lastEventAt: at - 61 * MIN, base }), { why: 'idle', tokens: 40_000, idleMin: 61 }, 'and so has the hour');
+  assert.deepEqual(swapDue({ state: idle(40_000), at, lastEventAt: at - 12 * MIN, base }), { why: 'idle', tokens: 40_000, idleMin: 12 }, 'no reading of the cache: the ten minutes decide');
+  assert.ok(swapDue({ state: idle(base + THIN.maxTokens + 1, hour), at, lastEventAt: at - MIN, base }), 'a warm cache does not keep a conversation that grew big');
+});
+
+test('what a session started with is its first request after the last divider', () => {
+  const said = (input, cacheRead, cacheCreate, more) => ({ kind: 'message', role: 'assistant', usage: { input, cacheRead, cacheCreate }, ...more });
+  assert.equal(sessionBase([]), 0);
+  assert.equal(sessionBase([{ kind: 'user', text: '시작' }]), 0, 'no request yet');
+  assert.equal(sessionBase([{ kind: 'user' }, said(2, 25_000, 24_000), said(2, 49_000, 3_000)]), 49_002, 'the first request, not a later one');
+  assert.equal(sessionBase([said(2, 25_000, 24_000), said(2, 80_000, 9_000), { kind: 'divider', reason: 'swap' }, { kind: 'user' }, said(2, 100, 50, { parentToolUseId: 'sub' }), said(3, 41_000, 20_000), said(2, 61_000, 500)]), 61_003, 'of the session after the swap, and not the request of a subagent');
+  assert.equal(sessionBase([said(2, 25_000, 24_000), { kind: 'divider', reason: 'clear' }]), 0, 'a session that made no request yet');
 });
 
 test('what changed since the old session looked comes from the ledger and the journal, not from a queue', () => {
@@ -114,6 +139,23 @@ test('a quiet, big orchestrator goes on in a new session of the same chat; the r
   assert.match(text, /Your last answer: 앞단 러너를 시작했습니다\./);
   const [seen] = await journalOf(r, 'orch_primer');
   assert.equal(seen.chars, text.length);
+});
+
+test('a session that started big is not swapped for its start: only what it grew by counts, and a warm cache keeps a quiet one', async t => {
+  const r = await orchRig(t);
+  const request = (read, write) => r.chat.storedEvents().push({ kind: 'message', role: 'assistant', blocks: [{ type: 'text', text: '봤습니다.' }], usage: { input: 2, cacheRead: read, cacheCreate: write }, at: r.now() });
+  said(r.chat, '진행 상황은?', r.now()); request(41_000, 20_000); // the first request of its session: tools, instructions and the primer are 61k
+  r.chat.contextTokens = 69_000; r.tick(6 * MIN);
+  await r.runners.thinSessions(); assert.equal(r.chat.resets, undefined, '8k over its start: the next session would start at 61k again');
+  r.chat.cache = { at: r.now() - 6 * MIN, ttl: 3600 }; r.tick(9 * MIN);
+  await r.runners.thinSessions(); assert.equal(r.chat.resets, undefined, 'quiet for 15 minutes, its cache lasts the hour');
+  r.chat.contextTokens = 61_002 + THIN.maxTokens + 1;
+  await r.runners.thinSessions(); assert.deepEqual(r.chat.resets, [{ swap: true }], 'grown by more than the limit');
+  // The new session starts as big; the rule reads its start from its own first request.
+  r.tick(THIN.gapMs); request(41_000, 22_000); r.chat.contextTokens = 70_000; r.chat.cache = { at: r.now(), ttl: 3600 }; r.tick(THIN.gapMs);
+  await r.runners.thinSessions(); assert.equal(r.chat.resets.length, 1, 'not again five minutes later');
+  r.tick(60 * MIN); await r.runners.thinSessions(); assert.equal(r.chat.resets.length, 2, 'its cache ran out');
+  assert.deepEqual((await journalOf(r, 'orch_swap')).map(line => line.why), ['size', 'idle']);
 });
 
 test('a notice that was not told when the server stopped is told when it starts; one that was told leaves the ledger', async t => {
