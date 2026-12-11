@@ -169,6 +169,7 @@ export function createRunners({ store, host, now = Date.now, newId = randomUUID,
   const stalled = new Map(); // runner id -> the last event time it was reported stalled at
   const liveLines = createLiveLines({ changed: () => host.changed(), setTimer, clearTimer });
   const idleTold = new Map(); // runner id -> the turn end it was reminded about while idle with steps open
+  const heard = new Map(); // runner id -> the time of the last turn end this server handled (a catch-up does not count one twice)
   // How the context rules apply in a project (docs/plan/ORCH_CONTEXT_PACK_20261208.md): its own switch (notes.js prefs), else the app-wide one (settings.js).
   // 'off' is the behavior from before the mailbox: a message to a working runner is folded into its turn.
   async function modeOf(root) {
@@ -253,6 +254,64 @@ export function createRunners({ store, host, now = Date.now, newId = randomUUID,
     const view = chat?.state().account, id = view?.id ?? runner.account, others = otherAccounts(runner.agent, id);
     return `could not run: its ${runner.agent} account${id ? ` ${id}${view?.label ? ` ("${clip(view.label, 40).replaceAll('"', "'")}")` : ''}` : ''} is not signed in (the login expired). This is not an error of the runner: only the user can sign in again. ${others.length ? `Meanwhile you can move it to another account the user allowed for runners (${others.join(', ')}) with runner_set account (nothing of the conversation is lost) and send it its task again with runner_send, or leave it and tell the user in one line that this account needs a sign-in` : 'No other account is allowed for runners: tell the user in one line that this account needs a sign-in'}`;
   }
+  // A runner's turn ended (its chat's result event, or one found later that nobody heard: catchUp). Counted once: `lastResultAt` is the end it counted.
+  async function turnEnd(mine, projectId, chatId, event) {
+    stalled.delete(mine.runnerId);
+    const endedAt = Number.isFinite(event.at) ? event.at : now();
+    heard.set(mine.runnerId, Math.max(heard.get(mine.runnerId) ?? 0, endedAt));
+    const runner = await patch(mine.orchId, mine.runnerId, item => ({ turns: (item.turns ?? 0) + 1, costUsd: Number.isFinite(event.costUsd) ? event.costUsd : item.costUsd ?? 0, ...(host.chat(projectId, chatId)?.state().tokens && { tokens: host.chat(projectId, chatId).state().tokens }), lastTurnAt: now(), lastResultAt: endedAt, lastStatus: event.status }));
+    if (!runner) return;
+    const chat = host.chat(projectId, chatId), events = chat?.storedEvents() ?? [], digest = digestEvents(events), last = digest.lastAnswer;
+    // What the first request of its session read from the cache and what it wrote (stats.js): the start the shared prefix is meant to make cheap.
+    // With it, the prefix it started from (stats.js prefixOf): the warning counts a miss only against a runner of the same prefix.
+    if (!runner.first && await modeOf(runner.root) !== 'off') { const first = firstRequest(events); if (first) { const prefix = prefixOf(events, runnerToolsKey()) ?? {}; await patch(mine.orchId, mine.runnerId, { first: { ...first, ...prefix, at: now() } }); await store.journal(mine.orchId, { kind: 'first_request', runner: runner.id, ...(runner.model && { model: runner.model }), ...(runner.topicId && { topic: runner.topicId }), pack: Boolean(runner.pack), tagIn: chat?.tagIn?.() ?? 'system', ...first, ...prefix }).catch(() => {}); } }
+    // What the runner itself reported with task_done is the news; it is told once.
+    const report = runner.report && !runner.report.told ? runner.report : null;
+    if (report) await patch(mine.orchId, mine.runnerId, item => ({ report: { ...item.report, told: true } }));
+    const asked = (await host.waiting?.(mine.orchId))?.byRunner.get(runner.id);
+    // A runner that ended with words only, or with a task_done and no report_block, has no result on the board but its summary line: its last words become the
+    // task's report (only when the task has none). Not when it asks something or ended on a question: that is not a result.
+    if (event.status === 'success' && last?.text?.trim() && !asked && !runner.adopted && runner.taskId && !endsWithQuestion(last.text)) await Promise.resolve(host.lastWords?.(mine.orchId, runner, last.text)).catch(() => {});
+    // Turns that are no news wake nobody (seen with real agents: a finished runner's leftover waits ended four turns in a row, each one a turn of
+    // the orchestrator): a compact ADE ran by itself while the runner was idle, and a turn of a runner whose done was already told that asks nothing.
+    const lastUser = events.findLast(item => item.kind === 'user'), ownCompact = lastUser?.text === '/compact' && lastUser.by === 'ade';
+    const asked4compact = compactAsked.delete(runner.id);
+    const quiet = !report && !asked && event.status === 'success' && ((ownCompact && !asked4compact) || (runner.report?.told && runner.report.status === 'done'));
+    // Done and quiet: the runner is parked (its conversation stays, runner_send continues it), so it holds no place and leaves nothing running that
+    // could end another turn later. One that still runs something (a server the report points to) keeps its session; it holds no place either.
+    // Amendments held while it worked are its next turn (mailbox.js): a runner that got one is not parked.
+    const mailed = event.status === 'success' ? await flushMail(mine.orchId, runner) : 0;
+    const park = !mailed && !runner.adopted && runner.report?.status === 'done' && event.status === 'success' && !asked && Boolean(chat) && !chat.busy?.() && !(chat.replay?.().approvals?.length);
+    if (!quiet) {
+      // A runner that spent its budget was stopped by ADE: the notice says how much went and what to weigh, because the next step is the orchestrator's.
+      const spent = runner.budget && chat?.state().limit?.stop ? chat.state() : null;
+      // Its login ran out and no other account may take its place: only the user can fix it, so the user is asked now (a card), not after the orchestrator thinks of it.
+      const account = chat?.state().account?.id ?? runner.account;
+      const loginCard = !report && runner.taskId && loginPending(digest, account) && !otherAccounts(runner.agent, account).length
+        ? await host.createTask(mine.orchId, { task: runner.taskId, blocked_on: { kind: 'user_action', what: `${runner.agent} 로그인이 만료됐어요. 로그인한 뒤 '했어요'를 눌러 주세요.` } }, { quiet: true }).then(() => true, () => false) : false;
+      const how = report ? `reported ${report.status}: "${clip(report.summary, 400).replaceAll('"', "'")}"` : spent ? `was stopped: its budget of ${money(runner.budget.usd)} (counted from ${new Date(runner.budget.at).toISOString()}) is spent, ${money(spentBy(runner, spent))} in all over ${runner.turns ?? 0} turns` : loginPending(digest, chat?.state().account?.id ?? runner.account) ? `${loginNotice(runner, chat)}${loginCard ? '. ADE already put a card in 확인 필요 for the user and the task is on waiting for it: do not ask the user again; go on when their click reaches you' : ''}` : event.status === 'success' ? 'ended its turn' : `stopped (${event.status}${event.text ? `: ${clip(event.text, 200)}` : ''})`;
+      // ADE closes a task once its runners reported it done (ledger.js report); one still open is named so the orchestrator closes it or keeps it current.
+      // A runner that answered and never sent task_done (seen with a small model on a short question) leaves its task open: the orchestrator is
+      // told, so the board does not keep an answered task "active".
+      const silent = !report && !runner.report && event.status === 'success' && Boolean(last);
+      const task = (report || silent) && runner.taskId ? (await store.ledger(mine.orchId)).tasks.find(item => item.id === runner.taskId) : null;
+      const taskLine = silent ? (task?.status === 'active' ? ` It sent no task_done and its task "${clip(task.title, 60).replaceAll('"', "'")}" is still open: if its last words finish it, close it with task_upsert (status done, a summary); if not, tell it what is left.${stepsLine(openSteps(task))}` : '')
+        : task?.status === 'waiting' && task.blockedOn ? waitLine(task)
+        : task?.status === 'active' && task.heldWait?.runner === runner.id ? heldLine(task)
+        : task?.status === 'active' ? ` Its task "${clip(task.title, 60).replaceAll('"', "'")}" is still open on the user's board: close it with task_upsert when nothing is left, or keep its steps current.`
+        : task?.status === 'done' && report.status === 'done' ? ` ADE closed its task "${clip(task.title, 60).replaceAll('"', "'")}" on the board${park ? ' and parked the runner' : ''}: unless more work follows from it, there is nothing to do.${unmarkedLine(task)}${task.topicId ? doneMergeLine(await doneOf(mine.orchId, task.topicId)) : ''}` : '';
+      // The task its orchestrator planned for it next (task_upsert next_runner) is named once it is done: the plan does not get lost in a long conversation.
+      const planned = report?.status === 'done' ? (await store.ledger(mine.orchId)).tasks.filter(item => item.nextRunner === runner.id && !CLOSED_TASK.includes(item.status)).sort((a, b) => a.createdAt - b.createdAt) : [];
+      // Every task planned for it is named, not only one: the rest would be lost the same way.
+      const quote = item => `"${clip(item.title, 60).replaceAll('"', "'")}"`;
+      // The oldest first, in the words one plan always had; the others after it.
+      const nextLine = planned.length ? ` You planned its next task: ${quote(planned[0])} (next_runner); give it with runner_send task_id "${planned[0].id}" unless that changed.${planned.length > 1 ? ` Also planned for it after that: ${planned.slice(1, 5).map(item => `${quote(item)} (task_id "${item.id}")`).join(', ')}${planned.length > 5 ? `, and ${planned.length - 5} more` : ''}.` : ''}` : '';
+
+      waker.note(mine.orchId, runner.id, `runner ${runner.id.slice(0, 8)} "${clip(runner.title, 60)}" (${runner.agent}, ${path.basename(runner.root)}) ${how}.${taskLine}${nextLine}${spent ? BUDGET_HINT : ''}${mailed ? ` ADE then gave it the ${mailed} amendment${mailed === 1 ? '' : 's'} you sent while it worked, as its next turn: do not send them again.` : ''}${event.status === 'success' && last && !report ? ` Its last words: "${clipEnd(last.text, 300).replaceAll('"', "'")}"` : ''}${event.status === 'success' && last && !report && !asked && endsWithQuestion(last.text) ? ` Its last words end with a question: when the user's request and the ledger settle it, answer it with runner_send; ask_user only when only the user can decide.` : ''}${asked ? ` It asked the user "${clip(asked, 160).replaceAll('"', "'")}" and waits for that answer: the user sees the question, so do not answer it for them.` : ''}`);
+    }
+    if (park) await rest(mine.orchId, runner, 'parked', 'done');
+    else { host.changed(); if (runner.report?.status === 'done') void Promise.resolve(host.slotFreed?.(mine.orchId)).catch(() => {}); }
+  }
   // A runner whose turn ended with steps of its task still open, and nothing asked of the user, is told to the orchestrator once more when it has been idle
   // for the stall time: the notice at the turn's end may have been read and left (a model that only reports does not send).
   async function idleReminder(mine, chat, minutes) {
@@ -263,6 +322,32 @@ export function createRunners({ store, host, now = Date.now, newId = randomUUID,
     if (task?.status !== 'active' || !left.length || (await host.waiting?.(mine.orchId))?.byRunner.get(runner.id)) return;
     idleTold.set(runner.id, runner.lastTurnAt);
     waker.note(mine.orchId, runner.id, `runner ${runner.id.slice(0, 8)} "${clip(runner.title, 60)}" has been idle for ${Math.round((now() - runner.lastTurnAt) / 60_000)} minutes with its task "${clip(task.title, 60).replaceAll('"', "'")}" not done, and nothing asks the user.${stepsLine(left)} If it is done, close the task (task_upsert).`);
+  }
+  // A turn end nobody heard: it came while no server listened, or before this one followed the chat (a restart). Found in the chat's stored events and
+  // handled as if it had just come, once: counted, the runner parked when it reported done, its orchestrator told. Not while the chat works (its turn
+  // is not over), not an end this server handles already, not one from before the runner started (a chat handed over brings its old turns).
+  async function catchUp(orchId, runner) {
+    if (runner.state !== 'live') return false;
+    const chat = host.chat(runner.projectId, runner.chatId);
+    if (!chat || chat.state().status !== 'idle') return false;
+    const end = (chat.storedEvents?.() ?? []).findLast(event => event.kind === 'result'), at = end?.at;
+    if (!Number.isFinite(at) || at < (runner.startedAt ?? 0) || at <= (runner.lastResultAt ?? runner.lastTurnAt ?? 0) || at <= (heard.get(runner.id) ?? 0)) return false;
+    await store.journal(orchId, { kind: 'turn_caught_up', runner: runner.id, endedAt: at }).catch(() => {});
+    await turnEnd({ orchId, runnerId: runner.id }, runner.projectId, runner.chatId, end);
+    return true;
+  }
+  // Every live runner whose chat is open is followed, and no turn end of it goes unheard. At the start of the server and on every tick: a chat the server
+  // opened by itself (its agent kept running through a restart) is not left out.
+  async function followAll() {
+    for (const entry of await store.list()) {
+      if (entry.archivedAt) continue;
+      for (const runner of (await store.ledger(entry.id)).runners) {
+        if (runner.state !== 'live' || !host.chat(runner.projectId, runner.chatId)) continue;
+        const own = { ...runner, orchId: entry.id };
+        if (!byChat.has(key(runner.projectId, runner.chatId))) await session(own, { open: true }).catch(() => null);
+        if (byChat.has(key(runner.projectId, runner.chatId))) await catchUp(entry.id, own).catch(() => false);
+      }
+    }
   }
   // A runner's budget from now on. A chat that reports no cost takes none (the answer then says nothing about a budget).
   async function grant(orchId, runner, chat, usd) {
@@ -324,7 +409,11 @@ export function createRunners({ store, host, now = Date.now, newId = randomUUID,
       await live.setRole('runner', runner.orchId, { adopted: true }); await guard(runner.orchId, live);
       byChat.set(key(runner.projectId, runner.chatId), { orchId: runner.orchId, runnerId: runner.id });
     }
-    if (live || !open) return live ?? null;
+    // A chat that is open already is followed too. After a restart the server opens the chats whose agent kept running (index.js adoptChats) before this
+    // looks: returning them unregistered left their turn ends unheard (seen: four runners whose turns ended after a restart were never counted, parked or
+    // told to their orchestrator, and their tasks stayed open with a step in progress).
+    if (live) { if (open && runner.state !== 'archived' && live.role?.() === 'runner' && live.orch?.() === runner.orchId) byChat.set(key(runner.projectId, runner.chatId), { orchId: runner.orchId, runnerId: runner.id }); return live; }
+    if (!open) return null;
     const project = await host.project(runner.root);
     const chat = await host.openChat(project, runner.chatId, { cwd: runner.cwd, agent: runner.agent, defaults: {} });
     await chat.setRole('runner', runner.orchId, { adopted: runner.adopted === true });
@@ -943,65 +1032,12 @@ export function createRunners({ store, host, now = Date.now, newId = randomUUID,
         return;
       }
       if (!mine || event?.kind !== 'result') return;
-      stalled.delete(mine.runnerId);
-      void (async () => {
-        const runner = await patch(mine.orchId, mine.runnerId, item => ({ turns: (item.turns ?? 0) + 1, costUsd: Number.isFinite(event.costUsd) ? event.costUsd : item.costUsd ?? 0, ...(host.chat(projectId, chatId)?.state().tokens && { tokens: host.chat(projectId, chatId).state().tokens }), lastTurnAt: now(), lastStatus: event.status }));
-        if (!runner) return;
-        const chat = host.chat(projectId, chatId), events = chat?.storedEvents() ?? [], digest = digestEvents(events), last = digest.lastAnswer;
-        // What the first request of its session read from the cache and what it wrote (stats.js): the start the shared prefix is meant to make cheap.
-        // With it, the prefix it started from (stats.js prefixOf): the warning counts a miss only against a runner of the same prefix.
-        if (!runner.first && await modeOf(runner.root) !== 'off') { const first = firstRequest(events); if (first) { const prefix = prefixOf(events, runnerToolsKey()) ?? {}; await patch(mine.orchId, mine.runnerId, { first: { ...first, ...prefix, at: now() } }); await store.journal(mine.orchId, { kind: 'first_request', runner: runner.id, ...(runner.model && { model: runner.model }), ...(runner.topicId && { topic: runner.topicId }), pack: Boolean(runner.pack), tagIn: chat?.tagIn?.() ?? 'system', ...first, ...prefix }).catch(() => {}); } }
-        // What the runner itself reported with task_done is the news; it is told once.
-        const report = runner.report && !runner.report.told ? runner.report : null;
-        if (report) await patch(mine.orchId, mine.runnerId, item => ({ report: { ...item.report, told: true } }));
-        const asked = (await host.waiting?.(mine.orchId))?.byRunner.get(runner.id);
-        // A runner that ended with words only, or with a task_done and no report_block, has no result on the board but its summary line: its last words become the
-        // task's report (only when the task has none). Not when it asks something or ended on a question: that is not a result.
-        if (event.status === 'success' && last?.text?.trim() && !asked && !runner.adopted && runner.taskId && !endsWithQuestion(last.text)) await Promise.resolve(host.lastWords?.(mine.orchId, runner, last.text)).catch(() => {});
-        // Turns that are no news wake nobody (seen with real agents: a finished runner's leftover waits ended four turns in a row, each one a turn of
-        // the orchestrator): a compact ADE ran by itself while the runner was idle, and a turn of a runner whose done was already told that asks nothing.
-        const lastUser = events.findLast(item => item.kind === 'user'), ownCompact = lastUser?.text === '/compact' && lastUser.by === 'ade';
-        const asked4compact = compactAsked.delete(runner.id);
-        const quiet = !report && !asked && event.status === 'success' && ((ownCompact && !asked4compact) || (runner.report?.told && runner.report.status === 'done'));
-        // Done and quiet: the runner is parked (its conversation stays, runner_send continues it), so it holds no place and leaves nothing running that
-        // could end another turn later. One that still runs something (a server the report points to) keeps its session; it holds no place either.
-        // Amendments held while it worked are its next turn (mailbox.js): a runner that got one is not parked.
-        const mailed = event.status === 'success' ? await flushMail(mine.orchId, runner) : 0;
-        const park = !mailed && !runner.adopted && runner.report?.status === 'done' && event.status === 'success' && !asked && Boolean(chat) && !chat.busy?.() && !(chat.replay?.().approvals?.length);
-        if (!quiet) {
-          // A runner that spent its budget was stopped by ADE: the notice says how much went and what to weigh, because the next step is the orchestrator's.
-          const spent = runner.budget && chat?.state().limit?.stop ? chat.state() : null;
-          // Its login ran out and no other account may take its place: only the user can fix it, so the user is asked now (a card), not after the orchestrator thinks of it.
-          const account = chat?.state().account?.id ?? runner.account;
-          const loginCard = !report && runner.taskId && loginPending(digest, account) && !otherAccounts(runner.agent, account).length
-            ? await host.createTask(mine.orchId, { task: runner.taskId, blocked_on: { kind: 'user_action', what: `${runner.agent} 로그인이 만료됐어요. 로그인한 뒤 '했어요'를 눌러 주세요.` } }, { quiet: true }).then(() => true, () => false) : false;
-          const how = report ? `reported ${report.status}: "${clip(report.summary, 400).replaceAll('"', "'")}"` : spent ? `was stopped: its budget of ${money(runner.budget.usd)} (counted from ${new Date(runner.budget.at).toISOString()}) is spent, ${money(spentBy(runner, spent))} in all over ${runner.turns ?? 0} turns` : loginPending(digest, chat?.state().account?.id ?? runner.account) ? `${loginNotice(runner, chat)}${loginCard ? '. ADE already put a card in 확인 필요 for the user and the task is on waiting for it: do not ask the user again; go on when their click reaches you' : ''}` : event.status === 'success' ? 'ended its turn' : `stopped (${event.status}${event.text ? `: ${clip(event.text, 200)}` : ''})`;
-          // ADE closes a task once its runners reported it done (ledger.js report); one still open is named so the orchestrator closes it or keeps it current.
-          // A runner that answered and never sent task_done (seen with a small model on a short question) leaves its task open: the orchestrator is
-          // told, so the board does not keep an answered task "active".
-          const silent = !report && !runner.report && event.status === 'success' && Boolean(last);
-          const task = (report || silent) && runner.taskId ? (await store.ledger(mine.orchId)).tasks.find(item => item.id === runner.taskId) : null;
-          const taskLine = silent ? (task?.status === 'active' ? ` It sent no task_done and its task "${clip(task.title, 60).replaceAll('"', "'")}" is still open: if its last words finish it, close it with task_upsert (status done, a summary); if not, tell it what is left.${stepsLine(openSteps(task))}` : '')
-            : task?.status === 'waiting' && task.blockedOn ? waitLine(task)
-            : task?.status === 'active' && task.heldWait?.runner === runner.id ? heldLine(task)
-            : task?.status === 'active' ? ` Its task "${clip(task.title, 60).replaceAll('"', "'")}" is still open on the user's board: close it with task_upsert when nothing is left, or keep its steps current.`
-            : task?.status === 'done' && report.status === 'done' ? ` ADE closed its task "${clip(task.title, 60).replaceAll('"', "'")}" on the board${park ? ' and parked the runner' : ''}: unless more work follows from it, there is nothing to do.${unmarkedLine(task)}${task.topicId ? doneMergeLine(await doneOf(mine.orchId, task.topicId)) : ''}` : '';
-          // The task its orchestrator planned for it next (task_upsert next_runner) is named once it is done: the plan does not get lost in a long conversation.
-          const planned = report?.status === 'done' ? (await store.ledger(mine.orchId)).tasks.filter(item => item.nextRunner === runner.id && !CLOSED_TASK.includes(item.status)).sort((a, b) => a.createdAt - b.createdAt) : [];
-          // Every task planned for it is named, not only one: the rest would be lost the same way.
-          const quote = item => `"${clip(item.title, 60).replaceAll('"', "'")}"`;
-          // The oldest first, in the words one plan always had; the others after it.
-          const nextLine = planned.length ? ` You planned its next task: ${quote(planned[0])} (next_runner); give it with runner_send task_id "${planned[0].id}" unless that changed.${planned.length > 1 ? ` Also planned for it after that: ${planned.slice(1, 5).map(item => `${quote(item)} (task_id "${item.id}")`).join(', ')}${planned.length > 5 ? `, and ${planned.length - 5} more` : ''}.` : ''}` : '';
-
-          waker.note(mine.orchId, runner.id, `runner ${runner.id.slice(0, 8)} "${clip(runner.title, 60)}" (${runner.agent}, ${path.basename(runner.root)}) ${how}.${taskLine}${nextLine}${spent ? BUDGET_HINT : ''}${mailed ? ` ADE then gave it the ${mailed} amendment${mailed === 1 ? '' : 's'} you sent while it worked, as its next turn: do not send them again.` : ''}${event.status === 'success' && last && !report ? ` Its last words: "${clipEnd(last.text, 300).replaceAll('"', "'")}"` : ''}${event.status === 'success' && last && !report && !asked && endsWithQuestion(last.text) ? ` Its last words end with a question: when the user's request and the ledger settle it, answer it with runner_send; ask_user only when only the user can decide.` : ''}${asked ? ` It asked the user "${clip(asked, 160).replaceAll('"', "'")}" and waits for that answer: the user sees the question, so do not answer it for them.` : ''}`);
-        }
-        if (park) await rest(mine.orchId, runner, 'parked', 'done');
-        else { host.changed(); if (runner.report?.status === 'done') void Promise.resolve(host.slotFreed?.(mine.orchId)).catch(() => {}); }
-      })().catch(() => {});
+      void turnEnd(mine, projectId, chatId, event).catch(() => {});
     },
     // Called now and then while runners are live: one that works but has said nothing for the stall time is reported once.
     async tick() {
       const minutes = host.settings().stallMinutes;
+      await followAll().catch(() => {});
       for (const [id, mine] of byChat) {
         const [projectId, chatId] = id.split('\0'), chat = host.chat(projectId, chatId);
         if (chat?.state().status === 'idle') {
@@ -1076,7 +1112,9 @@ export function createRunners({ store, host, now = Date.now, newId = randomUUID,
         for (const runner of (await store.ledger(entry.id)).runners) {
           if (runner.state !== 'live') continue;
           try { await session({ ...runner, orchId: entry.id }, { open: true }); }
-          catch { await patch(entry.id, runner.id, { state: 'parked', closedAt: now() }).catch(() => {}); }
+          catch { await patch(entry.id, runner.id, { state: 'parked', closedAt: now() }).catch(() => {}); continue; }
+          // A turn that ended while no server listened (the agent finished in the pty-host meanwhile) is handled now, not never.
+          await catchUp(entry.id, { ...runner, orchId: entry.id }).catch(() => false);
         }
       }
     },
@@ -1132,6 +1170,11 @@ export function createRunners({ store, host, now = Date.now, newId = randomUUID,
       return { runner: runner.id };
     },
     isRunner: (projectId, chatId) => byChat.has(key(projectId, chatId)),
+    // The runners at work now (a turn under way, or one that waits on an approval): a task none of them is on is not in progress (blocked.js sweep).
+    async busy(orchId) {
+      const ledger = await store.ledger(orchId);
+      return new Set(ledger.runners.filter(runner => runner.state === 'live' && working(host.chat(runner.projectId, runner.chatId))).map(runner => runner.id));
+    },
     // The amendments a runner reads in the result of its task_step (ledger.js).
     mailAtStep: caller => mailbox.forStep(caller.orch, caller.chatId),
     waker, mailbox
