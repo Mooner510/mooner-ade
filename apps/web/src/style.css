@@ -695,7 +695,9 @@ body.resizing .shell { transition: none; }
 .update-countdown > [role="status"] { display: block; margin-top: 8px; font-weight: 500; }
 .update-countdown-now {
   display: inline-flex; align-items: center; gap: 5px; margin-top: 12px; padding: 5px 12px; pointer-events: auto;
-  color: var(--accent); background: var(--accent-soft); border: 1px solid var(--accent); border-radius: 8px; text-shadow: none;
+  color: color-mix(in srgb, var(--accent) 74%, transparent); background: var(--accent-soft); border: 1px solid color-mix(in srgb, var(--accent) 55%, transparent); border-radius: 8px;
+  text-shadow: inherit; /* the browser resets it on buttons */
+  box-shadow: 0 0 10px #000a;
 }
 .update-countdown-now:disabled { opacity: .6; }
 .update-countdown-number {

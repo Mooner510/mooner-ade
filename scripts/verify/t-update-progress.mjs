@@ -95,7 +95,7 @@ try {
       const alpha = pixel.getImageData(0, 0, 1, 1).data[3];
       return alpha > 0 && alpha < 255 && textShadow !== 'none';
     };
-    return style.backgroundColor === 'rgba(0, 0, 0, 0)' && style.borderTopWidth === '0px' && [...countdown.children].filter(element => !element.matches('button')).every(translucentWithShadow);`), 'countdown has translucent, shadowed text without a card');
+    return style.backgroundColor === 'rgba(0, 0, 0, 0)' && style.borderTopWidth === '0px' && [...countdown.children].every(translucentWithShadow);`), 'countdown has translucent, shadowed text without a card');
   ok(await c.ev(`return window.updateCenterTarget && document.elementFromPoint(innerWidth / 2, innerHeight / 2) === window.updateCenterTarget;`), 'center hit goes through the countdown');
   await click(autoUpdate);
   await c.waitFor(`document.querySelector('${autoUpdate}')?.checked`);
