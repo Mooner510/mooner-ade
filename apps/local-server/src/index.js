@@ -787,12 +787,13 @@ const orchRunners = createRunners({ store: orchStore, host: {
   }),
   orchestratorChat: orchChat,
   accounts: () => agentKeys.status().agents,
-  allowedAccount: (agent, id) => accountAllowed(orchSettings, agent, id),
+  allowedAccount: (agent, id) => accountAllowed(orchSettings, agent, id) && !(id !== undefined && agentKeys.unusable(agent, id)),
   account: async (agent, id) => {
     if (id !== undefined && (typeof id !== 'string' || !agentKeys.get(agent, id))) throw fault('NOT_FOUND', `There is no ${agent} account "${id}".`, 404);
     // The user's list of logins and providers runners may use (Settings, Orchestration mode): an empty list allows all.
     if (!accountAllowed(orchSettings, agent, id)) throw fault('ACCOUNT_NOT_ALLOWED', id === undefined ? `The user does not allow runners on ${agent}. Use usage to see what is allowed.` : `The user does not allow runners on the ${agent} account "${id}". Use usage to see what is allowed.`, 409);
-    const account = id ?? [agentKeys.defaultId(agent), ...(agentKeys.status().agents[agent]?.accounts ?? []).map(item => item.id)].find(item => item && accountAllowed(orchSettings, agent, item));
+    if (id !== undefined && agentKeys.unusable(agent, id)) throw fault('ACCOUNT_NOT_ALLOWED', `The ${agent} account "${id}" cannot run on this PC: ${agentKeys.unusable(agent, id)} Use usage to see what can.`, 409);
+    const account = id ?? [agentKeys.defaultId(agent), ...(agentKeys.status().agents[agent]?.accounts ?? []).map(item => item.id)].find(item => item && accountAllowed(orchSettings, agent, item) && !agentKeys.unusable(agent, item));
     if (!account) throw fault('API_KEY_MISSING', `No ${agent} account is set up in ADE (Settings, AI tools).`, 409);
     return { account, auth: agentKeys.authOf(agent, account) };
   },
@@ -937,7 +938,7 @@ const orchUsage = (agent, account, { force = false } = {}) => verifyUsage?.(agen
 const orchLimits = createLimits({ store: orchStore, host: {
   settings: () => orchSettings,
   accounts: () => agentKeys.status().agents,
-  allowedAccount: (agent, id) => accountAllowed(orchSettings, agent, id),
+  allowedAccount: (agent, id) => accountAllowed(orchSettings, agent, id) && !(id !== undefined && agentKeys.unusable(agent, id)),
   usage: orchUsage,
   chat: (projectId, chatId) => projects.get(projectId)?.chats.get(chatId),
   orchestratorCost: async orchId => { const entry = await orchStore.get(orchId), home = [...projects.values()].find(project => project.internal); return Number(home?.chats.get(entry?.chatId)?.state().costUsd) || 0; },

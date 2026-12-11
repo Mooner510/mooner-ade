@@ -160,15 +160,15 @@ function SwapText({ name, children }: { name: string; children: ReactNode }) {
 
 // What Settings > AI 툴 holds for one agent (agent-accounts/status): the CLI login first, then the keys and logins added there. No secret: a key shows its last four.
 export type AccountKind = 'cli' | 'key' | 'token' | 'claude-login' | 'codex-login';
-export type AgentAccount = { id: string; kind: AccountKind; label: string; hint: string; identity?: { email?: string; plan?: string; org?: string }; locked?: boolean };
+export type AgentAccount = { id: string; kind: AccountKind; label: string; hint: string; identity?: { email?: string; plan?: string; org?: string }; locked?: boolean; unusable?: string };
 export type AgentAccounts = { storage: 'keychain' | 'file'; locked: boolean; recovered?: string; cacheTtl: CacheTtl; agents: Record<'claude' | 'codex' | 'cursor', { defaultId: string; accounts: AgentAccount[] }>; use?: Record<string, Record<string, number>> };
 export { accountKindWord };
 export const accountIcon: Record<AccountKind | 'missing', string> = { cli: 'terminal', key: 'key', token: 'workspace_premium', 'claude-login': 'workspace_premium', 'codex-login': 'workspace_premium', missing: 'error' };
 // The second line under an account's name: its e-mail or key, and what it bills.
 // The kind word is left out when the name already says it (the built-in CLI 로그인).
 // A Claude login names its organization too: the same e-mail in a personal and a company plan is two accounts, told apart by it.
-export const accountDetail = (account: { kind: string; label?: string; hint?: string; identity?: { email?: string; plan?: string; org?: string } }) =>
-  [account.hint || account.identity?.email, account.identity?.org, account.identity?.plan, accountKindWord[account.kind as AccountKind] ?? ''].filter(word => word && word !== account.label).join(', ');
+export const accountDetail = (account: { kind: string; label?: string; hint?: string; unusable?: string; identity?: { email?: string; plan?: string; org?: string } }) =>
+  [account.unusable && '이 PC에서 쓸 수 없음: 직접 로그인한 계정으로 다시 추가하세요', account.hint || account.identity?.email, account.identity?.org, account.identity?.plan, accountKindWord[account.kind as AccountKind] ?? ''].filter(word => word && word !== account.label).join(', ');
 
 // The usage item is a button and the switch: it names the account this chat runs on and what it is billed against (Plan Usage, or API Usage with the
 // money it has cost) and, pressed, lists the accounts of Settings > AI 툴 to go on with. Only this chat changes; the next message resumes the same
