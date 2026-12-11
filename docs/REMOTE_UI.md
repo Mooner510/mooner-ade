@@ -33,7 +33,14 @@ MoonerADE 안드로이드 앱(`mooner-webapps/apps/ade`)은 PC가 이 화면을 
   - UI는 `html[data-remote="view"]`일 때 쓰기 컨트롤을 숨긴다(`mobile.css`). 프로젝트는 `project/open` 대신 `snapshot`으로 읽는다.
 - **PC 창 자체를 바꾸는 action은 폰에 열지 않는다.**
   - 대상: `project/close`, `app/state` 쓰기, `ui`(PC 창의 서랍·포커스까지 담은 전체 저장), `dialog/folder`, 플러그인 관리(Electron IPC).
-  - 폰에서 프로젝트를 닫으면 폰 목록에서만 빠진다. 열린 프로젝트 목록과 설정은 기기마다 따로 바뀐다.
+  - 폰에서 프로젝트를 닫으면 폰 목록에서만 빠진다. 열린 프로젝트 목록은 기기마다 따로 바뀐다.
+- **일반 설정은 PC 하나를 같이 쓴다**(`app/settings`, control 전용).
+  - 폰이나 원격 PC 창에서 바꾼 일반 설정(외관, 터미널, 채팅, Git, 상태 표시줄 등)은 마지막 편집 0.4초 뒤에 PC에 저장된다. 화면은 PC가 아는 값과 다른 키만 보낸다(`remote-settings.ts`).
+  - PC가 저장하면 `settings/changed`를 보낸다. 열린 PC 창과 다른 원격 기기가 이 값을 받아 바로 반영한다. PC 창이 저장한 설정도 달라진 키만 원격 기기에 간다(`app/state`는 여전히 읽기 전용이다). 원격 플러그인만 이 이벤트를 받는다.
+  - 동시에 바꾸면 나중에 저장된 값이 이긴다.
+  - 보안·권한·신뢰 설정(`SETTINGS_LOCKED`: 기본 권한, 에이전트 실행 인자, 터미널 셸, MCP 신뢰, 피드백 AI 관련, 오케스트레이션 등)은 PC의 설정 화면에서만 바뀌고 `SETTING_LOCKED`로 거절된다. 오케스트레이션 설정은 `orch/settings/set`이 따로 다룬다.
+  - 화면 배율, 앱 모드, 사이드바와 패널 너비, 첫 실행 안내처럼 그 기기만의 설정(`DEVICE_SETTINGS`, `ui-state.js`와 `remote-settings.ts`가 같은 목록)은 기기에 남고 PC에 저장하지 않는다.
+  - 보기 전용 기기와, `app/settings`를 모르는 옛 원격 플러그인은 지금처럼 그 화면에만 적용된다(설정 화면의 안내문이 바뀐다).
 - **탭 배치는 모든 기기가 하나를 공유한다.**
   - 탭, 분할 pane, 터미널·채팅·편집기 leaf, 탭 이름, 분할 크기가 대상이다.
   - 폰은 탭만 `ui/layout`(control 전용)으로 저장한다. 서버가 `project.state.ui.paneTabs`에 쓰고 구독 중인 모든 기기에 `ui/changed`를 보낸다. 보낸 기기는 `from`(clientId)으로 자기 에코를 건너뛴다.
@@ -113,7 +120,7 @@ MoonerADE 안드로이드 앱(`mooner-webapps/apps/ade`)은 PC가 이 화면을 
 
 ## 미디어 미리보기 (`chat/media`)
 
-채팅의 ` ```ade-media ` 그림과 영상은 로컬 창에서는 `GET /chat-media`로 읽는다. 원격 화면은 네트워크에 직접 닿지 못하므로(`connect-src 'none'`) 같은 파일을 `chat/media` action으로 링크를 거쳐 받고 `blob:` URL로 보여 준다. 허용 목록은 `chat/open`처럼 PC에 이미 열린 채팅만 읽게 하고(`existing-chat`), 경로 검사는 `/chat-media`와 같은 함수(`openChatMedia`)를 쓴다. 옛 PC나 옛 플러그인은 `can('chat/media')`가 거짓이라 "로컬 ADE에서 볼 수 있어요" 문구를 보인다.
+채팅의 ` ```ade-media ` 그림과 영상은 로컬 창에서는 `GET /chat-media`로 읽는다. 원격 화면은 네트워크에 직접 닿지 못하므로(`connect-src 'none'`) 같은 파일을 `chat/media` action으로 링크를 거쳐 받고 `blob:` URL로 보여 준다. 허용 목록은 `chat/open`처럼 PC에 이미 열린 채팅만 읽게 하고(`existing-chat`), 경로 검사는 `/chat-media`와 같은 함수(`openChatMedia`)를 쓴다. 미디어 미리보기 탭(`MediaViewer`)은 같은 받기 코드를 `project/media`(프로젝트 폴더 안의 그림·영상 파일, `/project-media`와 같은 경로 검사)로 쓴다. 옛 PC나 옛 플러그인은 `can('chat/media')`·`can('project/media')`가 거짓이라 "로컬 ADE에서 볼 수 있어요" 문구를 보인다.
 
 ` ```ade-compare ` 이전/이후 쌍(`ChatCompare.tsx`)은 원격 화면에서 슬라이더와 전환 없이 두 장을 나란히 놓고, 각 장을 위와 같은 `ChatMedia`(`chat/media`)로 받는다. 겹쳐 보기는 파일을 로컬 URL로 읽는 창에서만 쓴다.
 
@@ -146,7 +153,7 @@ MoonerADE 안드로이드 앱(`mooner-webapps/apps/ade`)은 PC가 이 화면을 
 
 ### 배포 순서
 
-ADE, 그다음 플러그인이다. 앱 변경은 없다(페이지 CSP는 매니페스트로 가므로 `media-src 'self' blob:`도 ADE가 준다).
+ADE, 그다음 플러그인이다. 앱 변경은 없다(페이지 CSP는 매니페스트로 가므로 `media-src 'self' blob:`도 ADE가 준다). `app/settings`와 `project/media`는 원격 플러그인의 허용 목록(`remote/lib/dispatch.js`)에도 있어야 하므로 플러그인 업데이트가 필요하다.
 
 `chat/media`와 `git/show`는 한동안 플러그인 계약(`apps/plugin-api/v1/workspace-requests.json`)에 빠져 있어, 플러그인이 허용해도 ADE가 `NOT_FOUND`를 줬다. 지금은 계약에 있다.
 
