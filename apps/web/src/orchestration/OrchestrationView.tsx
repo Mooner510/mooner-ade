@@ -137,6 +137,13 @@ export const OrchestrationView = memo(function OrchestrationView({ active, hub, 
   const pickTopic = useCallback((id: string | null, tab?: string, task?: string) => setPeek(id && current ? { orchId: current.id, id, tab: tab as TopicTab | undefined, ...(task && { task }) } : null), [current?.id]);
   const pickPeekTask = useCallback((task: string | undefined) => setPeek(now => now && { orchId: now.orchId, id: now.id, ...(task && { task }) }), []);
   const closePeek = useCallback(() => setPeek(null), []);
+  // Picking the orchestrator in the sidebar (OrchestratorList.tsx openWhole) is the way back to its whole view: the conversation sheet and the piece
+  // of work open beside the canvas close, on a PC as on a phone.
+  useEffect(() => {
+    const home = () => { closeHistory(); setPeek(null); };
+    addEventListener('ade:orch-home', home);
+    return () => removeEventListener('ade:orch-home', home);
+  }, [closeHistory]);
   // The whole view is a canvas ("스페이스") or the cards one under the other ("목록"); a phone has only the cards, and so has a board with nothing on it or one that never loaded (the list says those).
   const [boardView, setBoardView] = useBoardView(), failure = boardFailure(current?.id);
   const showList = useCallback(() => setBoardView('list'), [setBoardView]);

@@ -933,9 +933,9 @@ function Shell() {
         if (!mobile) return;
         const target = event.target as Element;
         if (target.closest('.folder-tab, .group-head, .group-pane') && !target.closest('button')) setTimeout(() => setDrawer(false));
-        // The orchestrators: one of its screens (the whole view, a topic, the project or efficiency screen) shows the board, an orchestrator its
-        // conversation (OrchestrationView), and the drawer gets out of the way.
-        const pick = target.closest('.orch-nav') ? 'board' : target.closest('.orch-list .folder-head:not(.orch-archived-row)') && !target.closest('.folder-actions, .folder-chevron') ? 'talk' : '';
+        // The orchestrators: one of its screens (a topic, the project or efficiency screen) or the orchestrator itself (its whole view) shows the
+        // board, and the drawer gets out of the way.
+        const pick = target.closest('.orch-nav') || (target.closest('.orch-list .folder-head:not(.orch-archived-row)') && !target.closest('.folder-actions, .folder-chevron')) ? 'board' : '';
         if (pick) { dispatchEvent(new CustomEvent('ade:orch-pane', { detail: pick })); setTimeout(() => setDrawer(false)); }
       }}>
       {/* The switch between the two screens sits above everything in the sidebar; what waits on the user in the orchestration mode shows on it from either side. */}
