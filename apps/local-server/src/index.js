@@ -939,7 +939,7 @@ const orchLimits = createLimits({ store: orchStore, host: {
 } });
 // Work an orchestrator put off (orchestration/queue.js): it runs at its time whether or not that chat is awake, and after a restart when its time has passed.
 const orchQueue = createQueue({ root: path.join(dataRoot, 'orchestration'), store: orchStore, host: {
-  run: (orchId, tool, args, options) => tool === 'task_recheck' ? orchBlocked.recheck(orchId, args) : tool === 'runner_start' ? orchRunners.start(orchId, args, options) : orchRunners.send(orchId, args),
+  run: (orchId, tool, args, options) => tool === 'task_recheck' ? orchBlocked.recheck(orchId, args) : tool === 'runner_start' ? orchRunners.start(orchId, args, options) : orchRunners.send(orchId, args, { queued: true }),
   rechecked: (orchId, taskId) => orchBlocked.rechecked(orchId, taskId),
   check: (orchId, tool, args) => orchRunners.precheck(orchId, tool, args),
   usage: orchUsage,
