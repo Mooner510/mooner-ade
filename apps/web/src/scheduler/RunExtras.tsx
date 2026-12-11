@@ -8,7 +8,7 @@ import { Icon, type IconName } from '../Icon';
 import { Markdown } from '../Markdown';
 import { copyText } from '../toast';
 import { askConfirm, schedReport, useNow } from './RunControl';
-import { schedCall, schedConfirmable, schedJobStartable, schedSessionResettable, schedRunnable, STATUS_LABEL, useCoalesced, useRunChanges, movesLists, when, type Artifact, type Command, type Job, type JobStatus, type Preview, type Run } from './store';
+import { schedCall, schedConfirmable, schedJobEditable, schedJobStartable, schedSessionResettable, schedRunnable, STATUS_LABEL, useCoalesced, useRunChanges, movesLists, when, type Artifact, type Command, type Job, type JobStatus, type Preview, type Run } from './store';
 
 // ---- a workflow waits for a person (its confirm node) ----
 export function ConfirmCards({ command, runs }: { command: Command; runs: Run[] }) {
@@ -114,12 +114,22 @@ export function Artifacts({ command, run, openFirst = false }: { command: Comman
 const JOB_LABEL: Record<JobStatus, string> = { new: '신규', progress: '진행중', done: '완료', failed: '실패' };
 const JOB_TONE: Record<JobStatus, string> = { new: 'warn', progress: 'work', done: 'done', failed: 'fail' };
 export function Jobs({ command, onSelect }: { command: Command; onSelect(id: string): void }) {
-  const [jobs, setJobs] = useState<Job[] | null>(null), [busy, setBusy] = useState('');
-  const load = useCallback(() => api<{ jobs: Job[] }>('sched/jobs', { id: command.id }).then(value => setJobs(value.jobs), () => setJobs([])), [command.id]);
+  const [jobs, setJobs] = useState<Job[] | null>(null), [hiddenCount, setHiddenCount] = useState(0), [showHidden, setShowHidden] = useState(false), [busy, setBusy] = useState('');
+  const load = useCallback(() => api<{ jobs: Job[]; hiddenCount?: number }>('sched/jobs', { id: command.id, hidden: showHidden })
+    .then(value => { setJobs(value.jobs); setHiddenCount(value.hiddenCount ?? 0); }, () => setJobs([])), [command.id, showHidden]);
   useEffect(() => { void load(); }, [load]);
+  useEffect(() => { if (!hiddenCount) setShowHidden(false); }, [hiddenCount]);
   const later = useCoalesced(load);
   useRunChanges(useCallback((_: string, run?: Run) => { if (movesLists(run)) later(); }, [later]));
-  if (!jobs?.length) return null;
+  if (!jobs?.length && !hiddenCount) return null;
+  const list = jobs ?? [], stale = list.filter(job => !job.current && !job.runs.some(run => run.status === 'running')).length;
+  const act = async (key: string, action: string, input: Record<string, unknown>) => {
+    setBusy(key);
+    try { await schedCall(action, { id: command.id, ...input }); void load(); } catch (cause) { schedReport(cause); } finally { setBusy(''); }
+  };
+  const mark = (job: Job, value: 'done' | 'hidden' | '') => act(job.id, 'sched/job/mark', { taskId: job.id, sourceId: job.sourceId, mark: value });
+  const remove = async (job: Job) => { if (await askConfirm('Job 삭제', '이 카드를 지웁니다. 다음 보고에 다시 나오면 돌아옵니다.', '삭제')) await act(job.id, 'sched/job/remove', { taskIds: [job.id], sourceId: job.sourceId }); };
+  const prune = async () => { if (await askConfirm('지난 카드 정리', `최근 보고에 없는 카드 ${stale}개를 지웁니다.`, '정리')) await act('*', 'sched/job/remove', { stale: true }); };
   const start = async (job: Job) => {
     const again = job.status === 'done' || job.runs.some(run => run.commandId === job.handler?.id && run.status === 'done');
     if (again && !await askConfirm('다시 착수', `${job.id}${again ? '은 이미 착수해 끝났습니다. 한 번 더 실행할까요?' : ''}`, '실행')) return;
@@ -127,10 +137,15 @@ export function Jobs({ command, onSelect }: { command: Command; onSelect(id: str
     try { await schedCall('sched/job/start', { id: command.id, taskId: job.id, sourceId: job.sourceId, ...(again && { force: true }) }); void load(); } catch (cause) { schedReport(cause); } finally { setBusy(''); }
   };
   return <section className="sched-section">
-    <h3>Job <small>{jobs.length}</small></h3>
-    <ul className="sched-jobs">{jobs.slice(0, 60).map(job => <li key={`${job.sourceId}${job.id}`} className="sched-job" data-dim={!job.current || undefined}>
+    <div className="sched-jobs-head">
+      <h3>Job <small>{list.length}</small></h3>
+      {schedJobEditable && stale > 0 && <button type="button" className="sched-link" disabled={busy === '*'} onClick={() => void prune()}>지난 카드 정리 {stale}</button>}
+      {hiddenCount > 0 && <button type="button" className="sched-link" aria-pressed={showHidden} onClick={() => setShowHidden(!showHidden)}>{showHidden ? '숨긴 카드 접기' : `숨긴 카드 ${hiddenCount}`}</button>}
+    </div>
+    <ul className="sched-jobs">{list.slice(0, 60).map(job => <li key={`${job.sourceId}${job.id}`} className="sched-job" data-dim={!job.current || job.mark === 'hidden' || undefined}>
       <div className="sched-job-head">
         <span className="sched-status" data-tone={JOB_TONE[job.status]}>{JOB_LABEL[job.status]}</span>
+        {job.mark === 'hidden' && <span className="sched-badge">숨김</span>}
         <b>{job.task.title || job.id}</b>
         {job.task.priority && <span className="sched-badge">{job.task.priority}</span>}
         {job.task.due && <small>기한 {job.task.due}</small>}
@@ -146,6 +161,15 @@ export function Jobs({ command, onSelect }: { command: Command; onSelect(id: str
           : <small className="sched-job-note">{job.task.jobType ? `"${job.task.jobType}" 이름의 Command가 없습니다` : 'jobType이 없어 착수할 수 없습니다'}</small>)}
         {job.runs.length > 0 && <small className="sched-job-runs">{job.runs.slice(-3).map(run => `${when(run.startedAt)} ${STATUS_LABEL[run.status]}${run.artifacts ? `, 산출물 ${run.artifacts}개` : ''}`).join(' / ')}</small>}
         {job.handler && job.runs.length > 0 && <button type="button" className="sched-link" onClick={() => onSelect(job.handler!.id)}>{job.handler.name} 기록 보기</button>}
+        {schedJobEditable && <span className="sched-job-tools">
+          {job.mark === 'done'
+            ? <button type="button" className="icon-btn" disabled={busy === job.id} aria-label="완료 표시 해제" data-tip="완료 표시 해제" onClick={() => void mark(job, '')}><Icon name="undo" size={13} /></button>
+            : job.status !== 'done' && <button type="button" className="icon-btn" disabled={busy === job.id} aria-label="완료로 표시" data-tip="완료로 표시" onClick={() => void mark(job, 'done')}><Icon name="check" size={13} /></button>}
+          {job.mark === 'hidden'
+            ? <button type="button" className="icon-btn" disabled={busy === job.id} aria-label="다시 보이기" data-tip="다시 보이기" onClick={() => void mark(job, '')}><Icon name="eye" size={13} /></button>
+            : <button type="button" className="icon-btn" disabled={busy === job.id} aria-label="숨기기" data-tip="숨기기" onClick={() => void mark(job, 'hidden')}><Icon name="block" size={13} /></button>}
+          <button type="button" className="icon-btn" disabled={busy === job.id || job.runs.some(run => run.status === 'running')} aria-label="삭제" data-tip="삭제" onClick={() => void remove(job)}><Icon name="trash" size={13} /></button>
+        </span>}
       </div>
     </li>)}</ul>
   </section>;

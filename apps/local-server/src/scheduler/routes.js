@@ -98,8 +98,13 @@ export function createSchedRoutes({ store, executor, engine = null, inline = nul
       }
       case 'sched/artifact/keep': return { alive: Boolean(site?.keep(text(input.token, '화면', 64))) };
       case 'sched/artifact/stop': return { stopped: Boolean(await site?.close(text(input.token, '화면', 64))) };
-      // The Job cards of a Command (the tasks its runs reported) and starting one (executor.startJob).
-      case 'sched/jobs': return await executor.jobs(id(input.id));
+      // The Job cards of a Command (the tasks its runs reported), starting one (executor.startJob), marking one done or hidden, and taking cards away.
+      case 'sched/jobs': return await executor.jobs(id(input.id), { hidden: input.hidden === true });
+      case 'sched/job/mark': return await executor.markJob(id(input.id), text(input.taskId, 'Job ID', 80), { mark: typeof input.mark === 'string' ? input.mark : '', ...(input.sourceId && { sourceId: id(input.sourceId) }) });
+      case 'sched/job/remove': {
+        const taskIds = Array.isArray(input.taskIds) ? input.taskIds.slice(0, 300).map(value => text(value, 'Job ID', 80)) : null;
+        return await executor.removeJobs(id(input.id), { taskIds, stale: input.stale === true, ...(input.sourceId && { sourceId: id(input.sourceId) }) });
+      }
       case 'sched/job/start': return await executor.startJob(id(input.id), text(input.taskId, 'Job ID', 80), { force: input.force === true, trigger: byOf(plugin) === 'agent' ? 'agent' : 'button', ...(input.sourceId && { sourceId: id(input.sourceId) }) });
       // The chat a "same chat" Command continues, and starting over from a new one.
       case 'sched/session': { const commandId = id(input.id); if (!await store.get(commandId)) throw fault('NOT_FOUND', 'Command를 찾을 수 없습니다.', 404); return { chat: await store.chatOf(commandId) }; }

@@ -49,7 +49,15 @@ test('the server keeps Commands, runs them, and a service turns on and off', { s
   assert.equal(early.run.status, 'running');
   const late = await api('sched/wait', { id: slow.id, runId: early.run.id, wait: 20, view: 'tail', lines: 1 });
   assert.deepEqual([late.ended, late.run.status, late.output.text], [true, 'done', '2: finished']);
-  for (const made of [build, slow]) await api('sched/command/delete', { id: made.id });
+  // Job cards over the wire: a report's tasks, marking one hidden, deleting one.
+  const { command: reporter } = await api('sched/command/upsert', { command: { kind: 'shell', name: 'reporter', shell: { source: 'inline', script: `echo '{"tasks":[{"id":"T-1","title":"one"},{"id":"T-2","title":"two"}]}'` } } });
+  await api('sched/run', { id: reporter.id, wait: 20 });
+  assert.deepEqual((await api('sched/jobs', { id: reporter.id })).jobs.map(card => card.id).sort(), ['T-1', 'T-2']);
+  assert.deepEqual(await api('sched/job/mark', { id: reporter.id, taskId: 'T-1', mark: 'hidden' }), { mark: 'hidden' });
+  assert.deepEqual(await api('sched/jobs', { id: reporter.id }).then(value => [value.jobs.map(card => card.id), value.hiddenCount]), [['T-2'], 1]);
+  assert.deepEqual((await api('sched/job/remove', { id: reporter.id, taskIds: ['T-2'] })).removed, ['T-2']);
+  assert.equal((await call('sched/job/remove', { id: reporter.id })).status, 400);
+  for (const made of [build, slow, reporter]) await api('sched/command/delete', { id: made.id });
   // The repeat card asks which repeated commands are worth offering: not one the project already has, not one the user dismissed.
   const { command: saved } = await api('sched/command/upsert', { command: { kind: 'shell', name: 'test', scope: { type: 'project', root: home }, shell: { source: 'inline', script: 'pnpm typecheck\npnpm  test' } } });
   assert.deepEqual((await api('sched/suggest/check', { root: home, commands: ['pnpm test', './check.sh', 'make  build'] })).commands, ['./check.sh', 'make build']);

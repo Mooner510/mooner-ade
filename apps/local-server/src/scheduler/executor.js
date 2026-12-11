@@ -573,7 +573,8 @@ export function createExecutor({ store, host, now = Date.now, newId = randomUUID
     isRunning: commandId => runningOf(commandId).length > 0,
     // The Job cards of a Command: the tasks its runs reported (a workflow: those of the Commands its steps run), each with the Command that would take it
     // (the one named like its `jobType`), the runs started for it and where it stands (jobs.js jobStatus).
-    async jobs(commandId) {
+    // A card marked `hidden` is left out unless `hidden` is true; `hiddenCount` says how many were left out.
+    async jobs(commandId, { hidden = false } = {}) {
       const command = await store.get(commandId);
       if (!command) throw fault('NOT_FOUND', 'Command를 찾을 수 없습니다.', 404);
       const sources = [command, ...(await Promise.all(workflowRefs(command).map(id => store.get(id)))).filter(Boolean)], out = [];
@@ -581,19 +582,47 @@ export function createExecutor({ store, host, now = Date.now, newId = randomUUID
         const held = await store.jobsOf(source.id), doneIds = new Set();
         const cards = await Promise.all(Object.values(held.items).map(async item => {
           const runs = (await Promise.all(item.runs.map(async ref => { const run = await store.run(ref.commandId, ref.runId); return run && { commandId: ref.commandId, runId: run.id, status: run.status, startedAt: run.startedAt, ...(run.endedAt && { endedAt: run.endedAt }), ...(run.artifacts?.length && { artifacts: run.artifacts.length }) }; }))).filter(Boolean);
-          const status = jobStatus(item.task, runs, source.jobs ?? command.jobs);
+          const status = jobStatus(item.task, runs, source.jobs ?? command.jobs, item.mark);
           if (status === 'done') doneIds.add(item.task.id);
           const handler = item.task.jobType || source.jobs?.handlers?.['*'] || command.jobs?.handlers?.['*'] ? await handlerFor(source, item.task.jobType ?? '*', command) : null;
-          return { sourceId: source.id, id: item.task.id, task: item.task, status, current: item.seen === held.report?.runId, firstSeen: item.firstSeen, lastSeen: item.lastSeen, runs, ...(handler && { handler: { id: handler.id, name: handler.name } }) };
+          return { sourceId: source.id, id: item.task.id, task: item.task, status, current: item.seen === held.report?.runId, firstSeen: item.firstSeen, lastSeen: item.lastSeen, runs, ...(item.mark && { mark: item.mark }), ...(handler && { handler: { id: handler.id, name: handler.name } }) };
         }));
         for (const card of cards) out.push({ ...card, blocked: (card.task.blockedBy ?? []).filter(id => !doneIds.has(id)) });
       }
-      return { jobs: out.sort((a, b) => Number(b.current) - Number(a.current) || b.lastSeen - a.lastSeen) };
+      const shown = hidden ? out : out.filter(card => card.mark !== 'hidden');
+      return { jobs: shown.sort((a, b) => Number(b.current) - Number(a.current) || b.lastSeen - a.lastSeen), hiddenCount: out.length - out.filter(card => card.mark !== 'hidden').length };
+    },
+    // Takes Job cards away (store.js jobsRemove): `taskIds`, or with `stale` every card the latest report of its source no longer lists. A card with a
+    // run still going stays. `sourceId` limits it to one source Command (a workflow's screen gathers several). Answers { removed, kept }.
+    async removeJobs(commandId, { taskIds = null, stale = false, sourceId = '' } = {}) {
+      if (!stale && !taskIds?.length) throw fault('INVALID_INPUT', '지울 Job(taskIds)이나 stale을 주세요.');
+      const { jobs } = await api.jobs(commandId, { hidden: true });
+      const picked = jobs.filter(card => (!sourceId || card.sourceId === sourceId) && (stale ? !card.current : taskIds.includes(card.id)));
+      if (!stale && !picked.length) throw fault('NOT_FOUND', 'Job을 찾을 수 없습니다.', 404);
+      const busy = picked.filter(card => card.runs.some(run => run.status === 'running')), free = picked.filter(card => !busy.includes(card));
+      const removed = [];
+      for (const source of new Set(free.map(card => card.sourceId))) {
+        removed.push(...await store.jobsRemove(source, free.filter(card => card.sourceId === source).map(card => card.id)));
+        host.changed({ commandId: source });
+      }
+      return { removed, kept: busy.map(card => card.id) };
+    },
+    // Marks a card (store.js jobMark): `done` (shows done, never starts by itself), `hidden` (out of the list, not started by itself, also when a
+    // later report lists it again) or '' to clear the mark.
+    async markJob(commandId, taskId, { mark = '', sourceId = '' } = {}) {
+      if (!['done', 'hidden', ''].includes(mark)) throw fault('INVALID_INPUT', 'mark는 done, hidden 또는 빈 값만 됩니다.');
+      const { jobs } = await api.jobs(commandId, { hidden: true });
+      const matching = jobs.filter(card => card.id === taskId && (!sourceId || card.sourceId === sourceId));
+      if (matching.length > 1) throw fault('JOB_AMBIGUOUS', '같은 ID의 Job이 여러 Command에 있습니다. 원본 Command를 지정하세요.', 409);
+      if (!matching.length) throw fault('NOT_FOUND', 'Job을 찾을 수 없습니다.', 404);
+      await store.jobMark(matching[0].sourceId, taskId, mark || null, now());
+      host.changed({ commandId: matching[0].sourceId });
+      return { mark };
     },
     // Starts the Command that takes a task, with only that task handed over. A task whose Command already ran it (running, or done) is not started again
     // unless `force`; neither is one that waits for tasks not done yet.
     async startJob(commandId, taskId, { force = false, trigger = 'button', sourceId = '' } = {}) {
-      const { jobs } = await api.jobs(commandId);
+      const { jobs } = await api.jobs(commandId, { hidden: true });
       const matching = jobs.filter(item => item.id === taskId && (!sourceId || item.sourceId === sourceId));
       if (matching.length > 1) throw fault('JOB_AMBIGUOUS', '같은 ID의 Job이 여러 Command에 있습니다. 원본 Command를 지정하세요.', 409);
       let card = matching[0];
@@ -603,8 +632,9 @@ export function createExecutor({ store, host, now = Date.now, newId = randomUUID
       startingJobs.add(key);
       try {
         const cardSource = card.sourceId;
-        card = (await api.jobs(commandId)).jobs.find(item => item.id === taskId && item.sourceId === cardSource);
+        card = (await api.jobs(commandId, { hidden: true })).jobs.find(item => item.id === taskId && item.sourceId === cardSource);
         if (!card) throw fault('NOT_FOUND', 'Job을 찾을 수 없습니다.', 404);
+        if (card.mark === 'hidden' && !force) throw fault('JOB_HIDDEN', '숨긴 Job입니다. 숨김을 풀거나 force로 착수하세요.', 409);
         if (!card.handler) throw fault('NO_HANDLER', card.task.jobType ? `"${card.task.jobType}"라는 이름의 Command가 없습니다. 그 이름으로 Command를 만들면 이 Job을 맡깁니다.` : '이 Job에는 jobType이 없어 맡길 Command를 정할 수 없습니다.', 409);
         if (!force) {
           const ran = card.runs.find(run => run.commandId === card.handler.id && (run.status === 'running' || run.status === 'done'));
