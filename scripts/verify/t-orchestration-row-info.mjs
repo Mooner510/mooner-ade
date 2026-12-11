@@ -118,14 +118,14 @@ try {
   check('L1 a result with no check says there is nothing to check', await c.ev(`return [...(${resultOf('원격 대주제·효율 병합')})?.querySelectorAll('.tp-res-n') ?? []].map(el => el.textContent.trim())`), ['확인할 것 없음']);
   check('L2 an old result says its outcome (its summary)', (await resultText('피드백 제보 점검')).includes('제보 전체는 못 읽고'));
   const card = await text('.tp-panel .tp-res');
-  check('C1 the open result says what was asked', card.includes('맡긴 일') && card.includes('결정 카드에 결정에 필요한 근거를 담게 하라'));
+  check('C1 the open result leaves out what the orchestrator told the runner (맡긴 일)', !card.includes('맡긴 일') && !card.includes('결정 카드에 결정에 필요한 근거를 담게 하라'));
   check('C2 its outcome comes first (the report verdict)', card.includes('PR #525·#526 올림, 병합 안 함'));
   check('C3 what to check is a list', await c.ev(`return document.querySelectorAll('.tp-panel .tp-res .tp-res-check li').length`), 2);
   check('C4 what was not verified is apart', (await text('.tp-panel .tp-res .tp-res-gap')).includes('실제 AI 러너가'));
   check('C5 the report blocks it named are in the card', await waitFor(`[...document.querySelectorAll('.tp-panel .tp-res .tp-evidence')].some(el => el.textContent.includes('6/6'))`, 8000));
   check('C6 its head counts what to check and what was not verified', await c.ev(`return [...document.querySelector('.tp-panel .tp-res').querySelectorAll('.tp-dec-head .tp-res-n')].map(el => el.textContent.trim())`), ['확인할 것 2', '못 한 것 1']);
   await shot('result-new', '.tp-panel .tp-res');
-  check('O1 an old result shows what was asked, from its runner', (await resultText('피드백 제보 점검')).includes('무너에이드 피드백 제보를 읽고'));
+  check('O1 an old result leaves out what its runner was told', !(await resultText('피드백 제보 점검')).includes('무너에이드 피드백 제보를 읽고'));
   check('O2 an old result shows the numbers of its report by itself', await waitFor(`[...((${resultOf('피드백 제보 점검')})?.querySelectorAll('.tp-evidence') ?? [])].some(el => el.textContent.includes('적용 권고'))`, 8000));
   await shot('result-old', '.tp-panel .tp-res');
 

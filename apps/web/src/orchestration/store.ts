@@ -50,7 +50,7 @@ export const orchCall = <T = any>(action: string, input: object = {}) => api<T>(
 // by: the runner that marked it last; owner: who it is given to (a runner id, or 'user' for the user's review of a result); note: one line on what is done in it;
 // kind 'review': the user's check of the task's result (task.check), open until the user answers it (seen.js, ledger.js reviewStep).
 export type TaskStep = { text: string; state: 'todo' | 'doing' | 'done' | 'skipped'; at?: number; by?: string; owner?: string; note?: string; kind?: 'review'; unmarked?: boolean };
-export type TaskResult = { at: number; status: OrchTask['status']; summary?: string; check?: string[]; unverified?: string[]; evidence?: { report: string; blocks: number[] }; links?: Link[]; upTo?: number; runnerIds?: string[]; report?: string; asked?: string };
+export type TaskResult = { at: number; status: OrchTask['status']; summary?: string; outcome?: string; check?: string[]; unverified?: string[]; evidence?: { report: string; blocks: number[] }; links?: Link[]; upTo?: number; runnerIds?: string[]; report?: string; asked?: string };
 // Why a task waits (orchestration/ledger.js blockedOn): the user's decision, something the user does, a time, someone else, an error.
 // What a card or a line of work points to: another page, a report or a task of the board (orchestration/rich.js links).
 export type Link = { label: string; url?: string; report?: string; task?: string };
@@ -66,6 +66,8 @@ export type OrchTask = { following?: boolean; id: string; title: string; status:
   nextRunner?: string;
   // What its result tells the user beside the summary (rich.js outcome): what to check ([] for nothing), what was not verified, the report blocks that show it.
   check?: string[]; unverified?: string[]; evidence?: { report: string; blocks: number[] };
+  // What is in place now that it is done, in one line (rich.js outcome): the headline of its result.
+  outcome?: string;
   // The commits each runner made for it (ledger.js report): read as files and diffs with `orch/task/changes` (Changes.tsx).
   changes?: { runner: string; branch: string; from: string; to: string }[];
   // Its earlier results, oldest first: a task that opened again keeps what it had answered (ledger.js archiveResult).
