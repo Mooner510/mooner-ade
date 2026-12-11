@@ -173,6 +173,7 @@ export function createRunners({ store, host, now = Date.now, newId = randomUUID,
   const liveLines = createLiveLines({ changed: () => host.changed(), setTimer, clearTimer });
   const idleTold = new Map(); // runner id -> the turn end it was reminded about while idle with steps open
   const heard = new Map(); // runner id -> the time of the last turn end this server handled (a catch-up does not count one twice)
+  const waitsOwn = new Map(); // runner id -> the turn end not told yet, because the runner still waited for its own background work (turnEnd, tick)
   // How the context rules apply in a project (docs/plan/ORCH_CONTEXT_PACK_20261208.md): its own switch (notes.js prefs), else the app-wide one (settings.js).
   // 'off' is the behavior from before the mailbox: a message to a working runner is folded into its turn.
   async function modeOf(root) {
@@ -258,11 +259,13 @@ export function createRunners({ store, host, now = Date.now, newId = randomUUID,
     return `could not run: its ${runner.agent} account${id ? ` ${id}${view?.label ? ` ("${clip(view.label, 40).replaceAll('"', "'")}")` : ''}` : ''} is not signed in (the login expired). This is not an error of the runner: only the user can sign in again. ${others.length ? `Meanwhile you can move it to another account the user allowed for runners (${others.join(', ')}) with runner_set account (nothing of the conversation is lost) and send it its task again with runner_send, or leave it and tell the user in one line that this account needs a sign-in` : 'No other account is allowed for runners: tell the user in one line that this account needs a sign-in'}`;
   }
   // A runner's turn ended (its chat's result event, or one found later that nobody heard: catchUp). Counted once: `lastResultAt` is the end it counted.
-  async function turnEnd(mine, projectId, chatId, event) {
+  // `held`: the end was counted when it came and only its notice was kept back (waitsOwn): it is told now, not counted again.
+  async function turnEnd(mine, projectId, chatId, event, { held = false } = {}) {
     stalled.delete(mine.runnerId);
     const endedAt = Number.isFinite(event.at) ? event.at : now();
     heard.set(mine.runnerId, Math.max(heard.get(mine.runnerId) ?? 0, endedAt));
-    const runner = await patch(mine.orchId, mine.runnerId, item => ({ turns: (item.turns ?? 0) + 1, costUsd: Number.isFinite(event.costUsd) ? event.costUsd : item.costUsd ?? 0, ...(host.chat(projectId, chatId)?.state().tokens && { tokens: host.chat(projectId, chatId).state().tokens }), lastTurnAt: now(), lastResultAt: endedAt, lastStatus: event.status }));
+    const runner = held ? (await store.ledger(mine.orchId)).runners.find(item => item.id === mine.runnerId)
+      : await patch(mine.orchId, mine.runnerId, item => ({ turns: (item.turns ?? 0) + 1, costUsd: Number.isFinite(event.costUsd) ? event.costUsd : item.costUsd ?? 0, ...(host.chat(projectId, chatId)?.state().tokens && { tokens: host.chat(projectId, chatId).state().tokens }), lastTurnAt: now(), lastResultAt: endedAt, lastStatus: event.status }));
     if (!runner) return;
     const chat = host.chat(projectId, chatId), events = chat?.storedEvents() ?? [], digest = digestEvents(events), last = digest.lastAnswer;
     // What the first request of its session read from the cache and what it wrote (stats.js): the start the shared prefix is meant to make cheap.
@@ -287,7 +290,15 @@ export function createRunners({ store, host, now = Date.now, newId = randomUUID,
     const mailed = event.status === 'success' ? await flushMail(mine.orchId, runner) : 0;
     const park = !mailed && !runner.adopted && runner.report?.status === 'done' && event.status === 'success' && !asked && Boolean(chat) && !chat.busy?.() && !(chat.replay?.().approvals?.length);
     const settled = park ? await settleAs(mine.orchId, runner) : null;
-    if (!quiet) {
+    // A turn that ended while the runner's own background work still runs (subagents, a background shell) is a wait, not a stop: the end of that work
+    // starts its next turn by itself. Measured on a real ledger, 132 of 134 "ended its turn, sent no task_done" notices were this: each one a turn of
+    // the orchestrator that could only say "still waiting", and 15 times it sent the runner on in the middle of its own wait. Such an end wakes
+    // nobody; it is told later only when that work ends without a turn of the runner (tick). Not when ADE just gave it mail: that notice says so.
+    const background = chat?.state().liveTasks?.length ?? 0;
+    const waiting = !held && !quiet && !report && !asked && !mailed && event.status === 'success' && background > 0 && !chat.state().limit?.stop;
+    if (waiting) { waitsOwn.set(runner.id, event); await store.journal(mine.orchId, { kind: 'turn_waiting', runner: runner.id, tasks: background }).catch(() => {}); }
+    else waitsOwn.delete(runner.id);
+    if (!quiet && !waiting) {
       // A runner that spent its budget was stopped by ADE: the notice says how much went and what to weigh, because the next step is the orchestrator's.
       const spent = runner.budget && chat?.state().limit?.stop ? chat.state() : null;
       // Its login ran out and no other account may take its place: only the user can fix it, so the user is asked now (a card), not after the orchestrator thinks of it.
@@ -323,6 +334,7 @@ export function createRunners({ store, host, now = Date.now, newId = randomUUID,
     const ledger = await store.ledger(mine.orchId).catch(() => null), runner = ledger?.runners.find(item => item.id === mine.runnerId);
     if (!runner || runner.state !== 'live' || runner.adopted || runner.report || !runner.taskId || !runner.lastTurnAt) return;
     if (idleTold.get(runner.id) === runner.lastTurnAt || now() - runner.lastTurnAt < minutes * 60_000 || chat.state().limit?.stop || chat.replay?.().approvals?.length) return;
+    if (chat.state().liveTasks?.length) return; // it waits for its own background work, which starts its next turn: not idle
     const task = ledger.tasks.find(item => item.id === runner.taskId), left = openSteps(task);
     if (task?.status !== 'active' || !left.length || (await host.waiting?.(mine.orchId))?.byRunner.get(runner.id)) return;
     idleTold.set(runner.id, runner.lastTurnAt);
@@ -1109,6 +1121,13 @@ export function createRunners({ store, host, now = Date.now, newId = randomUUID,
           // Mail a turn's end did not carry (the turn failed or was stopped, or the server restarted) goes out once it has waited the delay.
           const runner = (await store.ledger(mine.orchId).catch(() => null))?.runners.find(item => item.id === mine.runnerId);
           if (runner && !runner.adopted) await flushMail(mine.orchId, runner, { force: true }).catch(() => {});
+          // The background work a runner waited for is over and no turn of it followed (it was stopped, or its tasks were given up on): the end
+          // that was kept back is told now, as it would have been.
+          const kept = waitsOwn.get(mine.runnerId);
+          if (kept && !chat.state().liveTasks?.length) {
+            waitsOwn.delete(mine.runnerId);
+            if (chat.storedEvents().findLast(event => event.kind === 'result')?.at === kept.at) await turnEnd(mine, projectId, chatId, kept, { held: true }).catch(() => {});
+          }
           await idleReminder(mine, chat, minutes).catch(() => {}); continue;
         }
         if (!chat || chat.state().status !== 'working') continue;
