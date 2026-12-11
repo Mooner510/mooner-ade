@@ -936,6 +936,7 @@ const orchQueue = createQueue({ root: path.join(dataRoot, 'orchestration'), stor
 const orchBlocked = createBlocked({ store: orchStore, inbox: orchInbox, queue: orchQueue, host: {
   stopped: async orchId => (await orchLimits.view(orchId)).stops.some(stop => stop.scope === 'all'),
   note: (orchId, key, line) => orchRunners.waker.note(orchId, key, line),
+  busy: orchId => orchRunners.busy(orchId),
   changed: orchChanged
 } });
 const orchRoute = createOrchRoutes({ store: orchStore, host: orchHost, inbox: orchInbox, ledger: orchLedger, runners: orchRunners, reports: orchReports, notes: orchNotes, claims: orchClaims, queue: orchQueue, limits: orchLimits, rules: orchRules });

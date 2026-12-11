@@ -49,7 +49,9 @@ export const orchCall = <T = any>(action: string, input: object = {}) => api<T>(
 // The board of one orchestrator (orchestration/ledger.js `board`): its tasks, its runners as they stand, what was asked and decided.
 // by: the runner that marked it last; owner: who it is given to (a runner id, or 'user' for the user's review of a result); note: one line on what is done in it;
 // kind 'review': the user's check of the task's result (task.check), open until the user answers it (seen.js, ledger.js reviewStep).
-export type TaskStep = { text: string; state: 'todo' | 'doing' | 'done' | 'skipped'; at?: number; by?: string; owner?: string; note?: string; kind?: 'review'; unmarked?: boolean };
+export type TaskStep = { text: string; state: 'todo' | 'doing' | 'done' | 'skipped'; at?: number; by?: string; owner?: string; note?: string; kind?: 'review'; unmarked?: boolean;
+  // The board's view (ledger.js shownTasks): its runner marked it doing and no longer works, so it is shown as not started.
+  stopped?: boolean };
 export type TaskResult = { at: number; status: OrchTask['status']; summary?: string; outcome?: string; check?: string[]; unverified?: string[]; evidence?: { report: string; blocks: number[] }; links?: Link[]; upTo?: number; runnerIds?: string[]; report?: string; asked?: string };
 // Why a task waits (orchestration/ledger.js blockedOn): the user's decision, something the user does, a time, someone else, an error.
 // What a card or a line of work points to: another page, a report or a task of the board (orchestration/rich.js links).

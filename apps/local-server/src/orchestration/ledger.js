@@ -85,6 +85,15 @@ export function reviewed(task) {
   return changed;
 }
 export const openReview = task => (task?.steps ?? []).some(step => step.kind === REVIEW && step.state === 'todo');
+// What the board shows of the tasks: a step a runner marked doing is in progress only while that runner works (a turn under way, or an approval it waits on).
+// One whose runner's turn is over shows as not started, so a task nobody works on never reads 진행 중 (seen: a runner's turn ended during a restart and its
+// step stayed "doing" on the board for good). The ledger keeps what the runner marked: its orchestrator reads it, and the runner goes on from it.
+const AT_WORK = ['working', 'attention'];
+export function shownTasks(tasks, runners = []) {
+  const working = new Set(runners.filter(runner => AT_WORK.includes(runner.status)).map(runner => runner.id));
+  const stopped = step => step.state === 'doing' && Boolean(step.by ?? step.owner) && !working.has(step.by ?? step.owner);
+  return tasks.map(task => !['active', 'waiting'].includes(task.status) || !task.steps?.some(stopped) ? task : { ...task, steps: task.steps.map(step => stopped(step) ? { ...step, state: 'todo', stopped: true } : step) });
+}
 // A task closes (done, failed, cancelled): no step of it is left to do or being done, whoever closes it. Left as they were, they stood on the board as work
 // still waiting on a finished or cancelled task (seen: 3 of 124 tasks, each closed by the orchestrator's task_upsert, and a merged-away task).
 // Done: a step being done is done with it; on failed or cancelled it is skipped. A step nobody started is skipped and marked `unmarked`, so the orchestrator
@@ -525,7 +534,7 @@ export function createLedger({ store, host, now = Date.now, newId = randomUUID }
       // a card was titled by its first task ("시안과 다른 점 점검" for the whole redesign) and the tasks it holds through its runners scattered as cards of their own.
       const named = await Promise.resolve(host.topicNames?.(orchId)).catch(() => null) ?? [];
       const topics = named.map(topic => ({ id: topic.id, title: topic.title, taskIds: ledger.tasks.filter(task => task.topicId === topic.id || (!task.topicId && ledger.runners.some(runner => runner.taskId === task.id && runner.topicId === topic.id))).map(task => task.id) }));
-      return { id: orchId, rev: ledger.rev, ...(topics.length && { topics }), tasks: ledger.tasks, runners, asks: ledger.asks, reports: ledger.reports ?? [], unread: unreadOf(ledger, await store.seen(orchId)), decisions: await api.decisions(orchId, 20), config: await store.config(orchId), ...await host.places?.(orchId, runners), ...await host.spending?.(orchId), ...await host.efficiency?.(orchId),
+      return { id: orchId, rev: ledger.rev, ...(topics.length && { topics }), tasks: shownTasks(ledger.tasks, runners), runners, asks: ledger.asks, reports: ledger.reports ?? [], unread: unreadOf(ledger, await store.seen(orchId)), decisions: await api.decisions(orchId, 20), config: await store.config(orchId), ...await host.places?.(orchId, runners), ...await host.spending?.(orchId), ...await host.efficiency?.(orchId),
         totals: { costUsd: runners.reduce((sum, item) => sum + (item.costUsd ?? 0), 0), turns: runners.reduce((sum, item) => sum + (item.turns ?? 0), 0) } };
     }
   };

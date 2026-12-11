@@ -347,7 +347,8 @@ test('a recheck is ADE\'s own job: it does not count against the orchestrator\'s
 test('a task that waits for nothing for a long time is marked as neglected and its orchestrator is told once', async t => {
   const r = await orchRig(t);
   const lost = await made(r, '잊힌 작업'), reasoned = await made(r, '이유 있는 작업'), fresh = await made(r, '방금 멈춘 작업');
-  const active = (await r.call('runner_start', { project: r.allowed, task: '진행', new_task: { title: '진행 중' } })).task;
+  const working = await r.call('runner_start', { project: r.allowed, task: '진행', new_task: { title: '진행 중' } }), active = working.task;
+  r.chatAt('p-allowed', working.runner).work(); // its runner is at work (a task whose runners all rest is a stop of its own: orchestration-turn-catchup)
   // Waiting with no reason is refused when it is asked for; an old ledger may still hold one.
   await assert.rejects(r.call('task_upsert', { task: lost, status: 'waiting' }), { code: 'INVALID_INPUT' });
   await r.store.mutate(r.entry.id, ledger => { ledger.tasks.find(item => item.id === lost).status = 'waiting'; });
@@ -492,6 +493,7 @@ test('a runner put on another task leaves its open task with nobody: the tool re
   // A move that leaves nothing open behind says nothing.
   const again = await r.call('runner_send', { runner: first.runner, message: '계속', task_id: moved.task });
   assert.equal(again.left_without_runner, undefined);
+  r.chatAt('p-allowed', first.runner).work(); // and works on the task it went to
   // Not yet: a task that just lost its runner may get one in the same turn.
   r.tick(NEGLECT.idleMinutes * MINUTE - MINUTE);
   await r.blocked.sweep(); await r.fire();
