@@ -32,7 +32,7 @@ import path from 'node:path';
 import { fault } from '../files.js';
 import { EFFORTS, chatOptions } from '../../../desktop/builtin-plugins/agent-options.mjs';
 import { chatGit, digestEvents, finishLine, finishPolicy, hasRemotes, judge, stallOf, transcriptTail } from '../orchestrator.js';
-import { sharedPushLogin } from '../git-auth.js';
+import { refreshUserToken, sharedPushLogin } from '../git-auth.js';
 import { LIMITS, effective } from './settings.js';
 import { extraFolder, projectFolder } from './access.js';
 import { knowledgeLine, knowledgeView } from './knowledge.js';
@@ -158,6 +158,9 @@ const WAIT_NEXT = {
   external: 'ADE has you look again on a schedule and asks the user after a few checks without a result: do not queue a reminder.',
   error: 'Deal with it: get it going again (another account, a fix, the user through ask_user), or close the task. The user sees nothing for it meanwhile; if it stands for about half an hour ADE asks them (retry or close) in your name, and their answer reaches you as their message.'
 };
+// A runner's wait that ADE held back because another runner is still on the task (ledger.js report): the user has no card for it yet. Said in full, so the
+// orchestrator does not take it for a card the user already has (seen: it told the user a runner's question card waited for an answer, and there was none).
+const heldLine = task => ` It asked for its task "${clip(task.title, 60).replaceAll('"', "'")}" to wait (${task.heldWait.wait.kind}: "${clip(task.heldWait.wait.what, 120).replaceAll('"', "'")}"), but another runner is still on that task, so ADE has not put it on waiting yet and the user has no card for it: ADE does once no runner works on the task. If the user must be asked sooner, put it on waiting yourself (task_upsert blocked_on, from runner_read).`;
 const waitLine = task => ` Its task "${clip(task.title, 60).replaceAll('"', "'")}" is now on waiting on the board (${task.blockedOn.kind}: "${clip(task.blockedOn.what, 120).replaceAll('"', "'")}"), not closed. ${WAIT_NEXT[task.blockedOn.kind] ?? ''}`;
 
 export function createRunners({ store, host, now = Date.now, newId = randomUUID, setTimer = setTimeout, clearTimer = clearTimeout, gate = createStartGate({ now }) }) {
@@ -338,9 +341,10 @@ export function createRunners({ store, host, now = Date.now, newId = randomUUID,
   }
   // The finish line for a runner in `folder`: no remote means no push; a remote that turns the saved GitHub login away means the runner is told so now.
   async function finish(policy, folder) {
+    await (host.refreshUserToken ?? refreshUserToken)();
     const remote = await remoteOf(folder), { policy: done } = finishPolicy(policy);
     const asks = remote && folder && host.git && (done === 'push' || done === 'pr') && await host.git(folder).catch(() => null);
-    return finishLine(policy, { remote, login: asks ? await (host.pushLogin ?? sharedPushLogin)(folder) : 'ok' });
+    return finishLine(policy, { remote, login: asks ? await (host.pushLogin ?? sharedPushLogin)(folder) : 'ok', token: !!process.env.GH_TOKEN });
   }
   // A folder that is no Git repository (or cannot be read) is taken as having a remote: its line stays the user's setting.
   const remoteOf = async folder => {
@@ -979,6 +983,7 @@ export function createRunners({ store, host, now = Date.now, newId = randomUUID,
           const task = (report || silent) && runner.taskId ? (await store.ledger(mine.orchId)).tasks.find(item => item.id === runner.taskId) : null;
           const taskLine = silent ? (task?.status === 'active' ? ` It sent no task_done and its task "${clip(task.title, 60).replaceAll('"', "'")}" is still open: if its last words finish it, close it with task_upsert (status done, a summary); if not, tell it what is left.${stepsLine(openSteps(task))}` : '')
             : task?.status === 'waiting' && task.blockedOn ? waitLine(task)
+            : task?.status === 'active' && task.heldWait?.runner === runner.id ? heldLine(task)
             : task?.status === 'active' ? ` Its task "${clip(task.title, 60).replaceAll('"', "'")}" is still open on the user's board: close it with task_upsert when nothing is left, or keep its steps current.`
             : task?.status === 'done' && report.status === 'done' ? ` ADE closed its task "${clip(task.title, 60).replaceAll('"', "'")}" on the board${park ? ' and parked the runner' : ''}: unless more work follows from it, there is nothing to do.${unmarkedLine(task)}${task.topicId ? doneMergeLine(await doneOf(mine.orchId, task.topicId)) : ''}` : '';
           // The task its orchestrator planned for it next (task_upsert next_runner) is named once it is done: the plan does not get lost in a long conversation.
@@ -987,6 +992,7 @@ export function createRunners({ store, host, now = Date.now, newId = randomUUID,
           const quote = item => `"${clip(item.title, 60).replaceAll('"', "'")}"`;
           // The oldest first, in the words one plan always had; the others after it.
           const nextLine = planned.length ? ` You planned its next task: ${quote(planned[0])} (next_runner); give it with runner_send task_id "${planned[0].id}" unless that changed.${planned.length > 1 ? ` Also planned for it after that: ${planned.slice(1, 5).map(item => `${quote(item)} (task_id "${item.id}")`).join(', ')}${planned.length > 5 ? `, and ${planned.length - 5} more` : ''}.` : ''}` : '';
+
           waker.note(mine.orchId, runner.id, `runner ${runner.id.slice(0, 8)} "${clip(runner.title, 60)}" (${runner.agent}, ${path.basename(runner.root)}) ${how}.${taskLine}${nextLine}${spent ? BUDGET_HINT : ''}${mailed ? ` ADE then gave it the ${mailed} amendment${mailed === 1 ? '' : 's'} you sent while it worked, as its next turn: do not send them again.` : ''}${event.status === 'success' && last && !report ? ` Its last words: "${clipEnd(last.text, 300).replaceAll('"', "'")}"` : ''}${event.status === 'success' && last && !report && !asked && endsWithQuestion(last.text) ? ` Its last words end with a question: when the user's request and the ledger settle it, answer it with runner_send; ask_user only when only the user can decide.` : ''}${asked ? ` It asked the user "${clip(asked, 160).replaceAll('"', "'")}" and waits for that answer: the user sees the question, so do not answer it for them.` : ''}`);
         }
         if (park) await rest(mine.orchId, runner, 'parked', 'done');

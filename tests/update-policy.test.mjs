@@ -211,3 +211,13 @@ test('pre-beta build: the button is enabled only for a build newer than the runn
   assert.equal(preBuildState(pick('0.7.0-beta24.pre.58'), '0.7.0-beta24.pre.58'), 'older', 'the same build again');
   assert.equal(preBuildState(pick('0.7.0-beta24.pre.58'), '0.7.0-beta25'), 'older', 'a later beta than the pre build');
 });
+
+test('pre-beta build: running pre.N, a higher run number is available whichever branch built it, and nothing lower or equal is', () => {
+  const pick = version => ({ version });
+  assert.equal(preBuildState(pick('0.7.0-beta27.pre.49'), '0.7.0-beta27.pre.47'), 'available');
+  assert.equal(preBuildState(pick('0.7.0-beta27.pre.100'), '0.7.0-beta27.pre.99'), 'available', 'numbers compare as numbers');
+  assert.equal(preBuildState(pick('0.7.0-beta27.pre.47'), '0.7.0-beta27.pre.49'), 'older');
+  assert.equal(preBuildState(pick('0.7.0-beta27.pre.49'), '0.7.0-beta27.pre.49'), 'older');
+  assert.equal(preBuildState(pick('0.7.0-beta27.pre.49'), '0.7.0-beta27'), 'available', 'on a regular beta');
+  assert.equal(preBuildState(pick('0.7.0-beta27.pre.49'), '0.7.0'), 'older', 'on the stable release');
+});

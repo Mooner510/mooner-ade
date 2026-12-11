@@ -1,5 +1,5 @@
-// The orchestration sidebar (OrchestratorList.tsx TopicNav, NavScreens.tsx), drawn as a project's tabs: under the orchestrator in front "전체 보기" with how
-// many things wait on the user (확인 필요), its topics (what needs the user first, each with its state dot and count), "프로젝트와 사용량", and "효율".
+// The orchestration sidebar (OrchestratorList.tsx TopicNav, NavScreens.tsx), drawn as a project's tabs: the orchestrator's own row is its whole view, with how
+// many things wait on the user (확인 필요) and how many are running; under it its topics (what needs the user first, each with its state dot and count), "프로젝트와 사용량", and "효율".
 // Seeds as t-orchestration-topics.mjs does (a ledger with topic ids, the topics' records answered by the page, efficiency numbers put on the board's answer),
 // clicks through each entry and photographs it. It leaves the session as it found it.
 // Usage: VERIFY_TAB=<name> [SIDEBAR_SHOTS=<folder>] node scripts/verify/t-orchestration-sidebar.mjs
@@ -91,10 +91,10 @@ try {
   await c.clickSel('.orch-list .folder-head', name);
   await waitFor(`document.querySelectorAll('.orch-nav.topic').length === 4`, 15000);
 
-  check('N1 under the orchestrator in front: 전체 보기, the topics under their own heading, 프로젝트와 사용량, 효율 (with the warning count)', await c.ev(`return [...document.querySelectorAll('.orch-list .orch-nav-list > .orch-nav, .orch-list .orch-nav-items > .orch-nav')].map(b => [b.querySelector('.orch-nav-t')?.textContent, b.querySelector('.orch-nav-n')?.getAttribute('data-tier') ?? null])`),
-    [['전체 보기', 'ask'], ['아카이브 구축', 'ask'], ['UI 재설계', 'fresh'], ['결제 조사', null], ['프로젝트와 사용량', null], ['효율', 'warn']]);
+  check('N1 under the orchestrator in front: no 전체 보기 row, the topics under their own heading, 프로젝트와 사용량, 효율 (with the warning count)', await c.ev(`return [...document.querySelectorAll('.orch-list .orch-nav-list > .orch-nav, .orch-list .orch-nav-items > .orch-nav')].map(b => [b.querySelector('.orch-nav-t')?.textContent, b.querySelector('.orch-nav-n')?.getAttribute('data-tier') ?? null])`),
+    [['아카이브 구축', 'ask'], ['UI 재설계', 'fresh'], ['결제 조사', null], ['프로젝트와 사용량', null], ['효율', 'warn']]);
   check('N1b the topics are a group of their own: a heading with their number, then their rows on their own line', await c.ev(`const sec = document.querySelector('.orch-list .orch-nav-sec'); return [sec?.querySelector('.orch-nav-h')?.textContent, sec?.querySelectorAll('.orch-nav-items > .orch-nav.topic').length, !!sec?.querySelector('.orch-nav.all')]`), ['작업4', 3, false]);
-  check('N2 확인 필요 counts the question, the failure and the new result; it is current at first', await c.ev(`const b = document.querySelector('.orch-nav.all'); return [b.querySelector('.orch-nav-n')?.getAttribute('aria-label'), b.hasAttribute('aria-current')]`), ['확인 필요 3개', true]);
+  check('N2 the orchestrator row carries 확인 필요 (the question, the failure and the new result); the whole view is in front, no screen row is current', await c.ev(`const b = document.querySelector('.orch-list .folder.active .folder-head'); return [b.querySelector('.orch-nav-n[data-tier=ask]')?.getAttribute('aria-label'), !document.querySelector('.tp-view'), !!document.querySelector('.orch-nav[aria-current]'), !!document.querySelector('.orch-nav.all')]`), ['확인 필요 3개', true, false, false]);
   check('N3 the topics in the order of what needs the user, each with the dot of its state and its own count', await c.ev(`return [...document.querySelectorAll('.orch-nav.topic')].map(b => [b.querySelector('.orch-nav-t').textContent, b.querySelector('.tp-dot')?.dataset.k, b.querySelector('.orch-nav-n')?.textContent ?? null])`),
     [['아카이브 구축', 'ask', '2'], ['UI 재설계', 'fresh', '1'], ['결제 조사', 'wait', null], ['릴리스', 'done', null]]);
   // The topic that was all done before the user looked (릴리스) is folded away in the whole view and in the list; nothing is deleted and one click opens it.
@@ -130,7 +130,10 @@ try {
   await shot('sidebar-project');
   check('N7 효율 opens the efficiency screen with the warning', (await clickIn('.orch-nav', '효율')) && await waitFor(`document.querySelector('.nav-screen[aria-label=효율] .orch-eff-signals')`, 5000));
   await shot('sidebar-eff');
-  check('N8 전체 back to the board', (await clickIn('.nav-screen .tp-back', '전체')) && await waitFor(`document.querySelector('.tp-board') && document.querySelector('.orch-nav.all[aria-current]')`, 5000));
+  check('N8 전체 back to the board', (await clickIn('.nav-screen .tp-back', '전체')) && await waitFor(`document.querySelector('.tp-board') && !document.querySelector('.orch-nav[aria-current]')`, 5000));
+  // The orchestrator's row is the way back to the whole view, from a topic and from the conversation sheet.
+  check('N9 from a topic, a click on the orchestrator row opens the whole view', (await clickIn('.orch-nav.topic', 'UI 재설계')) && Boolean(await waitFor(`document.querySelector('.tp-view')`, 5000)) && (await clickIn('.orch-list .folder.active .folder-name', name)) && await waitFor(`!document.querySelector('.tp-view') && !document.querySelector('.orch-nav[aria-current]')`, 5000));
+  check('N10 with the conversation open, the orchestrator row closes it on the whole view', (await clickIn('.orch:not([hidden]) .orch-chip-talk')) && Boolean(await waitFor(`document.querySelector('.orch-body[data-history]')`, 5000)) && (await clickIn('.orch-list .folder.active .folder-name', name)) && await waitFor(`!document.querySelector('.orch-body[data-history]') && !document.querySelector('.tp-view')`, 5000));
 } finally {
   await c.send('Fetch.disable').catch(() => {});
   await c.send('Emulation.clearDeviceMetricsOverride').catch(() => {});

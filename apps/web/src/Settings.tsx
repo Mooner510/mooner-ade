@@ -118,9 +118,17 @@ function PreBuildRow() {
   const look = () => { void bridge?.preBuildStatus?.().then(setPre, () => setPre({ state: 'error', version: null, current: '' })); };
   useEffect(look, []); // eslint-disable-line react-hooks/exhaustive-deps
   if (!bridge?.preBuildStatus || !bridge.installPreBuild) return null;
-  return <Row title="pre-beta 받기" hint={`${preReason(pre)} 아직 확인하지 않은 master 빌드입니다. 서명이 없고, 데이터 형식이 앞서 바뀔 수 있으며, 되돌리려면 정식 버전을 다시 설치해야 합니다. 한 번만 적용하고 이후에는 원래 채널로 돌아갑니다.`}>
-    <button type="button" disabled={busy || pre?.state !== 'available'} onClick={() => { setBusy(true); void bridge.installPreBuild!().finally(() => { setBusy(false); look(); }); }}><Icon name="download" />{busy ? '받는 중…' : '받기'}</button>
-  </Row>;
+  // Running a pre-beta build (1.2.3-beta4.pre.5): it sorts above the release it came from, so no update check offers that release; the revert
+  // row does. The download row stays too: a newer pre build (a higher run number) is still offered, and it is disabled when there is none.
+  const onPre = !!pre && /^\d+\.\d+\.\d+-[0-9A-Za-z]+\.pre\.\d+$/.test(pre.current) && !!bridge.installOfficialBuild;
+  return <>
+    <Row title="pre-beta 받기" hint={`${preReason(pre)} 아직 확인하지 않은 빌드입니다. 서명이 없고, 데이터 형식이 앞서 바뀔 수 있으며, 되돌리려면 정식 버전을 다시 설치해야 합니다. 한 번만 적용하고 이후에는 원래 채널로 돌아갑니다.`}>
+      <button type="button" disabled={busy || pre?.state !== 'available'} onClick={() => { setBusy(true); void bridge.installPreBuild!().finally(() => { setBusy(false); look(); }); }}><Icon name="download" />{busy ? '받는 중…' : '받기'}</button>
+    </Row>
+    {onPre && <Row title="정식 버전으로 되돌아가기" hint="지금 pre-beta 빌드를 쓰고 있습니다. 베타 업데이트 받기 설정에 맞는 최신 정식(또는 베타) 버전을 받아 설치하고 다시 시작합니다. 현재 빌드보다 낮은 버전일 수 있습니다.">
+      <button type="button" disabled={busy} onClick={() => { setBusy(true); void bridge.installOfficialBuild!().finally(() => { setBusy(false); look(); }); }}><Icon name="undo" />{busy ? '확인 중…' : '되돌아가기'}</button>
+    </Row>}
+  </>;
 }
 
 function AboutSettings() {
@@ -397,7 +405,8 @@ function ChatAuthSettings({ agent }: { agent: KeyAgent }) {
   const setMessage = (text: string) => setNote(text ? { text } : null);
   const fail = (error: Error) => setNote({ text: error.message, error: true });
   const reload = () => api<AgentAccounts>('agent-accounts/status').then(setStatus, fail);
-  const find = () => { setFinding(true); void api<Discovered[]>('agent-accounts/discover', { agent }).then(setFound, fail).finally(() => setFinding(false)); };
+  // A remote device only reads the list (agent-accounts/status): adding, changing and finding accounts is on the PC (docs/REMOTE_UI.md), so no ask goes out for them.
+  const find = () => { if (isRemote) return; setFinding(true); void api<Discovered[]>('agent-accounts/discover', { agent }).then(setFound, fail).finally(() => setFinding(false)); };
   useEffect(() => { setFound(null); setLogin(null); setAdding(false); void reload(); find(); }, [agent]); // eslint-disable-line react-hooks/exhaustive-deps
   // The sign-in runs in the CLI on the server; the page follows it until the browser is done.
   useEffect(() => {
@@ -419,11 +428,12 @@ function ChatAuthSettings({ agent }: { agent: KeyAgent }) {
   const remove = (account: AgentAccount) => { setConfirming(null); void act('agent-accounts/remove', { id: account.id, force: true }, '지웠습니다.').then(find); };
   const importFound = (item: Discovered) => item.action === 'login' ? startLogin(item.email) : void api<AgentAccount>('agent-accounts/import', { agent, source: item.source }).then(added => { setMessage(`${added.label}을(를) 추가했습니다.`); void reload(); find(); }, fail);
   const saveName = (id: string) => { if (!renaming?.label.trim()) return; void act('agent-accounts/update', { id, label: renaming.label }, '이름을 바꿨습니다.'); setRenaming(null); };
-  const accountsList = entry?.accounts ?? [];
+  const accountsList = entry?.accounts ?? [], editable = !isRemote || can('agent-accounts/default');
   return <>
     <h4 className="setting-group">채팅 계정</h4>
     <Row title="새 채팅 시작 계정" hint="새로 만드는 채팅이 이 계정으로 시작합니다. 열려 있는 채팅은 바뀌지 않고, 채팅마다 상태바에서 따로 바꿀 수 있습니다.">
-      {entry && <Dropdown label={`${agentNames[agent]} 새 채팅 시작 계정`} value={entry.defaultId}
+      {entry && !editable && <span>{accountsList.find(account => account.id === entry.defaultId)?.label ?? ''}</span>}
+      {entry && editable && <Dropdown label={`${agentNames[agent]} 새 채팅 시작 계정`} value={entry.defaultId}
         options={accountsList.map(account => ({ value: account.id, label: account.label, hint: accountDetail(account) }))}
         onChange={value => void act('agent-accounts/default', { id: value }, '새 채팅부터 이 계정으로 시작합니다.')} />}
     </Row>
@@ -440,7 +450,7 @@ function ChatAuthSettings({ agent }: { agent: KeyAgent }) {
           : <span className="account-text"><strong>{account.label}</strong><small>{account.locked ? '키체인 잠김' : accountDetail(account) || ' '}</small></span>}
         {entry?.defaultId === account.id && <span className="account-badge">새 채팅</span>}
         {(use[account.id] ?? 0) > 0 && <span className="account-badge muted">채팅 {use[account.id]}</span>}
-        {account.kind !== 'cli' && <>
+        {!isRemote && account.kind !== 'cli' && <>
           {account.kind !== 'key' && <IconButton icon="refresh" label="계정 정보 다시 읽기" onClick={() => void act('agent-accounts/refresh', { id: account.id }, '계정 정보를 다시 읽었습니다.')} />}
           <IconButton icon="edit" label="이름 바꾸기" onClick={() => setRenaming({ id: account.id, label: account.label })} />
           <IconButton icon="x" label="지우기" onClick={() => setConfirming(account.id)} />
@@ -452,11 +462,12 @@ function ChatAuthSettings({ agent }: { agent: KeyAgent }) {
         </span>}
       </div>)}
     </div>
-    <div className="account-actions">
+    {isRemote && <p className="setting-note">계정을 추가하거나 바꾸는 일은 PC에서 합니다. 채팅마다 쓰는 계정은 채팅 상태바에서 바꿀 수 있습니다.</p>}
+    {!isRemote && <div className="account-actions">
       {agent === 'cursor' && <small className="setting-note">Cursor 로그인은 이 PC에 하나라서 다른 Cursor 계정은 그 계정의 API 키로 추가합니다.</small>}
       {source.login && <button type="button" className="set-btn" disabled={login?.state === 'waiting'} onClick={() => startLogin()}><span className="icon material-symbols-outlined" aria-hidden="true">add</span>{source.login} 추가</button>}
       <button type="button" className="set-btn" onClick={() => setAdding(!adding)} aria-expanded={adding}><span className="icon material-symbols-outlined" aria-hidden="true">key</span>API 키 추가</button>
-    </div>
+    </div>}
     {adding && <Row title="API 키" hint={`${source.where}에서 발급받으세요. 끝 4자리만 표시합니다.`}>
       <input value={keyLabel} placeholder="이름 (선택)" maxLength={60} aria-label="키 이름" onChange={event => setKeyLabel(event.target.value)} />
       <input type="password" value={key} placeholder={source.placeholder} autoComplete="off" spellCheck={false} aria-label={`${agentNames[agent]} API 키`}
@@ -483,7 +494,7 @@ function ChatAuthSettings({ agent }: { agent: KeyAgent }) {
       </>}
       {login.state !== 'waiting' && <div className="account-login-row end"><button type="button" className="set-btn" onClick={() => setLogin(null)}>닫기</button></div>}
     </div>}
-    <div className="account-found">
+    {!isRemote && <div className="account-found">
       <div className="account-found-head"><strong>이 PC에서 찾은 계정</strong><IconButton icon="refresh" label="다시 찾기" busy={finding} onClick={find} /></div>
       {found && !found.length && <p className="account-empty">이 PC에서 찾은 계정이 없습니다.</p>}
       {found?.map(item => <div key={item.source} className="account-item">
@@ -493,8 +504,8 @@ function ChatAuthSettings({ agent }: { agent: KeyAgent }) {
           : item.kind === 'cli' ? <span className="account-badge muted">CLI 로그인</span>
           : item.action && <button type="button" className="set-btn" disabled={item.action === 'login' && login?.state === 'waiting'} title={item.action === 'login' ? '이 폴더의 로그인은 몇 시간마다 바뀌어 그대로 가져올 수 없습니다. 같은 계정으로 한 번 더 승인하면 추가됩니다.' : undefined} onClick={() => importFound(item)}>{item.action === 'login' ? '로그인해서 추가' : '추가'}</button>}
       </div>)}
-    </div>
-    {agent === 'claude' && <Row title="프롬프트 캐시 유지 시간" hint="자동은 CLI 기본값(API 키는 5분, 구독 로그인은 1시간)을 따릅니다. 1시간은 캐시 쓰기 요금이 입력의 2배(5분은 1.25배)지만 오래 쉬었다 이어도 캐시를 씁니다. 다음에 시작하는 채팅부터 적용합니다.">
+    </div>}
+    {agent === 'claude' && (!isRemote || can('agent-accounts/cache-ttl')) && <Row title="프롬프트 캐시 유지 시간" hint="자동은 CLI 기본값(API 키는 5분, 구독 로그인은 1시간)을 따릅니다. 1시간은 캐시 쓰기 요금이 입력의 2배(5분은 1.25배)지만 오래 쉬었다 이어도 캐시를 씁니다. 다음에 시작하는 채팅부터 적용합니다.">
       {status && <Dropdown label="프롬프트 캐시 유지 시간" value={status.cacheTtl ?? 'auto'}
         options={[{ value: 'auto', label: '자동' }, { value: '5m', label: '5분 강제' }, { value: '1h', label: '1시간 강제' }]}
         onChange={value => void api<AgentAccounts>('agent-accounts/cache-ttl', { cacheTtl: value as CacheTtl }).then(setStatus, fail)} />}
@@ -737,7 +748,7 @@ export function ThemePicker({ value, onChange }: { value: ThemeId; onChange(id: 
 
 const mobileCategories: { label: string; sections: Section[] }[] = [
   { label: '환경', sections: ['appearance', 'terminal', 'status'] },
-  { label: '작업 도구', sections: ['ai', 'chat', 'git', 'wakatime', 'keys', 'plugins'] },
+  { label: '작업 도구', sections: ['ai', 'chat', 'orchestration', 'scheduler', 'git', 'wakatime', 'keys', 'plugins'] },
   { label: '지원', sections: ['feedback', 'about'] }
 ];
 
@@ -763,7 +774,7 @@ export function SettingsModal({ settings, onChange, onClose, initialSection, ini
   const number = (key: 'fontSize' | 'terminalFontSize' | 'scrollback' | 'sidebarWidth' | 'diffRefresh' | 'lineHeight' | 'cacheWarn' | 'cacheSendWarnMinutes' | 'idleCompactMinK' | 'usageRefresh' | 'letterSpacing' | 'scrollSensitivity' | 'minimumContrast' | 'diffContextLines' | 'systemRefresh' | 'reviewWidth' | 'chatFontSize' | 'chatComposerMax' | 'uiZoom' | 'diffComputeMs' | 'schedKeepRuns' | 'schedKeepOutputKB', min: number, max: number, step = 1) =>
     <input type="number" min={min} max={max} step={step} value={settings[key]} onChange={event => { const value = Number(event.target.value); if (Number.isFinite(value) && value >= min && value <= max && (step < 1 || Number.isInteger(value))) set(key, value as never); }} />;
   const swipeOpen = useSwipeOpenChoice();
-  const toggle = (key: 'dimInactivePanes' | 'cursorBlink' | 'copyOnSelect' | 'notifyDone' | 'notifyApproval' | 'notifySound' | 'notifyLooking' | 'cacheTimer' | 'schedRepeatSuggest' | 'cacheColdWarn' | 'cacheSendWarn' | 'idleCompact' | 'tips' | 'followUpQueue' | 'interactiveUi' | 'worktreeGuide' | 'artifactAlways' | 'usageColors' | 'claudeSession' | 'rightClickPaste' | 'optionAsMeta' | 'confirmClose' | 'boldBright' | 'terminalGpu' | 'diffIgnoreWhitespace' | 'diffFoldUnchanged' | 'clock12h' | 'clockSeconds' | 'chatToolsOpen' | 'chatAutoScroll' | 'chatSmoothStream' | 'sidebarCompact' | 'animateInBackground' | 'confirmCloseChat' | 'confirmCloseProject' | 'treeGitColors' | 'feedbackAgentTool' | 'feedbackAiContext' | 'chatDarker') =>
+  const toggle = (key: 'dimInactivePanes' | 'cursorBlink' | 'copyOnSelect' | 'notifyDone' | 'notifyApproval' | 'notifySound' | 'notifyLooking' | 'cacheTimer' | 'schedRepeatSuggest' | 'cacheColdWarn' | 'cacheSendWarn' | 'idleCompact' | 'tips' | 'followUpQueue' | 'interactiveUi' | 'worktreeGuide' | 'artifactAlways' | 'usageColors' | 'claudeSession' | 'claudeSimpleModes' | 'codexSimpleModes' | 'rightClickPaste' | 'optionAsMeta' | 'confirmClose' | 'boldBright' | 'terminalGpu' | 'diffIgnoreWhitespace' | 'diffFoldUnchanged' | 'clock12h' | 'clockSeconds' | 'chatToolsOpen' | 'chatAutoScroll' | 'chatSmoothStream' | 'sidebarCompact' | 'animateInBackground' | 'confirmCloseChat' | 'confirmCloseProject' | 'treeGitColors' | 'feedbackAgentTool' | 'feedbackAiContext' | 'chatDarker') =>
     <input type="checkbox" role="switch" checked={settings[key]} onChange={event => set(key, event.target.checked as never)} />;
   // Switch on = the agent is not in the list (shown / alerting).
   const inList = (key: 'agentsOff' | 'agentsMuted', agent: string, label: string) =>
@@ -827,6 +838,10 @@ export function SettingsModal({ settings, onChange, onClose, initialSection, ini
     {tab === 'grok' && argsRow('grok', 'grokArgs', '--model grok-4.7')}
     {(tab === 'claude' || tab === 'codex') && !device && <Row title="CLI 버전" hint="새 버전이 나오면 설정 버튼에 점이 찍힙니다. 이미 열린 채팅과 터미널은 시작할 때의 버전을 그대로 씁니다."><CliUpdateRow agent={tab} /></Row>}
     {tab === 'grok' ? <p className="setting-note">Grok Build는 터미널에서 grok login으로 한 번 로그인하면 채팅과 터미널이 같은 계정을 씁니다. Cursor 계정으로도 로그인할 수 있습니다.</p> : <ChatAuthSettings agent={tab} />}
+    {(tab === 'claude' || tab === 'codex') && <>
+      <h4 className="setting-group">권한 모드</h4>
+      <Row title="모드 간소화" hint="입력창의 권한 모드 목록에 자동, 계획, Bypass만 남깁니다. 끄면 기본과 편집 허용을 포함해 모든 모드를 표시합니다. 지금 쓰는 모드는 그 채팅에서 계속 보입니다.">{toggle(tab === 'claude' ? 'claudeSimpleModes' : 'codexSimpleModes')}</Row>
+    </>}
     <h4 className="setting-group">알림</h4>
     <Row title="이 에이전트의 알림" hint="끄면 이 에이전트의 알림과 소리를 모두 끕니다. 알림 종류와 소리는 ‘공용’에서 정합니다.">{inList('agentsMuted', tab, `${agentNames[tab]} 알림`)}</Row>
     {tab !== 'codex' && <>
@@ -938,7 +953,7 @@ export function SettingsModal({ settings, onChange, onClose, initialSection, ini
         {searching && <p className="search-empty">일치하는 설정이 없습니다.</p>}
         {shown('appearance') && <SectionFrame label="외관" searching={searching}>
           <Group title="전체">
-            <Row title="색 테마" hint="화면, 터미널, diff에 함께 적용됩니다. 이름에 올리면 오른쪽 미리보기가 그 테마로 바뀝니다. 기본 다크가 아닌 다크 테마는 Chat 화면만 더 어둡게 할 수 있습니다." preview="theme">
+            <Row title="색 테마" hint={`화면, 터미널, diff에 함께 적용됩니다. ${narrow ? '' : '이름에 올리면 오른쪽 미리보기가 그 테마로 바뀝니다. '}기본 다크가 아닌 다크 테마는 Chat 화면만 더 어둡게 할 수 있습니다.`} preview="theme">
               <ThemePicker value={settings.theme} onChange={value => set('theme', value)} />
               {narrow && appearance && <details className="settings-inline-preview">
                 <summary>테마 미리 보기</summary>
@@ -1105,16 +1120,16 @@ export function SettingsModal({ settings, onChange, onClose, initialSection, ini
             <Row title="한글로 친 슬래시 명령 변환" hint="한/영 전환을 잊고 /칟처럼 입력해도 /cle로 읽어 명령 목록에 보여 주고, Tab이나 Enter로 /clear처럼 실제 명령으로 바꿔 줍니다."><input type="checkbox" role="switch" aria-label="한글로 친 슬래시 명령 변환" checked={settings.chatKoreanSlash} onChange={event => set('chatKoreanSlash', event.target.checked)} /></Row>
           </Group>
           <Group title="새 채팅 기본값">
-            <p className="setting-note">새 채팅에 적용됩니다. 단, 프로젝트에서 마지막으로 고른 권한 모드, 모델, Effort가 있으면 그 값이 우선합니다(Cursor의 모델/Effort 제외). 에이전트가 지원하는 권한 모드와 Effort만 반영되며(Cursor는 자동 모드가 없어 에이전트 모드로 시작), 채팅마다 입력창 아래에서 바꿀 수 있습니다.</p>
-            <Row title="권한 모드" hint="모든 권한 건너뛰기(bypassPermissions)는 위험해서 기본값으로 고를 수 없습니다.">
+            <p className="setting-note">새 채팅에 적용됩니다. 단, 프로젝트에서 마지막으로 고른 권한 모드(Bypass 포함), 샌드박스, Run Everything, 모델, Effort가 있으면 그 값이 우선합니다(Cursor의 모델/Effort 제외). 에이전트가 지원하는 권한 모드와 Effort만 반영되며(Cursor는 자동 모드가 없어 에이전트 모드로 시작), 채팅마다 입력창 아래에서 바꿀 수 있습니다.</p>
+            <Row title="권한 모드" hint="모든 권한 건너뛰기(bypassPermissions)는 위험해서 기본값으로 고를 수 없습니다. 프로젝트에서 마지막으로 Bypass를 골랐다면 그 프로젝트의 새 채팅은 Bypass로 시작합니다.">
               <Dropdown label="새 채팅 권한 모드" value={settings.chatDefaultPermission} options={[{ value: 'cli', label: 'CLI 설정 따름' }, { value: 'default', label: '기본 (매번 확인)' }, { value: 'acceptEdits', label: '편집 자동 승인' }, { value: 'plan', label: '계획 모드' }, { value: 'auto', label: '자동' }]} onChange={value => set('chatDefaultPermission', value as Settings['chatDefaultPermission'])} /></Row>
             <Row title="Effort" hint="자동은 에이전트의 기본값을 따릅니다. 높을수록 오래 생각하고 비용이 늘어납니다.">
               <Dropdown label="새 채팅 Effort" className={`chat-effort effort-${effortLevel(settings.chatDefaultEffort) || 'medium'}`} value={settings.chatDefaultEffort} options={[{ value: 'auto', label: 'CLI 설정 따름' }, ...['low', 'medium', 'high', 'xhigh', 'max'].map(value => ({ value, label: effortLabel(value), ...effortStyle[effortLevel(value)] }))]} onChange={value => set('chatDefaultEffort', value as Settings['chatDefaultEffort'])} /></Row>
           </Group>
           <Group title="권한 모드 목록">
-            <p className="setting-note">입력창의 권한 모드 목록에 보일 모드를 Provider별로 고릅니다. 계획, 자동(Cursor는 에이전트), Bypass, 질문(Cursor 전용)은 항상 보입니다. 지금 쓰는 모드는 숨겨도 그 채팅에서는 계속 보입니다.</p>
+            <p className="setting-note">각 Provider의 ‘모드 간소화’를 끈 경우에 입력창의 권한 모드 목록에 보일 모드를 고릅니다(간소화가 켜져 있으면 자동, 계획, Bypass만 보입니다). 계획, 자동, Bypass는 항상 보입니다. 지금 쓰는 모드는 숨겨도 그 채팅에서는 계속 보입니다. Cursor와 Grok Build는 에이전트, 질문, 계획만 있습니다.</p>
             {(['claude', 'codex'] as const).flatMap(agent => hideableModes(agent).map(mode => <Row key={`${agent}-${mode}`} title={`${{ claude: 'Claude', codex: 'Codex' }[agent]}: ${permissionLabel(mode, agent)}`} hint={mode === 'default' ? '매번 확인을 받는 모드입니다.' : '파일 편집은 허용하고 명령 실행은 확인하는 모드입니다.'}>
-              <input type="checkbox" role="switch" aria-label={`${agent === 'claude' ? 'Claude' : 'Codex'} ${permissionLabel(mode, agent)} 모드 표시`} checked={!(settings.chatModesOff?.[agent] ?? []).includes(mode)}
+              <input type="checkbox" role="switch" disabled={agent === 'claude' ? settings.claudeSimpleModes : settings.codexSimpleModes} aria-label={`${agent === 'claude' ? 'Claude' : 'Codex'} ${permissionLabel(mode, agent)} 모드 표시`} checked={!(agent === 'claude' ? settings.claudeSimpleModes : settings.codexSimpleModes) && !(settings.chatModesOff?.[agent] ?? []).includes(mode)}
                 onChange={event => set('chatModesOff', { ...settings.chatModesOff, [agent]: event.target.checked ? (settings.chatModesOff?.[agent] ?? []).filter(item => item !== mode) : [...new Set([...(settings.chatModesOff?.[agent] ?? []), mode])] })} /></Row>))}
           </Group>
           <Group title="대화">
@@ -1131,6 +1146,14 @@ export function SettingsModal({ settings, onChange, onClose, initialSection, ini
         {shown('scheduler') && <SectionFrame label="스케줄러" searching={searching}>
           <Group title="제안">
             <Row title="반복 명령 등록 제안" hint="채팅에서 오래 걸리는 같은 명령을 세 번 이상 돌렸을 때 대화 끝에 Command로 등록할지 묻는 카드를 보입니다. 기본은 꺼짐입니다.">{toggle('schedRepeatSuggest')}</Row>
+          </Group>
+          <Group title="알림">
+            <Row title="방해 금지" hint="이 시간에는 스케줄러 알림을 울리지 않고 모아 두었다가, 끝나는 시각에 몇 건이 왔는지 한 번 알립니다. 받은 보고에는 바로 쌓입니다.">
+              <input type="checkbox" role="switch" aria-label="방해 금지" checked={settings.schedQuiet.on} onChange={event => set('schedQuiet', { ...settings.schedQuiet, on: event.target.checked })} /></Row>
+            {settings.schedQuiet.on && <Row title="시간" hint="시작과 끝. 자정을 넘겨도 됩니다.">
+              <span className="settings-inline"><input type="time" aria-label="방해 금지 시작" value={settings.schedQuiet.from} onChange={event => { if (/^\d\d:\d\d$/.test(event.target.value)) set('schedQuiet', { ...settings.schedQuiet, from: event.target.value }); }} />
+              <span>~</span>
+              <input type="time" aria-label="방해 금지 끝" value={settings.schedQuiet.to} onChange={event => { if (/^\d\d:\d\d$/.test(event.target.value)) set('schedQuiet', { ...settings.schedQuiet, to: event.target.value }); }} /></span></Row>}
           </Group>
           <Group title="실행 기록">
             <Row title="보관 개수" hint="Command마다 최근 실행을 이만큼 남깁니다. 넘는 기록은 출력과 함께 지웁니다. (20–5000)">{number('schedKeepRuns', 20, 5000, 10)}</Row>

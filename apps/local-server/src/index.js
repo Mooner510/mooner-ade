@@ -79,9 +79,11 @@ import { createChatKeys } from './orchestration/keys.js';
 import { createSchedulerStore, RETENTION } from './scheduler/store.js';
 import { createExecutor } from './scheduler/executor.js';
 import { createSchedRoutes } from './scheduler/routes.js';
+import { createSiteServer } from './scheduler/site.js';
 import { schedulerHint } from './scheduler/hint.js';
 import { josa } from './scheduler/josa.js';
 import { createEngine } from './scheduler/engine.js';
+import { createQuiet } from './scheduler/quiet.js';
 import { createInlineStore } from './scheduler/inline.js';
 import { formatMessage as busMessage } from '../../desktop/builtin-plugins/agent-bus/bus.mjs';
 import { finishLine, sharedGitState } from './orchestrator.js';
@@ -350,6 +352,7 @@ function applyAppState(state) {
   wakatime.configure(state?.settings?.wakatime === true, { ai: state?.settings?.wakatimeAiSync === true });
   const keep = state?.settings ?? {};
   schedRetention.runs = Number.isInteger(keep.schedKeepRuns) ? keep.schedKeepRuns : RETENTION.runs;
+  schedQuiet.configure(keep.schedQuiet);
   schedRetention.outputBytes = Number.isInteger(keep.schedKeepOutputKB) ? keep.schedKeepOutputKB * 1024 : RETENTION.outputBytes;
 }
 async function readJson(file, fallback) {
@@ -587,11 +590,20 @@ function tellUsage(agent, account) {
   const message = { type: 'usage/changed', provider: agent, account: account || 'cli' };
   for (const socket of clients) if (!socket.workspaceContract || socket.plugin === 'mooner-remote') send(socket, message);
 }
+// What the user last picked in a project, per agent, for the next new chat (last-picks.json): `pick` entries with a null value are forgotten. An orchestrator or a
+// runner keeps what it runs on in its own chat, so it is not remembered.
+async function rememberPick(project, chat, pick) {
+  if (!Object.keys(pick).length || chat.role()) return;
+  const file = path.join(project.directory, 'last-picks.json'), all = await readJson(file, {}).catch(() => ({}));
+  const merged = Object.fromEntries(Object.entries({ ...all[chat.agent], ...pick }).filter(([, value]) => value != null));
+  await writeJson(file, { ...all, [chat.agent]: merged }).catch(() => {});
+}
 async function openChat(project, id, { cwd, agent, defaults }) {
   const chat = await openChatSession({ directory: project.directory, id, projectId: project.id, cwd, agent, env: chatEnv(agent), executableArgs: chatArgs(agent), procHost: chatProcHost,
     accounts: chatAccounts(agent), trusted: () => mcpTrust[agent] ?? [], idleCompact: () => idleCompactSetting, spend: apiSpend,
     // A runner's tag goes into its messages, not its instructions, unless the context rules are off (orchestration/settings.js contextMode, chat-prompt.js busPrompt).
     tagInMessage: () => orchSettings.contextMode !== 'off',
+    onModePicked: permissionMode => { const chat = project.chats.get(id); if (chat) void rememberPick(project, chat, { permissionMode }); },
     // An orchestrator whose session ADE swapped starts the new one from what ADE's records say (orchestration/thin.js).
     primer: (orchId, options) => orchRunners.primer(orchId, options),
     // The model of an orchestrator changed: a quiet, big conversation goes on in a new session instead of being written again for the new model.
@@ -933,10 +945,15 @@ function schedChanged(event = {}) {
 }
 // An OS notification on this PC (the app shows it), and the same news for a phone.
 const NOTICE_KIND = { done: 'done', attention: 'needs', on: 'on', off: 'off' };
-function schedNotify(notice) {
+function sendSchedNotice(notice) {
   const title = String(notice.title ?? '').slice(0, 120), body = String(notice.body ?? '').slice(0, 200);
   if (process.connected) process.send({ type: 'notify', title, body }, () => {});
   schedChanged({ commandId: notice.commandId, events: [{ kind: NOTICE_KIND[notice.status] ?? 'failed', title, body, ...(notice.runId && { runId: notice.runId }) }] });
+}
+// The quiet hours (scheduler/quiet.js, setting `schedQuiet`) hold a notice; the windows still hear that something changed.
+const schedQuiet = createQuiet({ send: sendSchedNotice });
+function schedNotify(notice) {
+  if (schedQuiet.notify(notice)) schedChanged({ commandId: notice.commandId });
 }
 // A terminal tab for a Command that runs "in a terminal": in its project's window, else the window's active project. The script is the terminal's own
 // program, so the tab ends when the script does.
@@ -1025,7 +1042,9 @@ const schedEngine = createEngine({ store: schedStore, executor: schedExecutor, h
 // Inline plugins: pages in `scheduler/inline/`; one changed outside ADE reaches every frame showing it.
 const schedInline = createInlineStore({ root: path.join(dataRoot, 'scheduler', 'inline'), onChange: id => schedChanged({ inline: id }) });
 void schedInline.start().catch(error => console.warn(`인라인 플러그인 폴더를 지켜보지 못했습니다: ${error.message}`));
-const schedRoute = createSchedRoutes({ store: schedStore, executor: schedExecutor, engine: schedEngine, inline: schedInline, host: { changed: schedChanged, tools: schedTools } });
+// Pages of artifacts opened on a server of their own (scheduler/site.js); they end with their window, or here.
+const schedSites = createSiteServer();
+const schedRoute = createSchedRoutes({ store: schedStore, executor: schedExecutor, engine: schedEngine, inline: schedInline, site: schedSites, host: { changed: schedChanged, tools: schedTools } });
 // A runner that works without any output is reported to its orchestrator (runners.js tick), and the spending rules are looked at again (limits.js tick:
 // only for orchestrators with live runners or a stop). The queue keeps its own timer.
 setInterval(() => { if (orchRunners.live()) void orchRunners.tick().catch(() => {}); void orchRunners.thinSessions().catch(() => {}); void orchLimits.tick().catch(() => {}); }, 60_000).unref();
@@ -2075,7 +2094,9 @@ async function route(action, input, project, plugin = null) {
           if (input.model !== undefined && (typeof input.model !== 'string' || !(agent === 'cursor' ? /^[\w.\[\],=:-]{1,200}$/ : /^[\w.\[\]-]{1,100}$/).test(input.model))) throw fault('INVALID_INPUT', '잘못된 모델입니다.');
           if (input.effort !== undefined && (agent === 'cursor' || agent === 'grok' || !EFFORTS.includes(input.effort))) throw fault('INVALID_INPUT', '잘못된 Effort입니다.');
           const asked = { ...(input.model !== undefined && { model: input.model }), ...(input.effort !== undefined && { effort: input.effort }) };
-          chat = await openChat(project, id, { cwd, agent, defaults: { ...defaults, ...(last && typeof last === 'object' ? last : {}), ...asked, auth, account } });
+          // Only the project's own last pick may start a chat in bypassPermissions: a mode the caller sent as a default cannot.
+          const picked = last && typeof last === 'object' ? last : {}, { permissionMode: sent, ...rest } = defaults;
+          chat = await openChat(project, id, { cwd, agent, defaults: { ...rest, ...(sent !== 'bypassPermissions' && { permissionMode: sent }), ...picked, ...(picked.permissionMode === 'bypassPermissions' && { allowBypass: true }), ...asked, auth, account } });
           // A plugin asks for the chat to be shown: windows with this project open add it as a tab (`background`: without moving to it).
           if (input.show === true) broadcast(project, { type: 'plugin/chat', id, agent, cwd, ...(input.background === true && { background: true }) });
         } finally { project.openingChats--; }
@@ -2249,17 +2270,16 @@ async function route(action, input, project, plugin = null) {
       if (plugin && input.addDirs !== undefined && chat.role?.() === 'runner') { const own = await orchStore.config(chat.orch()); for (const dir of Array.isArray(input.addDirs) ? input.addDirs : []) await extraFolder(dir, { settings: orchSettings, config: own }); }
       await chat.set({ auth: input.auth, account: input.account, configOption: input.configOption, model: input.model, effort: input.effort, worktree: input.worktree, addDirs: input.addDirs, permissionMode: input.permissionMode, sandbox: input.sandbox, network: input.network, runEverything: input.runEverything });
       // Remembered per project and agent for the next new chat: the mode, and the model with its effort as a pair (a new model drops the old effort,
-      // like the chat itself does). bypassPermissions is never inherited. A Cursor model the CLI rejects is forgotten on the next start.
+      // like the chat itself does). The mode (bypassPermissions too), the sandbox and its network switch, and Run Everything (Cursor and Grok Build's bypass) are
+      // remembered as the user last set them. A Cursor model the CLI rejects is forgotten on the next start.
       const pick = {}, ok = value => typeof value === 'string' && value.length <= 200;
-      if (ok(input.permissionMode) && input.permissionMode !== 'bypassPermissions') pick.permissionMode = input.permissionMode;
+      if (ok(input.permissionMode)) pick.permissionMode = input.permissionMode;
+      if (input.sandbox !== undefined) pick.sandbox = ok(input.sandbox) ? input.sandbox : null;
+      if (input.network !== undefined) pick.network = input.network === true ? true : null;
+      if (input.runEverything !== undefined) pick.runEverything = input.runEverything === true ? true : null;
       if (input.model !== undefined) { pick.model = ok(input.model) ? input.model : null; pick.effort = ok(input.effort) ? input.effort : null; }
       else if (input.effort !== undefined) pick.effort = ok(input.effort) ? input.effort : null;
-      // What an orchestrator or a runner runs on stays in that chat: it is not the next ordinary chat's default.
-      if (Object.keys(pick).length && !chat.role()) {
-        const file = path.join(project.directory, 'last-picks.json'), all = await readJson(file, {}).catch(() => ({}));
-        const merged = Object.fromEntries(Object.entries({ ...all[chat.agent], ...pick }).filter(([, value]) => value != null));
-        await writeJson(file, { ...all, [chat.agent]: merged }).catch(() => {});
-      }
+      await rememberPick(project, chat, pick);
       return {};
     }
     // 자동 계획 and the model for 계획서 전달 (chat-plan.js): kept in the chat, and remembered per project and agent for the next new chat.
@@ -2581,7 +2601,7 @@ const server = http.createServer(async (request, response) => {
   response.setHeader('X-Content-Type-Options', 'nosniff');
   response.setHeader('Referrer-Policy', 'no-referrer');
   response.setHeader('Cache-Control', 'no-store');
-  response.setHeader('Content-Security-Policy', devWeb ? "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; font-src 'self' data:; connect-src 'self'; img-src 'self' data: blob: https:; media-src 'self' https:; worker-src 'self' blob:; frame-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'" : "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self' data:; connect-src 'self'; img-src 'self' data: https:; media-src 'self' https:; frame-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
+  response.setHeader('Content-Security-Policy', devWeb ? "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; font-src 'self' data:; connect-src 'self'; img-src 'self' data: blob: https:; media-src 'self' https:; worker-src 'self' blob:; frame-src 'self' http://127.0.0.1:*; frame-ancestors 'none'; base-uri 'none'; form-action 'self'" : "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self' data:; connect-src 'self'; img-src 'self' data: https:; media-src 'self' https:; frame-src 'self' http://127.0.0.1:*; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
   try {
     if (closing) throw fault('SHUTTING_DOWN', '서버가 종료 중입니다.', 503);
     if (!trusted(request, false)) throw fault('UNTRUSTED_HOST', '잘못된 Host입니다.', 403);
@@ -3149,6 +3169,7 @@ async function shutdown({ keep = true, clearChatText = !keep, quit = true } = {}
   clearInterval(chatTextTimer);
   await chatText.stop(clearChatText).catch(error => console.warn(`채팅 임시 파일 정리 실패: ${error.message}`));
   void schedEngine.stop(); // no new runs; what runs now is ended just below
+  await schedSites.closeAll().catch(() => {});
   await schedExecutor.shutdown({ stopServices: quit }).catch(error => console.warn(`스케줄러 실행 정리 실패: ${error.message}`));
   verifyPlugins?.close();
   for (const client of [...pluginSessions.values()]) client.close();

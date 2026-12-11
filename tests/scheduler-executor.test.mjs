@@ -384,3 +384,34 @@ test('waiting for a run includes its output and artifact finalization', { skip: 
   release();
   assert.equal((await waiting).status, 'done');
 });
+
+test('a script\'s result rules: a line in its output asks the user, an exit code it expects is a success, a pattern fails a clean exit', { skip: !posix }, async t => {
+  const { store, executor, notices } = setup(t);
+  const other = await store.upsert({ kind: 'shell', name: 'fix', shell: { source: 'inline', script: 'true' } });
+  await assert.rejects(store.upsert({ kind: 'shell', name: 'x', shell: { source: 'inline', script: 'true' }, result: { rules: [{ match: 'WARN', outcome: 'attention' }] } }), /질문/);
+  await assert.rejects(store.upsert({ kind: 'shell', name: 'x', shell: { source: 'inline', script: 'true' }, result: { rules: [{ outcome: 'done' }] } }), /문구나 종료 코드/);
+  const rules = [
+    { match: '^FATAL', outcome: 'failed', title: '치명 오류' },
+    { match: 'WARN', outcome: 'attention', ask: '경고를 보고 다시 돌릴까요?', actions: [{ label: '고치기', commandId: other.id }] },
+    { exit: [3], outcome: 'done', title: '바뀐 것 없음' }
+  ];
+  const make = (name, script) => store.upsert({ kind: 'shell', name, shell: { source: 'inline', script }, once: { concurrent: true }, result: { rules } });
+  const end = async command => { const started = await executor.start(command.id); return until(async () => { const run = await store.run(command.id, started.id); return run?.status !== 'running' && run; }); };
+  const warned = await end(await make('warn', 'echo "WARN: 오래된 키"'));
+  assert.equal(warned.status, 'done'); assert.equal(warned.result.outcome, 'attention'); assert.equal(warned.result.ask, '경고를 보고 다시 돌릴까요?'); assert.equal(warned.result.actions[0].commandId, other.id);
+  assert.ok(notices.some(notice => notice.status === 'attention' && notice.body === '경고를 보고 다시 돌릴까요?'));
+  assert.ok((await executor.inbox()).items.some(item => item.run.id === warned.id), 'the question waits in the inbox');
+  assert.equal((await executor.decide(warned.commandId, warned.id, { dismiss: true })).run, null, 'a script\'s question is closed without a chat');
+  const three = await end(await make('three', 'exit 3'));
+  assert.equal(three.status, 'done'); assert.equal(three.result.title, '바뀐 것 없음');
+  const fatal = await end(await make('fatal', 'echo FATAL: disk'));
+  assert.equal(fatal.status, 'failed'); assert.equal(fatal.result.outcome, 'failed');
+  const plain = await end(await make('plain', 'exit 1'));
+  assert.equal(plain.status, 'failed'); assert.equal(plain.result, undefined, 'no rule held: as before');
+});
+
+test('a result rule refuses a pattern that nests repeats', async () => {
+  const { resultRules } = await import('../apps/local-server/src/scheduler/model.js');
+  assert.throws(() => resultRules({ rules: [{ match: '(a+)+$', outcome: 'failed' }] }), /반복 안에 반복/);
+  assert.equal(resultRules({ rules: [{ match: 'WARN', outcome: 'failed' }] })[0].match, 'WARN');
+});

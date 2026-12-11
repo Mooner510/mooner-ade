@@ -127,7 +127,7 @@ try {
   check('B7 the work of a card is one line, 단계 N/M, folded until pressed', [await texts(`${card('UI 재설계')} .tp-subsum`), await has(`${card('UI 재설계')} .wk-open`)], [['단계 2/2'], false]);
   check('B7b work that only waits its turn says 대기, not 모두 끝남', await texts(`${card('결제 화면 조사')} .tp-chips`), ['대기1']);
   check('B8 a card says what it does now: its step across the work, the runner\'s last words', await c.ev(`const t = document.querySelector('${card('UI 재설계')} .tp-now')?.textContent ?? ''; return [t.startsWith('지금단계 2/2, 카드 그리기'), t.includes('카드 목록의 간격을 맞추는 중이에요')]`), [true, true]);
-  check('B9 one count everywhere: the line above the composer, the sidebar, the mode switch (2 decisions, 3 new results)', await waitFor(`[...document.querySelectorAll('${O} button')].some(b => /^확인 필요 5/.test(b.textContent.trim())) && document.querySelector('.orch-nav.all .orch-nav-n')?.textContent === '5'`, 8000), true);
+  check('B9 one count everywhere: the line above the composer, the sidebar, the mode switch (2 decisions, 3 new results)', await waitFor(`[...document.querySelectorAll('${O} button')].some(b => /^확인 필요 5/.test(b.textContent.trim())) && document.querySelector('.orch-list .folder.active .folder-head .orch-nav-n[data-tier=ask]')?.textContent === '5'`, 8000), true);
   await shot('topics-board');
   await c.ev(`document.querySelector('${card('결제 화면 조사')}')?.scrollIntoView({ block: 'start' }); return 1`); await shot('topics-board-done');
   await c.ev(`document.querySelector('${O} .tp-board')?.scrollTo(0, 0); document.querySelector('${card('아카이브 개선')}')?.scrollIntoView({ block: 'nearest' }); return 1`);

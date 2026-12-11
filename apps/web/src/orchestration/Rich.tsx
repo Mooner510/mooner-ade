@@ -5,6 +5,7 @@ import { api } from '../api';
 import { speak } from './speak';
 import type { DiffLayoutChoice, Settings } from '../Editor';
 import { Icon } from '../Icon';
+import { Markdown } from '../Markdown';
 import { ReportBlocks } from './ReportBlocks';
 import { useReport } from './ReportViewer';
 import { findReport, findTask, openItem, type Board, type Fact, type Link, type Orchestrator } from './store';
@@ -33,13 +34,15 @@ export function Command({ text }: { text: string }) {
 // Blocks of a report (pictures, numbers, a diff) drawn inside a card: what the asker put there to be seen, so the user need not look it up.
 // `blocks: 'auto'`: a result written before results named their evidence: its report's first numbers and first picture, outside any fold (what the report shows
 // first, not its process).
-export function Evidence({ board, orch, evidence, settings, onDiffLayout }: { board: Pick<Board, 'id' | 'reports'>; orch: Pick<Orchestrator, 'id' | 'chatId'>; evidence: { report: string; blocks: number[] | 'auto' }; settings: Settings; onDiffLayout?(layout: DiffLayoutChoice): void }) {
+// `noText`: only what shows (numbers, pictures, a diff, an app): a result's card says its conclusion in its own lines, so a report's prose named as
+// evidence (the conclusion again, the grounds at length: one real card ran to 6,600 pixels) stays in the report, a chip away.
+export function Evidence({ board, orch, evidence, settings, onDiffLayout, noText }: { board: Pick<Board, 'id' | 'reports'>; orch: Pick<Orchestrator, 'id' | 'chatId'>; evidence: { report: string; blocks: number[] | 'auto' }; settings: Settings; onDiffLayout?(layout: DiffLayoutChoice): void; noText?: boolean }) {
   const head = findReport(board, evidence.report), { report } = useReport(orch.id, head ?? { id: '', taskId: '', title: '', by: { kind: 'orchestrator' }, createdAt: 0, updatedAt: 0, blocks: 0 }, Boolean(head));
   const picked = useMemo(() => {
     if (!report || !head) return null;
     const open = report.blocks.filter(block => !block.fold), blocks = evidence.blocks === 'auto' ? (['metrics', 'media'] as const).flatMap(type => open.filter(block => block.type === type).slice(0, 1)) : evidence.blocks.map(number => report.blocks[number - 1]);
-    return { ...report, blocks: blocks.filter(Boolean).map(block => ({ ...block, fold: undefined })) };
-  }, [report, head, evidence.blocks]);
+    return { ...report, blocks: blocks.filter(block => block && !(noText && block.type === 'text')).map(block => ({ ...block, fold: undefined })) };
+  }, [report, head, evidence.blocks, noText]);
   if (!picked?.blocks.length) return null;
   return <div className="tp-evidence"><ReportBlocks orchId={orch.id} report={picked} author={{ projectId: '', chatId: orch.chatId }} sendTo={orch.chatId} settings={settings} onDiffLayout={onDiffLayout ?? (() => {})} /></div>;
 }
@@ -91,3 +94,12 @@ export const speakAbout = async (orch: Pick<Orchestrator, 'id' | 'chatId'>, task
   return sent;
 };
 export const aboutTask = (task: { id: string; title: string }) => `「${task.title}」 결과(작업 ${task.id.slice(0, 8)})`;
+
+// A path written in backticks (`src/app.ts:42`) is a file of the project: it becomes the chat's file chip (click: open, choose the editor), as [[file:...]] does.
+// Only what looks like a path: a slash, or a name with an extension; a bare word or a command stays code.
+const PATH_IN_CODE = /`((?:[\w.@-]+\/)+[\w.@-]*|[\w@-][\w.@-]*\.[A-Za-z][A-Za-z0-9]{0,7})(?::\d+(?::\d+)?)?`/g;
+export const chipPaths = (text: string) => text.replace(PATH_IN_CODE, (whole, _path: string) => `[[file:${whole.slice(1, -1)}]]`);
+// Text of a card or a report, drawn as the chat draws a reply: file chips, links, code, pictures. `block` keeps the card's own text style.
+export function Prose({ text, className }: { text: string; className?: string }) {
+  return <div className={className}><Markdown text={chipPaths(text)} assistantReply /></div>;
+}

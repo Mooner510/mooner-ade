@@ -2,6 +2,7 @@ import { fault, serial } from './files.js';
 import { validMcpTrust } from './mcp-trust.js';
 import { validMinK } from './chat-idle-compact.js';
 import { validOrchestrationSettings, agentKnowledge } from './orchestration/settings.js';
+import { validQuiet } from './scheduler/quiet.js';
 
 // Typed into the agent's launch line, so a newline or other control character would run a second command.
 export const validAgentArgs = value => typeof value === 'string' && value.length <= 512 && !/[\x00-\x1f\x7f]/.test(value);
@@ -10,7 +11,7 @@ function validateSettings(settings, invalid) {
   if (!settings || typeof settings !== 'object' || Array.isArray(settings) || JSON.stringify(settings).length > 32768) invalid();
   if (settings.theme !== undefined && (typeof settings.theme !== 'string' || !/^[a-z][a-z0-9-]{0,23}$/.test(settings.theme))) invalid();
   for (const name of ['fontSize', 'terminalFontSize']) if (settings[name] !== undefined && !(Number.isInteger(settings[name]) && settings[name] >= 1 && settings[name] <= 72)) invalid();
-  for (const name of ['wordWrap', 'dimInactivePanes', 'cursorBlink', 'copyOnSelect', 'notifyDone', 'notifyApproval', 'notifySound', 'soundVolumeExtended', 'wakatime', 'wakatimeAiSync', 'usageColors', 'claudeSession', 'notifyLooking', 'cacheTimer', 'schedRepeatSuggest', 'cacheColdWarn', 'coldWarnSet', 'cacheSendWarn', 'tips', 'followUpQueue', 'interactiveUi', 'worktreeGuide', 'artifactAlways', 'rightClickPaste', 'optionAsMeta', 'confirmClose', 'boldBright', 'terminalGpu', 'diffIgnoreWhitespace', 'diffFoldUnchanged', 'clock12h', 'clockSeconds', 'onboarded', 'chatTipPending', 'chatToolsOpen', 'chatAutoScroll', 'chatSmoothStream', 'sidebarCompact', 'animateInBackground', 'confirmCloseChat', 'confirmCloseProject', 'chatPermissionAutoSet', 'feedbackAgentTool', 'feedbackAiContext', 'chatDarker', 'idleCompact', 'treeGitColors']) if (settings[name] !== undefined && typeof settings[name] !== 'boolean') invalid();
+  for (const name of ['wordWrap', 'dimInactivePanes', 'cursorBlink', 'copyOnSelect', 'notifyDone', 'notifyApproval', 'notifySound', 'soundVolumeExtended', 'wakatime', 'wakatimeAiSync', 'usageColors', 'claudeSession', 'claudeSimpleModes', 'codexSimpleModes', 'notifyLooking', 'cacheTimer', 'schedRepeatSuggest', 'cacheColdWarn', 'coldWarnSet', 'cacheSendWarn', 'tips', 'followUpQueue', 'interactiveUi', 'worktreeGuide', 'artifactAlways', 'rightClickPaste', 'optionAsMeta', 'confirmClose', 'boldBright', 'terminalGpu', 'diffIgnoreWhitespace', 'diffFoldUnchanged', 'clock12h', 'clockSeconds', 'onboarded', 'chatTipPending', 'chatToolsOpen', 'chatAutoScroll', 'chatSmoothStream', 'sidebarCompact', 'animateInBackground', 'confirmCloseChat', 'confirmCloseProject', 'chatPermissionAutoSet', 'feedbackAgentTool', 'feedbackAiContext', 'chatDarker', 'idleCompact', 'treeGitColors']) if (settings[name] !== undefined && typeof settings[name] !== 'boolean') invalid();
   for (const name of ['attentionBadge', 'hapticFeedback']) if (settings[name] !== undefined && typeof settings[name] !== 'boolean') invalid();
   // 채팅 › 입력: an ADE copy pasted into a chat becomes a file reference.
   if (settings.chatPasteRefs !== undefined && typeof settings.chatPasteRefs !== 'boolean') invalid();
@@ -32,6 +33,7 @@ function validateSettings(settings, invalid) {
   // The orchestration mode's app-wide defaults (docs/ORCHESTRATOR.md); each orchestrator's own choices are not settings (orchestration/store.js).
   if (!validOrchestrationSettings(settings.orchestration)) invalid();
   if (settings.appMode !== undefined && !['ade', 'orchestration', 'scheduler'].includes(settings.appMode)) invalid();
+  if (settings.schedQuiet !== undefined && !validQuiet(settings.schedQuiet)) invalid();
   if (settings.orchestrationLayout !== undefined && !['board', 'columns'].includes(settings.orchestrationLayout)) invalid();
   if (settings.orchestrationChatWidth !== undefined && !(Number.isInteger(settings.orchestrationChatWidth) && (settings.orchestrationChatWidth === 0 || (settings.orchestrationChatWidth >= 280 && settings.orchestrationChatWidth <= 1400)))) invalid()
   if (settings.defaultMode !== undefined && !['chat', 'cli'].includes(settings.defaultMode)) invalid();

@@ -21,26 +21,35 @@ export const newOrchestrator = () => dispatchEvent(new Event('ade:orch-new'));
 // The conversation's header (OrchestrationView.tsx) opens the same settings as the row's menu.
 export const openOrchConfig = (id: string) => dispatchEvent(new CustomEvent('ade:orch-config', { detail: id }));
 
-// Under the orchestrator in front, its screens, drawn as a project's tabs are under it (style.css .folder-tabs): "전체 보기" with how many things wait on
-// the user (확인 필요, topic-nav.ts needOf: the same number everywhere), its topics (the ones that need the user first, each with the dot of its state and
-// its own count), then "프로젝트" and "효율" (with the number of warnings when the numbers meet a loss criterion).
+// The orchestrator's row is its whole view (전체 보기): a click on it opens that screen, so there is no separate row for it (the user's call,
+// 2026-12-11: one layer fewer). What that row carried moves onto the orchestrator's own row: how many things wait on the user (확인 필요,
+// topic-nav.ts needOf: the same number everywhere) and how many pieces of work have a runner at them (진행 중, the blue of topics.css .tp-tg-g[data-st=work]).
+// Before the board is read (or for an orchestrator not in front) the row keeps its own mark (`fallback`: the alert icon or the dot of new work).
+function RowCounts({ orchId, fallback }: { orchId: string; fallback: React.ReactNode }) {
+  const facts = useNavFacts(orchId);
+  if (!facts) return <>{fallback}</>;
+  const need = facts.need, working = facts.topics.reduce((sum, topic) => sum + topic.counts.work, 0);
+  return <>{need > 0 && <em className="orch-nav-n" data-tier="ask" aria-label={`확인 필요 ${need}개`} title={`확인 필요 ${need}개`}>{need}</em>}{working > 0 && <em className="orch-nav-n" data-tier="work" aria-label={`진행 중 ${working}개`} title={`진행 중 ${working}개`}>{working}</em>}</>;
+}
+// The screen opened by picking an orchestrator (its row, its rail initial, Enter on it): its whole view, with the conversation sheet closed
+// (OrchestrationView.tsx listens), so picking it again is the way back from the conversation or a topic.
+const openWhole = (id: string) => { go(id, { kind: 'all' }); dispatchEvent(new CustomEvent('ade:orch-home', { detail: id })); };
+
+// Under the orchestrator in front, its other screens, drawn as a project's tabs are under it (style.css .folder-tabs): its topics (the ones that need
+// the user first, each with the dot of its state and its own count), then "프로젝트" and "효율" (with the number of warnings when the numbers meet a loss criterion).
 function TopicNav({ orchId }: { orchId: string }) {
   const facts = useNavFacts(orchId), screen = useScreen(orchId);
   if (!facts) return <div className="orch-nav-list"><p className="orch-side-empty">보드를 불러오는 중이에요</p></div>;
-  const { topics, need, effWarn, eff } = facts;
-  // 진행 중 (the blue of a running piece of work, topics.css .tp-tg-g[data-st=work]) beside 확인 필요, which stays first: pieces of work with a runner at it.
-  const working = topics.reduce((sum, topic) => sum + topic.counts.work, 0);
+  const { topics, effWarn, eff } = facts;
   // A topic's count is its share of 확인 필요 (topic-nav.ts needOf): decisions, results not checked yet.
   const tier = (topic: Topic) => topic.asks ? 'ask' : topic.fresh.length ? 'fresh' : undefined, count = (topic: Topic) => topic.asks + topic.fresh.length;
   // The finished topics fold under one line; the one open on the screen stays in the list so it never vanishes from under the user.
   const here = (topic: Topic) => screen.kind === 'topic' && screen.id === topic.id, live = topics.filter(topic => !isTidy(topic) || here(topic)), tidy = topics.filter(topic => isTidy(topic) && !here(topic));
   const row = (topic: Topic) => <button key={topic.id} type="button" className="orch-nav topic" data-tier={tier(topic)} aria-current={here(topic) || undefined} data-tip-overflow="" onClick={() => go(orchId, { kind: 'topic', id: topic.id })}>
       <TopicMark topic={topic} size="sm" /><span className="orch-nav-t">{topic.title}</span>{count(topic) > 0 && <em className="orch-nav-n" data-tier={tier(topic)} aria-label={`확인 필요 ${count(topic)}개`}>{count(topic)}</em>}</button>;
-  // Three kinds of place, told apart by their shape: the overview (a screen of all of it), the topics (a named group on its own line, each a topic with
-  // its state), the orchestrator's other screens under a rule. Before, the overview sat on the topics' line and read as one more of them.
+  // Two kinds of place, told apart by their shape: the topics (a named group on its own line, each a topic with its state), the orchestrator's other
+  // screens under a rule. The whole view is the orchestrator's own row above them.
   return <div className="orch-nav-list" role="group" aria-label="화면">
-    <button type="button" className="orch-nav all" aria-current={screen.kind === 'all' || undefined} onClick={() => go(orchId, { kind: 'all' })}>
-      <Icon name="layers" size={13} /><span className="orch-nav-t">전체 보기</span>{need > 0 && <em className="orch-nav-n" data-tier="ask" aria-label={`확인 필요 ${need}개`} title={`확인 필요 ${need}개`}>{need}</em>}{working > 0 && <em className="orch-nav-n" data-tier="work" aria-label={`진행 중 ${working}개`} title={`진행 중 ${working}개`}>{working}</em>}</button>
     <div className="orch-nav-sec" role="group" aria-labelledby={`orch-nav-h-${orchId}`}>
       <p className="orch-nav-h" id={`orch-nav-h-${orchId}`}>작업{topics.length > 0 && <small>{topics.length}</small>}</p>
       {topics.length ? <div className="orch-nav-items">{live.map(row)}
@@ -93,7 +102,7 @@ export function OrchestratorList({ state, selected, compact, onSelect, report }:
     setMenu({ x: mouse ? mouse.clientX : box.left + 24, y: mouse ? mouse.clientY : box.bottom, id });
   };
   const keys = (event: React.KeyboardEvent, item: Orchestrator) => {
-    if (event.key === 'Enter' || event.key === ' ') { if (!item.archivedAt) onSelect(item.id); }
+    if (event.key === 'Enter' || event.key === ' ') { if (!item.archivedAt) { onSelect(item.id); openWhole(item.id); } }
     else if (event.key === 'F2' && !item.archivedAt) rename(item);
     else if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) { openMenu(event, item.id); return; }
     else return;
@@ -109,21 +118,21 @@ export function OrchestratorList({ state, selected, compact, onSelect, report }:
     <div className="folders orch-list" role="list" aria-label="오케스트레이터">
       {live.map(item => compact
         ? <div key={item.id} role="listitem" tabIndex={0} aria-current={item.id === current} className={`rail-item ${item.id === current ? 'active' : ''}`} title={item.title} data-agent-state={item.status === 'working' ? 'working' : undefined}
-          onClick={() => onSelect(item.id)} onKeyDown={event => keys(event, item)} onContextMenu={event => openMenu(event, item.id)}>
+          onClick={() => { onSelect(item.id); openWhole(item.id); }} onKeyDown={event => keys(event, item)} onContextMenu={event => openMenu(event, item.id)}>
           <span className="rail-initial">{initials(item.title)}</span>
           {(item.needs > 0 || item.status === 'attention') ? <span className="question-alert rail-alert" role="img" aria-label="확인 필요"><Icon name="alert" size={15} /></span>
             : (item.unread?.tasks ?? 0) > 0 && <i className="orch-fresh-dot rail-new" role="img" aria-label={`새로 끝난 작업 ${item.unread!.tasks}개`} />}
         </div>
         : <section key={item.id} role="listitem" className={`folder ${item.id === current ? 'active' : ''}`}>
           <div tabIndex={0} aria-current={item.id === current} className="folder-head" data-agent-state={item.status === 'working' ? 'working' : undefined}
-            onClick={() => { setFolded(previous => { if (!previous.has(item.id)) return previous; const next = new Set(previous); next.delete(item.id); return next; }); onSelect(item.id); }} onDoubleClick={() => rename(item)} onKeyDown={event => keys(event, item)} onContextMenu={event => openMenu(event, item.id)}>
+            onClick={() => { setFolded(previous => { if (!previous.has(item.id)) return previous; const next = new Set(previous); next.delete(item.id); return next; }); onSelect(item.id); openWhole(item.id); }} onDoubleClick={() => rename(item)} onKeyDown={event => keys(event, item)} onContextMenu={event => openMenu(event, item.id)}>
             <button type="button" tabIndex={-1} className="folder-chevron" aria-label={item.id === current && !folded.has(item.id) ? '접기' : '펼치기'} aria-expanded={item.id === current && !folded.has(item.id)}
               onClick={event => { event.stopPropagation(); if (item.id !== current) { setFolded(previous => { const next = new Set(previous); next.delete(item.id); return next; }); onSelect(item.id); } else setFolded(previous => { const next = new Set(previous); if (!next.delete(item.id)) next.add(item.id); return next; }); }}>
               <Icon name={item.id === current && !folded.has(item.id) ? 'chevronDown' : 'chevronRight'} size={14} /></button>
             <span className="folder-icon"><Icon name={item.agent} size={15} /></span>
             <span className="folder-name" data-tip-overflow="">{item.title}</span>
             {item.status === 'working' && <i className="orch-working" aria-label="작업 중" />}
-            {mark(item)}
+            {item.id === current ? <RowCounts orchId={item.id} fallback={mark(item)} /> : mark(item)}
             <span className="folder-actions"><button tabIndex={-1} aria-label="메뉴" title="메뉴" onClick={event => openMenu(event, item.id)}><Icon name="more" size={14} /></button></span>
           </div>
           {item.id === current && !folded.has(item.id) && <TopicNav orchId={item.id} />}

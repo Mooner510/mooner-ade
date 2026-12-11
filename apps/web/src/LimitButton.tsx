@@ -38,16 +38,16 @@ function LimitForm({ state, setLimit, close }: { state: ChatState; setLimit: Lim
       <i style={{ '--ratio': rule.ratio } as CSSProperties} data-hot={rule.ratio >= 0.9 || undefined} />
     </li>)}</ul>}
     {options.cost && <label className="lp-row"><span className="lp-name">비용</span>
-      <span className="lp-field">$<input type="number" inputMode="decimal" min="0.01" step="0.01" placeholder="사용 안 함" aria-label="비용 제한(달러)" value={draft.cost} onChange={event => patch({ cost: event.target.value })} /></span>
+      <span className="lp-field"><b>$</b><input type="number" inputMode="decimal" min="0.01" step="0.01" placeholder="사용 안 함" aria-label="비용 제한(달러)" value={draft.cost} onChange={event => patch({ cost: event.target.value })} /></span>
       <small>이 채팅의 비용이 이 금액에 닿으면 중지</small></label>}
     {options.windows.length > 0 && <>
       <div className="lp-row" data-off={!draft.share || undefined}><label className="lp-name"><input type="checkbox" checked={draft.share} onChange={event => patch({ share: event.target.checked })} />사용량 할당</label>
         <Windows value={draft.shareWindow} options={options.windows} label="사용량 할당 기간" onChange={shareWindow => patch({ shareWindow, share: true })} />
-        <span className="lp-field"><input type="number" min="1" max="100" step="1" aria-label="사용량 할당(%)" value={draft.sharePercent} onChange={event => patch({ sharePercent: event.target.value, share: true })} />%</span>
+        <span className="lp-field"><input type="number" min="1" max="100" step="1" aria-label="사용량 할당(%)" value={draft.sharePercent} onChange={event => patch({ sharePercent: event.target.value, share: true })} /><b>%</b></span>
         <small>지금부터 이 기간 사용량이 이만큼 늘면 중지, 같은 계정의 다른 채팅 사용분도 함께 셈 (추정)</small></div>
       <div className="lp-row" data-off={!draft.usage || undefined}><label className="lp-name"><input type="checkbox" checked={draft.usage} onChange={event => patch({ usage: event.target.checked })} />사용량 한도</label>
         <Windows value={draft.usageWindow} options={options.windows} label="사용량 한도 기간" onChange={usageWindow => patch({ usageWindow, usage: true })} />
-        <span className="lp-field"><input type="number" min="1" max="100" step="1" aria-label="사용량 한도(%)" value={draft.usagePercent} onChange={event => patch({ usagePercent: event.target.value, usage: true })} />%</span>
+        <span className="lp-field"><input type="number" min="1" max="100" step="1" aria-label="사용량 한도(%)" value={draft.usagePercent} onChange={event => patch({ usagePercent: event.target.value, usage: true })} /><b>%</b></span>
         <small>이 기간의 전체 사용량이 이 값에 닿으면 중지, 응답 중 30초마다 확인</small></div>
     </>}
     <label className="lp-row"><span className="lp-name"><input type="checkbox" checked={draft.compact} onChange={event => patch({ compact: event.target.checked })} />중지되면 자동 압축</span><small>압축에도 사용량이 조금 듭니다</small></label>

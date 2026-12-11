@@ -6,6 +6,14 @@ import { closeAll, PopupMenu } from './GitMenu';
 import { registerSendSource, requestSendToChat, type SendGet } from './send-to-chat';
 import { useActionKeys } from './shortcuts';
 import { copyText, toastPasted } from './toast';
+import { isRemote, remoteReadClipboard } from './transport';
+
+// A page on a phone cannot read the clipboard itself (no network, no permission): the app around it does, on a tap (transport.remoteReadClipboard).
+const readClipboardText = async (): Promise<string> => {
+  if (!isRemote) return (await navigator.clipboard?.readText()) ?? '';
+  const clip = (await remoteReadClipboard()).clip as { kind?: string; text?: string } | null | undefined;
+  return clip?.kind === 'text' && typeof clip.text === 'string' ? clip.text : '';
+};
 
 export function useTerminalSend(host: RefObject<HTMLDivElement | null>, term: RefObject<Terminal | null>, info: { title?: string; cwd?: string; rightClickPaste: boolean }) {
   const latest = useRef(info); latest.current = info;
@@ -31,7 +39,7 @@ export function useTerminalSend(host: RefObject<HTMLDivElement | null>, term: Re
   const close = () => { setMenu(null); term.current?.focus(); };
   return menu && <PopupMenu x={menu.x} y={menu.y} label="터미널 메뉴" onClose={close} items={closeAll([
     { label: '복사', icon: 'copy', disabled: !menu.selected, run: () => copyText(term.current?.getSelection() ?? '') },
-    { label: '붙여넣기', icon: 'paste', run: () => void navigator.clipboard?.readText().then(text => { if (text) { term.current?.paste(text); toastPasted(text); } }, () => {}) },
+    { label: '붙여넣기', icon: 'paste', run: () => void readClipboardText().then(text => { if (text) { term.current?.paste(text); toastPasted(text); } }, () => {}) },
     'separator',
     { label: '채팅으로 보내기', icon: 'send', keys, disabled: !menu.selected, run: () => requestSendToChat(read) }
   ], close)} />;
