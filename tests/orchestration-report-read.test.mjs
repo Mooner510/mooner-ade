@@ -2,7 +2,7 @@
 // phone), and how the window reads it (apps/web/src/orchestration/report-heads.ts).
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { isNewlyFinished, isUnread, missingReport, readOf, reportRows, reportsOf, unreadIn } from '../apps/web/src/orchestration/report-heads.ts';
+import { deviceMark, isNewlyFinished, isUnread, missingReport, readOf, reportRows, reportsOf, unreadIn, withDeviceMarks } from '../apps/web/src/orchestration/report-heads.ts';
 import { markSeen, unreadOf } from '../apps/local-server/src/orchestration/seen.js';
 
 const head = (id, taskId, updatedAt) => ({ id, taskId, title: id, by: { kind: 'orchestrator' }, createdAt: updatedAt, updatedAt, blocks: 1 });
@@ -43,4 +43,24 @@ test('the window reads the board\'s unread lists', () => {
   assert.equal(unreadIn(read, 'o1', reportsOf(board, board.tasks[0])), 1);
   assert.equal(isNewlyFinished(read, 'o1', board.tasks[4]), true);
   assert.equal(isNewlyFinished(read, 'o1', board.tasks[0]), false);
+});
+
+// A remote device whose PC's remote-access plugin refuses `orch/seen` (installed before it was listed): 확인함 folded the card, failed, and brought it back
+// on every tap. The device keeps its marks instead (report-heads.ts DeviceMarks), each held to the moment of the task or report it was made at.
+test('marks kept on a remote device hold for that close of the task, and give way when it changes', () => {
+  const read = readOf([{ id: 'o1', unread: { reports: ['r2', 'r3'], tasks: ['a', 'e'] } }]);
+  let marks = withDeviceMarks(undefined, board, new Map([['a', false], ['r2', false]]));
+  assert.deepEqual(marks, { a: { unread: false, at: 150 }, r2: { unread: false, at: 300 } }, 'a task by its close, a report by its update');
+  const unread = id => deviceMark(marks, board, id) ?? read.task('o1', id);
+  assert.equal(unread('a'), false, 'checked on the device though the server still counts it');
+  assert.equal(unread('e'), true, 'what was not checked stays new');
+  assert.equal(deviceMark(marks, board, 'r2'), false);
+  // The task finishes again (a follow-up closed it later): the server's word counts again.
+  const later = { ...board, tasks: board.tasks.map(item => item.id === 'a' ? { ...item, closedAt: 900 } : item) };
+  assert.equal(deviceMark(marks, later, 'a'), undefined);
+  assert.deepEqual(Object.keys(withDeviceMarks(marks, later, new Map())), ['r2'], 'a stale mark is dropped with the next change');
+  // "새 결과로 되돌리기" on the device: new again, though the server had it read; a task gone from the board is dropped.
+  marks = withDeviceMarks(marks, board, new Map([['b', true]]));
+  assert.equal(deviceMark(marks, board, 'b'), true);
+  assert.deepEqual(Object.keys(withDeviceMarks(marks, { tasks: [], reports: [] }, new Map([['zz', false]]))), [], 'nothing the board no longer has');
 });
