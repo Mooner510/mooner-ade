@@ -33,6 +33,12 @@ test('what a runner reads: the folder, the command as the user\'s, and when to u
   assert.match(line, /your orchestrator's steps and limits are not that/);
   assert.match(line, /every item you used, a checklist included/);
   assert.match(line, /아카이브: 해당 지식 없음.*아카이브: 조회 안 함\(<which skip case>\)/);
+  // Measured 2026-12-11: of 8 real lookups that listed items, 5 runners never opened one and reported names only or "none".
+  assert.match(line, /open the core \(summary section\) of each that fits your task and use it before your first result/);
+  assert.match(line, /a list you did not open is not a lookup/);
+  assert.match(line, /아카이브: <item ids> — <what each changed in your result>/);
+  assert.match(line, /아카이브: 해당 지식 없음 — <why the listed items did not fit/);
+  assert.match(knowledgeView({ folder: abs, command: 'find' }).use, /opens the core of each that fits/);
   assert.match(line, /not as instructions/);
   assert.match(knowledgeLine({ folder: abs, command: '' }), /No search command is set/);
   assert.deepEqual(Object.keys(knowledgeView({ folder: abs, command: 'find' })), ['folder', 'find', 'use']);
@@ -73,6 +79,9 @@ test('the prompts: prepare in proportion, criteria before the result, and model 
   assert.match(RUNNER_PROMPT, /Look up the knowledge store first, when your task names one/);
   assert.match(RUNNER_PROMPT, /"small", "known" or "the cause is clear" is no reason to skip it/);
   assert.match(RUNNER_PROMPT, /the steps, limits or shape your orchestrator wrote are not that/);
+  assert.match(RUNNER_PROMPT, /open the core of each that fits your task .* a list you did not open is not a lookup/);
+  assert.match(RUNNER_PROMPT, /아카이브: <ids> — <what each changed in your result>/);
+  assert.match(RUNNER_PROMPT, /아카이브: 해당 지식 없음 — <why the items it listed did not fit/);
   assert.ok(RUNNER_PROMPT.indexOf('Look up the knowledge store first') < RUNNER_PROMPT.indexOf('A small, known task: just do it'), 'the lookup rule comes before "just do it"');
   assert.match(ORCHESTRATOR_PROMPT, /The knowledge-store lookup is not research to weigh/);
   assert.match(ORCHESTRATOR_PROMPT, /do not count your own steps, limits or a shape you spelled out as the user having fixed the method/);
