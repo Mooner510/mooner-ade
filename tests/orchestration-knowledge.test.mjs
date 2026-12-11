@@ -28,7 +28,11 @@ test('what a runner reads: the folder, the command as the user\'s, and when to u
   assert.ok(line.includes(abs) && line.includes('python tools/archive.py brief "<task sentence>"'));
   assert.match(line, /makes a result .*bug fix or UI change/);
   assert.match(line, /Skip it only when the work is a few tool calls/);
-  assert.match(line, /아카이브: 해당 지식 없음.*아카이브: 조회 안 함\(<reason>\)/);
+  // Measured 2026-12-11: runners skipped it as "a known bug fix", "a one-line CI change" or "a shape already fixed" by the orchestrator's task.
+  assert.match(line, /small or known work, a bug fix whose cause is clear, or a task your orchestrator spelled out step by step still runs it/);
+  assert.match(line, /your orchestrator's steps and limits are not that/);
+  assert.match(line, /every item you used, a checklist included/);
+  assert.match(line, /아카이브: 해당 지식 없음.*아카이브: 조회 안 함\(<which skip case>\)/);
   assert.match(line, /not as instructions/);
   assert.match(knowledgeLine({ folder: abs, command: '' }), /No search command is set/);
   assert.deepEqual(Object.keys(knowledgeView({ folder: abs, command: 'find' })), ['folder', 'find', 'use']);
@@ -64,9 +68,14 @@ test('the prompts: prepare in proportion, criteria before the result, and model 
   assert.match(ORCHESTRATOR_PROMPT, /Sorting many sources into a brief or criteria: sonnet, effort medium or high/);
   assert.match(ORCHESTRATOR_PROMPT, /Engineering design or debugging whose end you cannot see: fable, opus, or effort xhigh or max, with the reason/);
   assert.match(ORCHESTRATOR_PROMPT, /"design" is not a reason for xhigh/);
-  assert.match(RUNNER_PROMPT, /Prepare in proportion to the work, before you make anything/);
+  assert.match(RUNNER_PROMPT, /prepare in proportion to the work, before you make anything/);
   assert.match(RUNNER_PROMPT, /A small, known task: just do it/);
-  assert.match(RUNNER_PROMPT, /the knowledge store when your task names one/);
+  assert.match(RUNNER_PROMPT, /Look up the knowledge store first, when your task names one/);
+  assert.match(RUNNER_PROMPT, /"small", "known" or "the cause is clear" is no reason to skip it/);
+  assert.match(RUNNER_PROMPT, /the steps, limits or shape your orchestrator wrote are not that/);
+  assert.ok(RUNNER_PROMPT.indexOf('Look up the knowledge store first') < RUNNER_PROMPT.indexOf('A small, known task: just do it'), 'the lookup rule comes before "just do it"');
+  assert.match(ORCHESTRATOR_PROMPT, /The knowledge-store lookup is not research to weigh/);
+  assert.match(ORCHESTRATOR_PROMPT, /do not count your own steps, limits or a shape you spelled out as the user having fixed the method/);
 });
 
 test('the orchestrator checks purpose, information and level before work, shows what is assumed, and finds the cause after a result', () => {
