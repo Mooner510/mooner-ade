@@ -490,3 +490,22 @@ test('pre-beta: the button asks first, downloads nothing on "나중에", and say
   assert.equal(await preInstall(ctx), 'latest');
   assert.match(ctx.electron.messages[0].message, /받을 pre-beta 빌드가 없습니다/);
 });
+
+// ---- "정식 버전으로 되돌아가기": only while a pre-beta build runs; offers the regular release even though it is older ----
+const officialInstall = (ctx, beta, extra = {}) => ctx.updater.installOfficialBuild({ ...preTarget, beta, window: null, getBusy: async () => ({ busy: false, reasons: [] }), beforeRestart: () => {}, ...extra });
+
+test('revert: offered only on a pre-beta build, the older regular release of the chosen channel, and nothing is downloaded on "나중에"', { skip }, async t => {
+  const releases = [release(PRE), release('v0.7.0-beta24'), release('v0.6.9')];
+  let ctx = await setup(t, { current: '0.7.0-beta24', releases, answer: button('확인') });
+  assert.equal(await officialInstall(ctx, true), 'notpre', 'a regular build has nothing to go back to');
+  ctx = await setup(t, { current: '0.7.0-beta24.pre.57', releases, answer: button(PROMPT_LATER) });
+  assert.equal(await officialInstall(ctx, true), 'declined');
+  assert.match(prompts(ctx.electron)[0].message, /^정식 베타 버전 0\.7\.0-beta24\(으\)로 되돌아갈 수 있습니다\.$/);
+  assert.deepEqual(zipRequests(ctx.github), []);
+  ctx = await setup(t, { current: '0.7.0-beta24.pre.57', releases, answer: button(PROMPT_LATER) });
+  assert.equal(await officialInstall(ctx, false), 'declined');
+  assert.match(prompts(ctx.electron)[0].message, /^정식 버전 0\.6\.9\(으\)로 되돌아갈 수 있습니다\.$/, 'the stable channel goes to the stable release');
+  ctx = await setup(t, { current: '0.7.0-beta24.pre.57', releases: [release(PRE)], answer: button('확인') });
+  assert.equal(await officialInstall(ctx, true), 'none');
+  assert.match(ctx.electron.messages[0].message, /되돌아갈 정식·베타 버전을 찾지 못했습니다/);
+});

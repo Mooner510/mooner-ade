@@ -80,3 +80,11 @@ test('a rejected GitHub login turns the finish line into commit-only plus a requ
   for (const policy of ['report', 'commit']) assert.equal(finishLine({ policy }, { login: 'rejected' }), finishLine({ policy }), 'no push is asked, so the login does not matter');
   assert.doesNotMatch(finishLine({ policy: 'commit' }), /could not read Username/);
 });
+
+test('the finish line says gh and git use the GH_TOKEN of the environment, and never carries a value', async () => {
+  const { finishLine } = await import('../apps/local-server/src/orchestrator.js');
+  const line = finishLine({ policy: 'pr' }, { token: true });
+  assert.match(line, /GH_TOKEN in your environment is used by gh and git as is: never read, print or copy it/);
+  assert.doesNotMatch(finishLine({ policy: 'pr' }), /GH_TOKEN/);
+  assert.doesNotMatch(finishLine({ policy: 'commit' }, { token: true }), /GH_TOKEN/);
+});

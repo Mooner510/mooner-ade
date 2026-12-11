@@ -255,10 +255,10 @@ test('a chat run keeps the result its answer reports, and its actions run only w
   assert.deepEqual(run.result.actions, [{ label: '배포', commandId: other.id }, { label: '목록', shell: 'echo listed' }, { label: '초안', prompt: 'draft a reply' }]);
   assert.match(opened.at(-1).sent[0].text, /- deploy/); // the Commands it may name are listed
   await until(() => notices.length); assert.deepEqual(notices.map(item => item.status), ['attention']); // success and failure are silent, what needs a look is not
-  // Not opened yet: counted for the red marks until the person opens it.
+  // Not answered yet: counted for the red marks. Opening it is kept, but only an answer (here, pressing an action) clears the mark.
   assert.equal((await executor.summary())[command.id].unseen, 1);
   assert.deepEqual(await executor.seen(command.id, run.id), { seen: 1 });
-  assert.equal((await executor.summary())[command.id].unseen, undefined);
+  assert.equal((await executor.summary())[command.id].unseen, 1);
   assert.ok((await store.run(command.id, run.id)).seen > 0);
   // Pressing: a Command runs as itself; a script runs once as this Command, kept with its runs and marked as the action.
   const first = await executor.act(command.id, run.id, 0);
@@ -273,11 +273,66 @@ test('a chat run keeps the result its answer reports, and its actions run only w
   assert.ok(opened.at(-1).sent[0].text.startsWith('draft a reply\n'));
   const acted = await store.run(command.id, run.id);
   assert.equal(acted.acted[0].runId, first.id); assert.equal(acted.acted[2].runId, chatAction.id);
+  assert.ok(!(await executor.inbox()).items.some(item => item.run.id === run.id)); // pressed: answered (the chat action asks again on its own run)
   await assert.rejects(executor.act(command.id, run.id, 9), error => error.code === 'NOT_FOUND');
   // No block: the run is what the turn was.
   answer = 'plain';
   run = await ends(await executor.start(command.id));
   assert.equal(run.status, 'done'); assert.equal(run.result, undefined);
+});
+
+test('a question goes to the inbox; an option or a request goes on in the same chat, and the question is answered once', async t => {
+  const answers = [];
+  const { store, executor, opened, notices } = chatSetup(t, () => answers.shift() ?? 'plain');
+  const command = await store.upsert({ kind: 'chat', name: 'reply-draft', scope: { type: 'global' }, chat: { agent: 'claude', mode: 'auto', prompt: 'draft', folder: '/tmp', noSubagents: true } }, { by: 'user' });
+  const ends = async run => until(async () => { const item = await store.run(run.commandId, run.id); return item?.status !== 'running' && item; });
+  const FENCE = '```';
+  const asked = () => `초안을 썼습니다.\n\n${FENCE}ade-result\n{"outcome": "attention", "title": "답장 초안 준비됨", "summary": "회신 초안을 써 두었습니다.", "ask": "이 초안으로 회신할까요?", "options": [{"label": "보류", "dismiss": true, "reply": "ignored"}, {"label": "이대로 회신", "reply": "초안 그대로 보내 주세요.", "recommended": true}]}\n${FENCE}\n`;
+  answers.push(asked());
+  const source = await ends(await executor.start(command.id));
+  assert.equal(source.status, 'done');
+  assert.deepEqual(source.result, { outcome: 'attention', title: '답장 초안 준비됨', summary: '회신 초안을 써 두었습니다.', ask: '이 초안으로 회신할까요?', options: [{ label: '이대로 회신', reply: '초안 그대로 보내 주세요.', recommended: true }, { label: '보류', dismiss: true }] });
+  await until(() => notices.length); assert.equal(notices[0].body, '이 초안으로 회신할까요?'); // the notice says what is asked
+  let summary = (await executor.summary())[command.id];
+  assert.equal(summary.unseen, 1); assert.deepEqual([summary.last.outcome, summary.last.ask, summary.last.pending], ['attention', '이 초안으로 회신할까요?', true]);
+  assert.deepEqual((await executor.inbox()).items.map(item => [item.commandId, item.name, item.run.id]), [[command.id, 'reply-draft', source.id]]);
+
+  // An option goes on in the run's own chat, as a new run of the same Command that came from it.
+  await assert.rejects(executor.decide(command.id, source.id, {}), error => error.code === 'INVALID_INPUT');
+  await assert.rejects(executor.decide(command.id, source.id, { option: 7 }), error => error.code === 'NOT_FOUND');
+  answers.push('보냈습니다.\n```ade-result\n{"outcome": "done", "title": "회신함"}\n```');
+  const { run: next } = await executor.decide(command.id, source.id, { option: 0 });
+  assert.equal(next.from, source.id); assert.equal(next.note, '결정: 이대로 회신'); assert.equal(next.trigger, 'button');
+  const followed = await ends(next);
+  assert.equal(followed.status, 'done'); assert.equal(followed.chat.chatId, source.chat.chatId);
+  const sent = opened.at(-1).sent[0].text;
+  assert.match(sent, /"이대로 회신"을\(를\) 골랐습니다/); assert.match(sent, /초안 그대로 보내 주세요/); assert.match(sent, /```ade-result/); assert.match(sent, /하위 에이전트/);
+  const answered = await store.run(command.id, source.id);
+  assert.deepEqual([answered.decided.option, answered.decided.label, answered.decided.runId], [0, '이대로 회신', next.id]);
+  assert.deepEqual((await executor.inbox()).items, []); assert.equal((await executor.summary())[command.id].unseen, undefined);
+  await assert.rejects(executor.decide(command.id, source.id, { option: 0 }), error => error.code === 'DECIDED');
+
+  // A dismiss option closes the question and runs nothing; a request the person wrote goes on in the chat as it is.
+  answers.push(asked());
+  const second = await ends(await executor.start(command.id));
+  const count = opened.length;
+  assert.deepEqual(await executor.decide(command.id, second.id, { option: 1 }), { run: null });
+  assert.equal(opened.length, count); assert.equal((await store.run(command.id, second.id)).decided.label, '보류');
+  answers.push(asked());
+  const third = await ends(await executor.start(command.id));
+  answers.push('고쳤습니다.');
+  const { run: rewritten } = await executor.decide(command.id, third.id, { text: '받는 사람에 팀장님도 넣어 주세요' });
+  await ends(rewritten);
+  assert.match(opened.at(-1).sent[0].text, /이렇게 요청했습니다\.\n\n받는 사람에 팀장님도 넣어 주세요/);
+  assert.equal((await store.run(command.id, third.id)).decided.text, '받는 사람에 팀장님도 넣어 주세요');
+
+  // "확인 필요" with nothing to decide reads as done: no inbox, no mark, no notice of its own.
+  answers.push('변화 없음\n```ade-result\n{"outcome": "attention", "title": "할 일 16건, 변화 없음"}\n```');
+  const quiet = await ends(await executor.start(command.id));
+  assert.deepEqual(quiet.result, { outcome: 'done', title: '할 일 16건, 변화 없음' });
+  await assert.rejects(executor.decide(command.id, quiet.id, { text: 'x' }), error => error.code === 'NOT_FOUND');
+  summary = (await executor.summary())[command.id];
+  assert.deepEqual([summary.unseen, summary.last.outcome, summary.last.title, summary.last.ask], [undefined, 'done', '할 일 16건, 변화 없음', undefined]);
 });
 
 test('cutting long output never splits a character', async t => {
@@ -303,6 +358,12 @@ test('a Command keeps notes for the agents that change it, and the result block 
   assert.deepEqual(parseResult('text\n```ade-result\n{"outcome": "maybe"}\n```'), { text: 'text', result: null });
   // Actions only come with something to look at.
   assert.deepEqual(parseResult('ok\n```ade-result\n{"outcome": "done", "title": "신규 없음", "actions": [{"label": "a", "shell": "ls"}]}\n```').result, { outcome: 'done', title: '신규 없음' });
+  // Options: a label each (a repeated one is dropped), at most four, one recommended and it leads; a question alone is enough to ask.
+  const options = Array.from({ length: 6 }, (_, i) => ({ label: i === 1 ? 'a0' : `a${i}`, reply: `r${i}`, recommended: i >= 2 }));
+  assert.deepEqual(parseResult(`x\n\`\`\`ade-result\n${JSON.stringify({ outcome: 'attention', ask: '  고를까요?  ', options })}\n\`\`\``).result,
+    { outcome: 'attention', ask: '고를까요?', options: [{ label: 'a2', reply: 'r2', recommended: true }, { label: 'a0', reply: 'r0' }, { label: 'a3', reply: 'r3' }, { label: 'a4', reply: 'r4' }] });
+  assert.deepEqual(parseResult('x\n```ade-result\n{"outcome": "attention", "ask": "괜찮나요?"}\n```').result, { outcome: 'attention', ask: '괜찮나요?' });
+  assert.deepEqual(parseResult('x\n```ade-result\n{"outcome": "done", "ask": "?", "options": [{"label": "a"}]}\n```').result, { outcome: 'done' });
 });
 
 test('waiting for a run includes its output and artifact finalization', { skip: !posix }, async t => {
