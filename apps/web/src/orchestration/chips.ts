@@ -44,12 +44,14 @@ export function useLinkChips(isActive: () => boolean, pick: Pick) {
 // of this computer and the file manager (the project's own editor tab is one "ADE 모드에서 열기" away). `projectOf` names the project a chip's
 // path is resolved in: the chat that wrote it, or the runner whose folder holds it; with none, the path can still be copied.
 // `inAde`: opens the file in ADE's own editor (the project's workspace, in ADE mode) with the folder it belongs to; without it the menu offers only this computer's editors.
-export function useFileChips(isActive: () => boolean, projectOf: (target: OpenTarget) => { projectId: string; chatId?: string } | null, pick: Pick, report: (cause: unknown) => void, inAde?: (folder: string, file: string, location: { line?: number; column?: number }) => Promise<void>) {
+export function useFileChips(isActive: () => boolean, projectOf: (target: OpenTarget) => { projectId: string; chatId?: string; root?: string } | null, pick: Pick, report: (cause: unknown) => void, inAde?: (folder: string, file: string, location: { line?: number; column?: number }) => Promise<void>) {
   const live = useRef({ isActive, projectOf, pick, report, inAde }); live.current = { isActive, projectOf, pick, report, inAde };
   useEffect(() => {
     const open = async (target: OpenTarget) => {
       const { pick, projectOf } = live.current, where = projectOf(target), kind = target.folder ? '폴더를' : '파일을';
-      const resolved = where ? await api<{ path: string; missing?: boolean; base?: string; editor?: { file: string; folder?: string }; open?: { browser: boolean; program: boolean } }>('ide/resolve', { projectId: where.projectId, path: target.path, chatId: where.chatId, editor: !target.folder }).catch(() => null) : null;
+      const ask = (here: NonNullable<typeof where>) => api<{ path: string; missing?: boolean; base?: string; editor?: { file: string; folder?: string }; open?: { browser: boolean; program: boolean } }>('ide/resolve', { projectId: here.projectId, path: target.path, chatId: here.chatId, editor: !target.folder });
+      // The runner's project may not be open on this computer's server (after a restart): open it, then ask once more.
+      const resolved = where ? await ask(where).catch(async () => where.root ? api('project/open', { path: where.root }).then(() => ask(where), () => null) : null) : null;
       if (!where || !resolved) { if (await pick(`${kind} 열 수 없어요.\n${target.path}`, [{ id: 'copy', label: '경로 복사', icon: 'copy' }, { id: 'cancel', label: '취소' }]) === 'copy') copyText(target.path); return; }
       if (resolved.missing) { if (await pick(`알 수 없는 ${target.folder ? '폴더' : '파일'}이에요. 이 경로에 없습니다.\n${resolved.path}`, [{ id: 'copy', label: '경로 복사', icon: 'copy' }, { id: 'cancel', label: '취소' }]) === 'copy') copyText(resolved.path); return; }
       const adeFolder = resolved.editor ? resolved.editor.folder ?? resolved.base : undefined, openInAde = live.current.inAde && adeFolder && resolved.editor ? live.current.inAde : undefined;

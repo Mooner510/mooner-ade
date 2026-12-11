@@ -209,10 +209,10 @@ export const OrchestrationView = memo(function OrchestrationView({ active, hub, 
   useFileChips(() => front.current.active, (target: OpenTarget) => {
     const runners = front.current.board?.runners ?? [], path = target.path.replace(/\\/g, '/');
     const wrote = runners.find(item => item.chatId === target.chatId);
-    if (wrote) return { projectId: wrote.projectId, chatId: wrote.chatId };
+    if (wrote) return { projectId: wrote.projectId, chatId: wrote.chatId, root: wrote.root };
     // The orchestrator names files of its runners' projects by their full path: the runner whose folder holds it.
     const holds = runners.filter(item => path.startsWith(`${item.root.replace(/\\/g, '/')}/`)).sort((a, b) => b.root.length - a.root.length)[0];
-    return holds ? { projectId: holds.projectId } : target.chatId && target.chatId === front.current.chatId ? { projectId: front.current.homeId, chatId: target.chatId } : null;
+    return holds ? { projectId: holds.projectId, root: holds.root } : target.chatId && target.chatId === front.current.chatId ? { projectId: front.current.homeId, chatId: target.chatId } : null;
   }, pick, report, onOpenFile);
   const home = useMemo(() => ({ projectId: homeId, chatId: current?.chatId ?? '' }), [homeId, current?.chatId]);
   const setDiffLayout = useCallback((diffLayout: DiffLayoutChoice) => setSettings(all => ({ ...all, diffLayout })), [setSettings]);
