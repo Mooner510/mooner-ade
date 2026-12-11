@@ -234,7 +234,7 @@ test('a task with several runners closes when all of them are done; turns that a
   // The second runner is done too: the task closes, and the summary is the orchestrator's to write when there were several.
   await r.call('task_done', { check: [], summary: '뒷단 끝' }, r.as(other.runner));
   ledger = await r.store.ledger(r.entry.id);
-  assert.deepEqual([ledger.tasks[0].status, ledger.tasks[0].steps.map(step => step.state)], ['done', ['done', 'done']]);
+  assert.deepEqual([ledger.tasks[0].status, ledger.tasks[0].steps.map(step => step.state)], ['done', ['skipped', 'skipped']], 'steps nobody started are not done with the task');
 });
 
 test('the ledger is what an orchestrator reads back, and what the board draws', async t => {
@@ -307,10 +307,12 @@ test('a runner gets its task and steps in one call, marks the steps itself, and 
   ledger = await r.store.ledger(r.entry.id);
   assert.deepEqual(ledger.tasks[0].steps.map(step => step.state), ['done', 'doing', 'todo', 'todo']);
   assert.equal(r.changes.length, 3, 'the board is told each time');
-  // Done: what it never marked is settled with it, and the task closes (it is the task's only runner).
+  // Done: the step it was on is done with it, and the task closes (it is the task's only runner). Steps it never started are skipped, not done: the
+  // board used to show work nobody did as done.
   await r.call('task_done', { check: [], summary: '고쳤습니다.' }, me);
   ledger = await r.store.ledger(r.entry.id);
-  assert.deepEqual(ledger.tasks[0].steps.map(step => step.state), ['done', 'done', 'done', 'done']);
+  assert.deepEqual(ledger.tasks[0].steps.map(step => step.state), ['done', 'done', 'skipped', 'skipped']);
+  assert.deepEqual(ledger.tasks[0].steps.map(step => Boolean(step.unmarked)), [false, false, true, true]);
   assert.deepEqual([ledger.tasks[0].status, ledger.tasks[0].summary], ['done', '고쳤습니다.'], 'ADE closes it: the user does not wait for another turn of the orchestrator');
 });
 

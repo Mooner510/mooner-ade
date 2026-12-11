@@ -7,7 +7,8 @@
 //     chat     an AI chat that gets a fixed prompt: provider, model, effort, mode, account, folder, session, noSubagents
 //     workflow a graph of other Commands, waits, branches and joins (workflow.js)
 //   once:   for every kind but service: whether a run may start while another still runs, and the cooldown from a run's start
-//   notify: OS (and phone) notice when a run ends well or badly, and when an AI chat run's result needs the person to look
+//   notify: OS (and phone) notice when a run ends well or badly, and when an AI chat run's result asks the person something
+//   job:    { auto, autoSince } for every kind but service: a Job card that names this Command (its jobType) starts it by itself
 // Bypass (every tool call allowed without asking) is the user's own choice: an agent may neither save it nor change a Command that has it.
 import path from 'node:path';
 import { fault } from '../files.js';
@@ -19,6 +20,8 @@ export const ONCE_KINDS = ['shell', 'ade', 'chat', 'workflow'];
 export const AGENTS = ['claude', 'codex', 'cursor'];
 export const MODES = ['plan', 'ask', 'auto', 'bypass'];
 export const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
+// An AI chat Command's whole-turn limit when it does not set one (minutes).
+export const CHAT_TIMEOUT_MIN = 30;
 export const BUILTIN_SERVERS = ['ade_control', 'agent_bus'];
 export const LIMITS = { commands: 200, steps: 30, env: 40, args: 40, script: 100_000, prompt: 50_000, name: 60, text: 300, notes: 4000, depth: 8 };
 const ID = /^[A-Za-z0-9-]{8,64}$/;
@@ -113,8 +116,8 @@ function chat(value, scope, { by, previous }) {
     noSubagents: bool(input.noSubagents),
     // How long a question or an approval card may wait for the person before the turn is stopped and the run fails.
     waitMin: int(input.waitMin, { min: 1, max: 24 * 60, fallback: 30, name: '응답 대기 시간' }),
-    // The whole turn: 0 is no limit.
-    timeoutMin: int(input.timeoutMin, { min: 0, max: 24 * 60, fallback: 0, name: '제한 시간' })
+    // The whole turn: 0 is no limit. A Command that does not say gets 30 minutes, so a stuck turn ends instead of staying "running".
+    timeoutMin: int(input.timeoutMin, { min: 0, max: 24 * 60, fallback: CHAT_TIMEOUT_MIN, name: '제한 시간' })
   };
 }
 
@@ -149,6 +152,10 @@ export function clean(input, { by = 'user', previous = null, newId, now = Date.n
   if (ONCE_KINDS.includes(kind)) {
     const once = object(value.once);
     command.once = { concurrent: bool(once.concurrent), cooldownSec: int(once.cooldownSec, { min: 0, max: 30 * 86_400, fallback: 0, name: '쿨다운' }) };
+    // A Job card naming this Command (jobs.js) starts it by itself once a report lists the task (executor.js queueJobs). Only tasks first reported
+    // after it was turned on: `autoSince` is when, kept while it stays on.
+    const job = object(value.job);
+    if (bool(job.auto)) command.job = { auto: true, autoSince: previous?.job?.auto && Number.isFinite(previous.job.autoSince) ? previous.job.autoSince : now };
   }
   if (kind === 'shell') command.shell = script(value.shell, 'shell');
   if (kind === 'service') {
