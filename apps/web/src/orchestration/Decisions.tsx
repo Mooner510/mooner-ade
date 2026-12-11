@@ -14,7 +14,7 @@ import { PurgeButton } from './Closed';
 import { aboutTask, Command, Evidence, FactTiles, isTyping, LinkChips, Prose, Reply, speakAbout } from './Rich';
 import type { InboxApi, InboxApproval, InboxAsk } from './Inbox';
 import type { LaterApi, useSeen } from './topics-data';
-import { ago, outcomeOf, reportOf, resultCounts, stepAt, stepWords, type Turn, type TurnKind, type Topic } from './topics';
+import { ago, checkOf, currentReport, gapsOf, outcomeOf, reportOf, resultCounts, taskName, type Turn, type TurnKind, type Topic } from './topics';
 import type { Board, Orchestrator } from './store';
 
 export type Looked = ReturnType<typeof useSeen>;
@@ -113,12 +113,14 @@ const Card = memo(function Card(props: CardProps) {
   const purgeRow = (task: { id: string }) => <div className="tp-dec-acts"><PurgeButton orch={orch} ids={[task.id]} start onCancel={() => setPurge(false)} /></div>;
 
   if (turn.t === 'review' && turn.task) {
-    const task = turn.task, report = reportOf(board, task.id), links = [...(task.links ?? []), ...(report && !task.links?.some(link => link.report === report.id) ? [{ label: '보고서', report: report.id }] : [])];
-    // What it was asked to do: the first words of the task its runner was given (the board keeps them while the runner is listed).
-    const asked = turn.asked ?? task.runnerIds.map(id => board.runners.find(item => item.id === id)?.task).find(Boolean);
-    const verdict = report?.verdict, counts = resultCounts(task);
-    // The blocks that show it: the ones it named, else (written before results named them) its report's first numbers and picture.
-    const shown = task.evidence ?? (report && report.blocks > 0 ? { report: report.id, blocks: 'auto' as const } : undefined);
+    // A result reads as a decision does: its name, what is in place now in one line, what the worker said in one more, then only what the user acts on (what
+    // to check, what could not be checked) and the numbers or pictures that show it. What the orchestrator told the runner ("맡긴 일"), an earlier round's
+    // report, and the lines that only say what was not to be done or prove the worker's own step stay on the task's page ("결과 보기").
+    const task = turn.task, report = reportOf(board, task.id), now = currentReport(board, task), links = [...(task.links ?? []), ...(report && !task.links?.some(link => link.report === report.id) ? [{ label: '보고서', report: report.id }] : [])];
+    const line = task.outcome || now?.verdict, summary = task.summary && task.summary.trim() !== line?.trim() ? task.summary : undefined;
+    const check = checkOf(task), gaps = gapsOf(task), counts = resultCounts(task);
+    // The blocks that show it: the ones it named, else (written before results named them) this result's report's first numbers and picture.
+    const shown = task.evidence ?? (now && now.blocks > 0 ? { report: now.id, blocks: 'auto' as const } : undefined);
     // Words about a result go to the orchestrator, and the result leaves the new ones at once (checked, nothing deleted); a send that did not take brings it back.
     const tell = async (text: string) => {
       const fresh = !turn.done && !turn.past;
@@ -131,13 +133,12 @@ const Card = memo(function Card(props: CardProps) {
     const removable = can('orch/task/remove');
     return <article className="tp-qcard tp-res" data-t="review" data-done={turn.done || undefined}>
       {head(turn.done ? '확인함' : '새 결과', ago(task.closedAt ?? task.updatedAt), counts.map(word => <em key={word} className="tp-res-n" data-k={word.startsWith('못') ? 'gap' : word.endsWith('없음') ? 'none' : 'check'}>{word}</em>), true)}
-      <div><h4 className="tp-res-title">{task.title}</h4>
-        {asked && <p className="tp-res-ask" title={asked}><span>맡긴 일</span>{asked}</p>}
-        {verdict && <Prose className="tp-res-verdict" text={verdict} />}
-        {task.summary && <Prose className="tp-res-sum" text={task.summary} />}</div>
-      {task.check && <div className="tp-res-check" data-none={task.check.length ? undefined : ''}><small>확인할 것</small>{task.check.length ? <ul>{task.check.map((item, index) => <li key={index}><Prose text={item} /></li>)}</ul> : <span>없어요. 따로 볼 것이 없다고 했어요</span>}</div>}
-      {task.unverified?.length ? <div className="tp-res-gap"><small>확인하지 못한 것</small><ul>{task.unverified.map((item, index) => <li key={index}><Prose text={item} /></li>)}</ul></div> : null}
-      {shown && <Evidence board={board} orch={orch} evidence={shown} settings={settings} />}
+      <div><h4 className="tp-res-title">{taskName(task.title)}</h4>
+        {line && <Prose className="tp-res-verdict" text={line} />}
+        {summary && <Prose className="tp-res-sum" text={summary} />}</div>
+      {check?.length ? <div className="tp-res-check"><small>확인할 것</small><ul>{check.map((item, index) => <li key={index}><Prose text={item} /></li>)}</ul></div> : null}
+      {gaps?.length ? <div className="tp-res-gap"><small>확인하지 못한 것</small><ul>{gaps.map((item, index) => <li key={index}><Prose text={item} /></li>)}</ul></div> : null}
+      {shown && <Evidence board={board} orch={orch} evidence={shown} settings={settings} noText />}
       <LinkChips links={links} board={board} orch={orch} />
       <Reply sendKey={settings.chatSendKey} draft={turn.key} label="이 결과에 대해 쓰기" placeholder="이 결과에 대해 묻거나 고칠 것을 쓰세요" actions={[{ label: '묻기', run: words => tell(`${aboutTask(task)}에 대해 묻습니다: ${words}`) }, { label: '다시 시키기', run: redo }]} />
       {/* An earlier result of a task that opened again is only read; removing (irreversible) is not beside the check of a new one: it is on the checked result. */}
@@ -231,7 +232,7 @@ const Card = memo(function Card(props: CardProps) {
 // fold in the 확인한 결과 list does; a right arrow would say it goes to another page). A decision and a new result are this same line.
 function TurnLine({ board, inbox, turn, topicName, onOpen }: { board: Board; inbox: InboxApi; turn: Turn; topicName?: string; onOpen(): void }) {
   const ask = turn.ask ? inbox.asks.find(item => item.id === turn.ask) : undefined, approval = turn.approval ? inbox.approvals.find(item => item.approval.requestId === turn.approval) : undefined;
-  const title = turn.t === 'review' ? turn.task?.title : ask ? (requestOf(ask)?.title ?? ask.question) : approval ? `${approvalName(approval.approval)} 실행을 허용할까요?` : jobOf(board, turn);
+  const title = turn.t === 'review' ? taskName(turn.task?.title ?? '') : ask ? (requestOf(ask)?.title ?? ask.question) : approval ? `${approvalName(approval.approval)} 실행을 허용할까요?` : jobOf(board, turn);
   const when = turn.later ? '나중에' : turn.t === 'review' ? (turn.since ? ago(turn.since) : '') : waited(turn.since);
   // A result's line says how it came out and what is left for the user, so it can be cleared or picked out without opening it.
   const outcome = turn.t === 'review' && turn.task ? outcomeOf(board, turn.task) : '', counts = turn.t === 'review' && turn.task ? resultCounts(turn.task) : [];

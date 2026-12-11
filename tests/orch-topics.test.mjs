@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { buildTopics, buildTurns, withTurns, isTidy, placeOf, parseBrief, subState, subSummary, ago, markOf, stepAt, stepWords, outcomeOf, resultCounts, stepsOf, roundOf, workAt, resultsOf, seatOf, resultLine } from '../apps/web/src/orchestration/topics.ts';
+import { buildTopics, buildTurns, withTurns, isTidy, placeOf, parseBrief, subState, subSummary, ago, markOf, stepAt, stepWords, outcomeOf, resultCounts, currentReport, routineGap, proofCheck, checkOf, gapsOf, taskName, stepsOf, roundOf, workAt, resultsOf, seatOf, resultLine } from '../apps/web/src/orchestration/topics.ts';
 
 const T = 1_000_000;
 const task = (id, status, more = {}) => ({ id, title: `일 ${id}`, status, steps: [], runnerIds: [], reportIds: [], createdAt: T, updatedAt: T, ...more });
@@ -188,6 +188,29 @@ test('행이 열지 않고 말하는 것: 지금 단계, 결과 한 줄, 확인�
   assert.deepEqual(resultCounts({ check: ['a', 'b'], unverified: ['c'] }), ['확인할 것 2', '못 한 것 1']);
   assert.deepEqual(resultCounts({ check: [] }), ['확인할 것 없음']);
   assert.deepEqual(resultCounts({}), [], 'written before: nobody said, so nothing is claimed');
+});
+
+test('새 결과 카드는 지금 회차의 것과 사용자가 할 일만 보인다', () => {
+  // 실제 장부의 사례: 다시 열린 작업(병합 회차)의 카드에 앞 회차 보고서 결론이 남았다("pre 빌드는 시작하지 못했습니다" 위에 "pre 빌드 성공" 요약).
+  const head = (id, verdict, at) => ({ id, taskId: 'a', title: '', verdict, by: { kind: 'runner' }, createdAt: at, updatedAt: at, blocks: 1 });
+  const reports = [head('old', 'pre 빌드는 시작하지 못했습니다.', 10)];
+  const reopened = { id: 'a', summary: 'pre 빌드 성공: pre.47.', results: [{ at: 9, status: 'done', report: 'old' }] };
+  assert.equal(currentReport({ reports }, reopened), undefined, 'an earlier round\'s report is not this result\'s');
+  assert.equal(outcomeOf({ reports }, reopened), 'pre 빌드 성공: pre.47.', 'so the line falls back to the newer summary');
+  assert.equal(currentReport({ reports: [...reports, head('new', '빌드 성공', 20)] }, reopened)?.id, 'new');
+  assert.equal(outcomeOf({ reports }, { id: 'a', summary: '요약' }), 'pre 빌드는 시작하지 못했습니다.', 'a task that never reopened still reads its report');
+  assert.equal(outcomeOf({ reports }, { ...reopened, outcome: '설정에 되돌아가기 버튼이 있음' }), '설정에 되돌아가기 버튼이 있음', 'what is in place comes first');
+  // 실제 문구: 시킨 대로 하지 않은 일은 빠지고, 못 한 일은 남는다.
+  for (const line of ['배포·릴리스는 하지 않았습니다(요청대로)', '지시대로 원격 브랜치·워크트리는 지우지 않음', '병합 뒤 master에서 시험을 다시 돌리지 않음', 'pre 빌드 워크플로는 실행하지 않았습니다', '원격 브랜치는 삭제됨, 로컬 워크트리 브랜치는 정리하지 않음']) assert.equal(routineGap(line), true, line);
+  for (const line of ['새 베타를 배포하지 않아 폰에서 0.17.0 업데이트가 되는지는 아직 확인하지 못했다', 'pre 빌드를 실제로 받아 설치·되돌아가기 동작은 확인하지 않음(앱 재시작은 시키지 않음)', '실제 폰 화면은 보지 못했다', '③ 화면 브랜치 feat/orch-work-tabs는 이번 병합을 아직 받지 않았고 PR도 열지 않음', '#570은 master에 없습니다: 병합하지 않았고 노트에도 없습니다']) assert.equal(routineGap(line), false, line);
+  for (const line of ['PR #575 상태가 MERGED인지', 'git log master: 병합 커밋 80446c5e', 'GitHub PR #576: Merged 상태, 병합 커밋 ca65e076', "master 최신 커밋이 0fdbb170 'Merge pull request #559'인지"]) assert.equal(proofCheck(line), true, line);
+  for (const line of ['설정 > 정보에서 pre-beta 받기를 눌러 pre.47이 깔리는지', '폰에서 원격 접속 플러그인을 0.17.0으로 올린 뒤 토글이 보이는지']) assert.equal(proofCheck(line), false, line);
+  const merged = { check: ['PR #575 상태가 MERGED인지'], unverified: ['배포·릴리스는 하지 않았습니다(요청대로)', '실제 폰 화면은 보지 못했다'] };
+  assert.deepEqual(checkOf(merged), []);
+  assert.deepEqual(gapsOf(merged), ['실제 폰 화면은 보지 못했다']);
+  assert.deepEqual(resultCounts(merged), ['확인할 것 없음', '못 한 것 1'], 'the counts are what the card shows');
+  assert.equal(taskName('「러너가 GH_TOKEN을 모르는 원인」 결과(작업 5383d74c)에 대해 묻습니다: 토큰은?'), '「러너가 GH_TOKEN을 모르는 원인」 결과에 대해 묻습니다: 토큰은?');
+  assert.equal(taskName('베타 배포'), '베타 배포');
 });
 
 test('닫힌 일은 그 러너가 다음 일을 하거나 물어도 닫힌 그대로다: 끝남은 끝남, 실패도 끝남', () => {
