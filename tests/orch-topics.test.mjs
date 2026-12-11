@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { buildTopics, buildTurns, withTurns, isTidy, placeOf, parseBrief, subState, subSummary, ago, markOf, stepAt, stepWords, outcomeOf, resultCounts, currentReport, routineGap, proofCheck, checkOf, gapsOf, taskName, stepsOf, roundOf, workAt, resultsOf, seatOf, resultLine } from '../apps/web/src/orchestration/topics.ts';
+import { buildTopics, buildTurns, withTurns, isTidy, placeOf, parseBrief, subState, subSummary, ago, markOf, stepAt, stepWords, outcomeOf, resultCounts, currentReport, routineGap, proofCheck, checkOf, gapsOf, taskName, stepsOf, roundOf, workAt, resultsOf, seatOf, resultLine, doneLines } from '../apps/web/src/orchestration/topics.ts';
 
 const T = 1_000_000;
 const task = (id, status, more = {}) => ({ id, title: `일 ${id}`, status, steps: [], runnerIds: [], reportIds: [], createdAt: T, updatedAt: T, ...more });
@@ -101,6 +101,21 @@ test('Next 절은 오케스트레이터가 적은 순서 그대로 읽고(번호
   const none = parseBrief('# 제목\n\n한 줄.\n\n## Open\n- 영상 길이');
   assert.deepEqual(none.next, []);
   assert.equal(none.def, '한 줄.', 'a numbered line is a list item, not a free line');
+});
+
+test('Done 절은 날짜와 글로 읽고 정의를 가리지 않으며, 내용 탭은 아직 안 합친 것부터 최근 순으로 보여 준다', () => {
+  const text = '# 베타\n\n베타를 내보내는 일.\n\n## Done\n- 2026-12-08 beta20 노트 보완\n- 2026-12-10 beta27 배포됨\n- 날짜 없는 줄\n\n## Open\n- Hub 노트';
+  const brief = parseBrief(text);
+  assert.equal(brief.def, '베타를 내보내는 일.', 'the Done section is no free line');
+  assert.deepEqual(brief.done, [{ at: '2026-12-08', text: 'beta20 노트 보완' }, { at: '2026-12-10', text: 'beta27 배포됨' }, { text: '날짜 없는 줄' }]);
+  assert.equal(brief.empty, false);
+  const at = new Date(2026, 11, 11, 9).getTime();
+  const topic = { subs: [], record: { done: [{ at, text: 'PR #578 병합' }, { at, text: 'beta27 배포됨' }] } };
+  assert.deepEqual(doneLines(topic, brief, { reports: [] }, false).map(line => `${line.at ?? ''} ${line.text}`), ['2026-12-11 beta27 배포됨', '2026-12-11 PR #578 병합', ' 날짜 없는 줄', '2026-12-08 beta20 노트 보완'], 'a line said again counts once, at its newest');
+  // Narrowed to one task, or no Done yet: the task's own results (the conclusion of each finished one).
+  const task = { id: 't1', title: '일', status: 'done', steps: [], runnerIds: [], reportIds: [], summary: '탭을 둘로 줄였습니다. 시험도 했습니다.', createdAt: at, updatedAt: at, closedAt: at };
+  assert.deepEqual(doneLines({ subs: [{ task }], record: undefined }, parseBrief(''), { reports: [] }, false), [{ at: '2026-12-11', text: '탭을 둘로 줄였습니다.' }]);
+  assert.deepEqual(doneLines({ subs: [{ task }], record: topic.record }, brief, { reports: [] }, true).map(line => line.text), ['탭을 둘로 줄였습니다.']);
 });
 
 test('작은 말들', () => {

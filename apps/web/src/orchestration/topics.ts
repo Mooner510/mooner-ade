@@ -160,14 +160,16 @@ export type Brief = {
   def: string; why: string[]; look: string[]; decided: { text: string; by: 'me' | 'assumed' | null }[]; map: string[]; open: string[]; learned: string[]; pitfalls: string[];
   // `next`: what the topic does next, in the order the orchestrator set (## Next); empty when it wrote none (the 작업 tab says so, it invents no order).
   next: string[]; empty: boolean;
+  // `done`: what is in place, oldest first (## Done, one dated line per finished result: topics.js mergeDone); `at` is its day (YYYY-MM-DD) when the line has one.
+  done: { at?: string; text: string }[];
 };
 // A list item: a bullet, or a numbered line ("1. …", as ## Next is written).
 const ITEM = /^\s*(?:[-*]|\d+[.)])\s+(.*)$/;
 const bullets = (text: string) => text.split('\n').map(line => ITEM.exec(line)?.[1]?.trim()).filter((line): line is string => Boolean(line));
 const BY_ME = /\s*\((?:the user said so|사용자[^)]*)\)\s*$/i, BY_GUESS = /\s*\((?:assumed|가정[^)]*)\)\s*$/i;
-const SECTIONS: Record<string, keyof Brief | 'touched'> = { why: 'why', look: 'look', map: 'map', decided: 'decided', learned: 'learned', pitfalls: 'pitfalls', open: 'open', next: 'next', touched: 'touched' };
+const SECTIONS: Record<string, keyof Brief | 'touched'> = { done: 'done', why: 'why', look: 'look', map: 'map', decided: 'decided', learned: 'learned', pitfalls: 'pitfalls', open: 'open', next: 'next', touched: 'touched' };
 export function parseBrief(text: string): Brief {
-  const out: Brief = { def: '', why: [], look: [], decided: [], map: [], open: [], learned: [], pitfalls: [], next: [], empty: true }, touched: string[] = [];
+  const out: Brief = { def: '', why: [], look: [], decided: [], map: [], open: [], learned: [], pitfalls: [], next: [], done: [], empty: true }, touched: string[] = [];
   const parts = String(text ?? '').replace(/\r\n?/g, '\n').split(/\n(?=## )/), head: string[] = [];
   for (const part of parts) {
     const match = /^## (\w+)[ \t]*\n?([\s\S]*)$/.exec(part), field = match ? SECTIONS[match[1]!.toLowerCase()] : undefined;
@@ -183,13 +185,14 @@ export function parseBrief(text: string): Brief {
     });
     else if (field === 'touched') touched.push(...list);
     else if (field === 'next') out.next = list;
+    else if (field === 'done') out.done = list.map(line => { const day = /^(\d{4}-\d{2}-\d{2})\s+(.*)$/.exec(line); return day ? { at: day[1]!, text: day[2]! } : { text: line }; });
     else if (field === 'why' || field === 'look' || field === 'map' || field === 'open' || field === 'learned' || field === 'pitfalls') out[field] = list.length || field === 'open' || field === 'learned' || field === 'pitfalls' ? list : body.split(/\n{2,}/).map(item => item.trim()).filter(Boolean);
   }
   const free = head.filter(Boolean).join('\n\n').split(/\n{2,}/).map(item => item.replace(/\s*\n\s*/g, ' ').trim()).filter(Boolean);
   // The first free line is the one-line definition (the summary's first line); the rest tells why.
   if (free.length) { out.def = free[0]!; if (!out.why.length) out.why = free.slice(1); }
   if (!out.map.length) out.map = touched;
-  out.empty = !out.def && !out.why.length && !out.look.length && !out.decided.length && !out.map.length && !out.open.length;
+  out.empty = !out.def && !out.why.length && !out.look.length && !out.decided.length && !out.map.length && !out.open.length && !out.done.length;
   return out;
 }
 
@@ -281,6 +284,21 @@ export function resultLine(board: Pick<Board, 'reports'>, result: WorkResult) {
   const verdict = result.past ? (result.report ? board.reports.find(item => item.id === result.report)?.verdict : undefined) : reportOf(board, result.task.id)?.verdict;
   const text = verdict || (/^(.+?[.!?。])(?=\s|$)/.exec((result.task.summary ?? '').replace(/\s+/g, ' ').trim())?.[1] ?? (result.task.summary ?? '').replace(/\s+/g, ' ').trim());
   return text.length > 160 ? `${text.slice(0, 159)}…` : text;
+}
+const pad2 = (value: number) => String(value).padStart(2, '0');
+export const dayOf = (at: number) => { const date = new Date(at); return `${date.getFullYear()}-${pad2(date.getMonth() + 1)}-${pad2(date.getDate())}`; };
+export type DoneLine = { at?: string; text: string };
+// What is in place, newest first: the lines of ## Done, then what finished since the last fold (the record's `done`, not folded in yet). A piece of work narrowed
+// to one task, or one whose overview has no Done yet, reads its own results instead (the conclusion of each, its day).
+export function doneLines(topic: Topic, brief: Brief, board: Pick<Board, 'reports'>, narrowed: boolean): DoneLine[] {
+  const seen = new Set<string>(), out: DoneLine[] = [];
+  const add = (line: DoneLine) => { const key = line.text.replace(/\s+/g, ' ').trim().toLowerCase(); if (!key || seen.has(key)) return; seen.add(key); out.push(line); };
+  if (!narrowed) {
+    for (const item of [...(topic.record?.done ?? [])].reverse()) add({ at: dayOf(item.at), text: item.text });
+    for (const item of [...brief.done].reverse()) add(item);
+  }
+  if (!out.length) for (const result of resultsOf(topic)) if (result.task.status === 'done') add({ at: dayOf(result.at), text: resultLine(board, result) });
+  return out;
 }
 // The runner on the piece of work now (the card's seat chip): the live one that worked last.
 // The task a runner works on, among the topic's own.
