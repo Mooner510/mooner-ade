@@ -5,6 +5,7 @@ import { api } from '../api';
 import { speak } from './speak';
 import type { DiffLayoutChoice, Settings } from '../Editor';
 import { Icon } from '../Icon';
+import { Markdown } from '../Markdown';
 import { ReportBlocks } from './ReportBlocks';
 import { useReport } from './ReportViewer';
 import { findReport, findTask, openItem, type Board, type Fact, type Link, type Orchestrator } from './store';
@@ -91,3 +92,12 @@ export const speakAbout = async (orch: Pick<Orchestrator, 'id' | 'chatId'>, task
   return sent;
 };
 export const aboutTask = (task: { id: string; title: string }) => `「${task.title}」 결과(작업 ${task.id.slice(0, 8)})`;
+
+// A path written in backticks (`src/app.ts:42`) is a file of the project: it becomes the chat's file chip (click: open, choose the editor), as [[file:...]] does.
+// Only what looks like a path: a slash, or a name with an extension; a bare word or a command stays code.
+const PATH_IN_CODE = /`((?:[\w.@-]+\/)+[\w.@-]*|[\w@-][\w.@-]*\.[A-Za-z][A-Za-z0-9]{0,7})(?::\d+(?::\d+)?)?`/g;
+export const chipPaths = (text: string) => text.replace(PATH_IN_CODE, (whole, _path: string) => `[[file:${whole.slice(1, -1)}]]`);
+// Text of a card or a report, drawn as the chat draws a reply: file chips, links, code, pictures. `block` keeps the card's own text style.
+export function Prose({ text, className }: { text: string; className?: string }) {
+  return <div className={className}><Markdown text={chipPaths(text)} assistantReply /></div>;
+}
