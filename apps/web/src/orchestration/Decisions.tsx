@@ -302,7 +302,9 @@ export const TurnList = memo(function TurnList(props: DeckProps & { turns: Turn[
 export const TurnCard = memo(function TurnCard(props: CardProps) {
   const { orch, board, inbox, settings, turn } = props;
   const ask = turn.ask ? inbox.asks.find(item => item.id === turn.ask) : undefined;
-  const runnerId = turn.runnerId ?? (ask?.from.kind === 'runner' ? ask.from.id : undefined), runner = runnerId ? board.runners.find(item => item.id === runnerId) : undefined;
+  // A result has no runner of its own on the turn: its task's last runner wrote it (the orchestrator's home project may not read files: `ide/resolve` is refused there).
+  const taskRunner = [...(turn.task?.runnerIds ?? [])].reverse().find(id => board.runners.some(item => item.id === id));
+  const runnerId = turn.runnerId ?? (ask?.from.kind === 'runner' ? ask.from.id : undefined) ?? taskRunner, runner = runnerId ? board.runners.find(item => item.id === runnerId) : undefined;
   const projectId = runner?.projectId ?? '', chatId = runner?.chatId ?? orch.chatId, label = settings.chatFileChipLabel;
   const chat = useMemo(() => ({ projectId, chatId, enabled: settings.interactiveUi, fileChipLabel: label, sendTo: orch.chatId }), [projectId, chatId, settings.interactiveUi, label, orch.chatId]);
   return <ChatUiContext.Provider value={chat}><Card {...props} /></ChatUiContext.Provider>;

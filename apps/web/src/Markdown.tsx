@@ -29,12 +29,12 @@ function FileChip({ file }: { file: FileRef }) {
   const name = file.path.split('/').pop() || file.path;
   const suffix = file.line ? `:${file.line}${file.column ? `:${file.column}` : ''}` : file.folder ? '/' : '';
   const fullLabel = file.path + suffix;
-  const open = () => requestOpen({ ...file, chatId: chat?.chatId });
+  const open = (event?: { shiftKey: boolean; altKey: boolean }) => requestOpen({ ...file, chatId: chat?.chatId, ...(event && (event.shiftKey || event.altKey) && { menu: true }) });
   const label = chat?.fileChipLabel === 'name' ? name + suffix : fullLabel;
   // A span, not a button: a button is always an atomic box, so a long path jumped to its own line. A span flows and wraps with the text around it; <wbr> lets it wrap at the slashes.
   // A file that is not there (a path the AI guessed, or a file since deleted) shows a red ✕ for its icon; a click still opens the menu, which says it is unknown.
   const missing = useFileExists({ projectId: chat?.projectId, chatId: chat?.chatId, path: file.path }, Boolean(chat)) === false;
-  return <span role="button" tabIndex={0} className="md-file" data-missing={missing || undefined} title={missing ? `${fullLabel}\n알 수 없는 파일` : `${fullLabel}\n클릭하여 열기`} aria-label={missing ? `${fullLabel} 알 수 없는 파일` : `${fullLabel} 열기`} onClick={open} onKeyDown={event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); open(); } }}>{missing ? <span className="md-file-missing"><Icon name="x" size={13} /></span> : <FileIcon name={name} folder={file.folder} />}<span>{label.split('/').flatMap((part, i) => i ? ['/', <wbr key={i} />, part] : [part])}</span></span>;
+  return <span role="button" tabIndex={0} className="md-file" data-missing={missing || undefined} title={missing ? `${fullLabel}\n알 수 없는 파일` : `${fullLabel}\n클릭하여 열기`} aria-label={missing ? `${fullLabel} 알 수 없는 파일` : `${fullLabel} 열기`} onClick={open} onKeyDown={event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); open(event); } }}>{missing ? <span className="md-file-missing"><Icon name="x" size={13} /></span> : <FileIcon name={name} folder={file.folder} />}<span>{label.split('/').flatMap((part, i) => i ? ['/', <wbr key={i} />, part] : [part])}</span></span>;
 }
 function ColorChip({ label }: { label: string }) {
   const color = swatchColor(label);

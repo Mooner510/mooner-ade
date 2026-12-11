@@ -2494,7 +2494,7 @@ async function route(action, input, project, plugin = null) {
         const relative = path.relative(workspace.root, target);
         if (!relative) return { path: target, open };
         const inProject = relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative);
-        return { path: target, open, editor: inProject
+        return { path: target, open, base: workspace.root, editor: inProject
           ? { file: relative.split(path.sep).join('/') }
           : { folder: await fs.realpath(path.dirname(target)).catch(() => path.dirname(target)), file: path.basename(target) } };
       }

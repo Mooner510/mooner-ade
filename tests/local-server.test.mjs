@@ -878,10 +878,10 @@ test('IDE paths resolve from the chat worktree or project and can be copied as a
   assert.deepEqual(await call('ide/resolve', { path: target, chatId }), { path: target, open: opens });
   assert.deepEqual(await call('ide/resolve', { path: inWorktree }), { path: join(repo, inWorktree), open: opens });
   assert.deepEqual(await call('ide/resolve', { path: join(repo, inWorktree), editor: true }), {
-    path: join(repo, inWorktree), open: opens, editor: { file: 'src/b.ts' }
+    path: join(repo, inWorktree), open: opens, base: repo, editor: { file: 'src/b.ts' }
   });
   assert.deepEqual(await call('ide/resolve', { path: inWorktree, chatId, editor: true }), {
-    path: target, open: opens, editor: { folder: join(worktree, 'src'), file: 'b.ts' }
+    path: target, open: opens, base: repo, editor: { folder: join(worktree, 'src'), file: 'b.ts' }
   });
   assert.deepEqual(await call('ide/resolve', { path: '.' }), { path: repo, open: { browser: false, program: false } }, 'a folder has no browser or default program entry');
   assert.deepEqual(await call('ide/resolve', { path: 'gone.html' }), { path: join(repo, 'gone.html'), open: { browser: false, program: false }, missing: true }, 'a file that is not there offers nothing and is marked missing');

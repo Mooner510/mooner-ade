@@ -6,6 +6,7 @@ import { api, basename } from '../api';
 import { can } from '../transport';
 import { Icon, IconButton } from '../Icon';
 import { Markdown } from '../Markdown';
+import { chipPaths } from './chip-paths';
 import type { Board, BoardClaim, BoardProject } from './store';
 import type { ContextMode } from './settings';
 
@@ -71,7 +72,7 @@ export const ProjectDetail = memo(function ProjectDetail({ board, project, onClo
             : <span className="orch-actions"><button type="button" className="secondary" disabled={busy} onClick={() => setDraft(null)}>취소</button><button type="button" className="primary" disabled={busy || draft.length > NOTES_MAX} onClick={save}>저장</button></span>}
         </header>
         {draft !== null ? <textarea className="orch-notes-edit" aria-label="프로젝트 메모" value={draft} maxLength={NOTES_MAX} autoFocus spellCheck={false} onChange={event => setDraft(event.target.value)} onKeyDown={event => { if ((event.metaKey || event.ctrlKey) && event.key === 's') { event.preventDefault(); save(); } }} />
-          : saved?.notes.trim() ? <div className="orch-notes-text"><Markdown text={saved.notes} assistantReply /></div> : <p className="orch-muted">{saved ? '아직 메모가 없어요. 러너가 일하며 알아낸 것을 여기에 남깁니다.' : ''}</p>}
+          : saved?.notes.trim() ? <div className="orch-notes-text"><Markdown text={chipPaths(saved.notes)} assistantReply /></div> : <p className="orch-muted">{saved ? '아직 메모가 없어요. 러너가 일하며 알아낸 것을 여기에 남깁니다.' : ''}</p>}
       </section>
       {claims.length > 0 && <section className="orch-claims" aria-label="선점"><header><h3 title="러너가 고치기 전에 알린 파일과 폴더예요. 다른 러너는 이곳을 피합니다. 일이 멈췄는데 남아 있으면 풀어 주세요">고치는 중인 파일</h3><small>{claims.length}</small></header>
         <ul>{claims.map(claim => <li key={claim.id} data-mine={claim.mine || undefined}>

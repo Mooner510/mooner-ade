@@ -13,7 +13,7 @@ export const ideIcon = (ide: Pick<IdeInfo, 'id' | 'kind'>): IconName =>
             : ide.kind === 'jetbrains' ? 'jetbrains'
               : ide.kind === 'vscode' ? 'vscode' : 'code';
 // The server turns file references (including paths outside the project) into absolute paths before opening them.
-export type OpenTarget = { path: string; line?: number; column?: number; folder?: boolean; chatId?: string };
+export type OpenTarget = { path: string; line?: number; column?: number; folder?: boolean; chatId?: string; menu?: boolean };
 
 let cached: { at: number; value: Promise<IdeList> } | null = null;
 // Detection reads the disk, so the answer is reused for half a minute (the server keeps its own copy for the same time).
