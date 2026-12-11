@@ -69,7 +69,7 @@ export type Preview =
 // A Job card (server jobs.js): a task a run reported, where it stands, the Command that takes it, the runs started for it.
 export type JobTask = { id: string; status: string; title: string; action: string; due: string; priority: string; jobType?: string; sources?: { label: string; url?: string }[]; blockedBy?: string[] };
 export type JobStatus = 'new' | 'progress' | 'done' | 'failed';
-export type Job = { sourceId: string; id: string; task: JobTask; status: JobStatus; current: boolean; firstSeen: number; lastSeen: number; blocked: string[]; handler?: { id: string; name: string }; runs: { commandId: string; runId: string; status: RunStatus; startedAt: number; endedAt?: number; artifacts?: number }[] };
+export type Job = { sourceId: string; id: string; task: JobTask; status: JobStatus; current: boolean; mark?: 'done' | 'hidden'; firstSeen: number; lastSeen: number; blocked: string[]; handler?: { id: string; name: string }; runs: { commandId: string; runId: string; status: RunStatus; startedAt: number; endedAt?: number; artifacts?: number }[] };
 export type Instance = { id: string; startedAt: number; trigger: string; pid?: number; restarts?: number; cwd?: string; lastLine: string; chat?: Run['chat']; terminal?: { projectId: string; id: string } };
 export type Summary = { running: number; last?: { id: string; status: RunStatus; startedAt: number; endedAt?: number; outcome?: Outcome; title?: string; ask?: string; pending?: boolean }; cooldownUntil?: number; unseen?: number };
 // What waits for the person to decide, across every Command (sched/inbox).
@@ -98,6 +98,7 @@ export const schedRunnable = schedControl;
 export const schedActable = schedControl;
 export const schedConfirmable = schedControl;
 export const schedJobStartable = schedControl;
+export const schedJobEditable = schedControl;
 export const schedSessionResettable = schedControl;
 export const schedDecidable = schedControl;
 export const schedInboxable = schedHere;

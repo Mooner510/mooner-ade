@@ -275,18 +275,37 @@ export function createSchedulerStore({ root, now = Date.now, newId = randomUUID,
       await save(file('state.json'), current);
       return gone;
     }),
-    // The tasks the runs of a Command reported (jobs.js): { report: { runId, at } | null, items: { [taskId]: { task, firstSeen, lastSeen, seen, runs: [{ commandId, runId, startedAt }] } } }.
+    // The tasks the runs of a Command reported (jobs.js): { report: { runId, at } | null, items: { [taskId]: { task, firstSeen, lastSeen, seen, runs: [{ commandId, runId, startedAt }], mark?, markedAt? } } }.
     jobsOf: async commandId => structuredClone((await state()).jobs?.[commandId] ?? { report: null, items: {} }),
     jobsRecord: (commandId, runId, tasks, at) => write(async () => {
       const current = await state(), held = current.jobs?.[commandId] ?? { report: null, items: {} };
       held.items = Object.assign(Object.create(null), held.items);
-      for (const task of tasks) { const old = held.items[task.id]; held.items[task.id] = { task, firstSeen: old?.firstSeen ?? at, lastSeen: at, seen: runId, runs: old?.runs ?? [] }; }
+      for (const task of tasks) { const old = held.items[task.id]; held.items[task.id] = { task, firstSeen: old?.firstSeen ?? at, lastSeen: at, seen: runId, runs: old?.runs ?? [], ...(old?.mark && { mark: old.mark, markedAt: old.markedAt }) }; }
       held.report = { runId, at };
       // Past the limit the ones the latest report no longer lists go, oldest first.
       const extra = Object.keys(held.items).length - JOB_LIMITS.kept;
       if (extra > 0) for (const [id] of Object.entries(held.items).filter(([, item]) => item.seen !== runId).sort((a, b) => a[1].lastSeen - b[1].lastSeen).slice(0, extra)) delete held.items[id];
       current.jobs = { ...current.jobs, [commandId]: held };
       await save(file('state.json'), current);
+    }),
+    // Takes cards away: the ids given, or (ids null) every card the latest report no longer lists. A later report that lists one again brings it back.
+    // Answers the ids removed.
+    jobsRemove: (commandId, ids) => write(async () => {
+      const current = await state(), held = current.jobs?.[commandId];
+      if (!held) return [];
+      const gone = Object.entries(held.items).filter(([id, item]) => ids ? ids.includes(id) : item.seen !== held.report?.runId).map(([id]) => id);
+      if (!gone.length) return [];
+      for (const id of gone) delete held.items[id];
+      await save(file('state.json'), current);
+      return gone;
+    }),
+    // What the person (or an agent) decided about a card, kept across reports: `done` shows it done, `hidden` keeps it out of the list; null clears it.
+    jobMark: (commandId, taskId, mark, at) => write(async () => {
+      const current = await state(), items = current.jobs?.[commandId]?.items;
+      if (!items || !Object.hasOwn(items, taskId)) return false;
+      if (mark) Object.assign(items[taskId], { mark, markedAt: at }); else { delete items[taskId].mark; delete items[taskId].markedAt; }
+      await save(file('state.json'), current);
+      return true;
     }),
     jobAddRun: (commandId, taskId, ref) => write(async () => {
       const current = await state(), items = current.jobs?.[commandId]?.items;

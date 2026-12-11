@@ -274,7 +274,10 @@ test('remote scheduler requests retain their required fields while plugin v4 sta
   assert.deepEqual(remote.request('sched/job/start', { id: 'c', taskId: 't', sourceId: 's', force: true, extra: true }),
     { id: 'c', taskId: 't', sourceId: 's', force: true });
   assert.deepEqual(remote.request('sched/session/reset', { id: 'c', extra: true }), { id: 'c' });
-  for (const action of ['sched/confirm', 'sched/artifact', 'sched/jobs', 'sched/job/start', 'sched/session/reset']) {
+  assert.deepEqual(remote.request('sched/jobs', { id: 'c', hidden: true, extra: true }), { id: 'c', hidden: true });
+  assert.deepEqual(remote.request('sched/job/mark', { id: 'c', taskId: 't', mark: 'hidden', sourceId: 's', extra: true }), { id: 'c', taskId: 't', mark: 'hidden', sourceId: 's' });
+  assert.deepEqual(remote.request('sched/job/remove', { id: 'c', taskIds: ['t'], stale: false, sourceId: 's', extra: true }), { id: 'c', taskIds: ['t'], stale: false, sourceId: 's' });
+  for (const action of ['sched/confirm', 'sched/artifact', 'sched/jobs', 'sched/job/start', 'sched/job/mark', 'sched/job/remove', 'sched/session/reset']) {
     assert.equal(v4.workspace.request(action, { id: 'c' }), null, action);
   }
 });
