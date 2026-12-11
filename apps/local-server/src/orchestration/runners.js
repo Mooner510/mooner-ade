@@ -37,7 +37,7 @@ import { chatGit, digestEvents, finishLine, finishPolicy, hasRemotes, judge, sta
 import { refreshUserToken, sharedPushLogin } from '../git-auth.js';
 import { LIMITS, effective } from './settings.js';
 import { extraFolder, projectFolder } from './access.js';
-import { knowledgeLine, knowledgeView } from './knowledge.js';
+import { knowledgeLookup, knowledgeView, lookupLine, lookupQuery, lookupView } from './knowledge.js';
 // runner_start's project for work outside every project (host.scratch: <data>/orchestration/scratch/<orchestrator id>).
 export const SCRATCH = 'scratch';
 import { defineTool, toolsFor } from './tools.js';
@@ -47,8 +47,9 @@ import { TOPIC, createTopics, doneCount, lineOf } from './topics.js';
 import { adviceOf } from './advice.js';
 import { liveSubagents } from './subagents.js';
 import { dropNext, leftNote, pick } from './ledger.js';
-import { THIN, changesSince, primerText, swapDue } from './thin.js';
+import { THIN, changesSince, primerText, sessionBase, swapDue } from './thin.js';
 import { efficiencyOf, firstRequest, prefixOf } from './stats.js';
+import { fitOverview } from './overview-fit.js';
 import { createStartGate, gateKeyOf } from './start-gate.js';
 import { IDLE_DONE_MS, RECHECK_KEPT_MS, keepReason } from './lifecycle.js';
 import { createLiveLines } from './live-line.js';
@@ -145,7 +146,9 @@ const seen = text => createHash('sha256').update(text).digest('hex').slice(0, 16
 const NOTES_CHANGED = 'The project notes changed since you last got them. Their start now (notes_read gives all):';
 // Said where the orchestrator writes its reply: measured with a small orchestrator, two independent parts went to one runner twice and the user
 // was never told why, though the prompt asks for it. The reminder at the moment of the reply is what a small model follows.
-const ONE_RUNNER_WHY = 'If the user asked for parts that could have run apart and you gave them all to this one runner, say why in a few words in your reply.';
+const ONE_RUNNER_WHY = 'Parts that do not need each other\'s result run on runners of their own at the same time (the same files or subject is no reason to keep them together where runners have worktrees). If you gave them all to this one runner, say why in a few words in your reply: which part needs which.';
+// Steps added for a runner that works wait behind what it is doing: said where the choice is made.
+const BEHIND_STEPS = ' If these steps are separate work that does not need what it is doing now, they should not wait here: start a runner of their own on the same task (runner_start with task_id).';
 // runner_start's and runner_send's new_task: the task made in the same call.
 const newTask = draft => {
   if (!draft || typeof draft !== 'object' || Array.isArray(draft)) throw fault('INVALID_INPUT', '"new_task" is { title, steps }.');
@@ -173,6 +176,7 @@ export function createRunners({ store, host, now = Date.now, newId = randomUUID,
   const liveLines = createLiveLines({ changed: () => host.changed(), setTimer, clearTimer });
   const idleTold = new Map(); // runner id -> the turn end it was reminded about while idle with steps open
   const heard = new Map(); // runner id -> the time of the last turn end this server handled (a catch-up does not count one twice)
+  const waitsOwn = new Map(); // runner id -> the turn end not told yet, because the runner still waited for its own background work (turnEnd, tick)
   // How the context rules apply in a project (docs/plan/ORCH_CONTEXT_PACK_20261208.md): its own switch (notes.js prefs), else the app-wide one (settings.js).
   // 'off' is the behavior from before the mailbox: a message to a working runner is folded into its turn.
   async function modeOf(root) {
@@ -258,11 +262,13 @@ export function createRunners({ store, host, now = Date.now, newId = randomUUID,
     return `could not run: its ${runner.agent} account${id ? ` ${id}${view?.label ? ` ("${clip(view.label, 40).replaceAll('"', "'")}")` : ''}` : ''} is not signed in (the login expired). This is not an error of the runner: only the user can sign in again. ${others.length ? `Meanwhile you can move it to another account the user allowed for runners (${others.join(', ')}) with runner_set account (nothing of the conversation is lost) and send it its task again with runner_send, or leave it and tell the user in one line that this account needs a sign-in` : 'No other account is allowed for runners: tell the user in one line that this account needs a sign-in'}`;
   }
   // A runner's turn ended (its chat's result event, or one found later that nobody heard: catchUp). Counted once: `lastResultAt` is the end it counted.
-  async function turnEnd(mine, projectId, chatId, event) {
+  // `held`: the end was counted when it came and only its notice was kept back (waitsOwn): it is told now, not counted again.
+  async function turnEnd(mine, projectId, chatId, event, { held = false } = {}) {
     stalled.delete(mine.runnerId);
     const endedAt = Number.isFinite(event.at) ? event.at : now();
     heard.set(mine.runnerId, Math.max(heard.get(mine.runnerId) ?? 0, endedAt));
-    const runner = await patch(mine.orchId, mine.runnerId, item => ({ turns: (item.turns ?? 0) + 1, costUsd: Number.isFinite(event.costUsd) ? event.costUsd : item.costUsd ?? 0, ...(host.chat(projectId, chatId)?.state().tokens && { tokens: host.chat(projectId, chatId).state().tokens }), lastTurnAt: now(), lastResultAt: endedAt, lastStatus: event.status }));
+    const runner = held ? (await store.ledger(mine.orchId)).runners.find(item => item.id === mine.runnerId)
+      : await patch(mine.orchId, mine.runnerId, item => ({ turns: (item.turns ?? 0) + 1, costUsd: Number.isFinite(event.costUsd) ? event.costUsd : item.costUsd ?? 0, ...(host.chat(projectId, chatId)?.state().tokens && { tokens: host.chat(projectId, chatId).state().tokens }), lastTurnAt: now(), lastResultAt: endedAt, lastStatus: event.status }));
     if (!runner) return;
     const chat = host.chat(projectId, chatId), events = chat?.storedEvents() ?? [], digest = digestEvents(events), last = digest.lastAnswer;
     // What the first request of its session read from the cache and what it wrote (stats.js): the start the shared prefix is meant to make cheap.
@@ -275,6 +281,8 @@ export function createRunners({ store, host, now = Date.now, newId = randomUUID,
     // A runner that ended with words only, or with a task_done and no report_block, has no result on the board but its summary line: its last words become the
     // task's report (only when the task has none). Not when it asks something or ended on a question: that is not a result.
     if (event.status === 'success' && last?.text?.trim() && !asked && !runner.adopted && runner.taskId && !endsWithQuestion(last.text)) await Promise.resolve(host.lastWords?.(mine.orchId, runner, last.text)).catch(() => {});
+    // Pictures it showed only in its chat (an ade-media fence in its last words) are on no card and in no report: they go into its task's report (reports.js chatMedia).
+    if (event.status === 'success' && last?.text && !runner.adopted && runner.taskId) await Promise.resolve(host.chatPictures?.(mine.orchId, runner, last.text)).catch(() => {});
     // Turns that are no news wake nobody (seen with real agents: a finished runner's leftover waits ended four turns in a row, each one a turn of
     // the orchestrator): a compact ADE ran by itself while the runner was idle, and a turn of a runner whose done was already told that asks nothing.
     const lastUser = events.findLast(item => item.kind === 'user'), ownCompact = lastUser?.text === '/compact' && lastUser.by === 'ade';
@@ -287,7 +295,15 @@ export function createRunners({ store, host, now = Date.now, newId = randomUUID,
     const mailed = event.status === 'success' ? await flushMail(mine.orchId, runner) : 0;
     const park = !mailed && !runner.adopted && runner.report?.status === 'done' && event.status === 'success' && !asked && Boolean(chat) && !chat.busy?.() && !(chat.replay?.().approvals?.length);
     const settled = park ? await settleAs(mine.orchId, runner) : null;
-    if (!quiet) {
+    // A turn that ended while the runner's own background work still runs (subagents, a background shell) is a wait, not a stop: the end of that work
+    // starts its next turn by itself. Measured on a real ledger, 132 of 134 "ended its turn, sent no task_done" notices were this: each one a turn of
+    // the orchestrator that could only say "still waiting", and 15 times it sent the runner on in the middle of its own wait. Such an end wakes
+    // nobody; it is told later only when that work ends without a turn of the runner (tick). Not when ADE just gave it mail: that notice says so.
+    const background = chat?.state().liveTasks?.length ?? 0;
+    const waiting = !held && !quiet && !report && !asked && !mailed && event.status === 'success' && background > 0 && !chat.state().limit?.stop;
+    if (waiting) { waitsOwn.set(runner.id, event); await store.journal(mine.orchId, { kind: 'turn_waiting', runner: runner.id, tasks: background }).catch(() => {}); }
+    else waitsOwn.delete(runner.id);
+    if (!quiet && !waiting) {
       // A runner that spent its budget was stopped by ADE: the notice says how much went and what to weigh, because the next step is the orchestrator's.
       const spent = runner.budget && chat?.state().limit?.stop ? chat.state() : null;
       // Its login ran out and no other account may take its place: only the user can fix it, so the user is asked now (a card), not after the orchestrator thinks of it.
@@ -323,6 +339,7 @@ export function createRunners({ store, host, now = Date.now, newId = randomUUID,
     const ledger = await store.ledger(mine.orchId).catch(() => null), runner = ledger?.runners.find(item => item.id === mine.runnerId);
     if (!runner || runner.state !== 'live' || runner.adopted || runner.report || !runner.taskId || !runner.lastTurnAt) return;
     if (idleTold.get(runner.id) === runner.lastTurnAt || now() - runner.lastTurnAt < minutes * 60_000 || chat.state().limit?.stop || chat.replay?.().approvals?.length) return;
+    if (chat.state().liveTasks?.length) return; // it waits for its own background work, which starts its next turn: not idle
     const task = ledger.tasks.find(item => item.id === runner.taskId), left = openSteps(task);
     if (task?.status !== 'active' || !left.length || (await host.waiting?.(mine.orchId))?.byRunner.get(runner.id)) return;
     idleTold.set(runner.id, runner.lastTurnAt);
@@ -590,7 +607,7 @@ export function createRunners({ store, host, now = Date.now, newId = randomUUID,
       const ledger = await store.ledger(entry.id), lastEventAt = chat.storedEvents?.().at(-1)?.at ?? 0, asked = (await host.waiting?.(entry.id).catch(() => null))?.own?.length ?? 0;
       // A model changed while the conversation was big waits for the end of the turn: the new session starts now (chat.js settleModel), else the CLI is told the model.
       if (chat.modelSwapDue?.()) { await chat.settleModel(); continue; }
-      const due = swapDue({ state: chat.state(), at: now(), lastEventAt, lastSwapAt: ledger.thin?.at ?? 0, asked });
+      const due = swapDue({ state: chat.state(), at: now(), lastEventAt, lastSwapAt: ledger.thin?.at ?? 0, asked, base: sessionBase(chat.storedEvents?.() ?? []) });
       if (!due) continue;
       await swapSession(entry.id, chat, due, lastEventAt);
     }
@@ -603,7 +620,7 @@ export function createRunners({ store, host, now = Date.now, newId = randomUUID,
       const chat = host.chat(runner.projectId, runner.chatId);
       if (!chat?.reset || chat.role?.() !== 'runner') continue;
       const task = runner.taskId ? ledger.tasks.find(item => item.id === runner.taskId) : null;
-      const due = swapDue({ state: chat.state(), at: now(), lastEventAt: chat.storedEvents?.().at(-1)?.at ?? 0, lastSwapAt: runner.swaps?.at ?? 0, asked: task?.status === 'waiting' ? 1 : 0 });
+      const due = swapDue({ state: chat.state(), at: now(), lastEventAt: chat.storedEvents?.().at(-1)?.at ?? 0, lastSwapAt: runner.swaps?.at ?? 0, asked: task?.status === 'waiting' ? 1 : 0, base: sessionBase(chat.storedEvents?.() ?? []) });
       if (!due) continue;
       try { await chat.reset({ swap: true }); } catch { continue; }
       await patch(orchId, runner.id, { swaps: { count: (runner.swaps?.count ?? 0) + 1, at: now(), tokens: due.tokens, log: [...(runner.swaps?.log ?? []), { at: now(), why: due.why, ...(due.tokens && { tokens: due.tokens }) }].slice(-SWAPS_KEPT) } });
@@ -790,7 +807,7 @@ export function createRunners({ store, host, now = Date.now, newId = randomUUID,
       const startHead = repo ? await Promise.resolve(host.headOf?.(root)).catch(() => null) : null;
       const runner = { id, orchId, chatId: id, projectId: project.id, root, cwd: root, agent, ...picked, account, title, task: clip(task, 400), state: 'live', startedAt: now(), turns: 0, costUsd: 0, ...(topic && { topicId: topic.id }), ...(startHead && { startHead }), ...(worktree && { worktree: true }), ...(addDirs.length && { addDirs }), ...(compactWindow !== undefined && { compactWindow }), ...(agent === 'claude' && { idleCompact: rules.compact.idle }) };
       await store.mutate(orchId, draft => { draft.runners.push(runner); });
-      let budget;
+      let budget, lookup;
       if (taskId) await host.linkTask(orchId, taskId, id);
       byChat.set(key(project.id, id), { orchId, runnerId: id });
       try {
@@ -805,7 +822,9 @@ export function createRunners({ store, host, now = Date.now, newId = randomUUID,
         if (args.artifact === true && agent === 'claude') await chat.setArtifact?.();
         await guard(orchId, chat);
         if (costed(agent)) budget = await grant(orchId, runner, chat, budgetUsd);
-        const know = knowledgeLine(rules.knowledge), steps = taskId ? await host.stepsText?.(orchId, taskId).catch(() => '') ?? '' : '';
+        // ADE searches the knowledge store for the task itself (knowledge.js knowledgeLookup); without an answer the runner is told to search.
+        lookup = await knowledgeLookup(rules.knowledge, lookupQuery(named, task), { root }).catch(() => null);
+        const know = lookupLine(rules.knowledge, lookup), steps = taskId ? await host.stepsText?.(orchId, taskId).catch(() => '') ?? '' : '';
         // With a topic the session starts from its layers (the project's notes in full, what is understood, the state now); without, from the start of the notes.
         // What the notes said when it started is kept either way (`notesSeen`): a later message of the orchestrator tells it only when they changed.
         const pack = topic ? await packFor(orchId, runner, topic, task) : null, excerpt = await host.excerpt?.(root).catch(() => '') ?? '', notes = pack ? '' : excerpt;
@@ -832,7 +851,7 @@ export function createRunners({ store, host, now = Date.now, newId = randomUUID,
       if (reason) await store.journal(orchId, { kind: 'decision', text: `${title}: ${picked.model ?? ''} ${picked.effort ?? ''}`.replace(/\s+/g, ' ').trim() + ` (${reason})`, ...(taskId && { task: taskId }) });
       host.changed();
       const where = chat.state().worktreeInfo?.path;
-      return { runner: id, ...(taskId && { task: taskId }), project: root, agent, ...(budget && { budget }), model: chat.state().model ?? picked.model ?? null, effort: chat.state().effort ?? picked.effort ?? null, permissionMode: chat.state().permissionMode,
+      return { runner: id, ...(taskId && { task: taskId }), project: root, agent, ...(budget && { budget }), ...(lookup && { knowledge: lookupView(lookup) }), model: chat.state().model ?? picked.model ?? null, effort: chat.state().effort ?? picked.effort ?? null, permissionMode: chat.state().permissionMode,
         ...(topic && { topic: { id: topic.id, title: topic.title, ...(topic.created && { created: true, definition: NEW_TOPIC }) } }), ...(args.topic !== undefined && !topic && { topicNote: 'The context rules are off for this project (contextMode), so the topic was not used.' }),
         worktree: worktree ? where || true : false, ...(addDirs.length && { add_dirs: addDirs }), compact_window: compactWindow === undefined ? 'not adjustable for this agent' : compactWindow === 0 ? 'off' : compactWindow,
         ...(rule !== 'auto' && args.worktree !== undefined && args.worktree !== worktree && { worktreeRule: `The user fixed this project to "${rule}": that wins over what you asked for.` }),
@@ -840,12 +859,24 @@ export function createRunners({ store, host, now = Date.now, newId = randomUUID,
         ...(busyFolder && { worktreeRule: `The project folder has ${folderGit.dirty} uncommitted file${folderGit.dirty === 1 ? '' : 's'} (someone's work in progress), so the runner got its own worktree from the default branch. Start it with worktree false only when it must see that work.` }),
         note: `The task was sent${worktree ? ' and the runner works in its own git worktree' : '; the runner works in the project folder itself, shared with whoever else works there, so it claims what it edits'}. You are told when its turn ends; do not wait or poll. ${ONE_RUNNER_WHY}` };
     },
-    async send(orchId, args) {
+    async send(orchId, args, options = {}) {
       const runner = await active(orchId, args.runner), text = str(args.message, 'message', 20_000);
       // New work for a runner that rests is a choice against a new session (advice.js): kept for the statistics, and in 'pack' mode held until the
       // orchestrator says why it goes on with this one although a new one is cheaper.
       const chat = host.chat(runner.projectId, runner.chatId), newWork = args.new_task !== undefined || args.task_id !== undefined, resting = !working(chat);
       let note = '';
+      if (args.task_id !== undefined && args.new_task !== undefined) throw fault('INVALID_INPUT', 'Give either "task_id" (a task that exists) or "new_task", not both.');
+      // A new task for a runner that works waits behind what it is doing (measured over three days: half of the work lined up that way needed nothing
+      // from the work before it, and waited 10 to 29 minutes with places free). The orchestrator says what it waits for, or starts it apart.
+      // A job from the queue was decided when it was queued.
+      const waitReason = typeof args.wait_reason === 'string' ? args.wait_reason.trim() : '';
+      if (!resting && args.new_task !== undefined && !options.queued) {
+        if (!waitReason) {
+          const limit = limitOf((await config(orchId)).effective), free = Math.max(0, limit - await taken(orchId));
+          throw fault('RUNS_APART', `This runner works, so a new task would wait behind what it is doing. Work that does not need that result starts now on a runner of its own: runner_start${runner.topicId ? ' with its topic' : ''} (${free} of ${limit} places free; the same files or subject is no reason to wait where runners have worktrees: tell the new runner what this one is changing). Send it here again with "wait_reason" only when it needs what this runner is finishing, when it is a few minutes' work on the same thing, or when the project folder is shared without worktrees. What only adds to its present work goes to runner_amend.`, 409);
+        }
+        await store.journal(orchId, { kind: 'behind', runner: runner.id, reason: clip(waitReason, 200) }).catch(() => {});
+      }
       if (newWork && resting && await modeOf(runner.root) !== 'off') {
         const found = adviceOf(chat?.state(), now(), { agent: runner.agent, parked: runner.state === 'parked' });
         if (found) {
@@ -856,7 +887,6 @@ export function createRunners({ store, host, now = Date.now, newId = randomUUID,
       }
       // A parked runner, or one that was done and waited, takes a place again with new work.
       if (!occupies(runner)) await roomFor(orchId, (await config(orchId)).effective);
-      if (args.task_id !== undefined && args.new_task !== undefined) throw fault('INVALID_INPUT', 'Give either "task_id" (a task that exists) or "new_task", not both.');
       if (args.impact !== undefined) impactOf(args.impact);
       let taskId = args.task_id === undefined ? undefined : await host.findTask(orchId, args.task_id);
       // New work on no open task never shows on the board (measured: every follow-up of a long session went to the runner that did the first task,
@@ -881,15 +911,18 @@ export function createRunners({ store, host, now = Date.now, newId = randomUUID,
       const linked = taskId ? await host.linkTask(orchId, taskId, runner.id) : undefined;
       // What changed since the runner last read it: the topic (note, above: the understanding and the sessions that ended meanwhile) and the project's notes (here, only when they differ from what it was handed).
       const notes = await host.excerpt?.(runner.root).catch(() => '') ?? '', fresh = seen(notes) !== runner.notesSeen;
-      const how = await deliver(orchId, runner, [note, text, steps, args.new_task !== undefined ? knowledgeLine((await config(orchId)).effective.knowledge) : '', fresh && notes ? `${NOTES_CHANGED}\n${notes}` : ''].filter(Boolean).join('\n\n'), { impact: args.impact });
+      // New work on a new task: the knowledge store is searched for it as at a start.
+      const knowledge = args.new_task !== undefined ? (await config(orchId)).effective.knowledge : undefined;
+      const lookup = knowledge ? await knowledgeLookup(knowledge, lookupQuery(args.new_task?.title, text), { root: runner.root }).catch(() => null) : null;
+      const how = await deliver(orchId, runner, [note, text, steps, knowledge ? lookupLine(knowledge, lookup) : '', fresh && notes ? `${NOTES_CHANGED}\n${notes}` : ''].filter(Boolean).join('\n\n'), { impact: args.impact });
       if (fresh) await patch(orchId, runner.id, { notesSeen: seen(notes) });
       // New work: what it reported about the last one is no longer its word on this one. A message held for a working runner is not new work yet.
       if (how !== 'queued') await store.mutate(orchId, draft => { const item = draft.runners.find(found => found.id === runner.id); if (item) { delete item.report; item.state = 'live'; } });
       // What it was given to do now (the result card's 맡긴 일): the start's words were shown for every later round of work on the task.
       if (taskId) await patch(orchId, runner.id, { task: clip(text, 400) });
       if (runner.state !== 'live' || taskId || runner.report) host.changed();
-      return { runner: runner.id, status: how, ...(taskId && { task: taskId }), ...(budget && { budget }), ...(revived && { continued: revived }), ...leftNote(linked?.left ?? []),
-        ...(how === 'queued' ? { note: `It works, so ADE did not break into its turn: it reads this in the result of its next task_step or at the start of its next turn, and ADE folds it in as an amendment after ${MAIL.delayMs / 60_000} minutes at the latest. Do not send it again. (impact "stops" goes in at once.)` }
+      return { runner: runner.id, status: how, ...(taskId && { task: taskId }), ...(budget && { budget }), ...(lookup && { knowledge: lookupView(lookup) }), ...(revived && { continued: revived }), ...leftNote(linked?.left ?? []),
+        ...(how === 'queued' ? { note: `It works, so ADE did not break into its turn: it reads this in the result of its next task_step or at the start of its next turn, and ADE folds it in as an amendment after ${MAIL.delayMs / 60_000} minutes at the latest. Do not send it again. (impact "stops" goes in at once.)${args.steps !== undefined ? BEHIND_STEPS : ''}` }
           : args.new_task !== undefined ? { note: ONE_RUNNER_WHY } : {}) };
     },
     // runner_amend: a change or addition for what a runner is doing now. The same as runner_send for a runner that rests; for one that works it is held in its mailbox.
@@ -1104,6 +1137,13 @@ export function createRunners({ store, host, now = Date.now, newId = randomUUID,
           // Mail a turn's end did not carry (the turn failed or was stopped, or the server restarted) goes out once it has waited the delay.
           const runner = (await store.ledger(mine.orchId).catch(() => null))?.runners.find(item => item.id === mine.runnerId);
           if (runner && !runner.adopted) await flushMail(mine.orchId, runner, { force: true }).catch(() => {});
+          // The background work a runner waited for is over and no turn of it followed (it was stopped, or its tasks were given up on): the end
+          // that was kept back is told now, as it would have been.
+          const kept = waitsOwn.get(mine.runnerId);
+          if (kept && !chat.state().liveTasks?.length) {
+            waitsOwn.delete(mine.runnerId);
+            if (chat.storedEvents().findLast(event => event.kind === 'result')?.at === kept.at) await turnEnd(mine, projectId, chatId, kept, { held: true }).catch(() => {});
+          }
           await idleReminder(mine, chat, minutes).catch(() => {}); continue;
         }
         if (!chat || chat.state().status !== 'working') continue;
@@ -1266,7 +1306,7 @@ export function createRunners({ store, host, now = Date.now, newId = randomUUID,
   // ---- the orchestrator's tools ----
   const runnerArg = { type: 'string', description: 'A runner id from overview (or its first 4+ characters).' };
   const tool = (name, description, properties, required, run, annotations) => defineTool({ name, roles: ['orchestrator'], description, inputSchema: { type: 'object', properties, required, additionalProperties: false }, ...(annotations && { annotations }), run: (caller, args) => run(caller.orch, args) });
-  tool('overview', 'Your runners and where each stands: what it works on, its status and flags (approval, question, stalled, limit, login_required, error, uncommitted, unpushed), its account, last words, turns and cost, "asked" when it waits for the answer of the user to a question (the user sees it; never answer for them), plus the projects you may use and how many more runners may be live. Also your ledger: the open tasks with their steps, the last closed ones, your latest decisions. Look here before starting a runner, when a notice arrives, and after this chat was compacted or restarted.', {}, [], orchId => api.overview(orchId), { readOnlyHint: true });
+  tool('overview', 'Your runners and where each stands: what it works on, its status and flags (approval, question, stalled, limit, login_required, error, uncommitted, unpushed), its account, last words, turns and cost, "asked" when it waits for the answer of the user to a question (the user sees it; never answer for them), plus the projects you may use and how many more runners may be live. Also your ledger: the open tasks with their steps, the last closed ones, your latest decisions. Look here before starting a runner, when a notice arrives, and after this chat was compacted or restarted.', {}, [], async orchId => fitOverview(await api.overview(orchId)), { readOnlyHint: true });
   tool('runner_start', `Start a runner: a new AI agent chat in a project folder, with the task as its first message. ADE adds the verified header (that you are its orchestrator, what it may do with finished work, the user's own recent words). The task must be complete in itself: the runner has none of your context. A runner works in its one project: work across several repositories gets one runner in each, on the same task. You are told when its turn ends. agent: ${AGENTS.join(', ')} (grok is Grok Build; cursor is legacy: only when the user names Cursor). model: claude takes opus, sonnet, haiku or a full id; codex, grok and cursor a model id as the agent lists it, never with the effort in it. effort: ${EFFORTS.join(', ')} (grok and cursor take the levels their model offers). Omit model and effort for the user's runner default (overview limits.runnerDefault); opus, xhigh, max and anything stronger than that default need a "reason". Every claude runner starts with a budget (codex, grok and cursor report no cost, so they have none; budget_usd: the dollars its work may cost from now on, default ${BUDGET.start}): when it is spent ADE stops the runner and tells you how much went, and you decide. Put it on a task: new_task { title, steps } makes the task in the same call, task_id names one that exists (with "steps" to add for this work; a finished one opens again); the runner gets the steps and marks them itself. Parts of a request that do not depend on each other go to separate runners (one runner_start each, in the same turn); when you give them to one runner, tell the user why in your reply.`,
     { project: { type: 'string', description: 'Absolute path of the project folder (one you may use, see overview), or "scratch" for work that belongs to no project (mail, wiki, trackers, research): a folder of your own, with the user\'s tools.' }, task: { type: 'string', description: 'What to do, what done looks like, what evidence belongs in the report.' }, title: { type: 'string', description: 'A short name for the board (default: the start of the task).' },
       worktree: { type: 'boolean', description: 'true: the runner gets its own git worktree and branch (several runners editing one light repository at once). Default false: it works in the project folder itself (a heavy project, or one runner). The user may have fixed a project to always or never (projects_find, notes_read); that wins.' },
@@ -1276,8 +1316,9 @@ export function createRunners({ store, host, now = Date.now, newId = randomUUID,
       new_task: { type: 'object', description: 'A new task for the board, made in this same call: a short title and its steps (texts).', properties: { title: { type: 'string' }, steps: { type: 'array', items: { type: 'string' } } }, required: ['title'], additionalProperties: false },
       base: { type: 'string', description: 'With its own worktree: the branch it starts from (default: the repository\'s default branch, fetched first), or "current" for the commit the project folder is on.' },
       reason: { type: 'string', description: 'Why this task needs opus, effort xhigh or max, or more than the user\'s runner default (one line). Required for those.' }, budget_usd: { type: 'number', description: 'Dollars this work may cost from now on, subagents included (default: the budgetStart of overview). Start short, about what you expect the first stretch to cost; when it is spent you are told and decide to give more.' } }, ['project', 'task'], (orchId, args) => api.start(orchId, args));
-  tool('runner_send', 'Send a runner more work, an answer or a correction. New work goes on a task: task_id names the one it carries on, with the steps this work adds in "steps" (also a finished task, however long ago: a merge, a fix or a retry of its result, the next round of the same subject opens again on the same card, its old steps and result kept), new_task makes one for different work in the same call; a runner whose task is closed takes nothing without either. A parked or ended runner is continued (its conversation is kept; one whose worktree was removed when it ended gets a new one). overview shows, for a runner that rests, advice "continue" or "fresh" with its reason (the size of its conversation, how long its prompt cache lasts): new work goes to the runner the advice favors, and a fresh runner on the same topic starts from its layers. A runner that works is not broken into: the message waits in its mailbox and it reads it in the result of its next task_step or at the start of its next turn (status "queued"; for a project the user switched to contextMode off it is folded into the running turn as before, except for a grok or cursor runner, which takes no message mid-turn: wait for its turn to end). For something meant for what it is doing now use runner_amend.', { runner: runnerArg, message: { type: 'string' }, impact: { type: 'string', enum: IMPACT, description: 'Only for a runner that works: adds (default), changes or stops (see runner_amend).' }, task_id: { type: 'string', description: 'Put the runner on this task of the board: the task the work carries on. A finished one (to merge or fix its result, or more of the same subject) is opened again here however long ago it closed, so give its id instead of new_task.' }, steps: { type: 'array', items: { type: 'string' }, description: 'With task_id: the steps this work adds below the task\'s old ones (each a short label).' },
+  tool('runner_send', 'Send a runner more work, an answer or a correction. New work goes on a task: task_id names the one it carries on, with the steps this work adds in "steps" (also a finished task, however long ago: a merge, a fix or a retry of its result, the next round of the same subject opens again on the same card, its old steps and result kept), new_task makes one for different work in the same call; a runner whose task is closed takes nothing without either. A parked or ended runner is continued (its conversation is kept; one whose worktree was removed when it ended gets a new one). overview shows, for a runner that rests, advice "continue" or "fresh" with its reason (the size of its conversation, how long its prompt cache lasts): new work goes to the runner the advice favors, and a fresh runner on the same topic starts from its layers. A runner that works is not broken into: the message waits in its mailbox and it reads it in the result of its next task_step or at the start of its next turn (status "queued"; for a project the user switched to contextMode off it is folded into the running turn as before, except for a grok or cursor runner, which takes no message mid-turn: wait for its turn to end). For something meant for what it is doing now use runner_amend. A new_task for a runner that works is refused without "wait_reason": work that does not need what it is finishing starts on a runner of its own (runner_start) instead of waiting behind it.', { runner: runnerArg, message: { type: 'string' }, impact: { type: 'string', enum: IMPACT, description: 'Only for a runner that works: adds (default), changes or stops (see runner_amend).' }, task_id: { type: 'string', description: 'Put the runner on this task of the board: the task the work carries on. A finished one (to merge or fix its result, or more of the same subject) is opened again here however long ago it closed, so give its id instead of new_task.' }, steps: { type: 'array', items: { type: 'string' }, description: 'With task_id: the steps this work adds below the task\'s old ones (each a short label).' },
     new_task: { type: 'object', description: 'Different work: a task for the board made in this same call, a short title and its steps (texts). Not for a follow-up of the runner\'s own task (its merge, a fix of its result): that is task_id. It joins the runner\'s topic.', properties: { title: { type: 'string' }, steps: { type: 'array', items: { type: 'string' } } }, required: ['title'], additionalProperties: false }, budget_usd: { type: 'number', description: 'Dollars this work may cost from now on, subagents included. Without it a runner that has no budget gets the default, and one that spent its own takes nothing until you raise it (here or with runner_set).' },
+    wait_reason: { type: 'string', description: 'Only with new_task for a runner that works: what this work needs from what the runner is finishing (or that it is a few minutes on the same thing, or that the project folder is shared without worktrees), so that it waits behind it instead of starting on a runner of its own.' },
     continue_reason: { type: 'string', description: 'Why this runner goes on with new work although overview says advice "fresh" for it (what it holds that a new runner would not get). In contextMode pack that advice is otherwise followed: the call is refused.' } }, ['runner', 'message'], (orchId, args) => api.send(orchId, args));
   tool('runner_amend', `Change or add to what a runner is doing now, without breaking into it. A runner that works reads the amendment in the result of its next task_step, or at the start of its next turn, and ADE folds it into the running turn after ${MAIL.delayMs / 60_000} minutes unread, framed as an amendment that cancels nothing. Never send it twice. impact: adds (more for the same work), changes (a different direction for what it is doing), stops (stop something: it goes in at once). Use it when the user's new words concern work a runner has under way; independent work goes to a new runner (runner_start) instead, and a runner that rests is simply continued (this then does what runner_send does).`,
     { runner: runnerArg, message: { type: 'string', description: 'What changes, complete in itself, as the runner will read it, with the user\'s words when they decide it.' }, impact: { type: 'string', enum: IMPACT }, budget_usd: { type: 'number' } }, ['runner', 'message', 'impact'], (orchId, args) => api.amend(orchId, args));
@@ -1293,7 +1334,7 @@ export function createRunners({ store, host, now = Date.now, newId = randomUUID,
       host.changed();
       return { task: task.id, topic: topic.id, title: topic.title, ...(topic.created && { created: true, definition: NEW_TOPIC }) };
     });
-  tool('runner_close', 'End a runner you no longer need with archive: true (its session ends and it leaves the board; its conversation stays and runner_send still continues it), or park it without archive: its session ends but it stays on the board, pinned (runner_set keep), for work that will come back to it. ADE ends a runner by itself once it reported its work done, its turn ended and nothing comes back to it (its task closed, nothing planned or queued for it); one whose task still waits (the user\x27s decision, a merge) is parked until that task closes.', { runner: runnerArg, archive: { type: 'boolean' } }, ['runner'], (orchId, args) => api.close(orchId, args));
+  tool('runner_close', 'End a runner you no longer need with archive: true (its session ends and it leaves the board; its conversation stays and runner_send still continues it), or park it without archive: its session ends but it stays on the board, pinned (runner_set keep), for work that will come back to it. Not while it works: wait for its turn to end or stop it first (runner_stop). A runner whose work is done ends by itself, so close one only to end it sooner.', { runner: runnerArg, archive: { type: 'boolean' } }, ['runner'], (orchId, args) => api.close(orchId, args));
   tool('runner_set', `Change what a runner works with: its model or effort (from its next turn on), its account (account: an id from usage, so only an account the user allowed for runners; the conversation continues on it from the runner's next message, also for a handed-over chat; refused while the runner works, so wait for its turn to end or stop it; use it when a runner reports login_required, its account is used up, or the work should be spread over the accounts), its auto compact window (compact_window: tokens, ${LIMITS.compactMin} to ${LIMITS.compactMax}, capped at the model's own window; 0 turns auto compact off; claude and codex only, codex cannot turn it off), and whether it is compacted while idle before its cache goes cold (idle_compact, claude only). Raise the window or turn compacting off before one large task that must not lose its working state half-way. budget_usd: its budget from now on, in dollars (more or less than it has): how a runner that spent its budget is given more.`,
     { runner: runnerArg, model: { type: 'string' }, effort: { type: 'string', enum: EFFORTS }, compact_window: { type: 'integer' }, idle_compact: { type: 'boolean' }, reason: { type: 'string', description: 'Why it needs opus, effort xhigh or max, or more than the user\'s runner default (one line). Required for those.' }, budget_usd: { type: 'number', description: 'Dollars this runner may cost from now on, subagents included.' }, account: { type: 'string', description: 'Move the runner to this account (an id from usage).' },
       keep: { type: 'boolean', description: 'true pins the runner: once its work is done it rests on the board instead of ending, for work you will give it again (it still ends after keep_days unused). false lets it end when nothing waits for it. Pin only a runner you mean to come back to: every pinned one stays on the user\x27s board.' } }, ['runner'], (orchId, args) => api.set(orchId, args));

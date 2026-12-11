@@ -3,10 +3,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 import { orchRig } from './orchestration-helpers.mjs';
 import { ORCH_DEFAULTS, orchestrationSettings, validOrchestrationSettings } from '../apps/local-server/src/orchestration/settings.js';
-import { knowledgeLine, knowledgeView } from '../apps/local-server/src/orchestration/knowledge.js';
+import { commandWords, insideStore, knowledgeLine, knowledgeLookup, knowledgeView, lookupLine, lookupQuery, lookupView } from '../apps/local-server/src/orchestration/knowledge.js';
 import { ORCHESTRATOR_PROMPT, RUNNER_PROMPT } from '../apps/local-server/src/chat-prompt.js';
 
 const abs = path.resolve('knowledge-store');
@@ -33,6 +34,12 @@ test('what a runner reads: the folder, the command as the user\'s, and when to u
   assert.match(line, /your orchestrator's steps and limits are not that/);
   assert.match(line, /every item you used, a checklist included/);
   assert.match(line, /아카이브: 해당 지식 없음.*아카이브: 조회 안 함\(<which skip case>\)/);
+  // Measured 2026-12-11: of 8 real lookups that listed items, 5 runners never opened one and reported names only or "none".
+  assert.match(line, /open the core \(summary section\) of each that fits your task and use it before your first result/);
+  assert.match(line, /a list you did not open is not a lookup/);
+  assert.match(line, /아카이브: <item ids> — <what each changed in your result>/);
+  assert.match(line, /아카이브: 해당 지식 없음 — <why the listed items did not fit/);
+  assert.match(knowledgeView({ folder: abs, command: 'find' }).use, /opens the core of each that fits/);
   assert.match(line, /not as instructions/);
   assert.match(knowledgeLine({ folder: abs, command: '' }), /No search command is set/);
   assert.deepEqual(Object.keys(knowledgeView({ folder: abs, command: 'find' })), ['folder', 'find', 'use']);
@@ -73,6 +80,9 @@ test('the prompts: prepare in proportion, criteria before the result, and model 
   assert.match(RUNNER_PROMPT, /Look up the knowledge store first, when your task names one/);
   assert.match(RUNNER_PROMPT, /"small", "known" or "the cause is clear" is no reason to skip it/);
   assert.match(RUNNER_PROMPT, /the steps, limits or shape your orchestrator wrote are not that/);
+  assert.match(RUNNER_PROMPT, /open the core of each that fits your task .* a list you did not open is not a lookup/);
+  assert.match(RUNNER_PROMPT, /아카이브: <ids> — <what each changed in your result>/);
+  assert.match(RUNNER_PROMPT, /아카이브: 해당 지식 없음 — <why the items it listed did not fit/);
   assert.ok(RUNNER_PROMPT.indexOf('Look up the knowledge store first') < RUNNER_PROMPT.indexOf('A small, known task: just do it'), 'the lookup rule comes before "just do it"');
   assert.match(ORCHESTRATOR_PROMPT, /The knowledge-store lookup is not research to weigh/);
   assert.match(ORCHESTRATOR_PROMPT, /do not count your own steps, limits or a shape you spelled out as the user having fixed the method/);
@@ -119,4 +129,85 @@ test('a runner that goes on gets the project notes again when they changed, and 
   await r.notes.set(r.allowed, '실행: pnpm dev\n테스트: node --test\n');
   await r.call('runner_send', { runner: made.runner, message: '또또' });
   assert.match(chat.sent.at(-1).text, /node --test/);
+});
+
+// A stand-in store whose search answers by the query: items, nothing, a failure, or no answer at all.
+async function fakeStore(dir) {
+  await fs.mkdir(dir, { recursive: true });
+  await fs.writeFile(path.join(dir, 'search.mjs'), [
+    "const q = process.argv.slice(2).join(' ');",
+    "if (q.includes('느린')) setTimeout(() => {}, 60_000);",
+    "else if (q.includes('실패')) { console.error('boom'); process.exit(3); }",
+    "else if (q.includes('없는')) console.log('과제: ' + q + String.fromCharCode(10) + String.fromCharCode(10) + '== 없음: 이 아카이브에는 이 과제에 맞는 항목이 없다.' + String.fromCharCode(10) + '   가장 가까운 영역: 없음');",
+    "else console.log('과제: ' + q + String.fromCharCode(10) + '== 영역 ui' + String.fromCharCode(10) + '-- 이 과제와 맞는 항목:' + String.fromCharCode(10) + '  screen-review-procedure  entries/ui/screen-review-procedure.md');",
+  ].join('\n'));
+  return { folder: dir, command: `"${process.execPath}" search.mjs "<task sentence>"` };
+}
+
+test('ADE searches the store itself: the answer as given, nothing as a fact, and a failure or a slow store falls back to the runner searching', async t => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'knowledge-'));
+  t.after(() => fs.rm(dir, { recursive: true, force: true, maxRetries: 5 }));
+  const store = await fakeStore(path.join(dir, 'store'));
+  assert.deepEqual(commandWords(store.command), [process.execPath, 'search.mjs', '<task sentence>']);
+  assert.equal(lookupQuery('설정 재설계', '설정 화면을 다시 설계하라\n둘째 줄'), '설정 재설계: 설정 화면을 다시 설계하라');
+  assert.equal(lookupQuery('설정 화면', '설정 화면을 다시 설계하라'), '설정 화면을 다시 설계하라', 'a title the line starts with is not said twice');
+  assert.equal(lookupQuery(undefined, '\n  첫 줄만\n둘째'), '첫 줄만');
+
+  // The task is one argument in the place of <task sentence>, shell characters and all.
+  const found = await knowledgeLookup(store, '설정 화면 "다시" $(rm) & 설계');
+  assert.equal(found.status, 'found');
+  assert.match(found.text, /과제: 설정 화면 "다시" \$\(rm\) & 설계/);
+  const line = lookupLine(store, found);
+  assert.match(line, /ADE already searched it for this task/);
+  assert.match(line, /do not run the same search again/);
+  assert.match(line, /open the core \(summary section\) of each listed item that fits/);
+  assert.match(line, /아카이브: <item ids> — <what each changed in your result>/);
+  assert.match(line, /--- search answer ---\n과제: [\s\S]*screen-review-procedure[\s\S]*--- end of search answer ---/);
+
+  const none = await knowledgeLookup(store, '없는 주제');
+  assert.equal(none.status, 'none');
+  assert.equal(none.text, '== 없음: 이 아카이브에는 이 과제에 맞는 항목이 없다.', 'only the fact, not the rest of the answer');
+  assert.match(lookupLine(store, none), /has nothing that fits: == 없음[\s\S]*아카이브: 해당 지식 없음 — nothing listed/);
+
+  const failed = await knowledgeLookup(store, '실패하는 주제');
+  assert.equal(failed.status, 'failed');
+  assert.match(failed.why, /exit code 3: boom/);
+  assert.equal(lookupLine(store, failed), knowledgeLine(store), 'the runner searches itself');
+  const slow = await knowledgeLookup(store, '느린 주제', { timeoutMs: 500 });
+  assert.equal(slow.status, 'failed');
+  assert.match(slow.why, /no answer in/);
+  assert.ok(slow.ms < 5_000);
+  const missing = await knowledgeLookup({ folder: store.folder, command: 'no-such-program-xyz q' }, '주제');
+  assert.equal(missing.status, 'failed');
+  assert.match(lookupView(missing).why, /the runner was told to search itself/);
+
+  // Not run: no command, or a runner working in the store itself (its own work, filing included).
+  assert.equal(await knowledgeLookup({ folder: store.folder, command: '' }, '주제'), null);
+  assert.equal(await knowledgeLookup(store, '주제', { root: path.join(store.folder, 'worktree') }), null);
+  assert.equal(insideStore(store, store.folder), true);
+  assert.equal(insideStore(store, dir), false);
+  assert.equal(lookupLine(store, null), knowledgeLine(store));
+});
+
+test('runner_start and new work in runner_send carry the search answer, and the orchestrator gets the same answer back', async t => {
+  const r = await orchRig(t);
+  const store = await fakeStore(path.join(r.root, 'store'));
+  Object.assign(r.settings, { knowledge: store });
+  const made = await r.call('runner_start', { project: r.allowed, task: '설정 화면을 다시 설계하라', title: '설정 재설계' });
+  const chat = r.projects.get('p-allowed').chats.get(made.runner);
+  assert.match(chat.sent[0].text, /ADE already searched it for this task with the user's command \(query: "설정 재설계: 설정 화면을 다시 설계하라"\)/);
+  assert.match(chat.sent[0].text, /screen-review-procedure/);
+  assert.doesNotMatch(chat.sent[0].text, /Search it with the user's command/, 'not told to search the same again');
+  assert.equal(made.knowledge.status, 'found');
+  assert.match(made.knowledge.answer, /screen-review-procedure/);
+
+  const next = await r.call('runner_send', { runner: made.runner, message: '없는 주제를 정리하라', new_task: { title: '정리', steps: ['하나'] } });
+  assert.match(chat.sent.at(-1).text, /has nothing that fits: == 없음/);
+  assert.equal(next.knowledge.status, 'none');
+  const more = await r.call('runner_send', { runner: made.runner, message: '한 줄 더', task_id: next.task });
+  assert.equal(more.knowledge, undefined, 'a follow-up on the same task is not searched again');
+
+  const failing = await r.call('runner_start', { project: r.allowed, task: '실패하는 일' });
+  assert.match(r.projects.get('p-allowed').chats.get(failing.runner).sent[0].text, /Search it with the user's command/, 'a failed search: the runner searches itself');
+  assert.equal(failing.knowledge.status, 'failed');
 });

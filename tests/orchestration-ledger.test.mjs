@@ -70,7 +70,15 @@ test('the tools: tasks and decisions for an orchestrator, task_done for a runner
   // What a chat uses every turn comes with the session instead of a tool search first.
   for (const [role, name] of [['orchestrator', 'runner_start'], ['orchestrator', 'overview'], ['runner', 'task_step'], ['runner', 'task_done']]) assert.deepEqual(toolsFor(role).find(tool => tool.name === name)._meta, { 'anthropic/alwaysLoad': true }, name);
   assert.equal(toolsFor('orchestrator').find(tool => tool.name === 'runner_limits')._meta, undefined, 'a rare one is still searched for');
-  assert.match(RUNNER_PROMPT, /call task_done with one or two lines/);
+  assert.match(RUNNER_PROMPT, /call task_done with a one-line summary/);
+  // The prompts and the tools say the same thing once: a summary is one line everywhere (a longer one is refused), and a task is not "one per request".
+  for (const prompt of [RUNNER_PROMPT, ORCHESTRATOR_PROMPT]) assert.doesNotMatch(prompt, /summary of a line or two|task_done with one or two lines/);
+  const described = (role, name) => toolsFor(role).find(tool => tool.name === name).description;
+  assert.doesNotMatch(described('orchestrator', 'task_upsert'), /one task per request of the user/);
+  // A limit that refuses a call is written where the call is made (seen in real runs: "facts.sub" over 40 characters and more than 4 evidence blocks were refused 20 times).
+  for (const [role, name] of [['orchestrator', 'task_upsert'], ['runner', 'task_done']]) assert.match(described(role, name), /label and value up to 24 characters, sub up to 40[\s\S]*1 to 6 block numbers/, name);
+  assert.match(described('orchestrator', 'task_upsert'), /to-do list \(up to 30\)/);
+  assert.match(described('orchestrator', 'decision_log'), /up to 600 characters/);
   // One runner per repository: a runner never reaches into another one (measured: 117 of 120 commands started with cd in a runner that did three).
   assert.match(ORCHESTRATOR_PROMPT, /One runner works in one repository[^\n]*one runner per repository[^\n]*task_id for the others/);
   assert.match(RUNNER_PROMPT, /You work in this one repository[^\n]*never edit it\. Never make a git worktree yourself[^\n]*task_done/);
@@ -381,7 +389,7 @@ test('new work for a runner whose task is closed goes on a task (the same one wi
   assert.match(RUNNER_PROMPT, /in the language of the user's own messages[^\n]*even when your orchestrator writes to you in another: task_done's summary/, 'measured: runners reported in English to a Korean user');
   assert.match(ORCHESTRATOR_PROMPT, /When you still give them to one runner[^\n]*say why in a few words/);
   // Measured with a small orchestrator: the prompt alone did not make it say why; the note at the moment of its reply did.
-  assert.match(made.note ?? next.note, /gave them all to this one runner, say why/);
+  assert.match(made.note ?? next.note, /If you gave them all to this one runner, say why in a few words in your reply: which part needs which/);
   // Measured: a runner in a shared folder branched its next task from its earlier unmerged branch, and the two tasks' commits mixed.
   assert.match(RUNNER_PROMPT, /New work on a new task starts from the project's main branch, not from the branch of your earlier work/);
 });

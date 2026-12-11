@@ -841,10 +841,12 @@ const orchRunners = createRunners({ store: orchStore, host: {
   enqueue: (orchId, job) => orchQueue.waitForSlot(orchId, job),
   slotFreed: orchId => orchQueue.slotFreed(orchId),
   // A runner's last words as its task's report when it made none (orchestration/runners.js).
-  lastWords: (orchId, runner, text) => orchReports.auto(orchId, { taskId: runner.taskId, title: runner.title, by: { kind: 'runner', id: runner.id, title: runner.title }, text, runner: runner.id })
+  lastWords: (orchId, runner, text) => orchReports.auto(orchId, { taskId: runner.taskId, title: runner.title, by: { kind: 'runner', id: runner.id, title: runner.title }, text, runner: runner.id }),
+  // Pictures a runner showed only in its chat go into its task's report, so the board and the decision's card hold them (reports.js chatMedia).
+  chatPictures: (orchId, runner, text) => orchReports.chatMedia(orchId, runner, text)
 } });
 // The board's contents (orchestration/ledger.js): tasks with their steps, what runners report, decisions.
-const orchLedger = createLedger({ store: orchStore, host: { keepMs: async orchId => effective(orchSettings, await orchStore.config(orchId)).tasks.keepDays * 86_400_000, dropReports: (orchId, ids) => orchReports.drop(orchId, ids), runners: orchId => orchRunners.brief(orchId), changed: (...args) => { orchChanged(...args); orchRunners.soon(); }, released: (orchId, runnerId) => orchClaims.dropRunner(orchId, runnerId),
+const orchLedger = createLedger({ store: orchStore, host: { pictures: (orchId, taskId) => orchReports.pictures(orchId, taskId),keepMs: async orchId => effective(orchSettings, await orchStore.config(orchId)).tasks.keepDays * 86_400_000, dropReports: (orchId, ids) => orchReports.drop(orchId, ids), runners: orchId => orchRunners.brief(orchId), changed: (...args) => { orchChanged(...args); orchRunners.soon(); }, released: (orchId, runnerId) => orchClaims.dropRunner(orchId, runnerId),
   // The amendments held for a runner are read in the result of its task_step (orchestration/mailbox.js).
   mail: caller => orchRunners.mailAtStep(caller),
   // What a finished session adds to its topic (orchestration/topics.js).
@@ -875,6 +877,7 @@ const orchRules = createRules({ file: path.join(dataRoot, 'orchestration', 'rule
 setStandingRules(() => orchRules.text());
 // What waits on the user (orchestration/inbox.js): the runners' approvals and the questions asked with ask_user.
 const orchInbox = createInbox({ store: orchStore, host: {
+  pictures: (orchId, taskId) => orchReports.pictures(orchId, taskId),
   rules: orchRules,
   chat: (projectId, chatId) => projects.get(projectId)?.chats.get(chatId),
   orchestratorChat: orchChat,
@@ -939,7 +942,7 @@ const orchLimits = createLimits({ store: orchStore, host: {
 } });
 // Work an orchestrator put off (orchestration/queue.js): it runs at its time whether or not that chat is awake, and after a restart when its time has passed.
 const orchQueue = createQueue({ root: path.join(dataRoot, 'orchestration'), store: orchStore, host: {
-  run: (orchId, tool, args, options) => tool === 'task_recheck' ? orchBlocked.recheck(orchId, args) : tool === 'runner_start' ? orchRunners.start(orchId, args, options) : orchRunners.send(orchId, args),
+  run: (orchId, tool, args, options) => tool === 'task_recheck' ? orchBlocked.recheck(orchId, args) : tool === 'runner_start' ? orchRunners.start(orchId, args, options) : orchRunners.send(orchId, args, { queued: true }),
   rechecked: (orchId, taskId) => orchBlocked.rechecked(orchId, taskId),
   check: (orchId, tool, args) => orchRunners.precheck(orchId, tool, args),
   usage: orchUsage,
