@@ -19,6 +19,11 @@ export function chipPaths(text: string): string {
   const parts = text.split(SKIP);
   return parts.map((part, index) => {
     if (index % 2 === 0) return part.replace(BARE_PATH, (_whole, path: string, line: string) => chip(path + line));
+    // A fence that holds nothing but paths (one per line) is a list of files: each becomes a chip.
+    if (part.startsWith('```')) {
+      const lines = part.replace(/^```[^\n]*\n?/, '').replace(/\n?```$/, '').split('\n').map(line => line.trim()).filter(Boolean);
+      return lines.length && lines.length <= 12 && lines.every(line => CODE_PATH.test(line)) ? lines.map(chip).join('\n\n') : part;
+    }
     // A backtick span: the one whole path in it, nothing else (a command or a bare word stays code).
     if (part.startsWith('`') && !part.startsWith('```') && part.length > 2 && part.endsWith('`')) {
       const inner = part.slice(1, -1);

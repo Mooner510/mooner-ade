@@ -55,6 +55,8 @@ export function useFileChips(isActive: () => boolean, projectOf: (target: OpenTa
       if (!where || !resolved) { if (await pick(`${kind} 열 수 없어요.\n${target.path}`, [{ id: 'copy', label: '경로 복사', icon: 'copy' }, { id: 'cancel', label: '취소' }]) === 'copy') copyText(target.path); return; }
       if (resolved.missing) { if (await pick(`알 수 없는 ${target.folder ? '폴더' : '파일'}이에요. 이 경로에 없습니다.\n${resolved.path}`, [{ id: 'copy', label: '경로 복사', icon: 'copy' }, { id: 'cancel', label: '취소' }]) === 'copy') copyText(resolved.path); return; }
       const adeFolder = resolved.editor ? resolved.editor.folder ?? resolved.base : undefined, openInAde = live.current.inAde && adeFolder && resolved.editor ? live.current.inAde : undefined;
+      // A click opens the file in ADE at once (Shift or Alt asks where, like the chat's chip): the menu stays for a folder, a file ADE cannot read and a remote device.
+      if (openInAde && resolved.editor && adeFolder && !target.menu && !target.folder && !isRemote) { await openInAde(adeFolder, resolved.editor.file, { line: target.line, column: target.column }); return; }
       const { ides, fileManager } = isRemote ? { ides: [] as IdeInfo[], fileManager: '' } : await ideList().catch(() => ({ ides: [] as IdeInfo[], fileManager: '파일 관리자' })), last = lastIde();
       const choice = await pick(`${kind} 열까요?\n${target.line ? `${resolved.path}:${target.line}` : resolved.path}`, [
         ...(openInAde ? [{ id: 'ade', label: 'ADE에서 열기', icon: 'fileOpen' as const, divider: true }] : []),

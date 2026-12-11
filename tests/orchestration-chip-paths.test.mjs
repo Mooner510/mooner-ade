@@ -27,7 +27,8 @@ test('a bare path in a sentence becomes a chip, a word that only looks like one 
 
 test('code fences, links, pictures, addresses and chips are left alone', () => {
   for (const text of [
-    '```\ndesigns/a.html\n```',
+    '```sh\npnpm test\n```',
+    '```\ndesigns/a.html --flag\n```',
     '[열기](designs/a.html)',
     '![shot](shots/a.png)',
     'https://example.com/a/b.html 을 보세요',
@@ -35,4 +36,9 @@ test('code fences, links, pictures, addresses and chips are left alone', () => {
     '[[file:designs/a.html]]',
     '`designs/a.html --flag`'
   ]) assert.equal(chipPaths(text), text, text);
+});
+
+test('a fence holding only paths becomes a list of chips', () => {
+  assert.equal(chipPaths('```\ndesigns/lobby-board.html\n```'), f('designs/lobby-board.html'));
+  assert.equal(chipPaths('열기:\n```text\nsrc/a.ts:3\ndocs/b.md\n```'), `열기:\n${f('src/a.ts:3')}\n\n${f('docs/b.md')}`);
 });

@@ -48,7 +48,7 @@ try {
   writeFileSync(join(reports, PA, 'report.json'), JSON.stringify(report));
   writeFileSync(ledger, JSON.stringify({ rev: 0, asks: [], reports: [{ id: PA, taskId: TA, title: report.title, verdict: report.verdict, by: report.by, createdAt: report.createdAt, updatedAt: report.updatedAt, blocks: 1 }],
     tasks: [{ id: TA, title: '로비 보드 시안', status: 'done', steps: [{ text: '시안 만들기', state: 'done' }], runnerIds: [RA], reportIds: [PA], createdAt: now - 3 * H, updatedAt: Date.now(), closedAt: Date.now(), topicId: 'lobby',
-      summary: '시안을 designs/lobby-board.html 에 만들었어요. 병합은 하지 않았어요.', check: ['`designs/lobby-board.html` 을 열어 보기', `절대 경로로도: ${abs}`], unverified: [] },
+      summary: '시안을 designs/lobby-board.html 에 만들었어요. 병합은 하지 않았어요.', check: ['`designs/lobby-board.html` 을 열어 보기', `절대 경로로도: ${abs}`, '```\ndesigns/lobby-board.html\n```'], unverified: [] },
       { id: TB, title: '로비 보드 다듬기', status: 'waiting', steps: [{ text: '다듬기', state: 'todo' }], runnerIds: [], reportIds: [], createdAt: now - 3 * H, updatedAt: now - 20 * 60_000, topicId: 'lobby', blockedOn: { kind: 'external', who: '디자인', what: '시안 검토를 기다려요', since: now - 20 * 60_000, recheckAt: now + 40 * 60_000 } }],
     runners: [{ id: RA, orchId, chatId: RA, projectId: project.id, root: project.root, cwd: project.root, agent: 'claude', model: 'haiku', effort: 'low', account: '', title: '로비 러너', task: '시안을 만들어라', state: 'archived', startedAt: now - 3 * H, turns: 2, costUsd: 0.1, taskId: TA, report: { status: 'done', summary: '시안 완료', at: now - 2 * H } }] }));
   restart();
@@ -72,8 +72,9 @@ try {
     const menu = await c.ev(`return [...document.querySelectorAll('.quick [role=option]')].map(el => el.textContent.trim())`);
     console.log('menu after one click:', JSON.stringify(menu));
     await shot('2-menu');
-    if (menu.some(item => item.includes('ADE에서 열기'))) {
-      await clickIn('.quick [role=option]', 'ADE에서 열기'); await sleep(2500);
+    console.log(menu.length ? 'a menu came first' : 'no menu: the click opened the file at once');
+    if (!menu.length || menu.some(item => item.includes('ADE에서 열기'))) {
+      if (menu.length) await clickIn('.quick [role=option]', 'ADE에서 열기'); await sleep(2500);
       console.log('mode after open:', await c.ev(`return document.querySelector('.mode-switch [aria-selected=true]')?.textContent.trim() ?? ''`));
       console.log('editor tab:', await c.ev(`return [...document.querySelectorAll('[role=tab]')].map(el => el.textContent.trim()).filter(t => t.includes('lobby')).join(' | ')`));
       console.log('editor shows:', await c.ev(`return (document.querySelector('.monaco-editor')?.innerText ?? '').replace(/\\s+/g, ' ').slice(0, 120)`));
