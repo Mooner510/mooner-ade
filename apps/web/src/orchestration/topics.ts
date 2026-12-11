@@ -13,6 +13,8 @@ import type { Board, BoardRunner, OrchTask, TaskStep } from './store';
 export type TopicRecord = {
   id: string; title: string; version: number; updatedAt?: number; updatedBy?: string; understanding: string; taskIds?: string[]; pending?: number;
   versions?: { version: number; at: number; by: string }[]; details?: { id: string; at: number; title: string; line: string }[];
+  // What finished results put in place since the last fold, oldest first: the lines "## Done" of the understanding gets next (topic-view.js).
+  done?: { at: number; text: string }[];
 };
 
 export type SubState = 'ask' | 'work' | 'wait' | 'done';
@@ -232,8 +234,9 @@ export type WorkStep = TaskStep & { task: OrchTask; added?: number; seen?: boole
 export function stepsOf(topic: Pick<Topic, 'subs'>): WorkStep[] {
   const tasks = topic.subs.flatMap(sub => sub.task ? [sub.task] : []).sort((a, b) => a.createdAt - b.createdAt);
   // The first step of each batch added later says when it came (the mockup's "14:02 더함").
-  return tasks.flatMap(task => task.steps.map((step, index) => ({ ...step, task, ...(step.at && step.at !== task.steps[index - 1]?.at && { added: step.at }),
-    ...((step.state === 'done' || step.state === 'skipped' || !OPEN.includes(task.status)) && { seen: true }) })));
+  // The user's review of a result (kind review) is not work of the task: it is the user's turn, shown with the result, not counted among the steps.
+  return tasks.flatMap(task => task.steps.flatMap((step, index) => step.kind === 'review' ? [] : [{ ...step, task, ...(step.at && step.at !== task.steps[index - 1]?.at && { added: step.at }),
+    ...((step.state === 'done' || step.state === 'skipped' || !OPEN.includes(task.status)) && { seen: true }) }]));
 }
 // The steps still in sight: the ones left to do (or being done).
 export const roundOf = (steps: WorkStep[]) => steps.filter(step => !step.seen);
