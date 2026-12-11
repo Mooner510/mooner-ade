@@ -197,9 +197,10 @@ export function createLedger({ store, host, now = Date.now, newId = randomUUID }
         } else { found = pick(ledger.tasks, args.task, 'task'); before = found.status; }
         was = found.blockedOn ? structuredClone(found.blockedOn) : null;
         const next = typeof args.next_runner === 'string' ? pick(ledger.runners, args.next_runner, 'runner') : null;
-        if (next && (next.state === 'archived' || next.detached)) throw fault('INVALID_INPUT', 'That runner was retired: it takes no more work. Start a new one or name another.');
-        // A resting runner (its session closed) never ends another turn, so nothing would remind the orchestrator of the plan: it is given the task now.
-        if (next && next.taskId !== found.id && next.state === 'parked') throw fault('INVALID_INPUT', 'That runner is resting: give it the task now with runner_send. next_runner is for a runner that is busy with another task.');
+        if (next?.detached) throw fault('INVALID_INPUT', 'The user took that runner back: it takes no more work. Start a new one or name another.');
+        // A resting or ended runner (its session closed) never ends another turn, so nothing would remind the orchestrator of the plan: it is given the
+        // task now (an ended one is continued too, runners.js send).
+        if (next && next.taskId !== found.id && (next.state === 'parked' || next.state === 'archived')) throw fault('INVALID_INPUT', 'That runner is resting: give it the task now with runner_send. next_runner is for a runner that is busy with another task.');
         if (next && next.taskId !== found.id) found.nextRunner = next.id; else if (next || args.next_runner === null) delete found.nextRunner;
         // A task never waits without saying why: the moment it is put on waiting (not for a place in the queue) the reason is asked for, not found hours later.
         if (change.status === 'waiting' && wait === undefined && !was && !queued && !found.nextRunner) throw fault('INVALID_INPUT', 'A task on waiting needs its reason: give "blocked_on" { kind, what } (the user, a time, someone else), or leave it active.');

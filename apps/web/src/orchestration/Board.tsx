@@ -79,8 +79,13 @@ export function runnerMark(runner: BoardRunner, task?: OrchTask): { label: strin
   if (runner.report?.status === 'done') return { label: '완료', tone: 'done', icon: 'check', tip: '맡은 일을 끝냈다고 보고했어요' };
   if (runner.detached) return { label: '가져감', tone: 'rest', tip: 'ADE 모드에서 이 채팅을 오케스트레이터에서 떼었어요' };
   return runner.state === 'live' ? { label: '대기 중', tone: 'rest', tip: '다음 지시를 기다려요' }
-    : runner.state === 'parked' ? { label: '쉬는 중', tone: 'rest', tip: '세션을 닫아 두었어요. 일을 다시 받으면 대화를 이어 갑니다' }
-    : { label: '종료', tone: 'rest', tip: '더 쓰지 않는 러너예요. 대화는 남아 있어요' };
+    : runner.state === 'parked' ? restMark(runner)
+    : { label: '종료', tone: 'rest', tip: runner.worktreeKept ? `일을 끝내 종료했어요. 작업 폴더는 남겨 두었어요: ${runner.worktreeKept.why}` : '일을 끝내 종료했어요. 대화는 남아 있어 다시 일을 받으면 이어 갑니다' };
+}
+// 쉬는 러너(세션은 닫혔고 보드에 남은 러너): 오케스트레이터가 다시 쓰려고 고정했거나, 맡은 작업이 아직 열려 있다(결정·병합 대기). 그 밖의 끝난 러너는 서버가 종료한다.
+export function restMark(runner: BoardRunner): { label: string; tone: 'rest'; tip: string } {
+  return runner.keep ? { label: '고정', tone: 'rest', tip: '오케스트레이터가 다시 쓰려고 남겨 둔 러너예요. 일을 다시 받으면 대화를 이어 갑니다' }
+    : { label: '쉬는 중', tone: 'rest', tip: '맡은 작업이 아직 열려 있어 기다려요. 작업이 닫히면 종료돼요' };
 }
 
 // Whether a task has reports, and whether the user has read them: a count with a dot while some are unread, a quiet count once all are read,

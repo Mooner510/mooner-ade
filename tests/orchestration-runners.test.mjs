@@ -101,12 +101,11 @@ test('only so many runners are live; a parked one keeps its conversation and is 
   first.work();
   await assert.rejects(r.call('runner_close', { runner: a }), { code: 'CHAT_BUSY' }, 'a working runner is not closed under it');
   assert.deepEqual(await r.call('runner_stop', { runner: a.slice(0, 8) }), { runner: a, status: 'stopped' });
-  assert.deepEqual(await r.call('runner_close', { runner: a }), { runner: a, state: 'parked' });
+  assert.deepEqual(await r.call('runner_close', { runner: a }), { runner: a, state: 'parked', pinned: true }, 'parked by its orchestrator: kept on the board for more work');
   assert.deepEqual(first.closed, { forget: false }, 'the conversation stays on disk');
   assert.ok((await r.call('runner_start', { project: r.allowed, task: '셋째 일' })).runner, 'a parked runner frees its place');
   await assert.rejects(r.call('runner_send', { runner: a, message: '이어서' }), { code: 'RUNNER_LIMIT' }, 'continuing one takes a place again');
-  await r.call('runner_close', { runner: b, archive: true });
-  await assert.rejects(r.call('runner_send', { runner: b, message: '이어서' }), { code: 'NOT_FOUND' }, 'a retired runner is not continued');
+  assert.deepEqual(await r.call('runner_close', { runner: b, archive: true }), { runner: b, state: 'archived' }, 'ended: it leaves the board');
   assert.deepEqual(await r.call('runner_send', { runner: a, message: '이어서 테스트도 돌려라' }), { runner: a, status: 'sent' });
   const again = project.chats.get(a);
   assert.notEqual(again, first, 'its session was opened again'); assert.equal(again.role(), 'runner');
@@ -135,8 +134,13 @@ test('a parked runner is retired after the keep time, and the orchestrator chang
   assert.deepEqual([await stateOf(a), await stateOf(b)], ['archived', 'parked']);
   assert.equal(r.changes.length, 1, 'the windows are told once');
   assert.deepEqual((await r.store.readJournal(r.entry.id)).filter(line => line.by === 'keep').map(line => [line.kind, line.runner, line.state]), [['runner_close', a, 'archived']]);
-  await assert.rejects(r.call('runner_send', { runner: a, message: '이어서' }), { code: 'NOT_FOUND' });
   assert.deepEqual((await r.call('runner_search', { query: '비밀번호', runner: a })).hits.map(hit => hit.runner), [a], 'its conversation is still read');
+  // An ended runner is continued like a parked one: its conversation is where it stopped (lifecycle.js).
+  const continued = await r.call('runner_send', { runner: a, message: '이어서' });
+  assert.deepEqual([continued.status, await stateOf(a)], ['sent', 'live']);
+  assert.match(continued.continued, /It had ended; its conversation continues where it stopped/);
+  assert.match(r.projects.get('p-allowed').chats.get(a).sent.at(-1).text, /이어서$/);
+  await r.call('runner_close', { runner: a, archive: true });
 
   // The user's limits, changed through the orchestrator because the user said so: this orchestrator's own, inside the app's bounds.
   assert.deepEqual(await r.call('runner_limits'), { max_active: 2, keep_days: 7, live: 0 });
