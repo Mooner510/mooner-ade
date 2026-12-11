@@ -316,7 +316,7 @@ test('a tool call is a chat\'s own only with that chat\'s key', async t => {
   assert.deepEqual(toolsFor(''), []);
   await assert.rejects(callTool({ role: '', orch: '' }, 'overview', {}), { code: 'FORBIDDEN' });
   await assert.rejects(callTool({ role: 'runner', orch: 'o' }, 'runner_start', {}), { code: 'FORBIDDEN' }, 'a runner starts no runner');
-  assert.deepEqual(toolsFor('orchestrator').map(tool => tool.name).sort(), ['history_search', 'overview', 'runner_amend', 'runner_close', 'runner_compact', 'runner_limits', 'runner_read', 'runner_search', 'runner_send', 'runner_set', 'runner_start', 'runner_stop', 'task_topic', 'topic_detail', 'topic_read', 'topic_write']);
+  assert.deepEqual(toolsFor('orchestrator').map(tool => tool.name).sort(), ['history_search', 'knowledge_find', 'overview', 'runner_amend', 'runner_close', 'runner_compact', 'runner_limits', 'runner_read', 'runner_search', 'runner_send', 'runner_set', 'runner_start', 'runner_stop', 'task_topic', 'topic_detail', 'topic_read', 'topic_write']);
 });
 
 test('the bus writes an orchestrator\'s delegation from the roles the server read, never from what the agent says', async () => {
