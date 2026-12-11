@@ -27,9 +27,9 @@ const alive = url => fetch(url, { signal: AbortSignal.timeout(2000) }).then(r =>
 const stamp = Date.now().toString(36), name = `검증 화면 서버 ${stamp}`, dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'ade-site-')));
 const page = '<!doctype html><meta charset=utf-8><body style="background:#fff;color:#000;font:24px sans-serif"><div id=root>로딩 전</div><script src="app.js"></script>';
 fs.mkdirSync(path.join(dir, 'bundle', 'UI개발'), { recursive: true });
-fs.writeFileSync(path.join(dir, 'bundle', 'UI개발', 'main.html'), page);
+fs.writeFileSync(path.join(dir, 'bundle', 'UI개발', 'main.html'), page); // nosemgrep: javascript.lang.security.audit.unknown-value-with-script-tag.unknown-value-with-script-tag -- dir is this script's own mkdtemp folder, the page is a fixed test string
 fs.writeFileSync(path.join(dir, 'bundle', 'UI개발', 'app.js'), "document.getElementById('root').textContent = '스크립트로 그려짐';");
-fs.writeFileSync(path.join(dir, 'solo.html'), page.replace('로딩 전', '단독 로딩 전'));
+fs.writeFileSync(path.join(dir, 'solo.html'), page.replace('로딩 전', '단독 로딩 전')); // nosemgrep: javascript.lang.security.audit.unknown-value-with-script-tag.unknown-value-with-script-tag -- dir is this script's own mkdtemp folder, the page is a fixed test string
 fs.writeFileSync(path.join(dir, 'app.js'), "document.getElementById('root').textContent = '단독 스크립트로 그려짐';");
 execFileSync('zip', ['-qr', path.join(dir, 'bundle.zip'), 'UI개발'], { cwd: path.join(dir, 'bundle') });
 const made = await call('sched/command/upsert', { command: { kind: 'shell', name, scope: { type: 'global' }, shell: { source: 'inline', script: 'echo ADE_ARTIFACT: bundle.zip\necho ADE_ARTIFACT: solo.html', cwd: dir }, once: { concurrent: true } } });
