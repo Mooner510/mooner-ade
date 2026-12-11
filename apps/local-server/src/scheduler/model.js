@@ -14,6 +14,7 @@ import path from 'node:path';
 import { fault } from '../files.js';
 import { cleanWorkflow } from './workflow.js';
 import { josa } from './josa.js';
+import { userRegex } from './conditions.js';
 
 export const KINDS = ['shell', 'service', 'ade', 'chat', 'workflow'];
 export const ONCE_KINDS = ['shell', 'ade', 'chat', 'workflow'];
@@ -260,7 +261,7 @@ export function resultRules(value) {
     const id = typeof input.id === 'string' && /^[A-Za-z0-9_-]{1,40}$/.test(input.id) && !ids.has(input.id) ? input.id : `r${index + 1}`;
     ids.add(id);
     const match = line(input.match, 200);
-    if (match) { try { new RegExp(match, 'im'); } catch { throw bad(`${where}: 찾을 문구(정규식)가 올바르지 않습니다.`); } }
+    if (match && !userRegex(match, 'im')) throw bad(`${where}: 찾을 문구(정규식)가 올바르지 않거나, (a+)+처럼 반복 안에 반복이 있습니다.`);
     if (input.exit !== undefined && (!Array.isArray(input.exit) || input.exit.length > 10 || !input.exit.every(code => Number.isInteger(code) && code >= -1 && code <= 255))) throw bad(`${where}: 종료 코드는 0~255 정수 목록입니다.`);
     const exit = input.exit ?? [];
     if (!match && !exit.length) throw bad(`${where}: 찾을 문구나 종료 코드가 필요합니다.`);

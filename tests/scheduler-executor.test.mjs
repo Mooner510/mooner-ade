@@ -409,3 +409,9 @@ test('a script\'s result rules: a line in its output asks the user, an exit code
   const plain = await end(await make('plain', 'exit 1'));
   assert.equal(plain.status, 'failed'); assert.equal(plain.result, undefined, 'no rule held: as before');
 });
+
+test('a result rule refuses a pattern that nests repeats', async () => {
+  const { resultRules } = await import('../apps/local-server/src/scheduler/model.js');
+  assert.throws(() => resultRules({ rules: [{ match: '(a+)+$', outcome: 'failed' }] }), /반복 안에 반복/);
+  assert.equal(resultRules({ rules: [{ match: 'WARN', outcome: 'failed' }] })[0].match, 'WARN');
+});
