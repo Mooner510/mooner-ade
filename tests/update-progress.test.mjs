@@ -53,6 +53,26 @@ test('restart countdown lasts 30 seconds and uses the position saved when it sta
   assert.deepEqual(waits, [30000]);
 });
 
+test('the countdown ends at once when the PC asks to skip it, and there is nothing to skip afterwards', async () => {
+  const skipLine = source.slice(source.indexOf('const skipRestartCountdown'), source.indexOf('// The countdown before the restart')).trim();
+  const cleared = [], events = [];
+  const context = runInNewContext(`${skipLine}\n${launchSource}; ({ launchPrepared, skipRestartCountdown })`, {
+    Date: { now: () => 1000 },
+    setTimeout: () => 7,
+    clearTimeout: id => cleared.push(id),
+    progressWindow: () => ({ set() {}, close: status => events.push(status) }),
+  });
+  assert.equal(context.skipRestartCountdown(), false, 'no countdown yet');
+  let done = false;
+  const running = context.launchPrepared({ version: '9.9.9', launch: async () => {}, getCountdownPosition: () => 'middle-center' }, { isDestroyed: () => false }).then(() => { done = true; });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(done, false, 'still counting down');
+  assert.equal(context.skipRestartCountdown(), true);
+  await running;
+  assert.deepEqual(cleared, [7], 'the 30 second timer is dropped');
+  assert.equal(context.skipRestartCountdown(), false, 'the wait is over');
+});
+
 // A PC that found the update itself waits on its prompt with the one-check lock held; a remote update must not be refused while nobody is there
 // to answer. It closes the prompt (as cancelled, without counting as "나중에") and goes on.
 test('a remote update closes an update prompt left open on the PC instead of being refused', async () => {

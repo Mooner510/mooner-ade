@@ -595,18 +595,25 @@ async function prepareUpdate({ version, file, signature, kind, window, auto, man
   }
 }
 
+export const skipRestartCountdown = () => { if (!endCountdown) return false; endCountdown(); return true; };
+
 // The countdown before the restart: a see-through number that takes no focus and no clicks, on the PC and on every remote device (they show
 // "이 기기가 업데이트 중입니다" after it until the PC is back).
 const COUNTDOWN_MS = 30_000;
 // The automatic update looks this often whether the work a restart would cut off has ended.
 const IDLE_WAIT_MS = 60_000;
+// "즉시 업데이트" on the countdown ends the wait at once (skipRestartCountdown); endCountdown is null while no countdown runs.
+let endCountdown = null;
 async function launchPrepared(current, window, remote, countdown = true) {
   const progress = progressWindow(window);
   progress.set('설치를 위해 앱을 다시 시작합니다…');
   await current.launch(remote);
   if (!countdown) return;
   progress.close({ kind: 'countdown', version: current.version, restartAt: Date.now() + COUNTDOWN_MS, position: current.getCountdownPosition?.() });
-  await new Promise(resolve => setTimeout(resolve, COUNTDOWN_MS));
+  await new Promise(resolve => {
+    const timer = setTimeout(resolve, COUNTDOWN_MS);
+    endCountdown = () => { clearTimeout(timer); resolve(); };
+  }).finally(() => { endCountdown = null; });
 }
 
 // `remote`: macOS keeps the previous version until the restarted app has its remote link back (update-mac.js), and first checks that the new

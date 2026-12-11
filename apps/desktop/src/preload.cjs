@@ -42,6 +42,7 @@ const updates = {
   installPreBuild: () => ipcRenderer.invoke('ade:install-pre-build'),
   installOfficialBuild: () => ipcRenderer.invoke('ade:install-official-build'),
   apply: () => ipcRenderer.invoke('ade:apply-downloaded-update'),
+  skipCountdown: () => ipcRenderer.invoke('ade:skip-restart-countdown'),
   onStatus(listener) {
     const handler = (_event, status) => listener(status);
     ipcRenderer.on('ade:update-progress', handler);

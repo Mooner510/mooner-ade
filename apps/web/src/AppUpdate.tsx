@@ -30,6 +30,7 @@ type UpdatesBridge = {
   status(): Promise<UpdateStatus>;
   onStatus(listener: (status: UpdateStatus) => void): () => void;
   apply(): Promise<string>;
+  skipCountdown?(): Promise<boolean>;
   preBuildStatus?(): Promise<PreBuildStatus | null>;
   installPreBuild?(): Promise<string>;
   installOfficialBuild?(): Promise<string>;
@@ -82,6 +83,9 @@ function RestartCountdown({ restartAt, position = 'middle-center', remote = fals
   const [vertical, horizontal] = position.split('-');
   const readSeconds = () => Math.max(0, Math.ceil((restartAt - Date.now()) / 1000));
   const [seconds, setSeconds] = useState(readSeconds);
+  // Only the PC itself can end the wait (its bridge); a remote device just watches.
+  const skip = remote ? null : updatesBridge()?.skipCountdown ?? null;
+  const [skipping, setSkipping] = useState(false);
   useEffect(() => {
     const element = card.current!;
     element.showPopover();
@@ -91,6 +95,10 @@ function RestartCountdown({ restartAt, position = 'middle-center', remote = fals
   return <div ref={card} popover="manual" className="update-countdown" id="ade-update-countdown" data-vertical={vertical} data-horizontal={horizontal}>
     <div key={seconds} className="update-countdown-number" role="timer" aria-label={`${seconds}초`}>{seconds}</div>
     <span role="status">{remote ? '업데이트를 적용하기 위해 PC의 앱을 다시 시작합니다.' : '업데이트를 적용하기 위해 앱을 다시 시작합니다.'}</span>
+    {skip && <button type="button" className="update-countdown-now" id="ade-update-now" disabled={skipping} onClick={() => {
+      setSkipping(true);
+      void skip().catch(error => { setSkipping(false); pushError('shell', errorText(error)); });
+    }}><Icon name="update" size={16} />즉시 업데이트</button>}
   </div>;
 }
 
