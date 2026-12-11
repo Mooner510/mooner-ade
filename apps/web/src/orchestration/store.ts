@@ -73,7 +73,10 @@ export type OrchTask = { following?: boolean; id: string; title: string; status:
   // The commits each runner made for it (ledger.js report): read as files and diffs with `orch/task/changes` (Changes.tsx).
   changes?: { runner: string; branch: string; from: string; to: string }[];
   // Its earlier results, oldest first: a task that opened again keeps what it had answered (ledger.js archiveResult).
-  results?: TaskResult[] };
+  results?: TaskResult[];
+  // Pages published on claude.ai for it, newest last (orchestration/artifacts.js): `by` is 'orchestrator' or the runner's id.
+  artifacts?: TaskPage[] };
+export type TaskPage = { url: string; title?: string; by: string; at: number };
 export type BoardRunner = {
   id: string; title: string; task: string; state: 'live' | 'parked' | 'archived'; status: string; agent: ChatAgent; account?: string; model: string | null; effort: string | null;
   projectId: string; chatId: string; root: string; cwd: string; project?: string; worktree?: boolean; turns: number; costUsd: number; startedAt: number; lastTurnAt?: number; closedAt?: number; adopted?: boolean; detached?: boolean; taskId?: string;

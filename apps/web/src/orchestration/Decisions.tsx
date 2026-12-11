@@ -12,6 +12,7 @@ import { ChatUiContext } from '../UiFrame';
 import { useFlip, usePresence, type Present } from './motion';
 import { PurgeButton } from './Closed';
 import { aboutTask, Command, Evidence, FactTiles, isTyping, LinkChips, Prose, Reply, speakAbout } from './Rich';
+import { Pages, pagesOf } from './Pages';
 import type { InboxApi, InboxApproval, InboxAsk } from './Inbox';
 import type { LaterApi, useSeen } from './topics-data';
 import { ago, checkOf, currentReport, gapsOf, outcomeOf, reportOf, resultCounts, taskName, type Turn, type TurnKind, type Topic } from './topics';
@@ -147,6 +148,7 @@ const Card = memo(function Card(props: CardProps) {
         {summary && <Prose className="tp-res-sum" text={summary} />}</div>
       {check?.length ? <div className="tp-res-check"><small>확인할 것</small><ul>{check.map((item, index) => <li key={index}><Prose text={item} /></li>)}</ul></div> : null}
       {gaps?.length ? <div className="tp-res-gap"><small>확인하지 못한 것</small><ul>{gaps.map((item, index) => <li key={index}><Prose text={item} /></li>)}</ul></div> : null}
+      <Pages pages={pagesOf([task])} />
       {shown && <Evidence board={board} orch={orch} evidence={shown} settings={settings} noText />}
       <LinkChips links={links} board={board} orch={orch} />
       <Reply sendKey={settings.chatSendKey} draft={turn.key} label="이 결과에 대해 쓰기" placeholder="이 결과에 대해 묻거나 고칠 것을 쓰세요" actions={[{ label: '묻기', run: words => tell(`${aboutTask(task)}에 대해 묻습니다: ${words}`) }, { label: '다시 시키기', run: redo }]} />
