@@ -40,7 +40,15 @@ const approvalLine = (approval: InboxApproval['approval']) => {
   const input = approval.input ?? {};
   return String(input.command ?? input.file_path ?? input.notebook_path ?? input.url ?? input.pattern ?? input.path ?? '') || JSON.stringify(input).slice(0, 400);
 };
-const approvalName = (approval: InboxApproval['approval']) => approval.mcp ? `${approval.mcp.server} ${approval.mcp.tool}` : approval.tool;
+// The chips of a question: the asker's own, then a way to the whole report its pictures come from. A question that shows no evidence (asked before a decision
+// about pictures had to show them, or about no picture at all) still leads to the newest reports of its task, so "the reference is nowhere" cannot happen.
+export function askLinks(ask: Pick<InboxAsk, 'links' | 'evidence' | 'taskId'>, board: Pick<Board, 'reports'>) {
+  const given = ask.links ?? [], linked = new Set(given.map(link => link.report));
+  const more = ask.evidence ? board.reports.filter(report => report.id === ask.evidence!.report).map(report => ({ label: '보고서 전체 보기', report: report.id }))
+    : ask.taskId ? board.reports.filter(report => report.taskId === ask.taskId).sort((a, b) => b.updatedAt - a.updatedAt).slice(0, 2).map(report => ({ label: `보고서: ${report.title.length > 24 ? `${report.title.slice(0, 23)}…` : report.title}`, report: report.id })) : [];
+  return [...given, ...more.filter(link => !linked.has(link.report))];
+}
+const approvalName =(approval: InboxApproval['approval']) => approval.mcp ? `${approval.mcp.server} ${approval.mcp.tool}` : approval.tool;
 // Whether allowing can also switch the runner to auto mode, as the chat's own approval card offers (ChatPane: Claude at once, Codex from its next turn).
 const autoOf = (item: InboxApproval) => item.modes.includes('auto') && item.permissionMode !== 'auto' ? item.runner.agent === 'claude' ? 'now' as const : item.runner.agent === 'codex' ? 'nextTurn' as const : undefined : undefined;
 // An approval the decision card answers with allow or deny; the rest (a plan to approve, the agent's own questions) keep the chat's own card inside it.
@@ -188,7 +196,7 @@ const Card = memo(function Card(props: CardProps) {
     {explain && <Prose className="tp-dec-sum" text={explain} />}
     <FactTiles facts={ask.facts} />
     {ask.evidence && <Evidence board={board} orch={orch} evidence={ask.evidence} settings={settings} />}
-    <LinkChips links={ask.links} board={board} orch={orch} />
+    <LinkChips links={askLinks(ask, board)} board={board} orch={orch} />
     {ask.steps?.length ? <ol className="tp-do">{ask.steps.map((step, index) => <li key={index}><Prose text={step.text} />{step.command && <Command text={step.command} />}</li>)}</ol> : null}
     {ask.then?.length ? <div className="tp-then"><small>이어서 하는 일</small><div>{ask.then.map((item, index) => <span key={index}>{item}</span>)}</div></div> : null}
   </>;
