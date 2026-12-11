@@ -10,6 +10,7 @@ import { TaskChanges } from './Changes';
 import { clock } from './QueueList';
 import { isNewlyFinished, markTaskSeen, missingReport, reportsOf, unreadIn, useReadMap } from './report-read';
 import type { Board, BoardRunner, OrchTask, TaskStep } from './store';
+import { stopOver } from './space-racks';
 import { plainWait } from './topics';
 
 export const STATUS_LABEL: Record<OrchTask['status'], string> = { active: '진행 중', waiting: '대기 중', done: '완료', failed: '완료', cancelled: '취소' };
@@ -73,9 +74,11 @@ export function runnerMark(runner: BoardRunner, task?: OrchTask): { label: strin
   if (runner.approvals || runner.asked || runner.status === 'attention') return { label: '확인 필요', tone: 'ask', icon: 'alert', tip: '승인이나 답을 기다려요' };
   if (runner.status === 'working') return { label: '일하는 중', tone: 'work', tip: '지금 일하고 있어요' };
   if (runner.loginRequired) return { label: '계정 로그인 필요', tone: 'ask', icon: 'alert', tip: '러너가 사용하는 계정에 다시 로그인해야 계속할 수 있어요' };
-  if (runner.report?.status === 'blocked' && plainWait(task)) return { label: '대기 중', tone: 'rest', tip: '작업이 이유가 있어 기다리는 중이에요. 이유는 작업에 적혀 있어요' };
-  if (runner.report?.status === 'blocked') return { label: '멈춤', tone: 'fail', icon: 'block', tip: '더 할 수 없는 이유를 보고했어요' };
-  if (runner.report?.status === 'failed') return { label: '멈춤', tone: 'fail', icon: 'error', tip: '맡은 일을 끝내지 못했다고 보고했어요' };
+  // A stop its task closed after is over (space-racks.ts stopOver): the runner reads as resting or ended, not stopped.
+  const stop = !stopOver(runner, task);
+  if (stop && runner.report?.status === 'blocked' && plainWait(task)) return { label: '대기 중', tone: 'rest', tip: '작업이 이유가 있어 기다리는 중이에요. 이유는 작업에 적혀 있어요' };
+  if (stop && runner.report?.status === 'blocked') return { label: '멈춤', tone: 'fail', icon: 'block', tip: '더 할 수 없는 이유를 보고했어요' };
+  if (stop && runner.report?.status === 'failed') return { label: '멈춤', tone: 'fail', icon: 'error', tip: '맡은 일을 끝내지 못했다고 보고했어요' };
   if (runner.report?.status === 'done') return { label: '완료', tone: 'done', icon: 'check', tip: '맡은 일을 끝냈다고 보고했어요' };
   if (runner.detached) return { label: '가져감', tone: 'rest', tip: 'ADE 모드에서 이 채팅을 오케스트레이터에서 떼었어요' };
   return runner.state === 'live' ? { label: '대기 중', tone: 'rest', tip: '다음 지시를 기다려요' }
@@ -137,7 +140,7 @@ export const TaskDetail = memo(function TaskDetail({ board, task, onRunner, onPi
       <Steps steps={steps} status={task.status} />
       <TaskChanges orchId={board.id} task={task} ask={ask} />
       {runners.length > 0 && <section className="orch-detail-part" aria-label="맡은 러너"><h3>맡은 러너</h3><ul className="orch-runner-rows">{runners.map(runner => {
-        const mark = runnerMark(runner);
+        const mark = runnerMark(runner, board.tasks.find(item => item.id === runner.taskId));
         return <li key={runner.id}><button type="button" className="orch-runner-row" data-tone={mark.tone} data-agent={runner.agent} onClick={() => onRunner(runner.id)} title="대화 보기">
           <span className="orch-runner-name"><Icon name={runner.agent} size={13} /><b>{runner.title}</b><small title={runner.root}>{basename(runner.root)}</small></span>
           <RunnerFacts runner={runner} />

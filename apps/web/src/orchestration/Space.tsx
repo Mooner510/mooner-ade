@@ -8,7 +8,7 @@ import { Background, BackgroundVariant, ControlButton, Controls, ReactFlow, Reac
 import '@xyflow/react/dist/style.css';
 import { basename } from '../api';
 import { Icon } from '../Icon';
-import { money, restMark, runnerMark, tokens, WAIT_KIND } from './Board';
+import { money, restMark, runnerMark, stepState, tokens, WAIT_KIND } from './Board';
 import { MOTION, reducedMotion } from './motion';
 import { clock, queueAct, SpendStops, WINDOW } from './QueueList';
 import { waitWords } from './TopicParts';
@@ -65,7 +65,7 @@ function lineOf(task: OrchTask, state: UnitState, said?: string) {
   return text?.split('\n')[0]?.trim() || undefined;
 }
 function cellView(cell: Cell, now: number, said?: string): CellView {
-  const steps = cell.task.steps.length > 0 && cell.task.steps.length <= 24 ? cell.task.steps.map(step => step.state === 'doing' ? 'now' as const : step.state === 'done' || step.state === 'skipped' ? 'on' as const : '' as const) : [];
+  const steps = cell.task.steps.length > 0 && cell.task.steps.length <= 24 ? cell.task.steps.map(step => stepState(step, cell.task.status)).map(state => state === 'doing' ? 'now' as const : state === 'done' || state === 'skipped' ? 'on' as const : '' as const) : [];
   const line = lineOf(cell.task, cell.state, said), reason = reasonOf(cell.task, now);
   return { key: cell.task.id, taskId: cell.task.id, ...(cell.topic && { topicId: cell.topic.id }), title: cell.task.title, state: cell.state, word: WORD[cell.state], ...(line && { line }), ...(reason && { reason }), steps, ...(cell.turn && { turn: cell.turn }), shared: cell.shared, owner: cell.owner, ...timeOf(cell.task, cell.state, now) };
 }

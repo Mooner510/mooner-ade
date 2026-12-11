@@ -56,3 +56,25 @@ test('a task folded into another (two jobs merged) is cancelled with no step ope
   assert.ok(a.steps.every(step => step.state === 'skipped'));
   assert.deepEqual(b.steps.map(step => `${step.text}:${step.state}`), ['셋:todo', '하나:doing', '둘:todo']);
 });
+
+test('tasks closed before closing settled their steps are settled by the sweep, once; open tasks and an open review are left alone', async t => {
+  const r = await orchRig(t), id = r.entry.id;
+  const open = await r.call('task_upsert', { title: '열린 일', steps: [{ text: '하는 중', state: 'doing' }, { text: '할 일' }] });
+  const done = await r.call('task_upsert', { title: '끝난 일', steps: [{ text: '확인' }] });
+  const cancelled = await r.call('task_upsert', { title: '취소한 일', steps: [{ text: '찾기' }] });
+  // As an older app left them: closed with steps still open (the ledger is written directly, as it was on disk).
+  await r.store.mutate(id, ledger => {
+    const a = ledger.tasks.find(task => task.id === done.task), b = ledger.tasks.find(task => task.id === cancelled.task);
+    Object.assign(a, { status: 'done', closedAt: 1 }); a.steps = [{ text: '원인', state: 'doing' }, { text: '수정', state: 'todo' }, { text: '건넘', state: 'skipped', unmarked: true }, { text: '검수', state: 'todo', kind: 'review' }];
+    Object.assign(b, { status: 'cancelled', closedAt: 1 }); b.steps = [{ text: '찾기', state: 'doing' }, { text: '올리기', state: 'todo' }];
+  });
+  await r.ledger.sweep();
+  const ledger = await r.store.ledger(id), find = taskId => ledger.tasks.find(task => task.id === taskId);
+  assert.deepEqual(states(find(done.task)), ['원인:done', '수정:skipped:left', '건넘:skipped:left', '검수:todo:review']);
+  assert.deepEqual(states(find(cancelled.task)), ['찾기:skipped:left', '올리기:skipped:left']);
+  assert.deepEqual(states(find(open.task)), ['하는 중:doing', '할 일:todo']);
+  // Nothing left to settle: the ledger is not written again.
+  const rev = (await r.store.ledger(id)).rev;
+  await r.ledger.sweep();
+  assert.equal((await r.store.ledger(id)).rev, rev);
+});
