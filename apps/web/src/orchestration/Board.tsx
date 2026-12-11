@@ -39,6 +39,12 @@ export function BlockedLine({ task }: { task: OrchTask }) {
   return <p className="orch-blocked" data-kind={wait.kind} data-tone={mark.tone} title={mark.tip}><Icon name={mark.icon} size={13} /><span>{wait.who && <b>{wait.who}</b>}{wait.what}</span><small>{when}</small></p>;
 }
 export const settled = (step: TaskStep) => step.state === 'done' || step.state === 'skipped';
+// How a step reads on a task that may be closed: one left to do (or being done) on a finished, failed or cancelled task will not be done, so it reads as
+// skipped, never as waiting. The server settles them when a task closes (ledger.js settleSteps); this covers tasks closed before it did.
+export const stepState = (step: TaskStep, status?: OrchTask['status']): TaskStep['state'] =>
+  status && status !== 'active' && status !== 'waiting' && (step.state === 'todo' || step.state === 'doing') ? 'skipped' : step.state;
+// Its tooltip: the state in words, and for a skipped one why (the runner's note), so a skipped step says what happened instead of looking undone.
+export const stepTip = (state: TaskStep['state'], note?: string) => { const word = { todo: '할 일', doing: '하는 중', done: '끝남', skipped: '건너뜀' }[state]; return state === 'skipped' && note ? `${word}: ${note}` : word; };
 export const money = (usd: number) => usd >= 100 ? `$${usd.toFixed(0)}` : usd >= 0.005 ? `$${usd.toFixed(2)}` : '$0';
 export const tokens = (count: number) => count >= 1_000_000 ? `${(count / 1_000_000).toFixed(1)}M` : count >= 1000 ? `${Math.round(count / 1000)}k` : String(count);
 // "Sonnet 보통": the model as the chat's picker names it, and the effort in words.
@@ -88,17 +94,16 @@ export function ReportBadge({ board, task }: { board: Board | null; task: OrchTa
 }
 
 // The steps as a to-do list that is read, not ticked: round marks, so nothing looks like a box to click.
-export function Steps({ steps }: { steps: TaskStep[] }) {
+export function Steps({ steps, status }: { steps: TaskStep[]; status?: OrchTask['status'] }) {
   if (!steps.length) return null;
-  const TIP = { todo: '할 일', doing: '하는 중', done: '끝남', skipped: '건너뜀' };
-  return <ol className="orch-steps" aria-label="진행 단계">{steps.map((step, index) => <li key={index} data-state={step.state} title={TIP[step.state]}>
-    <i aria-hidden="true">{step.state === 'done' ? <Icon name="check" size={10} /> : step.state === 'skipped' ? <Icon name="x" size={9} /> : null}</i><span>{step.text}</span>
-  </li>)}</ol>;
+  return <ol className="orch-steps" aria-label="진행 단계">{steps.map((step, index) => { const state = stepState(step, status); return <li key={index} data-state={state} title={stepTip(state, step.note)}>
+    <i aria-hidden="true">{state === 'done' ? <Icon name="check" size={10} /> : state === 'skipped' ? <Icon name="x" size={9} /> : null}</i><span>{step.text}</span>
+  </li>; })}</ol>;
 }
 // How far a task is, as a count and a thin bar.
-export function StepProgress({ steps }: { steps: TaskStep[] }) {
+export function StepProgress({ steps, status }: { steps: TaskStep[]; status?: OrchTask['status'] }) {
   if (!steps.length) return null;
-  const done = steps.filter(settled).length;
+  const done = steps.filter(step => settled({ ...step, state: stepState(step, status) })).length;
   return <span className="orch-step-count" title={`단계 ${steps.length}개 중 ${done}개 끝남`}><i><b style={{ width: `${Math.round(done / steps.length * 100)}%` }} /></i>{done}/{steps.length}</span>;
 }
 
@@ -118,13 +123,13 @@ export const TaskDetail = memo(function TaskDetail({ board, task, onRunner, onPi
   // The user's review of the result is their turn, not a step of the work (ledger.js reviewStep).
   const steps = task.steps.filter(step => step.kind !== 'review');
   return <section className="orch-detail" aria-label="작업 상세">
-    <header className="orch-pane-head"><strong>{task.title}</strong><em data-status={task.status} data-wait={waitMark(task)?.tone} title={statusTip(task)}>{statusLabel(task)}</em><StepProgress steps={steps} /><ReportBadge board={board} task={task} />{cost > 0 && <small title="이 작업의 러너가 쓴 비용">{money(cost)}</small>}{onPick && board.tasks.length > 1 && <IconButton icon="chevronDown" className="orch-task-switch" label="다른 작업 보기" onClick={onPick} />}{onClose && <IconButton icon="x" className="orch-detail-close" label="닫기" onClick={onClose} />}</header>
+    <header className="orch-pane-head"><strong>{task.title}</strong><em data-status={task.status} data-wait={waitMark(task)?.tone} title={statusTip(task)}>{statusLabel(task)}</em><StepProgress steps={steps} status={task.status} /><ReportBadge board={board} task={task} />{cost > 0 && <small title="이 작업의 러너가 쓴 비용">{money(cost)}</small>}{onPick && board.tasks.length > 1 && <IconButton icon="chevronDown" className="orch-task-switch" label="다른 작업 보기" onClick={onPick} />}{onClose && <IconButton icon="x" className="orch-detail-close" label="닫기" onClick={onClose} />}</header>
     <div className="orch-detail-scroll">
       <BlockedLine task={task} />
       {task.summary && <p className="orch-summary">{task.summary}</p>}
       {/* The reports come first: what the work came to matters more than what files it touched (those are folded in 바뀐 것). */}
       {children}
-      <Steps steps={steps} />
+      <Steps steps={steps} status={task.status} />
       <TaskChanges orchId={board.id} task={task} ask={ask} />
       {runners.length > 0 && <section className="orch-detail-part" aria-label="맡은 러너"><h3>맡은 러너</h3><ul className="orch-runner-rows">{runners.map(runner => {
         const mark = runnerMark(runner);

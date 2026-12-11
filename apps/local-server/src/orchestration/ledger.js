@@ -80,6 +80,22 @@ export function reviewed(task) {
   return changed;
 }
 export const openReview = task => (task?.steps ?? []).some(step => step.kind === REVIEW && step.state === 'todo');
+// A task closes (done, failed, cancelled): no step of it is left to do or being done, whoever closes it. Left as they were, they stood on the board as work
+// still waiting on a finished or cancelled task (seen: 3 of 124 tasks, each closed by the orchestrator's task_upsert, and a merged-away task).
+// Done: a step being done is done with it; on failed or cancelled it is skipped. A step nobody started is skipped and marked `unmarked`, so the orchestrator
+// is told which (runners.js unmarkedLine) and the screens can say it was left, not done. The user's open review is not work of the task: it stays.
+// Returns the texts of the steps it skipped.
+export function settleSteps(task, status = task.status) {
+  const skipped = [];
+  for (const step of task.steps) {
+    delete step.unmarked;
+    if (step.kind === REVIEW || (step.state !== 'todo' && step.state !== 'doing')) continue;
+    if (step.state === 'doing' && status === 'done') { step.state = 'done'; continue; }
+    step.state = 'skipped'; step.unmarked = true; skipped.push(step.text);
+  }
+  return skipped;
+}
+const skippedNote = texts => texts.length ? { skipped_steps: texts.map(text => flat(text, 80)), skipped_note: 'The task closed with these steps never finished, so the board shows them skipped (not done, not waiting). If that work is still to do, give it to a runner (runner_send task_id with steps).' } : {};
 function steps(value) {
   if (!Array.isArray(value) || value.length > TASKS.steps) throw fault('INVALID_INPUT', `"steps" must be a list of up to ${TASKS.steps} steps.`);
   return value.map(item => {
@@ -165,7 +181,7 @@ export function createLedger({ store, host, now = Date.now, newId = randomUUID }
       if (wait !== undefined && wait !== null) { blockedOn(wait, now(), null); if (args.status !== undefined && args.status !== 'waiting') throw fault('INVALID_INPUT', '"blocked_on" goes with status waiting (or none).'); }
       if (wait) { const own = args.task === undefined ? undefined : pick((await store.ledger(orchId)).tasks, args.task, 'task'), gap = waitGap(wait, own?.reportIds?.length ?? 0); if (gap) throw fault('INVALID_INPUT', gap); }
       const choices = wait && BLOCKED_USER.includes(wait.kind) && wait.options !== undefined ? cardOptions(wait.options) : undefined;
-      let before = '', was = null, left = [];
+      let before = '', was = null, left = [], skippedNow = [];
       const task = await store.mutate(orchId, ledger => {
         let found;
         if (args.task === undefined) {
@@ -190,6 +206,8 @@ export function createLedger({ store, host, now = Date.now, newId = randomUUID }
         if (before && CLOSED.includes(before) && change.status && !CLOSED.includes(change.status)) archiveResult(ledger, found);
         const closesNow = change.status && CLOSED.includes(change.status) && !CLOSED.includes(found.status);
         Object.assign(found, change, change.steps && { steps: keepSteps(found.steps, change.steps) }, { updatedAt: now() });
+        // Closed by the orchestrator: the steps left open go with it (settleSteps), and it is told which were skipped.
+        if (closesNow) skippedNow = settleSteps(found);
         // The orchestrator closes it with what to check: the user's review is a step of the task until they answer (as a runner's task_done does).
         if (closesNow && found.status === 'done' && found.check?.length) reviewStep(found, now(), found.check[0]);
         delete found.neglectedAt; // the orchestrator looked at it
@@ -227,7 +245,7 @@ export function createLedger({ store, host, now = Date.now, newId = randomUUID }
       await sync(orchId, task.id, was, { options: choices, quiet });
       host.changed(quiet ? [] : closing && task.status === 'done' ? [{ kind: 'done', orchId, title: entry.title, reason: 'done', detail: task.title, taskId: task.id }]
         : closing && task.status === 'failed' ? [{ kind: 'failed', orchId, title: entry.title, reason: 'task', detail: task.summary ? `${task.title}: ${flat(task.summary, 120)}` : task.title }] : []);
-      return { task: task.id, title: task.title, status: task.status, steps: progress(task), runners: task.runnerIds, ...(task.nextRunner && { next_runner: task.nextRunner }), ...(task.blockedOn && { blocked_on: blockedView(task.blockedOn) }), ...leftNote(left) };
+      return { task: task.id, title: task.title, status: task.status, steps: progress(task), runners: task.runnerIds, ...(task.nextRunner && { next_runner: task.nextRunner }), ...(task.blockedOn && { blocked_on: blockedView(task.blockedOn) }), ...leftNote(left), ...skippedNote(skippedNow) };
     },
     // Two jobs were merged (queue.js merge): the steps of the folded task move to the one that goes on, and the folded task is closed as cancelled with a
     // line saying where its work went, so the board holds the work once. A step already there (same text) is not copied.
@@ -242,6 +260,7 @@ export function createLedger({ store, host, now = Date.now, newId = randomUUID }
       const have = new Set(into.steps.map(step => step.text));
       for (const step of from.steps) if (!have.has(step.text) && into.steps.length < TASKS.steps) into.steps.push({ ...step });
       delete from.blockedOn; delete from.nextRunner;
+      settleSteps(from, 'cancelled'); // its open steps went to the task that goes on
       from.status = 'cancelled'; from.summary = flat(`Merged into "${into.title}".`, 300); from.closedAt ??= now(); from.updatedAt = now(); into.updatedAt = now();
       return { task: into.id, title: into.title };
     }),
@@ -364,7 +383,7 @@ export function createLedger({ store, host, now = Date.now, newId = randomUUID }
             if (task.blockedOn) ended = structuredClone(task.blockedOn);
             delete task.blockedOn; delete task.nextRunner;
             Object.assign(task, { status: 'done', closedAt: now() });
-            for (const step of task.steps) { delete step.unmarked; if (step.kind !== 'review' && step.state === 'todo') { step.state = 'skipped'; step.unmarked = true; } }
+            settleSteps(task, 'done');
             if (task.runnerIds.length <= 1 || !task.summary) { task.summary = summary; if (args.links?.length) task.links = richLinks(args.links); delete task.check; delete task.unverified; delete task.evidence; delete task.outcome; Object.assign(task, told); }
             // What the user has to check is a step of the task until they answer it; a result with nothing to check ([]) needs no answer.
             if (task.check?.length) reviewStep(task, now(), task.check[0]);

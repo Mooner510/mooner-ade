@@ -16,6 +16,7 @@
 .tp-dot[data-k=done] { border: 1.5px solid var(--border-strong); color: var(--muted); } .tp-dot[data-k=done]::after { content: "✓"; }
 .tp-dot[data-k=work] { border: 1.5px solid var(--accent); } .tp-dot[data-k=work]::after { content: ""; width: 40%; height: 40%; border-radius: 50%; background: var(--accent); }
 .tp-dot[data-k=wait] { border: 1.5px dashed var(--muted); }
+.tp-dot[data-k=skip] { border: 1.5px solid var(--border); color: var(--faint); } .tp-dot[data-k=skip]::after { content: "–"; }
 @media (prefers-reduced-motion: no-preference) { .tp-dot[data-k=work] { animation: tp-pulse 2.4s ease-in-out infinite; } }
 @keyframes tp-pulse { 0%, 100% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent) 40%, transparent); } 50% { box-shadow: 0 0 0 4px transparent; } }
 
@@ -367,6 +368,7 @@ button.tp-gc:hover, button.tp-gc[aria-expanded=true] { background: var(--hover);
 .wk-steps li { display: flex; gap: 8px; align-items: center; color: var(--muted); }
 .wk-steps li[data-s=doing] { color: var(--fg); font-weight: 600; }
 .wk-steps li[data-s=done] .wk-st-t { text-decoration: line-through; text-decoration-color: var(--faint); }
+.wk-steps li[data-s=skipped] { color: var(--faint); } .wk-steps li[data-s=skipped] .wk-st-t { text-decoration: line-through; text-decoration-color: var(--faint); }
 .wk-steps li small { margin-left: auto; font-size: 11.5px; color: var(--faint); white-space: nowrap; }
 .wk-sec { display: grid; gap: 8px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; }
 .wk-sec > h4 { margin: 0; display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--muted); }

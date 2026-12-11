@@ -28,7 +28,7 @@ const waited = (at: number | undefined) => { const min = minutes(at); return min
 
 // A state as a filled circle with a glyph (? a decision, ✓ a new result), a muted ring with ✓ (finished, seen), a ring with a dot (work) or a
 // dashed ring (wait): shape and word together, never a color alone.
-export type DotKind = 'ask' | 'fresh' | 'done' | 'work' | 'wait';
+export type DotKind = 'ask' | 'fresh' | 'done' | 'work' | 'wait' | 'skip';
 export function Dot({ kind, size = 14 }: { kind: DotKind; size?: number }) {
   return <i className="tp-dot" data-k={kind} style={{ width: size, height: size }} aria-hidden="true" />;
 }
