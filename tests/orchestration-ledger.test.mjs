@@ -76,7 +76,7 @@ test('the tools: tasks and decisions for an orchestrator, task_done for a runner
   const described = (role, name) => toolsFor(role).find(tool => tool.name === name).description;
   assert.doesNotMatch(described('orchestrator', 'task_upsert'), /one task per request of the user/);
   // A limit that refuses a call is written where the call is made (seen in real runs: "facts.sub" over 40 characters and more than 4 evidence blocks were refused 20 times).
-  for (const [role, name] of [['orchestrator', 'task_upsert'], ['runner', 'task_done']]) assert.match(described(role, name), /label and value up to 24 characters, sub up to 40[\s\S]*1 to 4 block numbers/, name);
+  for (const [role, name] of [['orchestrator', 'task_upsert'], ['runner', 'task_done']]) assert.match(described(role, name), /label and value up to 24 characters, sub up to 40[\s\S]*1 to 6 block numbers/, name);
   assert.match(described('orchestrator', 'task_upsert'), /to-do list \(up to 30\)/);
   assert.match(described('orchestrator', 'decision_log'), /up to 600 characters/);
   // One runner per repository: a runner never reaches into another one (measured: 117 of 120 commands started with cd in a runner that did three).

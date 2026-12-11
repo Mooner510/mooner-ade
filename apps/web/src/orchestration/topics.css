@@ -278,6 +278,13 @@ button.tp-gc:hover, button.tp-gc[aria-expanded=true] { background: var(--hover);
 .tp-cmd > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .tp-cmd button { height: 22px; padding: 0 8px; border: 1px solid var(--border-strong); border-radius: 5px; background: color-mix(in srgb, var(--fg) 6%, transparent); font: 500 12px var(--font, inherit); font-family: inherit; }
 .tp-evidence { max-height: 360px; overflow: auto; padding: 6px; border: 1px solid var(--border); border-radius: 6px; }
+/* Several pictures to choose between: side by side, all in view (a click opens one large); anything that is not a picture keeps the full width. */
+.tp-evidence[data-pics] { max-height: none; }
+.tp-evidence[data-pics] .orch-report-blocks { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 8px; padding: 0; }
+.tp-evidence[data-pics] .orch-report-blocks > * { grid-column: 1 / -1; }
+.tp-evidence[data-pics] .orch-report-blocks > :has(> .md-media:only-child), .tp-evidence[data-pics] .orch-report-blocks > .md-media { grid-column: auto; margin: 0; }
+.tp-evidence[data-pics] .md-media img, .tp-evidence[data-pics] .md-media video { width: 100%; aspect-ratio: 16 / 10; object-fit: cover; }
+.tp-evidence[data-pics] .md-media figcaption { font-size: 12px; }
 .tp-opts { display: grid; gap: 4px; margin: 0; padding: 0; list-style: none; }
 .tp-opt { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 1px 10px; align-items: center; padding: 6px 10px; border: 1px solid var(--border); border-radius: 6px; }
 .tp-opt[data-rec] { border-color: color-mix(in srgb, var(--accent) 55%, var(--border)); }

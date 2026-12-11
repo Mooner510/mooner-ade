@@ -281,6 +281,8 @@ export function createRunners({ store, host, now = Date.now, newId = randomUUID,
     // A runner that ended with words only, or with a task_done and no report_block, has no result on the board but its summary line: its last words become the
     // task's report (only when the task has none). Not when it asks something or ended on a question: that is not a result.
     if (event.status === 'success' && last?.text?.trim() && !asked && !runner.adopted && runner.taskId && !endsWithQuestion(last.text)) await Promise.resolve(host.lastWords?.(mine.orchId, runner, last.text)).catch(() => {});
+    // Pictures it showed only in its chat (an ade-media fence in its last words) are on no card and in no report: they go into its task's report (reports.js chatMedia).
+    if (event.status === 'success' && last?.text && !runner.adopted && runner.taskId) await Promise.resolve(host.chatPictures?.(mine.orchId, runner, last.text)).catch(() => {});
     // Turns that are no news wake nobody (seen with real agents: a finished runner's leftover waits ended four turns in a row, each one a turn of
     // the orchestrator): a compact ADE ran by itself while the runner was idle, and a turn of a runner whose done was already told that asks nothing.
     const lastUser = events.findLast(item => item.kind === 'user'), ownCompact = lastUser?.text === '/compact' && lastUser.by === 'ade';

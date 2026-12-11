@@ -44,7 +44,9 @@ export function Evidence({ board, orch, evidence, settings, onDiffLayout, noText
     return { ...report, blocks: blocks.filter(block => block && !(noText && block.type === 'text')).map(block => ({ ...block, fold: undefined })) };
   }, [report, head, evidence.blocks, noText]);
   if (!picked?.blocks.length) return null;
-  return <div className="tp-evidence"><ReportBlocks orchId={orch.id} report={picked} author={{ projectId: '', chatId: orch.chatId }} sendTo={orch.chatId} settings={settings} onDiffLayout={onDiffLayout ?? (() => {})} /></div>;
+  // Several pictures to choose between sit side by side (each opens large on a click), not one under another in a box that scrolls.
+  const pics = picked.blocks.filter(block => block.type === 'media').length;
+  return <div className="tp-evidence" data-pics={pics > 1 ? pics : undefined}><ReportBlocks orchId={orch.id} report={picked} author={{ projectId: '', chatId: orch.chatId }} sendTo={orch.chatId} settings={settings} onDiffLayout={onDiffLayout ?? (() => {})} /></div>;
 }
 
 // A line of text for the user's own words, the same on a question, a notice, a new result and one already checked: what is written goes with the thing it is about,
