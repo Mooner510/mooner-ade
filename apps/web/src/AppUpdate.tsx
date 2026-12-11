@@ -30,13 +30,15 @@ type UpdatesBridge = {
   status(): Promise<UpdateStatus>;
   onStatus(listener: (status: UpdateStatus) => void): () => void;
   apply(): Promise<string>;
-  preBuildStatus?(): Promise<PreBuildStatus | null>;
-  installPreBuild?(): Promise<string>;
+  preBuildStatus?(branch?: string): Promise<PreBuildStatus | null>;
+  installPreBuild?(branch?: string): Promise<string>;
+  setPreFollow?(branch: string | null): Promise<string | null>;
   installOfficialBuild?(): Promise<string>;
 };
 
-// Whether a pre-beta build (master built by hand, apps/desktop/src/updater.js preBuildStatus) can be installed now.
-export type PreBuildStatus = { state: 'unsupported' | 'none' | 'older' | 'available' | 'error'; version: string | null; current: string; message?: string };
+// Whether the newest pre-beta build of a branch (apps/desktop/src/updater.js preBuildStatus) can be installed now: `switch` is a lower version
+// of another branch than the one running. `running`: the branch this app was built from, when known; `follow`: the branch followed, if any.
+export type PreBuildStatus = { state: 'unsupported' | 'none' | 'older' | 'available' | 'switch' | 'error'; version: string | null; current: string; branch?: string; running?: string | null; follow?: string | null; message?: string };
 
 export const updatesBridge = () => (window as unknown as { adeDesktop?: { updates?: UpdatesBridge } }).adeDesktop?.updates;
 

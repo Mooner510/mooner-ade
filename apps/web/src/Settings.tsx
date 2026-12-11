@@ -110,22 +110,58 @@ function RemoteUpdates() {
   </>;
 }
 
-// One-time "pre-beta 받기" under the beta setting: master (or a chosen branch) built by hand, installed like an update. Only on the PC itself; enabled when a build newer than this app exists.
-const preReason = (pre: PreBuildStatus | null) => !pre ? '확인 중…' : pre.state === 'available' ? `v${pre.version} 빌드를 받을 수 있습니다.` : pre.state === 'none' ? '받을 pre-beta 빌드가 없습니다.' : pre.state === 'older' ? `받을 빌드(v${pre.version})가 이 앱보다 새롭지 않습니다.` : pre.state === 'unsupported' ? '설치된 앱에서만 쓸 수 있습니다.' : `확인하지 못했습니다${pre.message ? `: ${pre.message}` : ''}`;
+// "pre-beta 받기" under the beta setting: the newest build of a branch of this repository (master unless another is typed), installed like an
+// update, once; "이 브랜치 따라가기" takes each new build of the branch in the background and installs it on quit. Only on the PC itself.
+const preReason = (pre: PreBuildStatus | null) => !pre ? '확인 중…'
+  : pre.state === 'available' ? `${pre.branch}의 v${pre.version} 빌드를 받을 수 있습니다.`
+  : pre.state === 'switch' ? `${pre.branch}의 v${pre.version} 빌드로 옮길 수 있습니다(지금보다 낮은 버전).`
+  : pre.state === 'none' ? `${pre.branch ?? 'master'} 브랜치의 빌드가 없습니다.`
+  : pre.state === 'older' ? `${pre.branch}의 빌드(v${pre.version})가 이 앱보다 새롭지 않습니다.`
+  : pre.state === 'unsupported' ? '설치된 앱에서만 쓸 수 있습니다.' : `확인하지 못했습니다${pre.message ? `: ${pre.message}` : ''}`;
+const BRANCH_NAME = /^[A-Za-z0-9._/-]{1,100}$/;
 function PreBuildRow() {
   const bridge = updatesBridge();
   const [pre, setPre] = useState<PreBuildStatus | null>(null), [busy, setBusy] = useState(false);
-  const look = () => { void bridge?.preBuildStatus?.().then(setPre, () => setPre({ state: 'error', version: null, current: '' })); };
-  useEffect(look, []); // eslint-disable-line react-hooks/exhaustive-deps
+  const [branch, setBranch] = useState(''), [follow, setFollow] = useState<string | null>(null), [ready, setReady] = useState(false);
+  const wanted = branch.trim() || 'master', valid = BRANCH_NAME.test(wanted);
+  const look = (name = wanted) => { if (!BRANCH_NAME.test(name)) return; void bridge?.preBuildStatus?.(name).then(value => { setPre(value); if (value) setFollow(value.follow ?? null); }, () => setPre({ state: 'error', version: null, current: '', branch: name })); };
+  // First look: master; following another branch, the field starts with it (and that branch is looked up as typed).
+  useEffect(() => {
+    void bridge?.preBuildStatus?.().then(value => {
+      if (value?.follow && value.follow !== 'master') setBranch(value.follow);
+      else setPre(value);
+      setFollow(value?.follow ?? null); setReady(true);
+    }, () => { setPre({ state: 'error', version: null, current: '' }); setReady(true); });
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  // Typing a branch looks it up once the typing stops.
+  useEffect(() => {
+    if (!ready) return;
+    setPre(null);
+    const timer = setTimeout(() => look(), 500);
+    return () => clearTimeout(timer);
+  }, [wanted]); // eslint-disable-line react-hooks/exhaustive-deps
   if (!bridge?.preBuildStatus || !bridge.installPreBuild) return null;
   // Running a pre-beta build (1.2.3-beta4.pre.5): it sorts above the release it came from, so no update check offers that release; the revert
-  // row does. The download row stays too: a newer pre build (a higher run number) is still offered, and it is disabled when there is none.
+  // row does (and ends following a branch).
   const onPre = !!pre && /^\d+\.\d+\.\d+-[0-9A-Za-z]+\.pre\.\d+$/.test(pre.current) && !!bridge.installOfficialBuild;
+  const canTake = valid && (pre?.state === 'available' || pre?.state === 'switch');
+  const setFollowing = (on: boolean) => {
+    if (!bridge.setPreFollow) return;
+    setBusy(true);
+    void bridge.setPreFollow(on ? wanted : null).then(setFollow, () => {}).finally(() => setBusy(false));
+  };
   return <>
-    <Row title="pre-beta 받기" hint={`${preReason(pre)} 아직 확인하지 않은 빌드입니다(master 또는 지정한 브랜치). 서명이 없고, 데이터 형식이 앞서 바뀔 수 있으며, 되돌리려면 정식 버전을 다시 설치해야 합니다. 한 번만 적용하고 이후에는 원래 채널로 돌아갑니다.`}>
-      <button type="button" disabled={busy || pre?.state !== 'available'} onClick={() => { setBusy(true); void bridge.installPreBuild!().finally(() => { setBusy(false); look(); }); }}><Icon name="download" />{busy ? '받는 중…' : '받기'}</button>
+    <Row title="pre-beta 받기" hint={`${valid ? preReason(pre) : '브랜치 이름은 영문, 숫자와 . _ / - 만 씁니다.'} 이 저장소 브랜치의 아직 검토하지 않은 빌드입니다. 데이터 형식이 앞서 바뀔 수 있습니다. master가 아닌 브랜치는 Windows 빌드만 있습니다.`}>
+      <input type="text" style={{ width: 180 }} value={branch} placeholder="master" maxLength={100} spellCheck={false} aria-label="받을 브랜치" onChange={event => setBranch(event.target.value)}
+        onKeyDown={event => { if (event.key === 'Enter') look(); }} />
+      <button type="button" disabled={busy || !canTake} onClick={() => { setBusy(true); void bridge.installPreBuild!(wanted).finally(() => { setBusy(false); look(); }); }}><Icon name="download" />{busy ? '받는 중…' : '받기'}</button>
     </Row>
-    {onPre && <Row title="정식 버전으로 되돌아가기" hint="지금 pre-beta 빌드를 쓰고 있습니다. 베타 업데이트 받기 설정에 맞는 최신 정식(또는 베타) 버전을 받아 설치하고 다시 시작합니다. 현재 빌드보다 낮은 버전일 수 있습니다.">
+    {bridge.setPreFollow && <Row title="이 브랜치 따라가기" hint={follow
+      ? `${follow}에 새 빌드가 올라오면 받아 두었다가 앱을 종료할 때 설치합니다. 그동안 정식·베타 업데이트는 확인하지 않습니다. 끄면 지금 빌드를 그대로 쓰고, 정식 버전으로 되돌아가기로 돌아올 수 있습니다.`
+      : `켜면 위 브랜치(${wanted})에 푸시될 때마다 새 빌드를 받아 두었다가 앱을 종료할 때 설치합니다.`}>
+      <input type="checkbox" role="switch" aria-label="이 브랜치 따라가기" checked={follow !== null} disabled={busy || (follow === null && !valid)} onChange={event => setFollowing(event.target.checked)} />
+    </Row>}
+    {onPre && <Row title="정식 버전으로 되돌아가기" hint="지금 pre-beta 빌드를 쓰고 있습니다. 베타 업데이트 받기 설정에 맞는 최신 정식(또는 베타) 버전을 받아 설치하고 다시 시작합니다. 현재 빌드보다 낮은 버전일 수 있습니다. 브랜치 따라가기도 꺼집니다.">
       <button type="button" disabled={busy} onClick={() => { setBusy(true); void bridge.installOfficialBuild!().finally(() => { setBusy(false); look(); }); }}><Icon name="undo" />{busy ? '확인 중…' : '되돌아가기'}</button>
     </Row>}
   </>;

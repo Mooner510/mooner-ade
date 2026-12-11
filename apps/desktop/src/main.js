@@ -23,7 +23,7 @@ import { createKeychainGuide } from './keychain-guide.js';
 import { clearRendezvous, markHostCopy, newEndpoint, prepareHostCopy, processAlive, readRendezvous, sweepHostCopies, writeRendezvous } from './pty-host-files.js';
 import { describeReasons, isPrerelease, normalizeReport, QUIT_CANCEL, QUIT_KEEP, quitPrompt, unknownReport } from './update-policy.js';
 import { bundledNodePath } from './installed-build.js';
-import { applyDownloadedUpdate, applyStagedUpdate, checkForUpdate, clearRemoteStatusCache, discardPendingUpdate, installOfficialBuild, installPreBuild, onUpdateStatus, preBuildStatus, remoteUpdate, remoteUpdateStatus, stagedUpdateVersion, sweepStaleUpdates, updateRestartPending, updateStatus, UPDATE_CHECK_INTERVAL_MS } from './updater.js';
+import { applyDownloadedUpdate, applyStagedUpdate, checkForUpdate, clearRemoteStatusCache, discardPendingUpdate, installOfficialBuild, installPreBuild, onUpdateStatus, preBuildStatus, setPreFollow, remoteUpdate, remoteUpdateStatus, stagedUpdateVersion, sweepStaleUpdates, updateRestartPending, updateStatus, UPDATE_CHECK_INTERVAL_MS } from './updater.js';
 import { confirmMacRemoteRestart, MAC_UPDATE_WORK } from './update-mac.js';
 
 // Keep the existing profile when changing the displayed product name. ADE_USER_DATA_DIR gives a copy of the app started from a shell
@@ -552,9 +552,18 @@ onUpdateStatus(state => {
 ipcMain.handle('ade:get-update-prefs', () => readUpdatePreferences());
 ipcMain.handle('ade:set-update-prefs', (event, patch) => fromMainWindow(event) ? setUpdatePreferences(patch) : readUpdatePreferences());
 ipcMain.handle('ade:check-update', event => fromMainWindow(event) && checkForUpdate(updateTarget(true)));
-// "pre-beta 받기" (settings): whether a pre-beta build is there, and installing it once. Never from a remote device (the plugin API is frozen).
-ipcMain.handle('ade:pre-build-status', event => fromMainWindow(event) ? preBuildStatus(updateTarget()).catch(error => ({ state: 'error', version: null, current: app.getVersion(), message: error?.message ?? String(error) })) : null);
-ipcMain.handle('ade:install-pre-build', event => fromMainWindow(event) && installPreBuild(updateTarget(true)));
+// "pre-beta 받기" (settings): the newest build of a branch (master unless one is typed), and installing it once; "이 브랜치 따라가기" makes the
+// background check take each new build of that branch (installed on quit). Never from a remote device (the plugin API is frozen).
+const branchArg = value => typeof value === 'string' && value.trim() ? value.trim() : 'master';
+ipcMain.handle('ade:pre-build-status', (event, branch) => fromMainWindow(event) ? preBuildStatus(updateTarget(), branchArg(branch)).catch(error => ({ state: 'error', version: null, current: app.getVersion(), branch: branchArg(branch), message: error?.message ?? String(error) })) : null);
+ipcMain.handle('ade:install-pre-build', (event, branch) => fromMainWindow(event) && installPreBuild(updateTarget(true), branchArg(branch)));
+ipcMain.handle('ade:set-pre-follow', (event, branch) => {
+  if (!fromMainWindow(event)) return null;
+  const next = setPreFollow(branch === null ? null : branchArg(branch));
+  // Turning it on looks at once rather than at the next 10-minute round.
+  if (next && !dev) setTimeout(() => void checkForUpdate(updateTarget()).catch(error => console.warn(`업데이트 확인 실패: ${error.message}`)), 1000);
+  return next;
+});
 // "정식 버전으로 되돌아가기" (settings, only while a pre-beta build runs): the newest regular release of the chosen channel, even if older.
 ipcMain.handle('ade:install-official-build', event => fromMainWindow(event) && installOfficialBuild(updateTarget(true)));
 ipcMain.handle('ade:update-status', event => fromMainWindow(event) ? updateStatus() : null);

@@ -43,6 +43,8 @@ if (!mac) {
 }
 
 const assets = mac ? [zip] : [zip, appZip, manifest];
+// The pre build workflow builds a branch's code without a token that can write; its publish job attaches the files (pre-build.yml).
+if (process.env.ADE_RELEASE_UPLOAD === '0') { console.log(`built ${assets.map(file => path.basename(file)).join(', ')} (not uploaded)`); process.exit(0); }
 // nosemgrep: javascript.lang.security.audit.spawn-shell-true.spawn-shell-true -- Windows needs a shell to run gh.exe/gh.cmd; arguments come from our own release script
 const exists = spawnSync('gh', ['release', 'view', tag, '--repo', repo], { cwd: root, stdio: 'ignore', shell: !mac }).status === 0;
 if (exists) execFileSync('gh', ['release', 'upload', tag, ...assets, '--repo', repo, '--clobber'], { cwd: root, stdio: 'inherit', shell: !mac });

@@ -80,7 +80,7 @@ async function fakeGithub(t, releases, { delayMs = 0 } = {}) {
       if (state.apiStatus) return json(res, state.apiStatus, { message: 'API rate limit exceeded' });
       if (state.apiBody !== null) return json(res, 200, state.apiBody);
       const base = `http://127.0.0.1:${server.address().port}`;
-      const shape = item => ({ tag_name: item.tag, draft: item.draft, prerelease: item.prerelease, assets: Object.entries(item.files).map(([name, file]) => ({ name, size: file.body.length, digest: sha(file.body), browser_download_url: `${base}/assets/${item.tag}/${name}` })) });
+      const shape = item => ({ tag_name: item.tag, name: item.name ?? item.tag, draft: item.draft, prerelease: item.prerelease, assets: Object.entries(item.files).map(([name, file]) => ({ name, size: file.body.length, digest: sha(file.body), browser_download_url: `${base}/assets/${item.tag}/${name}` })) });
       // /releases/latest is the newest published release that is neither a draft nor a prerelease; the list holds all of them.
       if (url.pathname.endsWith('/latest')) { const latest = state.releases.find(item => !item.draft && !item.prerelease); return latest ? json(res, 200, shape(latest)) : json(res, 404, { message: 'Not Found' }); }
       return json(res, 200, state.releases.map(shape));
@@ -108,7 +108,10 @@ async function setup(t, { current, beta = false, releases, shell = SHELL, answer
   // A full update goes into the folder of the running executable: each case gets its own, writable like an installation of the user's.
   process.execPath = path.join(root, path.basename(realExecPath));
   const github = await fakeGithub(t, releases, { delayMs });
-  const electron = globalThis.__adeElectron = { version: current, appPath, messages: [], errors: [], quits: 0, onMessage: options => answer(options, electron, github) };
+  // userData (pre-build.json: the branch followed, the branch of each build installed) lives outside the install folder the tests compare.
+  const userData = path.join(sandbox, `data-${id}`);
+  fs.mkdirSync(userData, { recursive: true });
+  const electron = globalThis.__adeElectron = { version: current, appPath, userData, messages: [], errors: [], quits: 0, onMessage: options => answer(options, electron, github) };
   process.env.ADE_UPDATE_URL = github.url;
   const updater = await import(`../apps/desktop/src/updater.js?case=${id}`);
   const check = (extra = {}) => updater.checkForUpdate({ repo: 'Mooner510/mooner-ade', asset: ASSET, window: null, beta, manual: false, auto: false, getBusy, beforeRestart: () => {}, ...extra });
@@ -471,13 +474,13 @@ test('pre-beta: neither channel, background or manual, ever offers the pre build
 
 test('pre-beta: the status says available only for a build newer than the app, and none when nothing is published', { skip }, async t => {
   let ctx = await setup(t, { current: '0.7.0-beta24', releases: [release('v0.7.0-beta24'), release(PRE)] });
-  assert.deepEqual(await ctx.updater.preBuildStatus(preTarget), { state: 'available', version: '0.7.0-beta24.pre.57', current: '0.7.0-beta24' });
+  assert.deepEqual(await ctx.updater.preBuildStatus(preTarget), { state: 'available', version: '0.7.0-beta24.pre.57', current: '0.7.0-beta24', branch: 'master', running: null, follow: null });
   ctx = await setup(t, { current: '0.7.0-beta24.pre.57', releases: [release('v0.7.0-beta24'), release(PRE)] });
   assert.equal((await ctx.updater.preBuildStatus(preTarget)).state, 'older', 'the same build again');
   ctx = await setup(t, { current: '0.7.0-beta25', releases: [release('v0.7.0-beta25'), release(PRE)] });
   assert.equal((await ctx.updater.preBuildStatus(preTarget)).state, 'older', 'the next beta is already past it');
   ctx = await setup(t, { current: '0.7.0-beta24', releases: [release('v0.7.0-beta24')] });
-  assert.deepEqual(await ctx.updater.preBuildStatus(preTarget), { state: 'none', version: null, current: '0.7.0-beta24' });
+  assert.deepEqual(await ctx.updater.preBuildStatus(preTarget), { state: 'none', version: null, current: '0.7.0-beta24', branch: 'master', running: null, follow: null });
 });
 
 test('pre-beta: the button asks first, downloads nothing on "나중에", and says so when there is nothing to take', { skip }, async t => {
@@ -488,7 +491,7 @@ test('pre-beta: the button asks first, downloads nothing on "나중에", and say
   assert.deepEqual(zipRequests(ctx.github), []);
   ctx = await setup(t, { current: '0.7.0-beta24', releases: [release('v0.7.0-beta24')], answer: button('확인') });
   assert.equal(await preInstall(ctx), 'latest');
-  assert.match(ctx.electron.messages[0].message, /받을 pre-beta 빌드가 없습니다/);
+  assert.match(ctx.electron.messages[0].message, /master 브랜치의 빌드가 없습니다/);
 });
 
 // ---- "정식 버전으로 되돌아가기": only while a pre-beta build runs; offers the regular release even though it is older ----
@@ -508,4 +511,63 @@ test('revert: offered only on a pre-beta build, the older regular release of the
   ctx = await setup(t, { current: '0.7.0-beta24.pre.57', releases: [release(PRE)], answer: button('확인') });
   assert.equal(await officialInstall(ctx, true), 'none');
   assert.match(ctx.electron.messages[0].message, /되돌아갈 정식·베타 버전을 찾지 못했습니다/);
+});
+
+// ---- branch builds: a branch other than master is prb-<version>.pre.<run> titled with the branch; following installs each new build on quit ----
+const BRANCH = 'prb-0.7.0-beta24.pre.60';
+const preFile = ctx => path.join(ctx.electron.userData, 'pre-build.json');
+
+test('branch build: the status and the button look at the typed branch only', { skip }, async t => {
+  const releases = [release('v0.7.0-beta24'), release(PRE, { name: 'master' }), release(BRANCH, { name: 'feat/x' })];
+  let ctx = await setup(t, { current: '0.7.0-beta24', releases, answer: button(PROMPT_LATER) });
+  assert.equal((await ctx.updater.preBuildStatus(preTarget)).version, '0.7.0-beta24.pre.57', 'master by default, never the newer branch build');
+  assert.deepEqual(await ctx.updater.preBuildStatus(preTarget, 'feat/x'), { state: 'available', version: '0.7.0-beta24.pre.60', current: '0.7.0-beta24', branch: 'feat/x', running: null, follow: null });
+  assert.equal((await ctx.updater.preBuildStatus(preTarget, 'feat/none')).state, 'none');
+  assert.equal((await ctx.updater.preBuildStatus(preTarget, 'a;b')).state, 'none', 'not a branch name: GitHub is not asked');
+  assert.equal(await ctx.updater.installPreBuild({ ...preTarget, window: null, getBusy: async () => ({ busy: false, reasons: [] }), beforeRestart: () => {} }, 'feat/x'), 'declined');
+  assert.match(prompts(ctx.electron)[0].message, /pre-beta 빌드 0\.7\.0-beta24\.pre\.60/);
+  // Running master's pre.57 installed from here: the feat/x build is newer; running feat/x's pre.60, master's pre.57 is a move to another branch.
+  ctx = await setup(t, { current: '0.7.0-beta24.pre.60', releases, answer: button(PROMPT_LATER) });
+  fs.writeFileSync(preFile(ctx), JSON.stringify({ follow: null, builds: { '0.7.0-beta24.pre.60': 'feat/x' } }));
+  assert.equal((await ctx.updater.preBuildStatus(preTarget)).state, 'switch');
+  assert.equal((await ctx.updater.preBuildStatus(preTarget, 'feat/x')).state, 'older', 'never down within the same branch');
+});
+
+test('branch build: following stages each new build of the branch without asking, installs it on quit, and replaces the release channel check', { skip }, async t => {
+  const releases = [release('v0.7.0-beta25'), release(PRE, { name: 'master' }), release(BRANCH, { name: 'feat/x' })];
+  const ctx = await setup(t, { current: '0.7.0-beta24', releases });
+  ctx.updater.setPreFollow('feat/x');
+  assert.equal(await ctx.check({ detect: false }), 'staged', 'following works with update detection off');
+  assert.equal(ctx.electron.messages.length, 0, 'no prompt');
+  assert.deepEqual(zipRequests(ctx.github), [`/assets/${BRANCH}/${ASSET}`], 'the branch build, not the newer beta of the channel');
+  assert.deepEqual(ctx.updater.updateStatus(), { kind: 'ready', version: '0.7.0-beta24.pre.60', onQuit: true });
+  assert.equal(ctx.electron.quits, 0, 'installed on quit, no countdown restart');
+  assert.deepEqual(JSON.parse(fs.readFileSync(preFile(ctx), 'utf8')).builds, { '0.7.0-beta24.pre.60': 'feat/x' }, 'the branch of the build is remembered');
+  assert.equal(await ctx.check(), 'staged', 'the same build is not fetched again');
+  assert.equal(zipRequests(ctx.github).length, 1);
+  ctx.updater.discardPendingUpdate();
+  ctx.updater.setPreFollow(null);
+  assert.equal(ctx.updater.preFollow(), null);
+  assert.throws(() => ctx.updater.setPreFollow('bad name'));
+});
+
+test('branch build: following master from a branch build moves down once, then only up', { skip }, async t => {
+  const releases = [release(PRE, { name: 'master' }), release(BRANCH, { name: 'feat/x' })];
+  let ctx = await setup(t, { current: '0.7.0-beta24.pre.60', releases });
+  fs.writeFileSync(preFile(ctx), JSON.stringify({ follow: 'master', builds: { '0.7.0-beta24.pre.60': 'feat/x' } }));
+  assert.equal(await ctx.check({ detect: false }), 'staged');
+  assert.deepEqual(zipRequests(ctx.github), [`/assets/${PRE}/${ASSET}`]);
+  ctx.updater.discardPendingUpdate();
+  ctx = await setup(t, { current: '0.7.0-beta24.pre.60', releases });
+  fs.writeFileSync(preFile(ctx), JSON.stringify({ follow: 'master', builds: { '0.7.0-beta24.pre.60': 'master' } }));
+  assert.equal(await ctx.check({ detect: false }), 'latest', 'already on master: nothing lower');
+  assert.deepEqual(zipRequests(ctx.github), []);
+});
+
+test('branch build: going back to the release ends following, unless the user answers 나중에', { skip }, async t => {
+  const releases = [release(PRE, { name: 'master' }), release('v0.7.0-beta24')];
+  const ctx = await setup(t, { current: '0.7.0-beta24.pre.57', releases, answer: button(PROMPT_LATER) });
+  ctx.updater.setPreFollow('master');
+  assert.equal(await officialInstall(ctx, true), 'declined');
+  assert.equal(ctx.updater.preFollow(), 'master', '나중에 keeps following');
 });

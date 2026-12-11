@@ -1,7 +1,7 @@
 import test from 'node:test';
 import { readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
-import { UPDATE_CHECK_INTERVAL_MS, RETRY_AFTER_FAILURE_MS, compareVersions, createDeclined, createFailures, describeFailure, describeReasons, isNewer, isPrerelease, isPreBuild, normalizeReport, pickPreRelease, pickRelease, preBuildState, pluginApiSupported, quitPrompt, staleUpdateDirs, unknownReport, VERSION_PATTERN } from '../apps/desktop/src/update-policy.js';
+import { UPDATE_CHECK_INTERVAL_MS, RETRY_AFTER_FAILURE_MS, compareVersions, createDeclined, createFailures, describeFailure, describeReasons, isNewer, isPrerelease, isPreBuild, normalizeReport, pickPreRelease, pickRelease, preBuildState, pickBranchBuild, preBuildBranch, validBranchName, branchBuildState, stalePreBuilds, pluginApiSupported, quitPrompt, staleUpdateDirs, unknownReport, VERSION_PATTERN } from '../apps/desktop/src/update-policy.js';
 
 test('background checks run every 30 minutes', () => {
   assert.equal(UPDATE_CHECK_INTERVAL_MS, 10 * 60 * 1000);
@@ -220,4 +220,51 @@ test('pre-beta build: running pre.N, a higher run number is available whichever 
   assert.equal(preBuildState(pick('0.7.0-beta27.pre.49'), '0.7.0-beta27.pre.49'), 'older');
   assert.equal(preBuildState(pick('0.7.0-beta27.pre.49'), '0.7.0-beta27'), 'available', 'on a regular beta');
   assert.equal(preBuildState(pick('0.7.0-beta27.pre.49'), '0.7.0'), 'older', 'on the stable release');
+});
+
+test('branch build: master keeps pre-, any other branch is prb- with the branch as the title, and the old pick never sees prb-', () => {
+  const asset = 'MoonerADE-win32-x64.zip', files = [{ name: asset }];
+  const release = (tag, name, extra = {}) => ({ tag_name: tag, name, assets: files, ...extra });
+  const list = [release('pre-0.7.0-beta29.pre.78', 'master'), release('prb-0.7.0-beta29.pre.80', 'feat/x'), release('prb-0.7.0-beta29.pre.79', 'feat/x'), release('prb-0.7.0-beta29.pre.81', 'fix/y'), release('v0.7.0-beta29', 'v0.7.0-beta29')];
+  assert.equal(pickBranchBuild(list, { asset, branch: 'master' }).version, '0.7.0-beta29.pre.78');
+  assert.deepEqual(pickBranchBuild(list, { asset, branch: 'feat/x' }).version, '0.7.0-beta29.pre.80');
+  assert.equal(pickBranchBuild(list, { asset, branch: 'feat/x' }).branch, 'feat/x');
+  assert.equal(pickBranchBuild(list, { asset, branch: 'nope' }), null);
+  assert.equal(pickPreRelease(list, { asset }).version, '0.7.0-beta29.pre.78', 'an app without branch builds still gets only master');
+  assert.equal(preBuildBranch(release('pre-0.7.0-beta24.pre.9', 'pre-0.7.0-beta24.pre.9')), 'master', 'an older pre- release (title = tag) is master');
+  assert.equal(preBuildBranch(release('prb-0.7.0-beta29.pre.9', 'bad name;rm')), null);
+  assert.equal(pickBranchBuild([release('prb-0.7.0-beta29.pre.80', 'feat/x', { assets: [{ name: 'MoonerADE-darwin-arm64.zip' }] })], { asset, branch: 'feat/x' }), null, 'no zip for this platform');
+});
+
+test('branch build: branch names', () => {
+  for (const name of ['master', 'feat/branch-pre-builds', 'fix/a.b_c-1']) assert.ok(validBranchName(name), name);
+  for (const name of ['', '-x', '/x', 'x/', 'a..b', 'a b', 'a;b', '.hidden', 'x.lock', 'a//b', 'a/.b', 'x'.repeat(101), 'refs/heads/$(x)']) assert.ok(!validBranchName(name), name);
+});
+
+test('branch build: a lower version only when moving from a pre build of another branch', () => {
+  const pick = (version, branch) => ({ version, branch });
+  assert.equal(branchBuildState(null, '0.7.0-beta29', null), 'none');
+  assert.equal(branchBuildState(pick('0.7.0-beta29.pre.80', 'master'), '0.7.0-beta29.pre.78', 'master'), 'available');
+  assert.equal(branchBuildState(pick('0.7.0-beta29.pre.78', 'master'), '0.7.0-beta29.pre.80', 'feat/x'), 'switch', 'back from a branch to master');
+  assert.equal(branchBuildState(pick('0.7.0-beta29.pre.78', 'master'), '0.7.0-beta29.pre.80', null), 'switch', 'a pre build of unknown branch');
+  assert.equal(branchBuildState(pick('0.7.0-beta29.pre.78', 'master'), '0.7.0-beta29.pre.80', 'master'), 'older', 'never down within the branch');
+  assert.equal(branchBuildState(pick('0.7.0-beta29.pre.78', 'master'), '0.7.0-beta29.pre.78', null), 'older', 'the same build');
+  assert.equal(branchBuildState(pick('0.7.0-beta29.pre.78', 'master'), '0.7.0-beta30', null), 'older', 'never down from a regular release');
+});
+
+test('branch build: the workflow keeps the newest complete build per branch and drops gone branches and old branch builds', () => {
+  const day = 24 * 60 * 60 * 1000, now = Date.parse('2026-12-30T00:00:00Z');
+  const zip = [{ name: 'MoonerADE-win32-x64.zip' }];
+  const release = (tag, name, daysAgo, assets = zip) => ({ tag_name: tag, name, created_at: new Date(now - daysAgo * day).toISOString(), assets });
+  const list = [
+    release('pre-0.7.0-beta29.pre.78', 'master', 20), release('pre-0.7.0-beta29.pre.75', 'master', 21),
+    release('prb-0.7.0-beta29.pre.90', 'feat/x', 1), release('prb-0.7.0-beta29.pre.88', 'feat/x', 2),
+    release('prb-0.7.0-beta29.pre.70', 'feat/old', 15), release('prb-0.7.0-beta29.pre.85', 'feat/gone', 1),
+    release('prb-0.7.0-beta29.pre.91', 'feat/x', 0.01, []), release('prb-0.7.0-beta29.pre.60', 'feat/x', 3, []),
+    release('v0.7.0-beta29', 'v0.7.0-beta29', 19),
+  ];
+  const branches = ['master', 'feat/x', 'feat/old'];
+  assert.deepEqual(stalePreBuilds(list, { branches, now }).sort(), ['pre-0.7.0-beta29.pre.75', 'prb-0.7.0-beta29.pre.60', 'prb-0.7.0-beta29.pre.70', 'prb-0.7.0-beta29.pre.85', 'prb-0.7.0-beta29.pre.88'].sort());
+  // Just published: it is kept and every other build of its branch goes.
+  assert.deepEqual(stalePreBuilds([...list, release('prb-0.7.0-beta29.pre.92', 'feat/x', 0)], { branches, now, keep: 'prb-0.7.0-beta29.pre.92' }).filter(tag => tag.includes('pre.9') || tag.includes('pre.88')).sort(), ['prb-0.7.0-beta29.pre.88', 'prb-0.7.0-beta29.pre.90']);
 });
