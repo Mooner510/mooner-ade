@@ -184,6 +184,9 @@ export function createInbox({ store, host, now = Date.now, newId = randomUUID })
       const ended = turnEnded.get(orchId) ?? began;
       return new Set(marked.filter(task => ended < task.followUp).map(task => task.id));
     },
+    // When the orchestrator last ended a turn (this process; the start counts after a restart): an open task that has been quiet since before then was left
+    // as it is by the orchestrator itself (blocked.js watch).
+    turnEndedAt: orchId => turnEnded.get(orchId) ?? began,
     // How many cards wait: the number on the list and on the mode switch.
     async count(orchId) { const ledger = await store.ledger(orchId); return open(ledger).length + approvals(ledger).length; },
     async list(orchId) {

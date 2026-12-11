@@ -6,7 +6,7 @@ import type { Settings } from '../Editor';
 import { Evidence, LinkChips } from './Rich';
 import { waitWords, hm } from './TopicParts';
 import { askTitle, chainOf, decidedCount, taskIdsOf, type ChainNode, type Said } from './decision-chain';
-import { roundOf, stepsOf, taskName, type DoneLine, type Topic } from './topics';
+import { roundOf, stepsOf, taskName, stoppedTask, STOPPED, type DoneLine, type Topic } from './topics';
 import type { Board, Orchestrator } from './store';
 
 const PLAIN_WAITS = ['until_time', 'external', 'error'];
@@ -20,7 +20,8 @@ export const ProgressStrip = memo(function ProgressStrip({ topic, board, done, o
   // Nothing in progress is never left bare: it says what the work waits for.
   // A runner at work with no step marked is still work in progress (the header counts it): the cell names that work, never "없음".
   const busy = topic.subs.filter(sub => sub.state === 'work'), count = doing.length || busy.length, what = doing[0]?.text ?? (busy[0] ? busy[0].line ?? busy[0].title : undefined);
-  const idle = live.length ? '내 답을 기다리는 중' : waits.length ? waitWords(waits[0].blockedOn!) : todo.length ? `다음 단계: ${todo[0].text}` : '남은 단계가 없어요';
+  const stopped = topic.subs.some(sub => stoppedTask(sub.task));
+  const idle = live.length ? '내 답을 기다리는 중' : waits.length ? waitWords(waits[0].blockedOn!) : stopped ? `${STOPPED.label}: ${STOPPED.line}${todo.length ? `. 다음 단계: ${todo[0].text}` : ''}` : todo.length ? `다음 단계: ${todo[0].text}` : '남은 단계가 없어요';
   return <section className="pg-strip" aria-label="지금 상태">
     <button type="button" className="pg-cell" data-k="turn" data-on={live.length ? '' : undefined} onClick={() => onTab('tk')}>
       <span className="pg-k">내 차례 <b>{live.length}</b></span><span className="pg-v">{mine ?? '없음'}</span>

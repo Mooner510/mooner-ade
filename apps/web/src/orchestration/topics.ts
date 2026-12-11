@@ -34,6 +34,9 @@ export type Topic = {
 const OPEN: OrchTask['status'][] = ['active', 'waiting'];
 // A task that waits for the user's decision or for something the user does (ledger.js blocked_on): it is the user's turn, like a question.
 const USER_WAITS = ['user_decision', 'user_action'];
+// An open task that stands still with nothing to wait for (store.ts `idle`): the screens say 멈춤 where they would say 진행 중 or 대기.
+export const stoppedTask = (task: OrchTask | undefined) => Boolean(task?.idle && OPEN.includes(task.status) && !task.following);
+export const STOPPED = { label: '멈춤', line: '일하는 러너가 없어요, 오케스트레이터에게 알려요', tip: '일하는 러너도, 예약된 일도, 내게 온 질문도 없이 멈춰 있어요. 오케스트레이터에게 알리고, 그대로면 내 결정으로 올라와요' };
 export const waitsOnUser = (task: OrchTask | undefined) => Boolean(task?.blockedOn && USER_WAITS.includes(task.blockedOn.kind) && OPEN.includes(task.status));
 const asking = (runner: BoardRunner) => Boolean(runner.approvals || runner.asked || runner.status === 'attention');
 const settledReport = (runner: BoardRunner) => runner.report?.status === 'done';
@@ -52,6 +55,9 @@ export function subState(task: OrchTask | undefined, runners: BoardRunner[], ask
   if (task && !OPEN.includes(task.status) && !task.following) return 'done';
   if (asks > 0 || runners.some(asking) || waitsOnUser(task)) return 'ask';
   if (task?.following) return 'work';
+  // Nothing moves it and its orchestrator left it so (the server's word, store.ts `idle`): it stands still, whatever a runner reported earlier. Seen: a runner's
+  // "blocked" report from an hour before, long since answered, kept the task 진행 중 while every step was still to do and both runners rested.
+  if (task?.idle) return 'wait';
   if (runners.some(runner => runner.report?.status === 'failed' || (runner.report?.status === 'blocked' && !plainWait(task)))) return 'work';
   if (runners.some(runner => runner.status === 'working')) return 'work';
   if (runners.length && runners.every(settledReport)) return 'done';

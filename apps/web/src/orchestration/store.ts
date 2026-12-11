@@ -61,7 +61,9 @@ export type BlockedOn = { kind: 'user_decision' | 'user_action' | 'until_time' |
   // A thing the user does, told in parts (rich.js): why in a line, what to do (a command in a box), what follows, anything else.
   summary?: string; steps?: { text: string; command?: string }[]; then?: string[]; note?: string; links?: Link[] };
 // `following`: the orchestrator is still taking up what the user said about it (an answer to its question, a word about its result): in progress, whatever its status.
-export type OrchTask = { following?: boolean; id: string; title: string; status: 'active' | 'waiting' | 'done' | 'failed' | 'cancelled'; steps: TaskStep[]; runnerIds: string[]; reportIds: string[]; summary?: string; links?: Link[]; createdAt: number; updatedAt: number; closedAt?: number;
+// `idle`: an open task nothing moves, which its orchestrator left that way (no runner at work, nothing queued, planned or asked: blocked.js left). It is stopped, not
+// in progress, whatever its status or its runners' last reports say; the orchestrator is told, and when it stays so the user is asked.
+export type OrchTask = { following?: boolean; idle?: boolean; id: string; title: string; status: 'active' | 'waiting' | 'done' | 'failed' | 'cancelled'; steps: TaskStep[]; runnerIds: string[]; reportIds: string[]; summary?: string; links?: Link[]; createdAt: number; updatedAt: number; closedAt?: number;
   // Why it waits, and that nobody has looked at it for a long time though it waits for nothing (blocked.js sweep).
   blockedOn?: BlockedOn; neglectedAt?: number;
   // 지금 일이 끝나면 이 작업을 맡을 러너(오케스트레이터가 정한 계획). 러너를 붙이지는 않는다.

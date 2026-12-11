@@ -257,7 +257,7 @@ function build(orch: Orchestrator, board: Board, topics: Topic[], turns: Turn[],
     const mark = runner.state === 'parked' ? restMark(runner) : runnerMark(runner, board.tasks.find(task => task.id === runner.taskId));
     return { id: runner.id, n: tag(runner), ...(TONE[mark.tone] && { state: TONE[mark.tone] }), gone: false, tip: `${tag(runner)} ${nameOf(runner)}: ${mark.label}` };
   });
-  const running = board.tasks.filter(task => task.status === 'active' && !task.blockedOn).length;
+  const running = board.tasks.filter(task => task.status === 'active' && !task.blockedOn && !task.idle).length; // one nothing moves is not in progress (store.ts idle)
   // 진행 줄 제목도 두 줄까지 접고, 늘어난 만큼 오케스트레이터가 아래로 길어진다.
   const coreRows = rows.slice(0, 3).map(row => ({ ...row, lines: fit.row(row) })), grow = coreGrow(coreRows.map(row => row.lines));
   units.push({ id: CORE_ID, state: led, title: orch.title, h: CORE_H + grow, items: [], view: { kind: 'core', title: orch.title, code: agentName(orch.agent), agent: orch.agent, led, working: counts.working, max, need, running, queued: queued.length, tone: ask, rows: coreRows, screenH: CORE_SCREEN + grow } });
