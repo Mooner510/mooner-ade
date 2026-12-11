@@ -408,3 +408,41 @@ button.tp-gc:hover, button.tp-gc[aria-expanded=true] { background: var(--hover);
 .tp-req-chat em[data-on] { color: var(--accent); }
 .tp-req-dim { font-size: 11.5px; color: var(--muted); }
 .tp-req-last { flex-basis: 100%; font-size: 11.5px; color: var(--muted); }
+/* ---- 작업 상세의 두 탭 (WorkTabs.tsx, 2차 시안): 내용 and 단계 ---- */
+.wt-doc { display: flex; flex-direction: column; gap: 18px; max-width: 860px; }
+.wt-out { list-style: none; margin: 0; padding: 0; }
+.wt-out li { display: grid; grid-template-columns: 14px minmax(0, 1fr) auto; gap: 8px; align-items: start; padding: 7px 0; border-top: 1px solid var(--border); font-size: 13px; line-height: 1.55; overflow-wrap: anywhere; }
+.wt-out li:first-child { border-top: 0; }
+.wt-out li::before { content: "✓"; color: var(--done); font-size: 12px; line-height: 1.7; }
+.wt-out[data-k=open] li::before { content: "○"; color: var(--muted); }
+.wt-out[data-k=dec] li::before { content: "◆"; color: var(--ask); font-size: 10px; line-height: 2.1; }
+.wt-out time { color: var(--muted); font-size: 12px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.wt-more { justify-self: start; border: 0; background: none; padding: 4px 0 0 22px; color: var(--muted); font-size: 12px; }
+.wt-more:hover { color: var(--fg); text-decoration: underline; }
+.wt-steps { display: flex; flex-direction: column; gap: 6px; max-width: 860px; container-type: inline-size; }
+.wt-grp { display: flex; align-items: center; gap: 6px; margin: 8px 0 6px; font-size: 12px; font-weight: 600; color: var(--muted); }
+.wt-grp b { color: var(--fg); font-weight: 600; }
+.wt-steps > section:first-child .wt-grp { margin-top: 0; }
+.wt-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.wt-step { display: grid; grid-template-columns: 18px minmax(0, 1fr) auto; gap: 4px 10px; align-items: start; padding: 10px 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); }
+.wt-ic { width: 16px; height: 16px; margin-top: 2px; border-radius: 50%; display: grid; place-items: center; font-size: 10px; color: var(--muted); border: 1.5px dashed var(--muted); }
+.wt-step[data-s=doing] .wt-ic { border: 2px solid var(--accent); background: radial-gradient(var(--accent) 32%, transparent 38%); }
+.wt-step[data-orch] .wt-ic { border-style: solid; }
+.wt-step[data-s=time] .wt-ic { border: 1.5px solid var(--warn); color: var(--warn); }
+.wt-t { display: flex; flex-direction: column; gap: 2px; min-width: 0; overflow-wrap: anywhere; font-size: 13px; line-height: 1.5; }
+.wt-t b { font-weight: 600; color: var(--fg); }
+.wt-s { color: var(--muted); font-size: 12.5px; }
+.wt-who { display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 10px; border: 1px solid var(--border-strong); border-radius: 999px; background: color-mix(in srgb, var(--fg) 5%, transparent); color: var(--fg); font-size: 12px; white-space: nowrap; }
+button.wt-who:hover { background: var(--hover); border-color: var(--accent); }
+.wt-who[data-quiet] { opacity: .85; }
+.wt-who[data-plain] { color: var(--muted); }
+.wt-go { color: var(--muted); }
+.wt-subs { grid-column: 2 / 4; display: flex; flex-direction: column; gap: 6px; margin-top: 6px; padding-left: 12px; border-left: 2px solid var(--border); }
+.wt-lbl { font-size: 11px; color: var(--muted); }
+.wt-sub { display: flex; align-items: flex-start; gap: 8px; font-size: 12.5px; }
+.wt-sub .wt-t { flex: 1; font-size: 12.5px; }
+@container (max-width: 480px) {
+  .wt-step { grid-template-columns: 18px minmax(0, 1fr); }
+  .wt-step > .wt-who { grid-column: 2; justify-self: start; }
+  .wt-subs { grid-column: 2; }
+}
