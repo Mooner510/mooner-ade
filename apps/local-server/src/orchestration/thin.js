@@ -8,8 +8,8 @@
 //   L4o  the user's last words and its own last answer; what came in now follows the text
 // Pure: runners.js reads the data and hands it over.
 export const THIN = {
-  idleMs: 10 * 60_000, // quiet for this long: a Claude prompt cache has gone cold (5 minutes, or the hour of an extended one), so going on rewrites the whole conversation at full price
-  maxTokens: 60_000, // a conversation this big is swapped as soon as its turn ends
+  idleMs: 10 * 60_000, // quiet for this long, and its prompt cache has run out (5 minutes, or the hour of an extended one): going on rewrites the whole conversation at full price
+  maxTokens: 60_000, // a conversation that grew this much past what its session started with is swapped as soon as its turn ends
   floorTokens: 8_000, // a smaller one is not worth a new session: the layers cost about this much themselves
   gapMs: 5 * 60_000, // two swaps are at least this far apart
   users: 3, userChars: 1_200, answerChars: 1_500, decisions: 12, runnerChars: 240, size: 22_000
@@ -21,15 +21,31 @@ const ago = ms => { const minutes = Math.max(0, Math.round(ms / 60_000)); return
 
 // { why: 'size' | 'idle', tokens, idleMin? } when the orchestrator's session should be swapped now, else null.
 //   state: its chat's state; lastEventAt: when its chat last wrote anything; lastSwapAt: the last swap; asked: how many questions wait for the user
-export function swapDue({ state, at, lastEventAt = 0, lastSwapAt = 0, asked = 0 }) {
+//   base: the tokens its session started with (its first request: tools, instructions, the primer), 0 when not known
+// The size is what the conversation added, not what it holds: a new session starts with all of `base` again, so only the growth is what a swap saves. Seen with the
+// size alone: an orchestrator's session started at 61k tokens (106 tools, its instructions, the primer) against a limit of 60k, so each one was swapped at the first
+// quiet moment five minutes later, 134 times in two and a half days, each writing about 27k tokens for nothing and starting the orchestrator from the primer again.
+// And a quiet one is swapped only once its cache has run out: on an hour's cache a swap after ten minutes threw away a warm conversation to write a new one.
+export function swapDue({ state, at, lastEventAt = 0, lastSwapAt = 0, asked = 0, base = 0 }) {
   if (!state || state.status !== 'idle' || state.liveTasks?.length || state.approvals?.length) return null;
   const tokens = Number.isFinite(state.contextTokens) ? state.contextTokens : undefined;
   if (tokens === undefined || tokens < THIN.floorTokens) return null;
   if (asked > 0) return null; // the question and what the user answers belong to this conversation
   if (lastSwapAt && at - lastSwapAt < THIN.gapMs) return null;
-  if (tokens > THIN.maxTokens) return { why: 'size', tokens };
-  if (lastEventAt && at - lastEventAt >= THIN.idleMs) return { why: 'idle', tokens, idleMin: Math.round((at - lastEventAt) / 60_000) };
+  if (tokens > (Number.isFinite(base) && base > 0 ? base : 0) + THIN.maxTokens) return { why: 'size', tokens };
+  // Without a reading of its cache the ten minutes alone decide, as before.
+  const cache = state.cache, warm = Number.isFinite(cache?.at) && cache?.ttl > 0 && at < cache.at + cache.ttl * 1000;
+  if (lastEventAt && at - lastEventAt >= THIN.idleMs && !warm) return { why: 'idle', tokens, idleMin: Math.round((at - lastEventAt) / 60_000) };
   return null;
+}
+// What a chat's session started with: the tokens of its first request since it began (after the last divider: a swap, a clear), 0 when it made none yet.
+export function sessionBase(events = []) {
+  for (let at = events.findLastIndex(event => event?.kind === 'divider') + 1; at < events.length; at++) {
+    const event = events[at];
+    if (event?.kind !== 'message' || event.role === 'user' || event.parentToolUseId || !event.usage) continue;
+    return (Number(event.usage.input) || 0) + (Number(event.usage.cacheRead) || 0) + (Number(event.usage.cacheCreate) || 0);
+  }
+  return 0;
 }
 
 const stepsOf = task => {
