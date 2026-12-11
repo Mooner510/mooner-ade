@@ -64,7 +64,8 @@ export function clientMessage(value) {
 const stateFields = 'agent capabilities status model effort worktree addDirs permissionMode sandbox network runEverything' +
   ' configuring restartPending sessionId costUsd turns durationMs contextTokens contextWindow contextUsageSource autoCompact' +
   ' tokens slashCommands commandInfo tools pending error recoverable startedAt turnStartedAt segmentTitles chatTitle liveTasks cwd' +
-  ' limit limitOptions idleCompact apiKey auth mcpServers lastAuth apiCostUsd cache role account lastAccount lastAccountLabel autoPlan planHandoff chrome';
+  ' limit limitOptions idleCompact apiKey auth mcpServers lastAuth apiCostUsd cache role account lastAccount lastAccountLabel autoPlan planHandoff chrome' +
+  ' liveCostUsd handoff worktreeStarting adopted orch group';
 function chatState(value) {
   const out = pick(value, stateFields);
   if (!out) return out;
@@ -72,6 +73,11 @@ function chatState(value) {
   if (out.tokens) out.tokens = pick(out.tokens, 'input output cacheRead cacheCreate');
   if (out.mcpServers) out.mcpServers = map(out.mcpServers, item => pick(item, 'name disabledTools autoApprove'));
   if (out.account) out.account = pick(out.account, 'id kind label hint');
+  if (out.group) {
+    out.group = pick(out.group, 'costUsd ownCostUsd runnersCostUsd tokens runners models');
+    if (out.group.tokens) out.group.tokens = pick(out.group.tokens, 'input output cacheRead cacheCreate');
+    if (out.group.models) out.group.models = map(out.group.models, item => ({ ...pick(item, 'agent model costUsd chats'), ...(item.tokens && { tokens: pick(item.tokens, 'input output cacheRead cacheCreate') }) }));
+  }
   return out;
 }
 
@@ -106,7 +112,10 @@ const chatEvents = new Map(Object.entries({
   plan_flow: 'phase tool plan mode target chatId',
   raw: 'original',
   result: 'status text sessionId costUsd usage contextWindow durationMs turns turnCostUsd auth',
-  rewind: 'uuid',
+  rewind: 'uuid files',
+  // The turn's change card and the lines a file Rewind (and its undo) leaves: the thread draws both (web turn-changes.ts).
+  turn_changes: 'chat uuid messageId failed ms top to skipped startFailed moved from files count add del other',
+  file_rewind: 'chat uuid undo restored restoredMore removed removedMore failed failedCount skipped',
   session: 'sessionId model permissionMode cwd tools slashCommands commands',
   settings: 'permissionMode by effort model from reason',
   shell: 'phase ids id command cwd shell stream text status exitCode signal ms stdout stderr on needsTerminal error skipped lazy',
@@ -120,7 +129,11 @@ const chatEvents = new Map(Object.entries({
 }).map(([kind, names]) => [kind, ['kind', 'seq', 'at', ...keys(names)]]));
 function chatEvent(value) {
   const allowed = chatEvents.get(value?.kind);
-  return allowed ? fields(value, allowed) : null;
+  if (!allowed) return null;
+  const out = fields(value, allowed);
+  if (out.kind === 'turn_changes' && out.files) out.files = map(out.files, item => pick(item, 'path original status agent add del binary'));
+  if (out.kind === 'file_rewind' && out.failed) out.failed = map(out.failed, item => pick(item, 'path message'));
+  return out;
 }
 
 const events = new Map(Object.entries({
@@ -189,6 +202,8 @@ const settingFields = [
   'terminalBell terminalFont terminalFontSize terminalFontWeight terminalGpu terminalShell theme tips',
   'tourVersion uiZoom usageColors usageRefresh usageShown usageStyle wakatime wakatimeBackground',
   'wordSeparator wordWrap',
+  // What the chat and the file tree read, which a device otherwise replaced with its own default (the PC's value never arrived).
+  'chatFileChipLabel chatKoreanSlash chatPasteRefs schedRepeatSuggest treeGitColors worktreeGuide',
 ].join(' ');
 function appState(value) {
   const out = pick(value, 'version openProjects activeProjectId settings');
