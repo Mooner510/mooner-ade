@@ -115,6 +115,8 @@ MoonerADE 안드로이드 앱(`mooner-webapps/apps/ade`)은 PC가 이 화면을 
 
 채팅의 ` ```ade-media ` 그림과 영상은 로컬 창에서는 `GET /chat-media`로 읽는다. 원격 화면은 네트워크에 직접 닿지 못하므로(`connect-src 'none'`) 같은 파일을 `chat/media` action으로 링크를 거쳐 받고 `blob:` URL로 보여 준다. 허용 목록은 `chat/open`처럼 PC에 이미 열린 채팅만 읽게 하고(`existing-chat`), 경로 검사는 `/chat-media`와 같은 함수(`openChatMedia`)를 쓴다. 옛 PC나 옛 플러그인은 `can('chat/media')`가 거짓이라 "로컬 ADE에서 볼 수 있어요" 문구를 보인다.
 
+` ```ade-compare ` 이전/이후 쌍(`ChatCompare.tsx`)은 원격 화면에서 슬라이더와 전환 없이 두 장을 나란히 놓고, 각 장을 위와 같은 `ChatMedia`(`chat/media`)로 받는다. 겹쳐 보기는 파일을 로컬 URL로 읽는 창에서만 쓴다.
+
 ### 요청 (`remote-media.js`)
 
 - `{ projectId, id, path, info: true }`: 크기, 형식, 버전만 돌려준다.

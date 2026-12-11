@@ -2319,6 +2319,38 @@ dialog.image-gallery { --image-gutter: clamp(54px, 9vw, 76px); }
 .md-media-card > span { min-width: 0; overflow-wrap: anywhere; }
 .md-media-card > small { color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .md-media > .icon-btn { cursor: pointer; }
+/* A before/after pair (ChatCompare.tsx). The sides stack when the chat column is narrow. */
+.ba { container-type: inline-size; display: grid; gap: 10px; width: 100%; min-width: 0; padding: 10px; border: 1px solid var(--border); border-radius: 10px; background: var(--raised); }
+/* The head row is as tall as its text (20px), so the title sits the same distance from the top and the left edge of the card. */
+.ba-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; min-width: 0; }
+.ba-title { flex: 1 1 7em; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; font-size: .92em; line-height: 20px; }
+.ba-modes { display: inline-flex; gap: 2px; flex: none; margin-left: auto; padding: 0; border-radius: 7px; background: var(--input); }
+.ba-modes button { padding: 0 9px; border: 0; border-radius: 6px; color: var(--muted); font-size: 11.5px; line-height: 20px; }
+.ba-modes button[aria-pressed=true] { color: var(--fg); background: var(--selected); }
+.ba-sides { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+@container (max-width: 460px) { .ba-sides { grid-template-columns: minmax(0, 1fr); } }
+.ba-side { display: grid; align-content: start; justify-items: start; gap: 6px; min-width: 0; margin: 0; }
+.ba-side > button { display: block; max-width: 100%; padding: 0; border: 0; background: transparent; cursor: zoom-in; }
+.ba-side .ba-img { display: block; max-width: 100%; max-height: min(440px, 60vh); border-radius: 6px; object-fit: contain; }
+.ba-failed { margin: 0; color: var(--muted); font-size: .9em; }
+.ba-chip { display: inline-flex; align-items: center; padding: 1px 8px; border-radius: 999px; font-size: 11.5px; line-height: 1.6; background: var(--input); color: var(--muted); border: 1px solid var(--border-strong); }
+.ba-chip[data-side=after] { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 45%, transparent); background: var(--accent-soft); }
+.ba-stage { --h: min(520px, 65vh); position: relative; overflow: hidden; aspect-ratio: var(--ratio); width: min(100%, calc(var(--h) * var(--ratio))); max-width: 100%; border-radius: 6px; background: var(--input); user-select: none; -webkit-user-select: none; }
+.ba-stage > .ba-img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; pointer-events: none; }
+.ba-stage[data-mode=slide] { touch-action: pan-y; cursor: ew-resize; }
+.ba-stage[data-mode=slide] > .ba-img[data-side=after] { clip-path: inset(0 0 0 var(--pos)); }
+.ba-stage[data-mode=slide] > .ba-chip[data-pin] { position: absolute; top: 8px; pointer-events: none; backdrop-filter: blur(6px); background: color-mix(in srgb, var(--bg) 70%, transparent); }
+.ba-stage[data-mode=slide] > .ba-chip[data-side=before] { left: 8px; }
+.ba-stage[data-mode=slide] > .ba-chip[data-side=after] { right: 8px; }
+.ba-handle { position: absolute; top: 0; bottom: 0; left: var(--pos); width: 28px; margin-left: -14px; display: grid; place-items: center; cursor: ew-resize; outline: 0; }
+.ba-handle > i { width: 2px; height: 100%; background: var(--fg); box-shadow: 0 0 0 1px #0007; }
+.ba-handle::after { content: '\2194'; position: absolute; top: 50%; width: 26px; height: 26px; margin-top: -13px; display: grid; place-items: center; border-radius: 50%; background: var(--fg); color: var(--bg); font-size: 14px; box-shadow: 0 1px 6px #0009; }
+.ba-handle:focus-visible::after { outline: 2px solid var(--focus); outline-offset: 2px; }
+.ba-stage[data-mode=flip] { cursor: pointer; }
+.ba-stage[data-mode=flip][data-shown=before] > .ba-img[data-side=after], .ba-stage[data-mode=flip][data-shown=after] > .ba-img[data-side=before] { visibility: hidden; }
+.ba-flip { position: absolute; top: 8px; left: 8px; display: inline-flex; gap: 4px; cursor: default; }
+.ba-flip > .ba-chip { cursor: pointer; backdrop-filter: blur(6px); background: color-mix(in srgb, var(--bg) 70%, transparent); }
+.ba-flip > .ba-chip[aria-pressed=true] { color: var(--fg); background: var(--selected); border-color: var(--accent); }
 .md-media-progress { display: block; width: min(220px, 100%); height: 3px; border-radius: 2px; background: var(--border-strong); overflow: hidden; }
 .md-media-progress > i { display: block; height: 100%; width: 35%; background: var(--focus); }
 .md-media-progress:not([aria-valuenow]) > i { animation: update-progress-slide 1.4s ease-in-out infinite; }
