@@ -443,6 +443,10 @@ html.quick-dragging iframe { pointer-events: none !important; }
 .sched-job-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin-top: 2px; }
 .sched-job-foot .set-btn { height: 26px; gap: 5px; }
 .sched-job-foot .set-btn small { color: var(--faint); font-size: 11px; }
+.sched-jobs-head { display: flex; align-items: baseline; gap: 12px; }
+.sched-jobs-head h3 { margin-right: auto; }
+.sched-job-tools { display: inline-flex; gap: 2px; margin-left: auto; }
+.sched-job-tools .icon-btn { width: 24px; height: 24px; }
 .sched-link { border: 0; background: none; padding: 0; color: var(--accent); font-size: 11.5px; cursor: pointer; }
 .sched-session { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; }
 .sched-session small { color: var(--muted); }

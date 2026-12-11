@@ -257,3 +257,45 @@ test('a Command\'s Job rules: its own words for done and in progress, and the ha
   assert.equal(card('B').handler.id, anyone.id); assert.equal(card('C').handler.id, anyone.id, 'a task without a jobType goes to *');
   assert.ok(named);
 });
+
+test('a source given as { type, from, at, ref } keeps a label, and other list names are read too', () => {
+  const [task] = parseTasks(JSON.stringify({ tasks: [{ id: 'T-1', sources: [{ type: 'teams', from: '문성화', at: '12-09 13:33', ref: '잘 되어집니다', attachments: null }, { ref: '메일 회신' }, { attachments: null }], blockedBy: null, blocked: 'T-0' }] }));
+  assert.deepEqual(task.sources, [{ label: 'teams 문성화 12-09 13:33: 잘 되어집니다' }, { label: '메일 회신' }]);
+  assert.deepEqual(task.blockedBy, ['T-0']);
+  assert.deepEqual(parseTasks(JSON.stringify({ tasks: [{ id: 'T-2', links: 'https://a.example/x', depends_on: ['T-1'] }] }))[0], { id: 'T-2', status: '', title: '', action: '', due: '', priority: '', sources: [{ label: 'https://a.example/x', url: 'https://a.example/x' }], blockedBy: ['T-1'] });
+  assert.equal(jobStatus({ status: 'in_progress' }, [], null, 'done'), 'done');
+  assert.equal(jobStatus({}, [{ status: 'running' }], null, 'done'), 'progress');
+});
+
+test('Job cards can be marked done or hidden, deleted one by one, and the ones the latest report dropped cleared at once', async t => {
+  const root = mkdtempSync(path.join(tmpdir(), 'ade-job-tidy-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const store = createSchedulerStore({ root: path.join(root, 'data') });
+  const host = { home: () => root, changed: () => {}, notify: () => {} };
+  const executor = createExecutor({ store, host });
+  t.after(() => executor.shutdown());
+  const source = await store.upsert({ kind: 'shell', name: 'source', shell: { source: 'inline', script: 'true' } });
+  await store.upsert({ kind: 'shell', name: 'build', shell: { source: 'inline', script: 'true' } });
+  await store.jobsRecord(source.id, 'run-00001', ['A', 'B', 'C', 'D'].map(id => ({ id, title: id, status: 'in_progress', jobType: 'build' })), 1);
+  await store.jobsRecord(source.id, 'run-00002', ['C', 'D', 'E'].map(id => ({ id, title: id, status: 'open', jobType: 'build' })), 2);
+  const cards = async options => (await executor.jobs(source.id, options)).jobs.map(card => [card.id, card.status, card.current, card.mark ?? '']).sort();
+
+  await executor.markJob(source.id, 'C', { mark: 'done' });
+  await executor.markJob(source.id, 'D', { mark: 'hidden' });
+  // A later report keeps the marks; a hidden card stays out of the list and does not start.
+  await store.jobsRecord(source.id, 'run-00003', ['C', 'D', 'E'].map(id => ({ id, title: id, status: 'open', jobType: 'build' })), 3);
+  assert.deepEqual(await cards(), [['A', 'progress', false, ''], ['B', 'progress', false, ''], ['C', 'done', true, 'done'], ['E', 'new', true, '']]);
+  assert.equal((await executor.jobs(source.id)).hiddenCount, 1);
+  assert.deepEqual((await cards({ hidden: true })).map(card => card[0]), ['A', 'B', 'C', 'D', 'E']);
+  await assert.rejects(executor.startJob(source.id, 'D'), error => error.code === 'JOB_HIDDEN');
+  await assert.rejects(executor.markJob(source.id, 'E', { mark: 'later' }), error => error.code === 'INVALID_INPUT');
+  await assert.rejects(executor.markJob(source.id, 'nope', { mark: 'done' }), error => error.code === 'NOT_FOUND');
+
+  // Old cards go at once; the ones the latest report lists stay.
+  assert.deepEqual((await executor.removeJobs(source.id, { stale: true })).removed.sort(), ['A', 'B']);
+  assert.deepEqual((await cards({ hidden: true })).map(card => card[0]), ['C', 'D', 'E']);
+  assert.deepEqual(await executor.removeJobs(source.id, { taskIds: ['E'] }), { removed: ['E'], kept: [] });
+  await assert.rejects(executor.removeJobs(source.id, {}), error => error.code === 'INVALID_INPUT');
+  await executor.markJob(source.id, 'D', { mark: '' });
+  assert.deepEqual(await cards(), [['C', 'done', true, 'done'], ['D', 'new', true, '']]);
+});
