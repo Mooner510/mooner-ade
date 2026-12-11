@@ -9,6 +9,7 @@ import { recordCopy, registerSendSource, requestSendToChat } from './send-to-cha
 import type { SendPayload } from './chat-send';
 import { useActionKeys } from './shortcuts';
 import { cachedCall, dataSaver, isRemote } from './transport';
+import { noKeyboard } from './mobile';
 
 type Entry = { name: string; folder: boolean };
 type Move = { from: string; to: string };
@@ -370,6 +371,8 @@ export function ProjectTree({ projectId, root, visible, open, expanded, setExpan
   function click(event: MouseEvent, path: string) {
     if (event.button !== 0 || event.shiftKey || event.metaKey || event.ctrlKey) return;
     if (live.current.picked.size > 1 && live.current.picked.has(path)) { pick([path]); live.current.anchor = path; }
+    // A finger has no double click: one tap opens a file and opens or closes a folder (the chevron has its own tap, a quick second tap is the double click's).
+    if (noKeyboard() && event.detail === 1 && !(event.target as HTMLElement).closest('.project-tree-chevron')) { if (isFolder(path)) toggle(path); else onOpen(path); }
   }
   function openMenu(event: MouseEvent, path: string | null, folder = true) {
     event.preventDefault(); event.stopPropagation();

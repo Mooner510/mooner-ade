@@ -159,6 +159,13 @@ if (!stream) {
       const block = (type, src, alt) => '```ade-media\n' + JSON.stringify({ type, src, alt }) + '\n```';
       say(['그림과 영상입니다.', block('image', 'media/small.png', '작은 그림'), block('image', 'media/big.png', '큰 그림'), block('video', 'media/clip.mp4', '짧은 영상'), block('image', 'media/missing.png', '없는 그림')].join('\n\n')); result(); return;
     }
+    // A before/after pair (```ade-compare, apps/web/src/ChatCompare.tsx): a wide pair, a tall pair with labels, and one whose after file is missing.
+    if (text.includes('comparesho')) {
+      const pair = (value) => '```ade-compare\n' + JSON.stringify(value) + '\n```';
+      say(['바뀐 화면입니다.', pair({ title: '로그인 화면', before: 'media/cmp-before.png', after: 'media/cmp-after.png' }),
+        pair({ title: '모바일', before: { src: 'media/cmp-tall-before.png', label: '수정 전' }, after: { src: 'media/cmp-tall-after.png', alt: '버튼 색', label: '수정 후' } }),
+        pair({ before: 'media/cmp-before.png', after: 'media/missing.png' })].join('\n\n')); result(); return;
+    }
     // The same picture as a plain Markdown image (a reply may write ![alt](path) instead of the fence).
     if (text.includes('mdimage')) { say('Markdown으로 쓴 그림입니다.\n\n![마크다운 그림](media/small.png)\n\n끝.'); result(); return; }
     if (text.includes('uicond')) { say('조건부 form입니다.\n\n```ui\n' + JSON.stringify(['form', '진행 방식', '', ['radio', 'how', '어떻게', '지금 올린다', '기다린다'], ['if', 'how=기다린다', ['text', 'who', '담당자', '김'], ['check', 'ping', '요청 보내기'], ['if', 'ping', ['text', 'msg', '메시지']]]]) + '\n```'); result(); return; }

@@ -510,3 +510,6 @@ html.quick-dragging iframe { pointer-events: none !important; }
 .sched-list-inbox { color: var(--muted); }
 .sched-list-inbox > small { color: var(--warn); font-size: 11px; font-weight: 600; }
 .sched-result-wrap > .sched-link { align-self: flex-start; }
+
+/* What an AI agent set (result rules, Job rules): shown, not edited here. */
+.sched-readonly { color: var(--muted); font-size: 12px; line-height: 1.5; margin: 0; padding-left: 0; list-style: none; }

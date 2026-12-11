@@ -251,6 +251,23 @@ test('a new chat starts with the mode, model and effort last picked in the proje
   assert.equal((await call('chat/open', { id: 'd', agent: 'codex', defaults })).state.permissionMode, 'plan', 'per agent');
 });
 
+test('a new chat also starts in the bypass mode, sandbox and network last set in the project, but a default sent by the caller never starts bypass', async t => {
+  const { call } = await boot(t);
+  assert.notEqual((await call('chat/open', { id: 'x', agent: 'claude', defaults: { permissionMode: 'bypassPermissions' } })).state.permissionMode, 'bypassPermissions', 'a sent default is never bypass');
+  await call('chat/set', { id: 'x', permissionMode: 'bypassPermissions' });
+  assert.equal((await call('chat/open', { id: 'y', agent: 'claude', defaults: { permissionMode: 'auto' } })).state.permissionMode, 'bypassPermissions', 'the last pick was bypass');
+  assert.equal((await call('chat/open', { id: 'y2', agent: 'codex', defaults: { permissionMode: 'auto' } })).state.permissionMode, 'auto', 'per agent');
+  await call('chat/set', { id: 'y', permissionMode: 'auto' });
+  assert.equal((await call('chat/open', { id: 'z', agent: 'claude', defaults: { permissionMode: 'plan' } })).state.permissionMode, 'auto', 'a later pick replaces bypass');
+  await call('chat/set', { id: 'y2', permissionMode: 'bypassPermissions' });
+  await call('chat/set', { id: 'y2', sandbox: 'workspace-write', network: true });
+  const codex = (await call('chat/open', { id: 'w', agent: 'codex', defaults: { permissionMode: 'auto' } })).state;
+  assert.deepEqual([codex.permissionMode, codex.sandbox, codex.network], ['bypassPermissions', 'workspace-write', true]);
+  await call('chat/set', { id: 'w', sandbox: null, network: false });
+  const follow = (await call('chat/open', { id: 'v', agent: 'codex', defaults: {} })).state;
+  assert.deepEqual([follow.sandbox, follow.network], [null, false], 'following the mode clears the remembered sandbox');
+});
+
 test('terminal restore keeps concurrent provider sessions separate and sends legacy terminals to the picker', async t => {
   const { call, data, projectId } = await boot(t);
   if (!(await call('readiness')).pty.installed) return t.skip('node-pty unavailable');
