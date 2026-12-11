@@ -2,13 +2,13 @@
 // the one line that counts a topic's work, and the work itself grouped by state (in progress, waiting, done). No order is shown: the lines are
 // told apart by state, and a waiting one says why it waits. Each line names the runner doing it (agent, model, effort, how it stands, its own subagents)
 // with a quiet way to read the runner's conversation: not in the 시안, added because the user asked to see the runners.
-import { memo, useState, type ReactNode } from 'react';
+import { memo, useState } from 'react';
 import { Icon } from '../Icon';
 import { modelFamily } from '../chat-model';
 import { ModelTag, money, runnerMark } from './Board';
 import { Dot, say, type DotKind } from './Decisions';
 import { PurgeButton } from './Closed';
-import { markOf, plainWait, roundOf, stepAt, stepWords, stepsOf, workAt, type Sub, type SubState, type Topic, type WorkResult, type WorkStep } from './topics';
+import { markOf, plainWait, roundOf, stepAt, stepWords, stepsOf, workAt, type Sub, type SubState, type Topic, type WorkStep } from './topics';
 import type { BlockedOn, BoardRunner, OrchTask, Orchestrator } from './store';
 
 // The soft colour of a piece of the screen is its AI agent's colour and its model's colour blended (topics.css `[data-pa]`, `[data-pm]`): the orchestrator's
@@ -167,9 +167,8 @@ export function SwapNote({ runner, now = Date.now() }: { runner?: BoardRunner; n
     <span className="wk-why">대화가 커지거나 오래 쉬어서 이어 쓰기가 새로 시작보다 비쌌어요. 러너, 폴더, 브랜치는 그대로이고 공용 맥락(정리 글, 지금 상태, 단계, 앞 결과)을 받아 이어 가요.</span></div>;
 }
 // The line at the bottom of a card that counts its steps and the results already checked (the new ones are the rows above it); pressed, they open under it.
-export function WorkBar({ total, results, open, onClick }: { total: number; results: number; open: boolean; onClick(): void }) {
+export function WorkBar({ total, open, onClick }: { total: number; open: boolean; onClick(): void }) {
   return <button type="button" className="tp-subsum" aria-expanded={open} onClick={onClick}>
-    {results > 0 && <span className="tp-subsum-k">확인한 결과 <b>{results}</b></span>}
     {total > 0 && <span className="tp-subsum-k">남은 단계 <b>{total}</b></span>}
     <Icon name={open ? 'chevronDown' : 'chevronRight'} size={12} />
   </button>;
@@ -195,14 +194,5 @@ function StepList({ steps, onFold }: { steps: WorkStep[]; onFold?(): void }) {
   return <div className="wk-sec"><h4>단계{onFold && <button type="button" className="wk-more wk-shut" aria-label="단계 접기" onClick={onFold}><Icon name="chevronDown" size={12} /></button>}</h4>
     {done.length > 0 && <button type="button" className="wk-more" aria-expanded={all} onClick={() => setAll(value => !value)}><Dot kind="done" size={12} />완료 <b>{done.length}</b><Icon name={all ? 'chevronDown' : 'chevronRight'} size={12} /></button>}
     {shown.length > 0 && <ol className="wk-steps">{shown.map((step, index) => <li key={`${step.task.id}:${index}:${step.text}`} data-s={step.state}><Dot kind={kind(step.state)} size={12} /><span className="wk-st-t">{step.text}</span>{step.added && <small>{hm(step.added)} 더함</small>}</li>)}</ol>}
-  </div>;
-}
-// The results the user has checked (and earlier ones of a task that opened again), one line each, newest first; a line opens in place to the whole card.
-export function ResultLog({ results, line, render }: { results: WorkResult[]; line(result: WorkResult): string; render(result: WorkResult, fold: () => void): ReactNode }) {
-  const [open, setOpen] = useState<string | null>(null);
-  if (!results.length) return null;
-  return <div className="wk-sec"><h4>확인한 결과 <b>{results.length}</b><small>누르면 그 자리에서 펼쳐져요</small></h4>
-    <div className="wk-log">{results.map(result => open === result.key ? <div key={result.key}>{render(result, () => setOpen(null))}</div>
-      : <button type="button" key={result.key} className="wk-log-r" aria-expanded="false" onClick={() => setOpen(result.key)}><Dot kind="done" size={12} /><b>{line(result) || result.task.title}</b><time>{hm(result.at)}</time><Icon name="chevronDown" size={12} /></button>)}</div>
   </div>;
 }

@@ -5,6 +5,7 @@ import { api } from '../api';
 import { speak } from './speak';
 import type { DiffLayoutChoice, Settings } from '../Editor';
 import { Icon } from '../Icon';
+import { Markdown } from '../Markdown';
 import { ReportBlocks } from './ReportBlocks';
 import { useReport } from './ReportViewer';
 import { findReport, findTask, openItem, type Board, type Fact, type Link, type Orchestrator } from './store';
@@ -51,9 +52,13 @@ export function Evidence({ board, orch, evidence, settings, onDiffLayout }: { bo
 export type ReplyAction = { label: string; title?: string; kind?: 'pri' | 'rec'; run(text: string): void | Promise<unknown> };
 const drafts = new Map<string, string>();
 export const keepDraft = (key: string, text: string) => { drafts.set(key, text); if (drafts.size > 50) drafts.delete(drafts.keys().next().value!); };
+// The draft keys whose line holds words right now: a card with one stays open when another is opened (Decisions.tsx useFolds).
+const typing = new Set<string>();
+export const isTyping = (key: string) => typing.has(key);
 export function Reply({ label, placeholder, actions, draft, sendKey = 'enter' }: { label: string; placeholder: string; actions: ReplyAction[]; draft?: string; sendKey?: 'enter' | 'mod-enter' }) {
   const [text, setText] = useState(() => (draft ? drafts.get(draft) : undefined) ?? ''), [sent, setSent] = useState(''), [failed, setFailed] = useState(false);
   const alive = useRef(true);
+  useEffect(() => { if (!draft) return; if (text.trim()) typing.add(draft); else typing.delete(draft); return () => { typing.delete(draft); }; }, [draft, text]);
   // The kept words are taken once they are on the line (an initializer may run twice, so it does not take them).
   useEffect(() => { alive.current = true; if (draft) drafts.delete(draft); return () => { alive.current = false; }; }, [draft]);
   const go = (action: ReplyAction) => {
@@ -87,3 +92,12 @@ export const speakAbout = async (orch: Pick<Orchestrator, 'id' | 'chatId'>, task
   return sent;
 };
 export const aboutTask = (task: { id: string; title: string }) => `「${task.title}」 결과(작업 ${task.id.slice(0, 8)})`;
+
+// A path written in backticks (`src/app.ts:42`) is a file of the project: it becomes the chat's file chip (click: open, choose the editor), as [[file:...]] does.
+// Only what looks like a path: a slash, or a name with an extension; a bare word or a command stays code.
+const PATH_IN_CODE = /`((?:[\w.@-]+\/)+[\w.@-]*|[\w@-][\w.@-]*\.[A-Za-z][A-Za-z0-9]{0,7})(?::\d+(?::\d+)?)?`/g;
+export const chipPaths = (text: string) => text.replace(PATH_IN_CODE, (whole, _path: string) => `[[file:${whole.slice(1, -1)}]]`);
+// Text of a card or a report, drawn as the chat draws a reply: file chips, links, code, pictures. `block` keeps the card's own text style.
+export function Prose({ text, className }: { text: string; className?: string }) {
+  return <div className={className}><Markdown text={chipPaths(text)} assistantReply /></div>;
+}

@@ -169,7 +169,7 @@ try {
   // ---- 그림·영상 모으기, 표지 고르기 ----
   await clickIn('.tp-tabs button', '결과물');
   check('G1 the pictures of its results are gathered: two, the newest the cover', await waitFor(`document.querySelectorAll('.tp-gitem').length === 2`, 8000) && await texts('.tp-gitem .tp-btn'), ['개요 표지', '개요 표지로 쓰기']);
-  check('G2 the result checked a moment ago is under 확인한 결과, marked 확인함', await texts('.tp-panel [aria-label="확인한 결과"] .tp-line[data-t=done] .tp-line-tag'), ['확인함']);
+  check('G2 the result checked a moment ago is not drawn anywhere (no 확인한 결과 section)', await c.ev('return document.querySelectorAll(".tp-panel [aria-label=\\"확인한 결과\\"]").length'), 0);
   await shot('topics-gallery');
   check('G3 picking the other one as the cover is kept', (await clickIn('.tp-gitem:nth-child(2) .tp-btn', '개요 표지로 쓰기')) && await texts('.tp-gitem .tp-btn[aria-pressed=true]'), ['개요 표지']) ;
   await clickIn('.tp-tabs button', '개요');

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import { readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
-import { UPDATE_CHECK_INTERVAL_MS, RETRY_AFTER_FAILURE_MS, compareVersions, createDeclined, createFailures, describeFailure, describeReasons, isNewer, isPrerelease, normalizeReport, pickRelease, pluginApiSupported, quitPrompt, staleUpdateDirs, unknownReport, VERSION_PATTERN } from '../apps/desktop/src/update-policy.js';
+import { UPDATE_CHECK_INTERVAL_MS, RETRY_AFTER_FAILURE_MS, compareVersions, createDeclined, createFailures, describeFailure, describeReasons, isNewer, isPrerelease, isPreBuild, normalizeReport, pickPreRelease, pickRelease, preBuildState, pluginApiSupported, quitPrompt, staleUpdateDirs, unknownReport, VERSION_PATTERN } from '../apps/desktop/src/update-policy.js';
 
 test('background checks run every 30 minutes', () => {
   assert.equal(UPDATE_CHECK_INTERVAL_MS, 10 * 60 * 1000);
@@ -177,4 +177,37 @@ test('a remote update needs the new release to still run the remote plugin’s A
   assert.equal(pluginApiSupported({ supported: [{ version: 1, status: 'gone' }] }, 1), false, 'unknown status');
   for (const bad of [null, undefined, {}, { supported: 'v1' }, 'x']) assert.equal(pluginApiSupported(bad, 1), false, JSON.stringify(bad));
   assert.equal(pluginApiSupported(versions, undefined), false, 'a plugin without a version is not assumed to fit');
+});
+
+test('pre-beta build: the pre- tag is refused by the old version pattern and by both channels, and sorts between two betas', () => {
+  const asset = 'MoonerADE-win32-x64.zip', files = [{ name: asset }];
+  const release = tag => ({ tag_name: tag, assets: files });
+  // An app without this code reads tags through VERSION_PATTERN after stripping one leading v: the pre- tag never passes.
+  const seenByOldApp = tag => VERSION_PATTERN.test(String(tag).replace(/^v/, ''));
+  assert.equal(seenByOldApp('pre-0.7.0-beta24.pre.57'), false);
+  const list = [release('pre-0.7.0-beta24.pre.57'), release('v0.7.0-beta24'), release('v0.7.0-beta23')];
+  assert.equal(pickRelease(list, { beta: true, asset }).version, '0.7.0-beta24', 'the beta channel does not take a pre build');
+  assert.equal(pickRelease(list, { beta: false, asset }), null);
+  assert.equal(pickRelease([release('v0.7.0-beta24.pre.9')], { beta: true, asset }), null, 'a pre version under a v tag is not a release either');
+  assert.ok(compareVersions('0.7.0-beta24', '0.7.0-beta24.pre.57') < 0);
+  assert.ok(compareVersions('0.7.0-beta24.pre.57', '0.7.0-beta25') < 0, 'the next beta moves on from a pre build');
+  assert.ok(compareVersions('0.7.0-beta24.pre.9', '0.7.0-beta24.pre.10') < 0, 'a newer run of the same version is newer');
+  assert.ok(isPreBuild('0.7.0-beta24.pre.57') && !isPreBuild('0.7.0-beta24') && !isPreBuild('0.7.0'));
+});
+
+test('pre-beta build: the newest pre- release with this platform zip, never a draft or a plain tag', () => {
+  const asset = 'MoonerADE-win32-x64.zip', files = [{ name: asset }];
+  const release = (tag, extra = {}) => ({ tag_name: tag, assets: files, ...extra });
+  assert.equal(pickPreRelease([release('v0.7.0-beta24'), release('pre-0.7.0-beta24.pre.9'), release('pre-0.7.0-beta24.pre.10')], { asset }).version, '0.7.0-beta24.pre.10');
+  assert.equal(pickPreRelease([release('pre-0.7.0-beta24.pre.10', { draft: true })], { asset }), null);
+  assert.equal(pickPreRelease([release('pre-0.7.0-beta24.pre.10', { assets: [{ name: 'MoonerADE-darwin-arm64.zip' }] })], { asset }), null, 'a build without this platform zip (still uploading) is not offered');
+  assert.equal(pickPreRelease([release('pre-0.7.0-beta24'), release('pre-latest'), release('v0.7.0-beta24')], { asset }), null);
+});
+
+test('pre-beta build: the button is enabled only for a build newer than the running app', () => {
+  const pick = version => ({ version });
+  assert.equal(preBuildState(null, '0.7.0-beta24'), 'none');
+  assert.equal(preBuildState(pick('0.7.0-beta24.pre.58'), '0.7.0-beta24'), 'available');
+  assert.equal(preBuildState(pick('0.7.0-beta24.pre.58'), '0.7.0-beta24.pre.58'), 'older', 'the same build again');
+  assert.equal(preBuildState(pick('0.7.0-beta24.pre.58'), '0.7.0-beta25'), 'older', 'a later beta than the pre build');
 });

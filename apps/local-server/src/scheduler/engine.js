@@ -6,6 +6,7 @@
 //     skip  none of them runs (one skipped run notes how many),
 //     once  one run stands for all of them,
 //     all   each runs, one after the other, as the Command's rules allow (a backlog, at most MAX_BACKLOG).
+// A time that comes while a one-at-a-time Command still runs waits for that run to end (one such time at most; another is skipped).
 // Before a run the limits are checked (limits.js): the total used up ends the schedule; a full window skips (noted once per window).
 // A service schedule turns the service on (a new instance, as the Command's duplicate rule allows) or turns every instance off.
 import { randomUUID } from 'node:crypto';
@@ -45,6 +46,12 @@ export function createEngine({ store, executor, host = {}, now = Date.now, newId
       return true;
     }
     if (backlog && command.kind !== 'service' && await executor.blocked(command.id)) return false;
+    // A one-at-a-time Command still running: this time waits for it to end (one at most; a second one is skipped as before).
+    if (!backlog && command.kind !== 'service' && !command.once?.concurrent && executor.isRunning?.(command.id) && !state.backlog) {
+      await store.setScheduleState(schedule.id, { backlog: 1 });
+      changed(schedule);
+      return true;
+    }
     let run;
     if (command.kind === 'service' && schedule.action === 'off') {
       const { stopped: count } = await executor.stop(command.id, undefined, { why: 'schedule' });
@@ -139,7 +146,12 @@ export function createEngine({ store, executor, host = {}, now = Date.now, newId
 
   // A run of a schedule ended: it is counted when its result is one the schedule deducts, and a backlog moves on.
   executor.onEnd?.((command, run) => {
-    if (!run.scheduleId || stopped) return;
+    if (stopped) return;
+    // A run from a button or a workflow ended: a schedule time that waited for it goes now.
+    if (!run.scheduleId) {
+      running = running.then(async () => { for (const schedule of await store.schedules(command.id)) if ((await store.scheduleState(schedule.id)).backlog > 0) await drain(schedule); }).catch(() => {});
+      return;
+    }
     running = running.then(async () => {
       const schedule = await store.schedule(run.scheduleId);
       if (!schedule) return;

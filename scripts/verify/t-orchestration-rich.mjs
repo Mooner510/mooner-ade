@@ -144,7 +144,7 @@ try {
   await shot('rich-action');
   // ---- 결과 카드: ask back, redo, check ----
   await clickIn('.tp-tabs button', '결과물');
-  check('R1 results: new ones first, checked ones in their own folded place (the old one is there, not deleted)', await c.ev(`return [[...document.querySelectorAll('.tp-panel [aria-label="새 결과"] .tp-qcard .tp-res-title, .tp-panel [aria-label="새 결과"] .tp-line .tp-line-t')].map(e => e.textContent), document.querySelector('.tp-panel details.tp-checked > summary')?.textContent.replace(/\\s+/g, ' ')]`).then(r => [r[0].length, /확인한 결과/.test(r[1] ?? '')]), [2, true]);
+  check('R1 results: new ones first, checked ones are not drawn at all (kept in the ledger)', await c.ev(`return [[...document.querySelectorAll('.tp-panel [aria-label="새 결과"] .tp-qcard .tp-res-title, .tp-panel [aria-label="새 결과"] .tp-line .tp-line-t')].map(e => e.textContent), document.querySelector('.tp-panel details.tp-checked > summary')?.textContent.replace(/\\s+/g, ' ')]`).then(r => [r[0].length, r[1] === undefined]), [2, true]);
   await shot('rich-results');
   await c.ev(`document.querySelector('.tp-panel [aria-label="새 결과"] .tp-line[data-t=review]')?.click(); return 1`); await sleep(300);
   check('R2 a result card: title, one line, chips to its report, a box to ask or redo in place, 확인함 / 결과 보기, 나중에 보기 in the … menu (removing waits until it is checked)', await c.ev(`const q = document.querySelector('.tp-panel .tp-qcard[data-t=review]'); if (!q) return null; return [!!q.querySelector('.tp-res-title'), q.querySelectorAll('.tp-lk').length > 0, !!q.querySelector('.tp-reply textarea'), [...q.querySelectorAll('.tp-reply-acts button')].map(b => b.textContent), [...q.querySelectorAll('.tp-dec-acts > button:not(.icon-btn)')].map(b => b.textContent), [...q.querySelectorAll('.tp-more [role=menuitem]')].map(b => b.textContent)]`), [true, true, true, ['묻기', '다시 시키기'], ['확인함', '결과 보기'], ['나중에 보기']]);
@@ -158,10 +158,9 @@ try {
   const sent2 = await c.ev(`return window.__sent.map(item => item.text)`);
   check('R4 redo sends "do it again, change this" about that result, and the result moves to the checked ones', sent2.length === 2 && /를 다시 해 주세요\. 고칠 것: 버튼을 더 크게$/.test(sent2[1]), true);
   await sleep(500);
-  check('R5 checked results gather in one folded place', await c.ev(`return document.querySelectorAll('.tp-panel [aria-label="새 결과"] .tp-qcard, .tp-panel [aria-label="새 결과"] .tp-line').length`), 1);
-  await c.ev(`document.querySelector('.tp-panel details.tp-checked > summary')?.click(); return 1`); await sleep(300);
-  await shot('rich-checked');
-  check('R6 a checked result can be opened again: it is new once more', (await clickIn('.tp-panel details.tp-checked .tp-line')) && (await clickIn('.tp-panel details.tp-checked .tp-qcard .tp-btn', '새 결과로 되돌리기')) && await waitFor(`document.querySelectorAll('.tp-panel [aria-label="새 결과"] .tp-qcard, .tp-panel [aria-label="새 결과"] .tp-line').length === 2`, 4000), true);
+  check('R5 a checked result leaves the list and shows no checked section', await c.ev(`return document.querySelectorAll('.tp-panel [aria-label="새 결과"] .tp-qcard, .tp-panel [aria-label="새 결과"] .tp-line').length`), 1);
+  check('R5b no checked-results section is drawn', await c.ev('return document.querySelectorAll(".tp-panel details.tp-checked").length'), 0);
+  // R6 (open a checked result again) is gone with the checked list: the user no longer sees checked results.
   // ---- 작업: finished work split by checked or not ----
   await clickIn('.tp-tabs button', '작업');
   await sleep(300);

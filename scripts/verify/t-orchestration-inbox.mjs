@@ -75,9 +75,10 @@ try {
   // ---- the cards: each decision inside the card of its topic, what belongs to no topic above the cards, the first one opened ----
   const O = '.orch:not([hidden])', LOOSE = `${O} .tp-board .tp-loose .tp-qlist`, RUNNER_CARD = `${O} .tp-blk[aria-label="빌드 러너"]`;
   const turnsIn = scope => c.ev(`return [...document.querySelectorAll(${JSON.stringify(`${scope} .tp-qlist > .tp-turn:not([data-leaving]) > .tp-qcard, ${scope} .tp-qlist > .tp-turn:not([data-leaving]) > .tp-line`)})].map(e => e.classList.contains('tp-line') ? ['line', e.querySelector('.tp-line-t')?.textContent ?? ''] : ['card', e.querySelector('.tp-dec-q')?.textContent ?? ''])`);
-  check('C1 the orchestrator\'s own questions sit above the cards, the runner\'s question is inside the card of its work; no list of its own anywhere', await waitFor(`document.querySelectorAll(${JSON.stringify(`${LOOSE} > *`)}).length === 2 && document.querySelector(${JSON.stringify(`${RUNNER_CARD} .tp-qcard`)})`, 15000) && await c.ev(`return !document.querySelector('.orch-inbox, .tp-orchask, .tp-needs, .orch-need')`), true);
+  check('C1 the orchestrator\'s own questions sit above the cards, the runner\'s question is inside the card of its work; no list of its own anywhere', await waitFor(`document.querySelectorAll(${JSON.stringify(`${LOOSE} > *`)}).length === 2 && document.querySelector(${JSON.stringify(`${RUNNER_CARD} .tp-turn`)})`, 15000) && await c.ev(`return !document.querySelector('.orch-inbox, .tp-orchask, .tp-needs, .orch-need')`), true);
   if (!results.at(-1)) { await c.shot('orchestration-inbox-fail'); console.log('screen', await c.ev(`return document.querySelector('.orch')?.innerText.slice(0, 400)`)); throw new Error('the cards are not shown'); }
-  check('C2 every question is open as a card as it comes (no click to read it)', [await turnsIn(`${O} .tp-board`).then(list => list.slice(0, 2)), await turnsIn(RUNNER_CARD)], [[['card', Q1], ['card', Q3]], [['card', Q2]]]);
+  check('C2 one card is open at first, the first in line; the other questions are lines (the screen shows one card at a time)', [await turnsIn(`${O} .tp-board`).then(list => list.slice(0, 2)), await turnsIn(RUNNER_CARD)], [[['card', Q1], ['line', Q3]], [['line', Q2]]]);
+  await c.shot('onecard-initial');
   check('C3 the card of the work is marked as waiting on a decision, and says how many', await c.ev(`const card = document.querySelector(${JSON.stringify(RUNNER_CARD)}); return [card?.dataset.tier, /결정\\s*1/.test(card?.querySelector('.tp-chips')?.textContent ?? '')]`), ['ask', true]);
   // A card's controls: by the question it shows, a selector and the words on the control.
   const inCard = async (text, selector, words) => {
@@ -86,10 +87,19 @@ try {
   };
   // A card is open as it comes; only one put off (나중에 보기) is a line to open.
   const openLine = async text => { if (await c.ev(`return !!([...document.querySelectorAll('${O} .tp-qcard')].find(e => e.querySelector('.tp-dec-q')?.textContent.includes(${JSON.stringify(text)})))`)) return true; const at = await c.ev(`const el = [...document.querySelectorAll('${O} .tp-line')].find(e => e.textContent.includes(${JSON.stringify(text)})); if (!el) return null; el.scrollIntoView({ block: 'center' }); const r = el.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]`); if (!at) return false; await c.click(...at); await sleep(350); return true; };
+  check('C2b opening another folds the one before it (an accordion), across the cards of the board', (await openLine(Q2)) && await turnsIn(`${O} .tp-board`).then(async list => [list.slice(0, 2), await turnsIn(RUNNER_CARD)]), [[['line', Q1], ['line', Q3]], [['card', Q2]]]);
+  await c.shot('onecard-after-open');
   const buttonsOf = text => c.ev(`const card = [...document.querySelectorAll('${O} .tp-qcard')].find(e => e.querySelector('.tp-dec-q')?.textContent.includes(${JSON.stringify(text)})); return card ? [...card.querySelectorAll('.tp-dec-acts button')].map(b => [b.textContent, b.classList.contains('pri') ? 'pri' : b.classList.contains('rec') ? 'rec' : b.classList.contains('ghost') ? 'ghost' : '']) : null`);
   const cardOf = text => `[...document.querySelectorAll('${O} .tp-qcard')].find(e => e.querySelector('.tp-dec-q')?.textContent.includes(${JSON.stringify(text)}))`;
   const shape = text => c.ev(`const card = ${cardOf(text)}; return card ? [[...card.querySelectorAll('.tp-opt')].map(li => [li.querySelector('.tp-opt-l')?.textContent, li.querySelector('.tp-opt-d')?.textContent ?? null]), !!card.querySelector('.tp-reply textarea'), [...card.querySelectorAll('.tp-dec-acts > button:not(.icon-btn)')].map(b => b.textContent.trim())] : null`);
+  await openLine(Q1);
   check('C4 a decision card: 결정, the question, the background behind a press, the choices as rows (each with what it means), the box for own words', await c.ev(`const card = ${cardOf(Q1)}; return [card?.querySelector('.tp-dec-tag')?.textContent, card?.querySelector('.tp-dec-more .tp-dec-md')?.textContent.trim()]`).then(async head => [head, await shape(Q1)]), [['결정', '릴리스 직전입니다.'], [[['develop', '권장'], ['main', null]], true, []]]);
+  // Words being written in a card keep it open when another card is opened (nothing typed is lost); with the box empty again it folds like the rest.
+  const box1 = `[...document.querySelectorAll('${O} .tp-qcard')].find(e => e.querySelector('.tp-dec-q')?.textContent.includes(${JSON.stringify(Q1)}))?.querySelector('.tp-reply textarea')`;
+  await c.ev(`const t = ${box1}; t.focus(); return 1`); await c.send('Input.insertText', { text: 'draft words' }); await sleep(200);
+  await openLine(Q3);
+  check('C4b a card with words typed in it stays open (with the words) when another is opened', await c.ev(`return [${box1}?.value ?? null]`).then(async value => [value, await turnsIn(`${O} .tp-board`).then(list => list.slice(0, 2))]), [['draft words'], [['card', Q1], ['card', Q3]]]);
+  await c.ev(`const t = ${box1}; t.focus(); t.select(); return 1`); await c.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Delete', code: 'Delete', windowsVirtualKeyCode: 46 }); await c.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Delete', code: 'Delete', windowsVirtualKeyCode: 46 }); await sleep(200);
   check('C5 the runner\'s question is open in its card, with a quiet way to the runner\'s conversation', (await openLine(Q2)) && await shape(Q2), [[['예', null], ['아니오', null]], true, ['러너 대화']]);
   check('C6 a question without choices is answered in words', (await openLine(Q3)) && await shape(Q3), [[], true, []]);
   await openLine(Q1);

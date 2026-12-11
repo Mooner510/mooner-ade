@@ -23,7 +23,7 @@ import { graphColor, javaHash } from './git-graph';
 import { usageMeterCatalog, type UsageProvider } from './usage-meters';
 import { accentChoices } from './Setup';
 import { trustLabel } from './mcp-trust';
-import { countdownPositionOptions, useUpdatePrefs, type CountdownPosition } from './AppUpdate';
+import { countdownPositionOptions, updatesBridge, useUpdatePrefs, type CountdownPosition, type PreBuildStatus } from './AppUpdate';
 import { ApiError, call, remoteClient } from './transport';
 import { setSwipeOpenChoice, useMobile, useSwipeOpenChoice } from './mobile';
 import { Advanced, Group, Row, lookHover, queryHit, settingsQuery } from './settings-rows';
@@ -105,7 +105,26 @@ function RemoteUpdates() {
         }
       })}>{working === plugin.id ? '업데이트 중…' : '업데이트'}</button>}
     </Row>)}
+    {/* Plugins the PC could not check are not "up to date": one line with the PC's reason (e.g. its Hub list could not be read). */}
+    {(() => { const unchecked = plugins.filter(plugin => !plugin.available && plugin.status === 'error' && plugin.error); return unchecked.length > 0 && <Row title="플러그인 업데이트" hint={unchecked[0].error!}><span>{unchecked.map(plugin => plugin.name).join(', ')} 확인 못 함</span></Row>; })()}
   </>;
+}
+
+// One-time "pre-beta 받기" under the beta setting: master built by hand, installed like an update. Only on the PC itself; enabled when a build newer than this app exists.
+const preReason = (pre: PreBuildStatus | null) => !pre ? '확인 중…' : pre.state === 'available' ? `v${pre.version} 빌드를 받을 수 있습니다.` : pre.state === 'none' ? '받을 pre-beta 빌드가 없습니다.' : pre.state === 'older' ? `받을 빌드(v${pre.version})가 이 앱보다 새롭지 않습니다.` : pre.state === 'unsupported' ? '설치된 앱에서만 쓸 수 있습니다.' : `확인하지 못했습니다${pre.message ? `: ${pre.message}` : ''}`;
+function PreBuildRow() {
+  const bridge = updatesBridge();
+  const [pre, setPre] = useState<PreBuildStatus | null>(null), [busy, setBusy] = useState(false);
+  const look = () => { void bridge?.preBuildStatus?.().then(setPre, () => setPre({ state: 'error', version: null, current: '' })); };
+  useEffect(look, []); // eslint-disable-line react-hooks/exhaustive-deps
+  if (!bridge?.preBuildStatus || !bridge.installPreBuild) return null;
+  // Running a pre-beta build (1.2.3-beta4.pre.5): it sorts above the release it came from, so no update check offers that release; this button does.
+  if (pre && /^\d+\.\d+\.\d+-[0-9A-Za-z]+\.pre\.\d+$/.test(pre.current) && bridge.installOfficialBuild) return <Row title="정식 버전으로 되돌아가기" hint="지금 pre-beta 빌드를 쓰고 있습니다. 베타 업데이트 받기 설정에 맞는 최신 정식(또는 베타) 버전을 받아 설치하고 다시 시작합니다. 현재 빌드보다 낮은 버전일 수 있습니다.">
+    <button type="button" disabled={busy} onClick={() => { setBusy(true); void bridge.installOfficialBuild!().finally(() => { setBusy(false); look(); }); }}><Icon name="undo" />{busy ? '확인 중…' : '되돌아가기'}</button>
+  </Row>;
+  return <Row title="pre-beta 받기" hint={`${preReason(pre)} 아직 확인하지 않은 master 빌드입니다. 서명이 없고, 데이터 형식이 앞서 바뀔 수 있으며, 되돌리려면 정식 버전을 다시 설치해야 합니다. 한 번만 적용하고 이후에는 원래 채널로 돌아갑니다.`}>
+    <button type="button" disabled={busy || pre?.state !== 'available'} onClick={() => { setBusy(true); void bridge.installPreBuild!().finally(() => { setBusy(false); look(); }); }}><Icon name="download" />{busy ? '받는 중…' : '받기'}</button>
+  </Row>;
 }
 
 function AboutSettings() {
@@ -128,6 +147,7 @@ function AboutSettings() {
     {prefs && <Row title="베타 업데이트 받기" hint="정식 버전이 아닌 개발 버전도 받습니다. 정식 버전보다 불안정할 수 있습니다.">
       <input type="checkbox" role="switch" aria-label="베타 업데이트 받기" checked={prefs.beta} disabled={locked} onChange={event => change({ beta: event.target.checked })} />
     </Row>}
+    {!isRemote && <PreBuildRow />}
     {prefs && <Row title="업데이트 카운트다운 위치" hint="업데이트로 다시 시작하기 전 카운트다운을 표시할 위치입니다.">
       <Dropdown label="업데이트 카운트다운 위치" value={prefs.countdownPosition} options={countdownPositionOptions} locked={!editable ? 'PC에서 바꿀 수 있습니다' : saving ? '저장 중…' : undefined} onChange={value => change({ countdownPosition: value as CountdownPosition })} />
     </Row>}

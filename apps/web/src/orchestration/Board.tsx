@@ -113,15 +113,18 @@ export function NewMark({ board, task }: { board: Board; task: OrchTask }) {
 export const TaskDetail = memo(function TaskDetail({ board, task, onRunner, onPick, onClose, ask, children }: { board: Board; task: OrchTask; onRunner(id: string): void; onPick?(): void; onClose?(): void; ask?(text: string): void; children?: ReactNode }) {
   const runners = task.runnerIds.map(id => board.runners.find(runner => runner.id === id)).filter((runner): runner is BoardRunner => Boolean(runner));
   const decisions = board.decisions.filter(item => item.task === task.id), cost = runners.reduce((sum, runner) => sum + runner.costUsd, 0);
+  // Opening a result reads it; one that waits for the user's check stays new until they check it (report-read.ts markTaskSeen).
   useEffect(() => { markTaskSeen(board.id, task); }, [board.id, task]);
+  // The user's review of the result is their turn, not a step of the work (ledger.js reviewStep).
+  const steps = task.steps.filter(step => step.kind !== 'review');
   return <section className="orch-detail" aria-label="작업 상세">
-    <header className="orch-pane-head"><strong>{task.title}</strong><em data-status={task.status} data-wait={waitMark(task)?.tone} title={statusTip(task)}>{statusLabel(task)}</em><StepProgress steps={task.steps} /><ReportBadge board={board} task={task} />{cost > 0 && <small title="이 작업의 러너가 쓴 비용">{money(cost)}</small>}{onPick && board.tasks.length > 1 && <IconButton icon="chevronDown" className="orch-task-switch" label="다른 작업 보기" onClick={onPick} />}{onClose && <IconButton icon="x" className="orch-detail-close" label="닫기" onClick={onClose} />}</header>
+    <header className="orch-pane-head"><strong>{task.title}</strong><em data-status={task.status} data-wait={waitMark(task)?.tone} title={statusTip(task)}>{statusLabel(task)}</em><StepProgress steps={steps} /><ReportBadge board={board} task={task} />{cost > 0 && <small title="이 작업의 러너가 쓴 비용">{money(cost)}</small>}{onPick && board.tasks.length > 1 && <IconButton icon="chevronDown" className="orch-task-switch" label="다른 작업 보기" onClick={onPick} />}{onClose && <IconButton icon="x" className="orch-detail-close" label="닫기" onClick={onClose} />}</header>
     <div className="orch-detail-scroll">
       <BlockedLine task={task} />
       {task.summary && <p className="orch-summary">{task.summary}</p>}
       {/* The reports come first: what the work came to matters more than what files it touched (those are folded in 바뀐 것). */}
       {children}
-      <Steps steps={task.steps} />
+      <Steps steps={steps} />
       <TaskChanges orchId={board.id} task={task} ask={ask} />
       {runners.length > 0 && <section className="orch-detail-part" aria-label="맡은 러너"><h3>맡은 러너</h3><ul className="orch-runner-rows">{runners.map(runner => {
         const mark = runnerMark(runner);

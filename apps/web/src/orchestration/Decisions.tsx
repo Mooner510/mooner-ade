@@ -8,10 +8,10 @@ import { can } from '../transport';
 import { ApprovalCard, CwdContext } from '../ChatPane';
 import type { Settings } from '../Editor';
 import { Icon, IconButton } from '../Icon';
-import { Markdown } from '../Markdown';
+import { ChatUiContext } from '../UiFrame';
 import { useFlip, usePresence, type Present } from './motion';
 import { PurgeButton } from './Closed';
-import { aboutTask, Command, Evidence, FactTiles, LinkChips, Reply, speakAbout } from './Rich';
+import { aboutTask, Command, Evidence, FactTiles, isTyping, LinkChips, Prose, Reply, speakAbout } from './Rich';
 import type { InboxApi, InboxApproval, InboxAsk } from './Inbox';
 import type { LaterApi, useSeen } from './topics-data';
 import { ago, outcomeOf, reportOf, resultCounts, stepAt, stepWords, type Turn, type TurnKind, type Topic } from './topics';
@@ -90,7 +90,7 @@ type Choice = { label: string; title?: string; main?: boolean; run(): void };
 type CardProps = DeckProps & { turn: Turn; topicName?: string; onFold(): void };
 
 // One card.
-export const TurnCard = memo(function TurnCard(props: CardProps) {
+const Card = memo(function Card(props: CardProps) {
   const { orch, board, inbox, later, looked, settings, onTask, onRunner, turn, topicName, onFold } = props;
   const [purge, setPurge] = useState(false);
   const [picked, setPicked] = useState<string[]>([]);
@@ -116,7 +116,7 @@ export const TurnCard = memo(function TurnCard(props: CardProps) {
     const task = turn.task, report = reportOf(board, task.id), links = [...(task.links ?? []), ...(report && !task.links?.some(link => link.report === report.id) ? [{ label: '보고서', report: report.id }] : [])];
     // What it was asked to do: the first words of the task its runner was given (the board keeps them while the runner is listed).
     const asked = turn.asked ?? task.runnerIds.map(id => board.runners.find(item => item.id === id)?.task).find(Boolean);
-    const verdict = report?.verdict, long = (task.summary?.length ?? 0) > 320, counts = resultCounts(task);
+    const verdict = report?.verdict, counts = resultCounts(task);
     // The blocks that show it: the ones it named, else (written before results named them) its report's first numbers and picture.
     const shown = task.evidence ?? (report && report.blocks > 0 ? { report: report.id, blocks: 'auto' as const } : undefined);
     // Words about a result go to the orchestrator, and the result leaves the new ones at once (checked, nothing deleted); a send that did not take brings it back.
@@ -133,13 +133,12 @@ export const TurnCard = memo(function TurnCard(props: CardProps) {
       {head(turn.done ? '확인함' : '새 결과', ago(task.closedAt ?? task.updatedAt), counts.map(word => <em key={word} className="tp-res-n" data-k={word.startsWith('못') ? 'gap' : word.endsWith('없음') ? 'none' : 'check'}>{word}</em>), true)}
       <div><h4 className="tp-res-title">{task.title}</h4>
         {asked && <p className="tp-res-ask" title={asked}><span>맡긴 일</span>{asked}</p>}
-        {verdict && <p className="tp-res-verdict">{verdict}</p>}
-        {task.summary && <p className={`tp-res-sum${long ? ' clamp' : ''}`}>{task.summary}</p>}</div>
-      {task.check && <div className="tp-res-check" data-none={task.check.length ? undefined : ''}><small>확인할 것</small>{task.check.length ? <ul>{task.check.map((item, index) => <li key={index}>{item}</li>)}</ul> : <span>없어요. 따로 볼 것이 없다고 했어요</span>}</div>}
-      {task.unverified?.length ? <div className="tp-res-gap"><small>확인하지 못한 것</small><ul>{task.unverified.map((item, index) => <li key={index}>{item}</li>)}</ul></div> : null}
+        {verdict && <Prose className="tp-res-verdict" text={verdict} />}
+        {task.summary && <Prose className="tp-res-sum" text={task.summary} />}</div>
+      {task.check && <div className="tp-res-check" data-none={task.check.length ? undefined : ''}><small>확인할 것</small>{task.check.length ? <ul>{task.check.map((item, index) => <li key={index}><Prose text={item} /></li>)}</ul> : <span>없어요. 따로 볼 것이 없다고 했어요</span>}</div>}
+      {task.unverified?.length ? <div className="tp-res-gap"><small>확인하지 못한 것</small><ul>{task.unverified.map((item, index) => <li key={index}><Prose text={item} /></li>)}</ul></div> : null}
       {shown && <Evidence board={board} orch={orch} evidence={shown} settings={settings} />}
       <LinkChips links={links} board={board} orch={orch} />
-      {long && <details className="tp-dec-more"><summary>요약 전체 보기</summary><div className="tp-dec-md"><Markdown text={task.summary ?? ''} assistantReply /></div></details>}
       <Reply sendKey={settings.chatSendKey} draft={turn.key} label="이 결과에 대해 쓰기" placeholder="이 결과에 대해 묻거나 고칠 것을 쓰세요" actions={[{ label: '묻기', run: words => tell(`${aboutTask(task)}에 대해 묻습니다: ${words}`) }, { label: '다시 시키기', run: redo }]} />
       {/* An earlier result of a task that opened again is only read; removing (irreversible) is not beside the check of a new one: it is on the checked result. */}
       {purge ? purgeRow(task) : turn.past ? acts([{ label: '결과 보기', run: () => onTask(task.id) }], null, [])
@@ -180,21 +179,21 @@ export const TurnCard = memo(function TurnCard(props: CardProps) {
     </dl>
     {acts(allow ? [{ label: request.yes, main: true, run: () => answer(['allow']) }, { label: request.no, run: () => answer(['deny']) }] : [], null)}{fold}
   </article>;
-  // What a card holds besides its title (orchestration/rich.js): one line of why, the numbers, pictures of a report, links, the background behind a press.
+  // What a card holds besides its title (orchestration/rich.js): one line of why, the numbers, pictures of a report, links.
+  // One explanation, always shown: the one line of why, then what the asker added (detail, or a note); anything too long for a card is a report or a task, linked.
+  const explain = [ask.summary, ask.detail, ask.note].filter(Boolean).join(String.fromCharCode(10, 10));
   const body = <>
-    {ask.summary && <p className="tp-dec-sum">{ask.summary}</p>}
+    {explain && <Prose className="tp-dec-sum" text={explain} />}
     <FactTiles facts={ask.facts} />
     {ask.evidence && <Evidence board={board} orch={orch} evidence={ask.evidence} settings={settings} />}
     <LinkChips links={ask.links} board={board} orch={orch} />
-    {ask.steps?.length ? <ol className="tp-do">{ask.steps.map((step, index) => <li key={index}><span>{step.text}</span>{step.command && <Command text={step.command} />}</li>)}</ol> : null}
+    {ask.steps?.length ? <ol className="tp-do">{ask.steps.map((step, index) => <li key={index}><Prose text={step.text} />{step.command && <Command text={step.command} />}</li>)}</ol> : null}
     {ask.then?.length ? <div className="tp-then"><small>이어서 하는 일</small><div>{ask.then.map((item, index) => <span key={index}>{item}</span>)}</div></div> : null}
   </>;
-  const more = (ask.detail || ask.note) && <details className="tp-dec-more"><summary><Icon name="chevronRight" size={12} />{ask.detail ? '배경' : '참고'}</summary><div className="tp-dec-md"><Markdown text={ask.detail ?? ask.note ?? ''} assistantReply /></div></details>;
   if (ask.kind === 'action') return <article className="tp-qcard tp-dec" data-t="ask" data-k="action">
     {head('할 일', `${waited(ask.at)} 기다려요`)}
     <h4 className="tp-dec-q">{ask.question}</h4>
     {body}
-    {ask.detail ? more : ask.note ? <details className="tp-dec-more"><summary><Icon name="chevronRight" size={12} />참고</summary><div className="tp-dec-md"><Markdown text={ask.note} assistantReply /></div></details> : null}
     {/* A thing to do ends with a click, but it may not work out: the outcome is told in words, always. */}
     {allow && <Reply sendKey={settings.chatSendKey} draft={`a:${ask.id}`} label="안 됐거나 달랐다면" placeholder="안 됐거나 달랐던 것을 쓰면 오케스트레이터에게 가요" actions={[{ label: '보내기', run: words => answer([`문제 있어요: ${words}`]) }]} />}
     {acts(allow ? [{ label: '했어요', main: true, title: '끝냈다고 알리고 작업을 이어 가요', run: () => answer(['done']) }] : [], null, [laterItem, ...(can('orch/ask/dismiss') ? [{ label: '닫기', run: dismiss }] : [])])}{fold}
@@ -222,7 +221,6 @@ export const TurnCard = memo(function TurnCard(props: CardProps) {
     <h4 className="tp-dec-q">{ask.question}</h4>
     {body}
     {rows}
-    {more}
     {typed}
     {acts([], tail)}
     {fold}
@@ -244,16 +242,33 @@ function TurnLine({ board, inbox, turn, topicName, onOpen }: { board: Board; inb
 }
 
 // A list of turns: the open one as a card, the rest as lines; what was put off for later under its own small heading.
-// `open`: the key opened by the user ('' when they folded it, null when they did nothing: then `fallback` is open).
-// Which cards are open: every one that waits is open as it comes (no click to read what is asked); one the user put off ("나중에 보기") or already checked
-// (a result marked 확인함) is a line. The user's own fold or unfold of a card wins while the screen is up.
+// Which cards are open: exactly one at first, the first of `candidates` (they come in priority order: what waits on the user before a result, the oldest first)
+// that is neither put off ("나중에 보기") nor already checked. Opening another folds the one before it (an accordion: the screen shows one card at a time),
+// except a card the user is writing an answer in: that one stays open, so folding never loses typed words. The user's own fold or unfold wins while the
+// screen is up; a card that comes in later is a line, and the card first opened stays where it is (nothing swaps under the user's eyes).
 const turnKey = (turn: Turn) => turn.key;
 export type Folds = { isOpen(turn: Turn): boolean; set(key: string, open: boolean): void };
-export function useFolds(): Folds {
+export function useFolds(candidates: readonly Turn[]): Folds {
   const [chosen, setChosen] = useState<Record<string, boolean>>({});
+  const auto = useRef<string | null>(null), list = useRef(candidates), now = useRef(chosen);
+  list.current = candidates; now.current = chosen;
+  // The first card is picked once and kept while it stands; when it is gone (answered), the next one is picked unless the user opened one of their own.
+  if (!auto.current || !candidates.some(turn => turn.key === auto.current)) {
+    const mine = candidates.some(turn => chosen[turn.key]);
+    auto.current = mine ? null : candidates.find(turn => !turn.later && !turn.done)?.key ?? null;
+  }
+  const first = auto.current;
   // `set` keeps its identity, so a screen may run it from an effect.
-  const set = useCallback((key: string, open: boolean) => setChosen(now => now[key] === open ? now : { ...now, [key]: open }), []);
-  return useMemo<Folds>(() => ({ isOpen: turn => chosen[turn.key] ?? (!turn.later && !turn.done), set }), [chosen, set]);
+  const set = useCallback((key: string, open: boolean) => setChosen(before => {
+    const next = { ...before, [key]: open };
+    if (open) for (const turn of list.current) {
+      if (turn.key === key || isTyping(turn.key)) continue;
+      const shown = before[turn.key] ?? (turn.key === auto.current);
+      if (shown) next[turn.key] = false;
+    }
+    return Object.keys(next).length === Object.keys(before).length && Object.keys(next).every(name => next[name] === before[name]) ? before : next;
+  }), []);
+  return useMemo<Folds>(() => ({ isOpen: turn => chosen[turn.key] ?? turn.key === first, set }), [chosen, first, set]);
 }
 export const TurnList = memo(function TurnList(props: DeckProps & { turns: Turn[]; folds: Folds; topics?: Topic[] }) {
   const { turns, folds, topics, ...deck } = props;
@@ -269,4 +284,14 @@ export const TurnList = memo(function TurnList(props: DeckProps & { turns: Turn[
       ? <TurnCard {...deck} turn={turn} topicName={name(turn)} onFold={() => folds.set(turn.key, false)} />
       : <TurnLine board={deck.board} inbox={deck.inbox} turn={turn} topicName={name(turn)} onOpen={() => folds.set(turn.key, true)} />}</div>;
   return <div ref={box} className="tp-qlist">{live.map(one)}{put.length > 0 && <><span className="tp-qlater">나중에 볼 것 {put.length}</span>{put.map(one)}</>}</div>;
+});
+
+// A card reads files like a chat does: the chat whose files it names (the runner's, else the orchestrator's) lets a path open and choose its editor.
+export const TurnCard = memo(function TurnCard(props: CardProps) {
+  const { orch, board, inbox, settings, turn } = props;
+  const ask = turn.ask ? inbox.asks.find(item => item.id === turn.ask) : undefined;
+  const runnerId = turn.runnerId ?? (ask?.from.kind === 'runner' ? ask.from.id : undefined), runner = runnerId ? board.runners.find(item => item.id === runnerId) : undefined;
+  const projectId = runner?.projectId ?? '', chatId = runner?.chatId ?? orch.chatId, label = settings.chatFileChipLabel;
+  const chat = useMemo(() => ({ projectId, chatId, enabled: settings.interactiveUi, fileChipLabel: label, sendTo: orch.chatId }), [projectId, chatId, settings.interactiveUi, label, orch.chatId]);
+  return <ChatUiContext.Provider value={chat}><Card {...props} /></ChatUiContext.Provider>;
 });
