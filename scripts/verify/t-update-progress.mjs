@@ -39,6 +39,7 @@ const injected = await c.send('Page.addScriptToEvaluateOnNewDocument', { source:
   window.updatePreview = value => { state = value; listeners.get('ade:update-progress')?.(null, value); };
   window.previewRestart = () => window.updatePreview({ kind: 'countdown', restartAt: Date.now() + 30000, version: '0.6.4', position: getPosition() });
   window.updateApplyCalls = 0;
+  window.updateSkipCalls = 0;
   const electron = {
     contextBridge: { exposeInMainWorld(name, bridge) { window[name] = { updates: bridge.updates }; } },
     ipcRenderer: {
@@ -50,6 +51,7 @@ const injected = await c.send('Page.addScriptToEvaluateOnNewDocument', { source:
           if (value.countdownPosition) sessionStorage.setItem(positionKey, value.countdownPosition);
           return { ...flags, countdownPosition: getPosition() };
         }
+        if (name === 'ade:skip-restart-countdown') { window.updateSkipCalls++; return true; }
         if (name === 'ade:apply-downloaded-update') { window.updateApplyCalls++; return 'staged'; }
       },
       on(name, handler) { listeners.set(name, handler); },
@@ -93,7 +95,7 @@ try {
       const alpha = pixel.getImageData(0, 0, 1, 1).data[3];
       return alpha > 0 && alpha < 255 && textShadow !== 'none';
     };
-    return style.backgroundColor === 'rgba(0, 0, 0, 0)' && style.borderTopWidth === '0px' && [...countdown.children].every(translucentWithShadow);`), 'countdown has translucent, shadowed text without a card');
+    return style.backgroundColor === 'rgba(0, 0, 0, 0)' && style.borderTopWidth === '0px' && [...countdown.children].filter(element => !element.matches('button')).every(translucentWithShadow);`), 'countdown has translucent, shadowed text without a card');
   ok(await c.ev(`return window.updateCenterTarget && document.elementFromPoint(innerWidth / 2, innerHeight / 2) === window.updateCenterTarget;`), 'center hit goes through the countdown');
   await click(autoUpdate);
   await c.waitFor(`document.querySelector('${autoUpdate}')?.checked`);
@@ -117,11 +119,20 @@ try {
       const near = (actual, expected) => Math.abs(actual - expected) < 1;
       const x = { left: near(r.left, 24), center: near(r.x + r.width / 2, innerWidth / 2), right: near(r.right, innerWidth - 24) };
       const y = { top: near(r.top, 24), middle: near(r.y + r.height / 2, innerHeight / 2), bottom: near(r.bottom, innerHeight - 24) };
-      return x['${horizontal}'] && y['${vertical}'] && [...countdown.children].every(text => getComputedStyle(text).textAlign === '${horizontal}');`), `${label} position and alignment`);
+      return x['${horizontal}'] && y['${vertical}'] && [...countdown.children].filter(element => !element.matches('button')).every(text => getComputedStyle(text).textAlign === '${horizontal}');`), `${label} position and alignment`);
     await emit(null);
   }
   await click('button[aria-label="설정 닫기"]');
   await c.waitFor("!document.querySelector('dialog[open]')");
+
+  // The PC's countdown offers "즉시 업데이트" (a modal dialog open underneath would make it inert, so it is tried with none): a click reaches the bridge once and the button locks until the restart.
+  await emit({ kind: 'countdown', restartAt: Date.now() + 30000, version: '0.6.4', position: 'middle-center' });
+  await c.waitFor("document.querySelector('#ade-update-countdown')?.matches(':popover-open')");
+  ok(await c.ev(`const b = document.querySelector('#ade-update-countdown #ade-update-now'); if (!b) return false; const r = b.getBoundingClientRect(); return b.textContent.includes('즉시 업데이트') && b === document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);`), 'countdown shows a clickable 즉시 업데이트 button');
+  if (process.argv.includes('--preview')) await c.shot('update-countdown-now');
+  await c.ev("document.querySelector('#ade-update-now').click()");
+  await c.waitFor("window.updateSkipCalls === 1 && document.querySelector('#ade-update-now').disabled");
+  await emit(null);
 
   await emit({ kind: 'progress', text: '압축 푸는 중…', fraction: null });
   await c.waitFor(`document.querySelector('${progress} [role=progressbar]')?.hasAttribute('aria-valuenow') === false`);
