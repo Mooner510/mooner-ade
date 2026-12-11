@@ -17,7 +17,7 @@ async function started(t, options = {}) {
 test('a topic before its first fold: a record with no text and no version, and the tasks that belong to it', async t => {
   const { r, topic, records, made } = await started(t);
   const [record] = await records();
-  assert.deepEqual(record, { id: topic, title: '로그인 개편', version: 0, understanding: '', taskIds: [(await r.store.ledger(r.entry.id)).tasks[0].id], pending: 0, versions: [], details: [] });
+  assert.deepEqual(record, { id: topic, title: '로그인 개편', version: 0, understanding: '', taskIds: [(await r.store.ledger(r.entry.id)).tasks[0].id], pending: 0, versions: [], details: [], done: [] });
   assert.equal((await r.store.ledger(r.entry.id)).tasks[0].topicId, topic, 'the board\'s task names its topic too');
   assert.ok(made.runner);
 });
