@@ -623,6 +623,8 @@ export function createRunners({ store, host, now = Date.now, newId = randomUUID,
       const due = swapDue({ state: chat.state(), at: now(), lastEventAt: chat.storedEvents?.().at(-1)?.at ?? 0, lastSwapAt: runner.swaps?.at ?? 0, asked: task?.status === 'waiting' ? 1 : 0, base: sessionBase(chat.storedEvents?.() ?? []) });
       if (!due) continue;
       try { await chat.reset({ swap: true }); } catch { continue; }
+      // The new session starts from the topic's layers as they are fixed now (the ones its primer's state is told against, and new sessions of the topic share).
+      if (runner.topicId && typeof chat.setPackPrompt === 'function') { const pack = await topics.assemble(orchId, { topicId: runner.topicId, root: runner.root, task }).catch(() => null); if (pack) await chat.setPackPrompt(pack.system).catch(() => {}); }
       await patch(orchId, runner.id, { swaps: { count: (runner.swaps?.count ?? 0) + 1, at: now(), tokens: due.tokens, log: [...(runner.swaps?.log ?? []), { at: now(), why: due.why, ...(due.tokens && { tokens: due.tokens }) }].slice(-SWAPS_KEPT) } });
       await store.journal(orchId, { kind: 'runner_swap', runner: runner.id, ...due }).catch(() => {});
       host.changed();
@@ -711,7 +713,8 @@ export function createRunners({ store, host, now = Date.now, newId = randomUUID,
     if (task && task.topicId !== topic.id) await store.mutate(orchId, draft => { const item = draft.tasks.find(found => found.id === task.id); if (item) item.topicId = topic.id; });
     return topic;
   }
-  // The layers a new runner is handed, and the user's words that belong to the topic (read from the orchestrator's own record, not from what it wrote).
+  // The layers a new runner is handed, and the user's words that belong to the topic (read from the orchestrator's own record, not from what it wrote). Words
+  // kept since the topic's layers were fixed are told in its state (L3), so its instructions stay the ones the topic's other sessions cached (topics.js pinOf).
   async function packFor(orchId, runner, topic, task) {
     const users = (await host.orchestratorChat(orchId).catch(() => null))?.recentUserInstructions?.(3).map(item => item?.text ?? item) ?? [];
     if (users.length) await topics.request(orchId, topic.id, users.reverse());

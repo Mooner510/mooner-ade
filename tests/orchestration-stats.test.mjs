@@ -18,12 +18,14 @@ test('the first request of a session: the first assistant message of its own, fr
   assert.equal(firstRequest([message({ input: 0, cacheRead: 0, cacheCreate: 0 })]), null, 'nothing was read: no share to speak of');
 });
 
-test('the prefix a session starts from: its own tools and ADE\'s runner tools, the Artifact tools, never the deferred MCP tools of other servers', () => {
+test('the prefix a session starts from: its own tools, ADE\'s runner tools and the MCP servers set up in ADE, the Artifact tools, never plugins or claude.ai connectors', () => {
   const base = ['Bash', 'Read', 'mcp__orchestrator__task_done', 'mcp__agent_bus__send_message'], session = tools => [{ kind: 'session', tools }, message({ input: 1, cacheRead: 0, cacheCreate: 9 })];
   const plain = prefixOf(session(base), 'defs-1');
   assert.match(plain.prefix, /^[0-9a-f]{10}$/);
   assert.equal(plain.artifact, false);
   assert.deepEqual(prefixOf(session([...base, 'mcp__plugin_github_github__get_me']), 'defs-1'), plain, 'a plugin that connected late does not move it');
+  assert.deepEqual(prefixOf(session([...base, 'mcp__claude_ai_Notion__notion-get-context']), 'defs-1'), plain, 'nor a claude.ai connector');
+  assert.notEqual(prefixOf(session([...base, 'mcp__map_factory__map_factory_guide']), 'defs-1').prefix, plain.prefix, 'one more MCP server set up in ADE is another prefix');
   const art = prefixOf(session(['mcp__claude-artifacts__publish', ...base]), 'defs-1');
   assert.equal(art.artifact, true);
   assert.notEqual(art.prefix, plain.prefix);
