@@ -14,7 +14,7 @@ import { unreadOf } from './seen.js';
 import { randomUUID } from 'node:crypto';
 import { fault } from '../files.js';
 import { defineTool } from './tools.js';
-import { RICH, cardGap, line, optionalLine, links as richLinks, facts as richFacts, evidence as richEvidence, doSteps, thenList, note as richNote, outcome as richOutcome, resultGap } from './rich.js';
+import { RICH, cardGap, line, optionalLine, links as richLinks, facts as richFacts, evidence as richEvidence, doSteps, thenList, note as richNote, outcome as richOutcome, doneLine, resultGap } from './rich.js';
 import { options as cardOptions } from './inbox.js';
 import { cleanCloseout } from './topics.js';
 
@@ -31,12 +31,12 @@ export function archiveResult(ledger, task) {
   if (!task.summary && !task.check && !task.unverified) return;
   const report = (ledger.reports ?? []).filter(item => item.taskId === task.id).sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0))[0];
   const asked = task.runnerIds.map(id => ledger.runners.find(runner => runner.id === id)?.task).find(Boolean);
-  const kept = { at: task.closedAt ?? task.updatedAt, status: task.status, ...(task.summary && { summary: task.summary }), ...(task.check && { check: task.check }), ...(task.unverified && { unverified: task.unverified }),
+  const kept = { at: task.closedAt ?? task.updatedAt, status: task.status, ...(task.summary && { summary: task.summary }), ...(task.outcome && { outcome: task.outcome }), ...(task.check && { check: task.check }), ...(task.unverified && { unverified: task.unverified }),
     ...(task.evidence && { evidence: task.evidence }), ...(task.links && { links: task.links }), upTo: task.steps.length, runnerIds: [...task.runnerIds], ...(report && { report: report.id }), ...(asked && { asked }) };
   task.results = [...(task.results ?? []), kept].slice(-RESULTS_KEPT);
   // Its check goes with it: the work goes on, and the result it closes with next brings its own (an open review left here would ask about an old result).
   for (const step of task.steps) if (step.kind === 'review' && step.state === 'todo') step.state = 'skipped';
-  delete task.summary; delete task.check; delete task.unverified; delete task.evidence; delete task.links;
+  delete task.summary; delete task.outcome; delete task.check; delete task.unverified; delete task.evidence; delete task.links;
 }
 // Steps the orchestrator adds to a task for more of the same work (runner_send / runner_start task_id with steps): below the old ones, marked with when they came.
 // `owner`: the runner the steps are given to (runner_send), so the board names who does each before it marks one.
@@ -205,6 +205,9 @@ export function createLedger({ store, host, now = Date.now, newId = randomUUID }
       });
       const closing = task.status !== before && CLOSED.includes(task.status);
       if (closing || args.task === undefined) await store.journal(orchId, { kind: 'task', task: task.id, title: task.title, status: task.status, ...(task.summary && { summary: flat(task.summary, 300) }) });
+      // Closed done by the orchestrator: what is in place goes to the topic's "## Done" when it says so (outcome), or when no runner did the work (a runner's
+      // own task_done already gave its line; the same work is not listed twice).
+      if (closing && task.status === 'done' && task.topicId && (task.outcome || !task.runnerIds.length) && !quiet) await Promise.resolve(host.topicOutcome?.(orchId, task.topicId, { title: task.title, line: doneLine({ outcome: task.outcome, summary: task.summary }) })).catch(() => {});
       if (task.blockedOn?.kind !== was?.kind || task.blockedOn?.what !== was?.what) await store.journal(orchId, { kind: 'task_blocked', task: task.id, ...(task.blockedOn ? { on: task.blockedOn.kind, what: flat(task.blockedOn.what, 200) } : { on: 'none' }) });
       if (args.user_said !== undefined && was && !task.blockedOn) await store.journal(orchId, { kind: 'task_blocked', task: task.id, on: 'none', ended: 'user_said', said: flat(args.user_said, 300) });
       await sync(orchId, task.id, was, { options: choices, quiet });
@@ -347,7 +350,7 @@ export function createLedger({ store, host, now = Date.now, newId = randomUUID }
             delete task.blockedOn;
             Object.assign(task, { status: 'done', closedAt: now() });
             for (const step of task.steps) { delete step.unmarked; if (step.kind !== 'review' && step.state === 'todo') { step.state = 'skipped'; step.unmarked = true; } }
-            if (task.runnerIds.length <= 1 || !task.summary) { task.summary = summary; if (args.links?.length) task.links = richLinks(args.links); delete task.check; delete task.unverified; delete task.evidence; Object.assign(task, told); }
+            if (task.runnerIds.length <= 1 || !task.summary) { task.summary = summary; if (args.links?.length) task.links = richLinks(args.links); delete task.check; delete task.unverified; delete task.evidence; delete task.outcome; Object.assign(task, told); }
             // What the user has to check is a step of the task until they answer it; a result with nothing to check ([]) needs no answer.
             if (task.check?.length) reviewStep(task, now(), task.check[0]);
             closed = structuredClone(task);
@@ -371,7 +374,7 @@ export function createLedger({ store, host, now = Date.now, newId = randomUUID }
       host.changed(closed ? [{ kind: 'done', orchId: caller.orch, title: entry.title, reason: 'done', detail: closed.title, taskId: closed.id }]
         : status === 'done' || userTurn ? [] : [{ kind: 'failed', orchId: caller.orch, title: entry.title, runner: runner.title, reason: status === 'blocked' ? 'blocked' : 'error', detail: flat(summary, 160) }]);
       // A finished session adds what it learned to its topic. A blocked one goes on, and says it when it is done.
-      const kept = status === 'blocked' ? null : await Promise.resolve(host.closeout?.(caller, args.closeout, { summary, status })).catch(() => null);
+      const kept = status === 'blocked' ? null : await Promise.resolve(host.closeout?.(caller, args.closeout, { summary, status, outcome: doneLine({ outcome: told.outcome, summary }) })).catch(() => null);
       return { recorded: status, ...(kept && { topic: kept.topic, closeout: kept.folded ? 'kept and folded into what is understood' : 'kept' }), note: wait && !waitTask ? 'Your task has other runners or is closed, so ADE did not put it on waiting: your orchestrator reads this and decides what it waits for. End your turn now.' : 'Your orchestrator reads this when your turn ends. End your turn now; do not repeat the result in a message.' };
     },
     // task_step, from a runner: it marks the steps of its own task as it goes (the board shows them), or adds one it found it needs.
@@ -453,8 +456,8 @@ export function createLedger({ store, host, now = Date.now, newId = randomUUID }
   const linkItem = { type: 'object', properties: { label: text, url: text, report: text, task: text }, required: ['label'], additionalProperties: false };
   const EVIDENCE_SCHEMA = { type: 'object', properties: { report: text, blocks: { type: 'array', items: { type: 'integer' } } }, required: ['report', 'blocks'], additionalProperties: false };
   // What a result tells the user beside its summary (rich.js outcome), shown on its card and counted on its line.
-  const OUTCOME_SCHEMA = { check: { type: 'array', items: text }, unverified: { type: 'array', items: text }, evidence: EVIDENCE_SCHEMA };
-  const OUTCOME_HELP = `check: what the user should look at to accept the result, up to ${RICH.points} short lines each saying what and where (a screen, a pull request, a command and what it shows), [] when there is nothing for them to look at; unverified: what you could not check or did not do (up to ${RICH.points} lines), kept out of the summary so it stands apart on the card; evidence: { report, blocks } the report blocks (numbers, a picture, a diff) that show the result, drawn on its card. The user decides from the result's card whether to clear it or look closer, without opening the report.`;
+  const OUTCOME_SCHEMA = { outcome: text, check: { type: 'array', items: text }, unverified: { type: 'array', items: text }, evidence: EVIDENCE_SCHEMA };
+  const OUTCOME_HELP = `outcome: ONE line of what is in place now that it is done, in the user's language, not the steps you took ("설정 화면에 다크 모드 토글이 있음 (PR #12)", up to ${RICH.result} characters): the user's overview of the work lists it under what is done; without it the summary's first sentence is used. check: what the user should look at to accept the result, up to ${RICH.points} short lines each saying what and where (a screen, a pull request, a command and what it shows), [] when there is nothing for them to look at; unverified: what you could not check or did not do (up to ${RICH.points} lines), kept out of the summary so it stands apart on the card; evidence: { report, blocks } the report blocks (numbers, a picture, a diff) that show the result, drawn on its card. The user decides from the result's card whether to clear it or look closer, without opening the report.`;
   const BLOCKED_SCHEMA = { type: 'object', properties: { kind: { type: 'string', enum: BLOCKED.kinds }, what: text, summary: text, steps: { type: 'array', items: { type: 'object', properties: { text, command: text }, required: ['text'], additionalProperties: false } }, then: { type: 'array', items: text }, note: text, links: { type: 'array', items: linkItem }, detail: text, facts: { type: 'array', items: { type: 'object', properties: { label: text, value: text, sub: text, tone: { type: 'string', enum: ['ok', 'warn', 'err', 'info'] } }, required: ['label', 'value'], additionalProperties: false } }, evidence: { type: 'object', properties: { report: text, blocks: { type: 'array', items: { type: 'integer', minimum: 1 } } }, required: ['report', 'blocks'], additionalProperties: false }, who: text, recheck_at: text, options: { type: 'array', items: { type: 'object', properties: { label: text, description: text, recommended: { type: 'boolean' } }, required: ['label'], additionalProperties: false } } }, required: ['kind', 'what'], additionalProperties: false };
   const BLOCKED_HELP = `{ kind, what, summary?, detail?, facts?, evidence?, steps?, then?, note?, links?, who?, recheck_at?, options? }. kind: user_decision (only the user can decide: what is the title of the question, a noun phrase of up to ${RICH.title} characters; options: 2 to 6 choices each with a one-line description, recommended: true on your recommendation; the card is all the user reads, so give summary (one line of what hangs on it) and detail (what changed, what was checked and what was not, what each choice costs), facts for the deciding numbers, and evidence { report, blocks } for the pictures or the diff that decide: ADE refuses a decision that sends the user to a report in words, or that comes with no grounds at all), user_action (the user has to do ONE thing themselves that ends with a click, such as logging in or entering a token; to have them check something and tell you whether it works, use user_decision with the outcomes as options, never user_action: what is the title of the thing to do ("GitHub 다시 로그인"), summary one line on why, steps [{ text, command? }] the user can follow (a command is shown in a box with a copy button: never inside the text), then what happens after in short phrases, note anything else; they get a card with a "done" button and a box for their own words; links: chips that open a report, a task or an https page), for both a title longer than ${RICH.title} characters is refused, until_time (it waits for a time: recheck_at is that time), external (someone else has to answer or act: who, what; ADE has you look again at recheck_at, by default in ${BLOCKED.defaultMinutes} minutes, then at the same gap, and asks the user after ${BLOCKED.rechecks} checks without a result), error (it cannot go on, such as an expired login: what). The user's cards are shown in 확인 필요; what and who are read by the user, so write them in their language, short.`;
   defineTool({ name: 'task_upsert', roles: ['orchestrator'],

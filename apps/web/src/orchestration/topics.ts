@@ -13,6 +13,8 @@ import type { Board, BoardRunner, OrchTask, TaskStep } from './store';
 export type TopicRecord = {
   id: string; title: string; version: number; updatedAt?: number; updatedBy?: string; understanding: string; taskIds?: string[]; pending?: number;
   versions?: { version: number; at: number; by: string }[]; details?: { id: string; at: number; title: string; line: string }[];
+  // What finished results put in place since the last fold, oldest first: the lines "## Done" of the understanding gets next (topic-view.js).
+  done?: { at: number; text: string }[];
 };
 
 export type SubState = 'ask' | 'work' | 'wait' | 'done';

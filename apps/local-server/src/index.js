@@ -816,6 +816,7 @@ const orchLedger = createLedger({ store: orchStore, host: { keepMs: async orchId
   mail: caller => orchRunners.mailAtStep(caller),
   // What a finished session adds to its topic (orchestration/topics.js).
   closeout: (caller, input, options) => orchRunners.closeout(caller, input, options),
+  topicOutcome: (orchId, topicId, line) => orchRunners.topics.outcome(orchId, topicId, line),
   // A task's reason to wait changed: its card for the user and its recheck follow (orchestration/blocked.js).
   blocked: (orchId, taskId, before, extra) => orchBlocked.sync(orchId, taskId, before, extra),
   // The commits a runner made for its task, from its own folder (its worktree, or the project folder); diffs are read from the project folder later.
