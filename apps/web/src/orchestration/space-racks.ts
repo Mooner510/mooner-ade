@@ -1,0 +1,86 @@
+import type { Board, BoardJob, BoardRunner, OrchTask } from './store';
+import type { Topic, Turn } from './topics';
+import type { UnitState } from './space-layout';
+
+// 여러 랙에 나오는 작업의 버튼은 `owner` 랙에만 둔다: 같은 동작이 두 번 눌리지 않게.
+export type Cell = { task: OrchTask; topic?: Topic; state: UnitState; owner: boolean; shared: boolean; turn?: Turn };
+export type Item = { kind: 'cell'; cell: Cell } | { kind: 'next'; job: BoardJob; task?: OrchTask };
+// `after`: 지금 일이 끝나면 이 러너가 맡을 작업(task.nextRunner), 같은 작업의 runner_send 예약이 items에 있으면 뺀다. `line`: 러너의 마지막 출력 한 줄(일하는 중에는 지금 하는 일).
+export type RackModel = { id: string; runner: BoardRunner; born: number; current?: Cell; items: Item[]; after: OrchTask[]; line?: string; mark?: 'need' | 'fresh' | 'stop' };
+// What has no runner yet (jobs that start one, open work nobody holds), the work that ended with no runner found, and the runners that cannot come back.
+export type Flow = { racks: RackModel[]; jobs: BoardJob[]; waiting: Cell[]; ended: Cell[]; retired: BoardRunner[] };
+
+const OPEN: OrchTask['status'][] = ['active', 'waiting'];
+const USER_WAITS = ['user_decision', 'user_action'];
+const recent = (task: OrchTask) => task.closedAt ?? task.updatedAt;
+// 보관됐거나 사용자가 가져간 러너는 돌아오지 않는다: 랙 대신 아래 한 줄에 접는다.
+export const retiredRunner = (runner: BoardRunner) => runner.state === 'archived' || Boolean(runner.detached);
+
+export function buildRacks(board: Board, topics: readonly Topic[]): Flow {
+  const topicOf = new Map<string, Topic>(), subOf = new Map<string, Topic['subs'][number]>();
+  for (const topic of topics) for (const sub of topic.subs) if (sub.task) { topicOf.set(sub.task.id, topic); subOf.set(sub.task.id, sub); }
+  const holds = new Map(board.runners.map(runner => [runner.id, runner.taskId]));
+  // 목록과 같은 기준: 결정·물음은 카드가 있거나 작업이 사용자를 기다릴 때, 새 결과는 아직 확인하지 않은 결과, 멈춤은 오류로 기다리는 작업.
+  const stateOf = (task: OrchTask): { state: UnitState; turn?: Turn } => {
+    const topic = topicOf.get(task.id), open = OPEN.includes(task.status) || Boolean(task.following);
+    const ask = topic?.turns.find(turn => turn.t === 'ask' && (turn.runnerId ? holds.get(turn.runnerId) === task.id : open));
+    if (ask) return { state: 'need', turn: ask };
+    if (open && task.blockedOn && USER_WAITS.includes(task.blockedOn.kind)) return { state: 'need' };
+    const review = topic?.turns.find(turn => turn.t === 'review' && turn.task?.id === task.id);
+    if (review || topic?.fresh.some(item => item.id === task.id)) return { state: 'fresh', ...(review && { turn: review }) };
+    if (open && task.blockedOn?.kind === 'error') return { state: 'stop' };
+    const sub = subOf.get(task.id)?.state;
+    return { state: sub === 'work' ? 'run' : sub === 'done' || (!sub && !open) ? 'done' : 'wait' };
+  };
+  const runners = board.runners.filter(runner => !retiredRunner(runner)).sort((a, b) => a.startedAt - b.startedAt || a.id.localeCompare(b.id, undefined, { numeric: true }));
+  const tasks = new Map(board.tasks.map(task => [task.id, task]));
+  // 서버는 러너가 다른 작업으로 옮기면 지난 작업에서 그 러너를 지운다: 보관된 결과의 러너와 러너가 쓴 보고서로만 찾는다.
+  const pastOf = (runner: BoardRunner, now?: string) => {
+    const wrote = new Set(board.reports.filter(head => head.by.kind === 'runner' && head.by.id === runner.id).map(head => head.taskId));
+    return board.tasks.filter(task => task.id !== now && (task.runnerIds.includes(runner.id) || task.results?.some(result => result.runnerIds?.includes(runner.id)) || wrote.has(task.id))).sort((a, b) => recent(b) - recent(a));
+  };
+  const plan = runners.map(runner => { const now = runner.taskId ? tasks.get(runner.taskId) : undefined; return { runner, now, past: pastOf(runner, now?.id) }; });
+  const holders = new Map<string, string[]>(), seen = new Map<string, string>();
+  for (const { runner, now } of plan) if (now) holders.set(now.id, [...holders.get(now.id) ?? [], runner.id]);
+  for (const [task, ids] of holders) seen.set(task, ids[0]!);
+  for (const { runner, past } of plan) for (const task of past) if (!seen.has(task.id)) seen.set(task.id, runner.id);
+  const planned = board.tasks.filter(task => task.nextRunner && OPEN.includes(task.status) && plan.some(item => item.runner.id === task.nextRunner));
+  for (const task of planned) if (!seen.has(task.id)) seen.set(task.id, task.nextRunner!);
+  const cellOf = (task: OrchTask, rack: string, owner = seen.get(task.id) === rack): Cell => {
+    const { state, turn } = stateOf(task);
+    return { task, ...(topicOf.get(task.id) && { topic: topicOf.get(task.id) }), state, owner, shared: !owner && (holders.get(task.id)?.includes(rack) ?? false), ...(owner && turn && { turn }) };
+  };
+  const markOf = (cells: Cell[]) => (['need', 'stop', 'fresh'] as const).find(state => cells.some(cell => cell.owner && cell.state === state));
+  const live = new Set(runners.map(runner => runner.id));
+  const racks = plan.map(({ runner, now, past }): RackModel => {
+    const current = now && cellOf(now, runner.id);
+    const next = board.queue.filter(job => job.tool === 'runner_send' && job.target === runner.id && job.status === 'waiting').sort((a, b) => a.dueAt - b.dueAt);
+    const after = planned.filter(task => task.nextRunner === runner.id && task.id !== now?.id && !next.some(job => job.taskId === task.id)).sort((a, b) => a.createdAt - b.createdAt);
+    // 한 러너가 끝낸 작업이 다시 열려 같은 러너가 이어 맡을 계획이면 "다음" 베이에만 둔다: 지난 베이에도 나오면 같은 작업이 한 랙에 두 번 보이고 키가 겹친다.
+    const cells = past.filter(task => !after.some(item => item.id === task.id)).map(task => cellOf(task, runner.id));
+    const items: Item[] = [...next.map(job => ({ kind: 'next' as const, job, ...(job.taskId && tasks.get(job.taskId) && { task: tasks.get(job.taskId)! }) })), ...cells.map(cell => ({ kind: 'cell' as const, cell }))];
+    const mark = markOf([...(current ? [current] : []), ...cells]), line = runner.status === 'working' ? runner.liveLine : runner.lastLine; // 일하는 동안은 지금 하는 일만: 지난 턴의 답(lastLine)을 지금 하는 일처럼 보이지 않는다
+    return { id: runner.id, runner, born: runner.startedAt, ...(current && { current }), items, after, ...(line && { line }), ...(mark && { mark }) };
+  });
+  // 대기열: 러너를 새로 시작할 예약, 실패한 예약, 있는 러너에게 갈 수 없는 메시지. 러너 확인(task_recheck)은 작업 칸의 남은 시간으로 보인다.
+  const jobs = board.queue.filter(job => job.tool === 'runner_start' || (job.tool === 'runner_send' && (job.status === 'failed' || !live.has(job.target))));
+  const loose = board.tasks.filter(task => !seen.has(task.id)).map(task => cellOf(task, 'queue', true));
+  return { racks, jobs, waiting: loose.filter(cell => cell.state !== 'done').sort((a, b) => a.task.createdAt - b.task.createdAt),
+    ended: loose.filter(cell => cell.state === 'done').sort((a, b) => recent(b.task) - recent(a.task)), retired: board.runners.filter(retiredRunner) };
+}
+// 다 완료된 러너: 쉬는 중이고, 사용자가 확인할 것(새 결과·결정·직접 할 일·승인·질문·로그인·멈춤)도, 이어서 할 일(다음 베이)도, 열린 지금 작업도 없다.
+// 이런 러너만 흐리게 그리고 완료 칸으로 보낸다: 쉬기만 하고 새 결과가 남았으면 아직 볼 것이 있다.
+export function settledRack(rack: Pick<RackModel, 'runner' | 'current' | 'items' | 'after' | 'mark'>): boolean {
+  const runner = rack.runner;
+  if (runner.state !== 'parked' || runner.status === 'working' || runner.status === 'attention' || runner.asked || runner.approvals || runner.loginRequired) return false;
+  if (runner.report?.status === 'blocked' || runner.report?.status === 'failed') return false;
+  if (rack.mark || rack.after.length || rack.items.some(item => item.kind === 'next')) return false;
+  if (rack.current && (OPEN.includes(rack.current.task.status) || rack.current.task.following)) return false;
+  const cells = [...(rack.current ? [rack.current] : []), ...rack.items.flatMap(item => item.kind === 'cell' ? [item.cell] : [])];
+  return !cells.some(cell => cell.owner && (cell.state === 'need' || cell.state === 'fresh' || cell.state === 'stop'));
+}
+// 러너 번호: 만든 순서(같으면 id)로 1부터. 종료된 러너도 세므로, 쉬거나 종료돼도 다른 러너의 번호가 당겨지지 않는다.
+export function runnerNumbers(runners: readonly Pick<BoardRunner, 'id' | 'startedAt'>[]): Map<string, number> {
+  const sorted = [...runners].sort((a, b) => a.startedAt - b.startedAt || a.id.localeCompare(b.id, undefined, { numeric: true }));
+  return new Map(sorted.map((runner, index) => [runner.id, index + 1]));
+}

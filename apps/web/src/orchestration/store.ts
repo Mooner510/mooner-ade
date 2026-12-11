@@ -62,6 +62,8 @@ export type BlockedOn = { kind: 'user_decision' | 'user_action' | 'until_time' |
 export type OrchTask = { following?: boolean; id: string; title: string; status: 'active' | 'waiting' | 'done' | 'failed' | 'cancelled'; steps: TaskStep[]; runnerIds: string[]; reportIds: string[]; summary?: string; links?: Link[]; createdAt: number; updatedAt: number; closedAt?: number;
   // Why it waits, and that nobody has looked at it for a long time though it waits for nothing (blocked.js sweep).
   blockedOn?: BlockedOn; neglectedAt?: number;
+  // 지금 일이 끝나면 이 작업을 맡을 러너(오케스트레이터가 정한 계획). 러너를 붙이지는 않는다.
+  nextRunner?: string;
   // What its result tells the user beside the summary (rich.js outcome): what to check ([] for nothing), what was not verified, the report blocks that show it.
   check?: string[]; unverified?: string[]; evidence?: { report: string; blocks: number[] };
   // The commits each runner made for it (ledger.js report): read as files and diffs with `orch/task/changes` (Changes.tsx).
@@ -70,9 +72,11 @@ export type OrchTask = { following?: boolean; id: string; title: string; status:
   results?: TaskResult[] };
 export type BoardRunner = {
   id: string; title: string; task: string; state: 'live' | 'parked' | 'archived'; status: string; agent: ChatAgent; account?: string; model: string | null; effort: string | null;
-  projectId: string; chatId: string; root: string; cwd: string; project?: string; worktree?: boolean; turns: number; costUsd: number; startedAt: number; lastTurnAt?: number; adopted?: boolean; detached?: boolean; taskId?: string; contextTokens?: number; tokens?: { input: number; output: number; cacheRead: number; cacheCreate: number }; lastLine?: string; loginRequired?: boolean; asked?: string; approvals?: number;
+  projectId: string; chatId: string; root: string; cwd: string; project?: string; worktree?: boolean; turns: number; costUsd: number; startedAt: number; lastTurnAt?: number; closedAt?: number; adopted?: boolean; detached?: boolean; taskId?: string; contextTokens?: number; tokens?: { input: number; output: number; cacheRead: number; cacheCreate: number }; lastLine?: string; loginRequired?: boolean; asked?: string; approvals?: number;
   // How many of its own subagents (the agent's Task/Agent calls) run right now.
   subagents?: number;
+  // 일하는 동안 지금 하는 일 한 줄(도구 호출이나 쓰는 중인 글). 턴이 끝나면 없다.
+  liveLine?: string;
   report?: { status: 'done' | 'blocked' | 'failed'; summary: string; at: number };
   // Its auto compact window as set (0: off), where its context is compacted by itself right now, and what its compactions did.
   compactWindow?: number; compactAt?: number; compactions?: number; swaps?: number; lastSwap?: { at: number; tokens?: number }; swapLog?: { at: number; why: 'size' | 'idle'; tokens?: number }[]; lastCompact?: { at: number; trigger: string; pre: number | null; post: number | null };
