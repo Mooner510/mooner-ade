@@ -6,8 +6,9 @@ import { isRemote } from '../transport';
 import { errorText } from '../errors';
 import { Icon, type IconName } from '../Icon';
 import { Markdown } from '../Markdown';
+import { copyText } from '../toast';
 import { askConfirm, schedReport, useNow } from './RunControl';
-import { schedCall, schedConfirmable, schedJobStartable, schedSessionResettable, schedRunnable, STATUS_LABEL, useRunChanges, when, type Artifact, type Command, type Job, type JobStatus, type Preview, type Run } from './store';
+import { schedCall, schedConfirmable, schedJobStartable, schedSessionResettable, schedRunnable, STATUS_LABEL, useCoalesced, useRunChanges, movesLists, when, type Artifact, type Command, type Job, type JobStatus, type Preview, type Run } from './store';
 
 // ---- a workflow waits for a person (its confirm node) ----
 export function ConfirmCards({ command, runs }: { command: Command; runs: Run[] }) {
@@ -88,14 +89,17 @@ function ArtifactPreview({ command, run, index, artifact }: { command: Command; 
     {view.total > view.entries.length && <small>{view.total}개 중 {view.entries.length}개만 보입니다.</small>}
   </div>;
   else body = <p className="sched-empty">{'reason' in view && view.reason ? view.reason : '미리 볼 수 없습니다.'}</p>;
+  const copyable = view && (view.type === 'markdown' || view.type === 'text') ? view.text : '';
   return <div className="sched-art-preview">
+    {copyable && <button type="button" className="sched-link sched-art-copy" onClick={() => copyText(copyable)}><Icon name="copy" size={12} />내용 복사</button>}
     {zip && <div className="sched-art-crumb"><button type="button" className="set-btn" onClick={() => setEntry(undefined)}><Icon name="arrowLeft" size={12} />파일 목록</button><code>{entry}</code></div>}
     {body}
   </div>;
 }
-export function Artifacts({ command, run }: { command: Command; run: Run }) {
+// `openFirst`: the first file opens even when there are more (a report shows its draft at once).
+export function Artifacts({ command, run, openFirst = false }: { command: Command; run: Run; openFirst?: boolean }) {
   const list = run.artifacts ?? [], [open, setOpen] = useState(-1);
-  useEffect(() => { setOpen(list.length === 1 ? 0 : -1); }, [run.id, list.length]);
+  useEffect(() => { setOpen(list.length === 1 || (openFirst && list.length) ? 0 : -1); }, [run.id, list.length, openFirst]);
   if (!list.length) return null;
   return <div className="sched-artifacts">
     <b className="sched-artifacts-title">산출물 <small>{list.length}</small></b>
@@ -113,7 +117,8 @@ export function Jobs({ command, onSelect }: { command: Command; onSelect(id: str
   const [jobs, setJobs] = useState<Job[] | null>(null), [busy, setBusy] = useState('');
   const load = useCallback(() => api<{ jobs: Job[] }>('sched/jobs', { id: command.id }).then(value => setJobs(value.jobs), () => setJobs([])), [command.id]);
   useEffect(() => { void load(); }, [load]);
-  useRunChanges(useCallback(() => { void load(); }, [load]));
+  const later = useCoalesced(load);
+  useRunChanges(useCallback((_: string, run?: Run) => { if (movesLists(run)) later(); }, [later]));
   if (!jobs?.length) return null;
   const start = async (job: Job) => {
     const again = job.status === 'done' || job.runs.some(run => run.commandId === job.handler?.id && run.status === 'done');

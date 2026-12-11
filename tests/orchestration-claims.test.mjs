@@ -6,7 +6,6 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { CLAIMS, createClaims } from '../apps/local-server/src/orchestration/claims.js';
-import { ASKS } from '../apps/local-server/src/orchestration/inbox.js';
 import { toolsFor } from '../apps/local-server/src/orchestration/tools.js';
 import { RUNNER_PROMPT, ORCHESTRATOR_PROMPT } from '../apps/local-server/src/chat-prompt.js';
 import { isOrchEvent, orchNotice } from '../apps/web/src/orchestration/notify.ts';
@@ -96,17 +95,17 @@ test('claims are shared by every orchestrator, and each releases only its own', 
 test('claims end with the task or the runner', async t => {
   const r = await orchRig(t), a = await start(r, r, '첫째'), b = await start(r, r, '둘째'), c = await start(r, r, '셋째');
   await a.call('claim', { paths: ['a'] }); await b.call('claim', { paths: ['b'] }); await c.call('claim', { paths: ['c'] });
-  await a.call('task_done', { status: 'blocked', summary: '키가 필요합니다' });
+  await a.call('task_done', { check: [], status: 'blocked', summary: '키가 필요합니다' });
   assert.equal(await r.claims.count(r.entry.id, a.id), 1, 'blocked: it goes on later and keeps its place');
-  await a.call('task_done', { summary: '끝' });
+  await a.call('task_done', { check: [], summary: '끝' });
   assert.equal(await r.claims.count(r.entry.id, a.id), 0);
-  await b.call('task_done', { status: 'failed', summary: '안 됨' });
+  await b.call('task_done', { check: [], status: 'failed', summary: '안 됨' });
   assert.equal(await r.claims.count(r.entry.id, b.id), 0);
   await r.call('runner_close', { runner: c.id });
   assert.equal(await r.claims.count(r.entry.id, c.id), 0, 'a parked runner edits nothing');
 });
 
-test('a turn that changed another runner\'s files or files outside the projects is told and shown', async t => {
+test('a turn that changed another runner\'s files or files outside the projects is told to the orchestrator only', async t => {
   const r = await orchRig(t), a = await start(r, r, '첫째'), b = await start(r, r, '둘째');
   await a.call('claim', { paths: ['src'] });
   const turn = (who, top, files) => { r.claims.onChatEvent('p-allowed', who.id, { kind: 'turn_changes', top, files: files.map(file => ({ path: file })) }); return r.settled(); };
@@ -116,44 +115,25 @@ test('a turn that changed another runner\'s files or files outside the projects 
   assert.equal(await r.inbox.count(r.entry.id), 0, 'its own claim, and a file nobody holds: nothing to say');
 
   await turn(b, r.allowed, ['src/a.js', 'src/b.js', 'test/b.js']);
-  await r.until(() => r.changes.flat().some(item => item.reason === 'claimed'));
-  let cards = (await r.inbox.list(r.entry.id)).asks;
-  assert.deepEqual(cards.map(item => [item.kind, item.from.id, item.notice]), [['notice', b.id, { type: 'claimed', folder: r.allowed, files: ['src/a.js', 'src/b.js'], count: 2, holder: '첫째' }]]);
-  const event = r.changes.flat().find(item => item.reason === 'claimed');
-  assert.ok(isOrchEvent(event)); assert.deepEqual([event.kind, event.runner], ['needs', '둘째']);
-  assert.match(orchNotice(event).body, /둘째/);
   await r.fire();
   const notice = r.chat.sent.at(-1);
   assert.equal(notice.by, 'ade');
-  assert.match(notice.text, /"둘째" changed 2 files that runner "첫째" of orchestrator "오케" holds a claim on \(src\/a\.js, src\/b\.js\)\. The user was told\./);
-  // The same thing again adds to the open card instead of making another.
-  await turn(b, r.allowed, ['src/c.js']);
-  await r.until(async () => (await r.inbox.list(r.entry.id)).asks[0]?.notice.count === 3);
-  cards = (await r.inbox.list(r.entry.id)).asks;
-  assert.deepEqual([cards.length, cards[0].notice.files, cards[0].notice.count], [1, ['src/a.js', 'src/b.js', 'src/c.js'], 3]);
-  // A notice is read and closed: nothing is sent to the runner, and it cannot be answered.
-  const before = b.chat.sent.length;
-  await assert.rejects(r.route('orch/ask/answer', { id: r.entry.id, ask: cards[0].id, answer: ['x'] }), { code: 'INVALID_INPUT' });
-  await r.route('orch/ask/dismiss', { id: r.entry.id, ask: cards[0].id });
-  assert.equal(b.chat.sent.length, before);
+  assert.match(notice.text, /"둘째" changed 2 files that runner "첫째" of orchestrator "오케" holds a claim on \(src[\\/]a\.js, src[\\/]b\.js\)\./);
+  assert.doesNotMatch(notice.text, /The user was told/);
+  // Nothing is put before the user: what ADE saw goes to the orchestrator alone (a decision card comes only if the orchestrator needs the user's say).
+  assert.equal((await r.inbox.list(r.entry.id)).asks.length, 0);
   assert.equal(await r.inbox.count(r.entry.id), 0);
-  assert.equal((await r.inbox.waiting(r.entry.id)).byRunner.size, 0, 'a runner does not wait for a notice');
+  assert.equal(r.changes.flat().some(item => item.reason === 'claimed' || item.reason === 'outside'), false);
 
   // Outside the projects (manual access: the dev folder's other project is not this orchestrator's).
   await turn(b, r.other, ['x.txt', 'y.txt']);
-  await r.until(() => r.changes.flat().some(item => item.reason === 'outside'));
-  cards = (await r.inbox.list(r.entry.id)).asks;
-  assert.deepEqual(cards.map(item => item.notice), [{ type: 'outside', folder: r.other, files: ['x.txt', 'y.txt'], count: 2 }]);
   await r.fire();
   assert.match(r.chat.sent.at(-1).text, new RegExp(`changed 2 files in ${r.other.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}, which is outside your projects`));
-  assert.equal(r.changes.flat().some(item => item.reason === 'outside'), true);
+  assert.equal((await r.inbox.list(r.entry.id)).asks.length, 0);
   // Its own extra folder and a folder inside a project are within reach.
   b.chat.settings.addDirs = [r.outside];
   await turn(b, r.outside, ['z.txt']); await turn(b, path.join(r.allowed, 'docs'), ['w.txt']);
-  assert.equal((await r.inbox.list(r.entry.id)).asks.length, 1);
-  // Only so many notices wait at once.
-  for (let index = 0; index < ASKS.notices + 3; index++) await r.inbox.notify(r.entry.id, { by: b.id, notice: { type: 'outside', folder: path.join(r.root, `far-${index}`), files: ['f'], count: 1 } });
-  assert.equal((await r.inbox.list(r.entry.id)).asks.length, ASKS.notices);
+  assert.equal((await r.inbox.list(r.entry.id)).asks.length, 0);
 });
 
 test('what an ordinary chat changed lately is a weak claim', async t => {

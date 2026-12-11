@@ -151,3 +151,83 @@ test('a Job is handed to a sub-command of its source first, and never to one the
   const started = await executor.startJob(source.id, 'a');
   assert.equal(started.run.commandId, inner.id);
 });
+
+test('a Job reported by a workflow step is handed to a sub-command of that workflow, only on the workflow screen', { skip: !posix }, async t => {
+  const root = mkdtempSync(path.join(tmpdir(), 'ade-job-flow-child-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const store = createSchedulerStore({ root: path.join(root, 'data') });
+  const host = { home: () => root, shell: () => ({ id: '/bin/sh', path: '/bin/sh' }), env: () => process.env, changed: () => {}, notify: () => {} };
+  const executor = createExecutor({ store, host });
+  t.after(() => executor.shutdown());
+  const shell = (name, extra = {}) => store.upsert({ kind: 'shell', name, shell: { source: 'inline', script: 'echo ok' }, ...extra });
+  const step = await shell('research'), handler = await shell('other');
+  const flow = await store.upsert({ kind: 'workflow', name: 'flow', workflow: { nodes: [{ id: 's', type: 'start' }, { id: 'r', type: 'command', name: 'research', commandId: step.id }], edges: [{ from: 's', to: 'r' }] } });
+  await store.jobsRecord(step.id, 'run-00001', [{ id: 'a', title: 'A', jobType: 'other' }], Date.now());
+  await store.upsert({ id: handler.id, kind: 'shell', name: 'other', shell: { source: 'inline', script: 'echo ok' }, parentId: flow.id }); // moved under the workflow
+  assert.equal((await executor.jobs(flow.id)).jobs.find(item => item.id === 'a').handler?.id, handler.id);
+  assert.equal((await executor.jobs(step.id)).jobs.find(item => item.id === 'a').handler, undefined); // the step itself may not run it
+  const started = await executor.startJob(flow.id, 'a');
+  assert.equal(started.run.commandId, handler.id);
+});
+
+test('a handler with job.auto takes the new tasks of a report by itself, two at a time, once each, only those first seen after it was turned on', { skip: !posix }, async t => {
+  const root = mkdtempSync(path.join(tmpdir(), 'ade-sched-auto-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const reportFile = path.join(root, 'report.txt');
+  const report = tasks => ['조사 결과', '```json', JSON.stringify({ tasks }), '```'].join('\n');
+  writeFileSync(reportFile, report([
+    { id: 'A-1', status: '신규', title: 'one', jobType: 'popup-build' }, { id: 'A-2', status: '신규', title: 'two', jobType: 'popup-build' },
+    { id: 'A-3', status: '신규', title: 'three', jobType: 'popup-build' }, { id: 'A-4', status: '완료', title: 'done', jobType: 'popup-build' },
+    { id: 'A-5', status: '진행중', title: 'doing', jobType: 'popup-build' }, { id: 'A-6', status: '신규', title: 'after', jobType: 'popup-build', blockedBy: ['A-9'] },
+    { id: 'B-1', status: '신규', title: 'reply', jobType: 'reply-draft' }
+  ]));
+  let clock = 1_000_000;
+  const store = createSchedulerStore({ root: path.join(root, 'data'), now: () => (clock += 10) });
+  const host = { home: () => root, shell: () => ({ id: '/bin/sh', path: '/bin/sh' }), env: () => process.env, changed: () => {}, notify: () => {} };
+  const executor = createExecutor({ store, host, pollMs: 20, now: () => (clock += 10) });
+  t.after(() => executor.shutdown());
+  const shell = (name, script, extra = {}) => store.upsert({ kind: 'shell', name, shell: { source: 'inline', script, cwd: root }, once: { concurrent: true }, ...extra });
+  const research = await shell('research', `cat '${reportFile}'`);
+  const build = await shell('popup-build', 'sleep 0.3; echo "built $ADE_VAR_TASK_ID"', { job: { auto: true } });
+  const reply = await shell('reply-draft', 'echo draft');
+  assert.ok(build.job.auto && build.job.autoSince > 0); assert.equal(reply.job, undefined);
+  // Saving it again keeps when it was turned on.
+  assert.equal((await store.upsert({ ...build })).job.autoSince, build.job.autoSince);
+
+  await until(async () => (await store.run(research.id, (await executor.start(research.id)).id))?.status === 'done');
+  const runsOf = async () => (await store.runs(build.id, { limit: 50 }));
+  const all = await until(async () => { const runs = await runsOf(); return runs.length === 3 && runs.every(run => run.status !== 'running') && runs; });
+  assert.ok(all, 'the three new tasks ran');
+  assert.deepEqual(all.map(run => run.job.taskId).sort(), ['A-1', 'A-2', 'A-3']); // not the done one, the one in progress, the blocked one, nor another handler's
+  assert.ok(all.every(run => run.trigger === 'job' && run.status === 'done'));
+  // Never more than two at once.
+  const spans = all.map(run => [run.startedAt, run.endedAt]);
+  for (const [start] of spans) assert.ok(spans.filter(([a, b]) => a <= start && start < b).length <= 2);
+
+  // The next report starts nothing again; turning auto on later does not take tasks seen before it.
+  await until(async () => (await store.run(research.id, (await executor.start(research.id)).id))?.status === 'done');
+  await store.upsert({ ...reply, job: { auto: true } });
+  await until(async () => (await store.run(research.id, (await executor.start(research.id)).id))?.status === 'done');
+  await new Promise(resolve => setTimeout(resolve, 400));
+  assert.equal((await runsOf()).length, 3);
+  assert.deepEqual(await store.runs(reply.id, { limit: 5 }), []);
+});
+
+test('a task a workflow step reports starts by itself in the workflow\'s own sub-command that takes it', { skip: !posix }, async t => {
+  const root = mkdtempSync(path.join(tmpdir(), 'ade-sched-auto-flow-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const reportFile = path.join(root, 'report.txt');
+  writeFileSync(reportFile, ['```json', JSON.stringify({ tasks: [{ id: 'W-1', status: '신규', title: 'w', jobType: 'reply-draft' }] }), '```'].join('\n'));
+  const store = createSchedulerStore({ root: path.join(root, 'data') });
+  const host = { home: () => root, shell: () => ({ id: '/bin/sh', path: '/bin/sh' }), env: () => process.env, changed: () => {}, notify: () => {} };
+  const executor = createExecutor({ store, host, pollMs: 20 });
+  t.after(() => executor.shutdown());
+  const step = await store.upsert({ kind: 'shell', name: 'research', shell: { source: 'inline', script: `cat '${reportFile}'`, cwd: root } });
+  const flow = await store.upsert({ kind: 'workflow', name: 'flow', workflow: { nodes: [{ id: 's', type: 'start' }, { id: 'r', type: 'command', name: 'research', commandId: step.id }], edges: [{ from: 's', to: 'r' }] } });
+  const handler = await store.upsert({ kind: 'shell', name: 'reply-draft', shell: { source: 'inline', script: 'echo "draft $ADE_VAR_TASK_ID"', cwd: root }, job: { auto: true }, parentId: flow.id });
+  await new Promise(resolve => setTimeout(resolve, 5)); // the task is first seen after auto was turned on
+  await executor.start(flow.id);
+  const runs = await until(async () => { const list = await store.runs(handler.id, { limit: 5 }); return list.length && list.every(run => run.status !== 'running') && list; });
+  assert.ok(runs, 'the handler ran');
+  assert.deepEqual(runs.map(run => [run.job.taskId, run.status]), [['W-1', 'done']]);
+});

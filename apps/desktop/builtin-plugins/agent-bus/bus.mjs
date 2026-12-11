@@ -147,7 +147,8 @@ export function createBus({ api, remote = null, files = null, settings = DEFAULT
       if (!enabled) return { ...base, state: 'off', hint: 'Turned off for the agent bus in this PC\'s ADE plugin settings (Settings, Plugins, Agent bus). The user can switch it on there.' };
       if (!isConnected) {
         if (listError) return { ...base, state: 'lookup_failed', error: listError, hint: 'ADE could not ask which PCs are connected right now. Try list_peers again.' };
-        return { ...base, state: 'not_connected', hint: 'This PC is known but not connected right now. The user has to connect to it (remote access) first.' };
+        return { ...base, state: 'not_connected', hint: pc.scope === 'peer' ? 'This PC is known but its message link is not up right now: the other PC may be off, or its remote access plugin may be off or out of date.'
+          : 'This PC is known but not connected right now. A PC connected with control is reachable only while its window is open here or there, unless the user turns on its message link (다른 PC에 접속, 메시지 연결).' };
       }
       try {
         const list = await remote.call(pc.id, 'peers', {});

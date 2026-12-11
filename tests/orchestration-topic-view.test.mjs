@@ -17,7 +17,7 @@ async function started(t, options = {}) {
 test('a topic before its first fold: a record with no text and no version, and the tasks that belong to it', async t => {
   const { r, topic, records, made } = await started(t);
   const [record] = await records();
-  assert.deepEqual(record, { id: topic, title: '로그인 개편', version: 0, understanding: '', taskIds: [(await r.store.ledger(r.entry.id)).tasks[0].id], pending: 0, versions: [], details: [] });
+  assert.deepEqual(record, { id: topic, title: '로그인 개편', version: 0, understanding: '', taskIds: [(await r.store.ledger(r.entry.id)).tasks[0].id], pending: 0, versions: [], details: [], done: [] });
   assert.equal((await r.store.ledger(r.entry.id)).tasks[0].topicId, topic, 'the board\'s task names its topic too');
   assert.ok(made.runner);
 });
@@ -32,7 +32,7 @@ test('the understanding, who wrote it and when, the versions with their authors,
   const second = r.now();
   r.tick(5000);
   // A session of the topic ends: its closeout waits to be folded (one is below the fold count).
-  await (await r.runnerCall(r, made.runner))('task_done', { summary: '앞단 끝', closeout: { decided: ['토큰은 쓰지 않는다'] } });
+  await (await r.runnerCall(r, made.runner))('task_done', { check: [], summary: '앞단 끝', closeout: { decided: ['토큰은 쓰지 않는다'] } });
   const [record] = await records();
   assert.deepEqual([record.version, record.updatedBy, record.updatedAt, record.pending], [2, 'user', second, 1]);
   assert.match(record.understanding, /^# 로그인 개편\n\n로그인 화면을 쿠키 세션으로 바꾼다\.\n\n## Decided\n- 세션은 쿠키로 둔다\n- 쿠키 이름은 sid/);

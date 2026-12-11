@@ -23,7 +23,7 @@ import { graphColor, javaHash } from './git-graph';
 import { usageMeterCatalog, type UsageProvider } from './usage-meters';
 import { accentChoices } from './Setup';
 import { trustLabel } from './mcp-trust';
-import { countdownPositionOptions, useUpdatePrefs, type CountdownPosition } from './AppUpdate';
+import { countdownPositionOptions, updatesBridge, useUpdatePrefs, type CountdownPosition, type PreBuildStatus } from './AppUpdate';
 import { ApiError, call, remoteClient } from './transport';
 import { setSwipeOpenChoice, useMobile, useSwipeOpenChoice } from './mobile';
 import { Advanced, Group, Row, lookHover, queryHit, settingsQuery } from './settings-rows';
@@ -105,7 +105,26 @@ function RemoteUpdates() {
         }
       })}>{working === plugin.id ? '업데이트 중…' : '업데이트'}</button>}
     </Row>)}
+    {/* Plugins the PC could not check are not "up to date": one line with the PC's reason (e.g. its Hub list could not be read). */}
+    {(() => { const unchecked = plugins.filter(plugin => !plugin.available && plugin.status === 'error' && plugin.error); return unchecked.length > 0 && <Row title="플러그인 업데이트" hint={unchecked[0].error!}><span>{unchecked.map(plugin => plugin.name).join(', ')} 확인 못 함</span></Row>; })()}
   </>;
+}
+
+// One-time "pre-beta 받기" under the beta setting: master built by hand, installed like an update. Only on the PC itself; enabled when a build newer than this app exists.
+const preReason = (pre: PreBuildStatus | null) => !pre ? '확인 중…' : pre.state === 'available' ? `v${pre.version} 빌드를 받을 수 있습니다.` : pre.state === 'none' ? '받을 pre-beta 빌드가 없습니다.' : pre.state === 'older' ? `받을 빌드(v${pre.version})가 이 앱보다 새롭지 않습니다.` : pre.state === 'unsupported' ? '설치된 앱에서만 쓸 수 있습니다.' : `확인하지 못했습니다${pre.message ? `: ${pre.message}` : ''}`;
+function PreBuildRow() {
+  const bridge = updatesBridge();
+  const [pre, setPre] = useState<PreBuildStatus | null>(null), [busy, setBusy] = useState(false);
+  const look = () => { void bridge?.preBuildStatus?.().then(setPre, () => setPre({ state: 'error', version: null, current: '' })); };
+  useEffect(look, []); // eslint-disable-line react-hooks/exhaustive-deps
+  if (!bridge?.preBuildStatus || !bridge.installPreBuild) return null;
+  // Running a pre-beta build (1.2.3-beta4.pre.5): it sorts above the release it came from, so no update check offers that release; this button does.
+  if (pre && /^\d+\.\d+\.\d+-[0-9A-Za-z]+\.pre\.\d+$/.test(pre.current) && bridge.installOfficialBuild) return <Row title="정식 버전으로 되돌아가기" hint="지금 pre-beta 빌드를 쓰고 있습니다. 베타 업데이트 받기 설정에 맞는 최신 정식(또는 베타) 버전을 받아 설치하고 다시 시작합니다. 현재 빌드보다 낮은 버전일 수 있습니다.">
+    <button type="button" disabled={busy} onClick={() => { setBusy(true); void bridge.installOfficialBuild!().finally(() => { setBusy(false); look(); }); }}><Icon name="undo" />{busy ? '확인 중…' : '되돌아가기'}</button>
+  </Row>;
+  return <Row title="pre-beta 받기" hint={`${preReason(pre)} 아직 확인하지 않은 master 빌드입니다. 서명이 없고, 데이터 형식이 앞서 바뀔 수 있으며, 되돌리려면 정식 버전을 다시 설치해야 합니다. 한 번만 적용하고 이후에는 원래 채널로 돌아갑니다.`}>
+    <button type="button" disabled={busy || pre?.state !== 'available'} onClick={() => { setBusy(true); void bridge.installPreBuild!().finally(() => { setBusy(false); look(); }); }}><Icon name="download" />{busy ? '받는 중…' : '받기'}</button>
+  </Row>;
 }
 
 function AboutSettings() {
@@ -128,6 +147,7 @@ function AboutSettings() {
     {prefs && <Row title="베타 업데이트 받기" hint="정식 버전이 아닌 개발 버전도 받습니다. 정식 버전보다 불안정할 수 있습니다.">
       <input type="checkbox" role="switch" aria-label="베타 업데이트 받기" checked={prefs.beta} disabled={locked} onChange={event => change({ beta: event.target.checked })} />
     </Row>}
+    {!isRemote && <PreBuildRow />}
     {prefs && <Row title="업데이트 카운트다운 위치" hint="업데이트로 다시 시작하기 전 카운트다운을 표시할 위치입니다.">
       <Dropdown label="업데이트 카운트다운 위치" value={prefs.countdownPosition} options={countdownPositionOptions} locked={!editable ? 'PC에서 바꿀 수 있습니다' : saving ? '저장 중…' : undefined} onChange={value => change({ countdownPosition: value as CountdownPosition })} />
     </Row>}
@@ -747,7 +767,7 @@ export function SettingsModal({ settings, onChange, onClose, initialSection, ini
   const number = (key: 'fontSize' | 'terminalFontSize' | 'scrollback' | 'sidebarWidth' | 'diffRefresh' | 'lineHeight' | 'cacheWarn' | 'cacheSendWarnMinutes' | 'idleCompactMinK' | 'usageRefresh' | 'letterSpacing' | 'scrollSensitivity' | 'minimumContrast' | 'diffContextLines' | 'systemRefresh' | 'reviewWidth' | 'chatFontSize' | 'chatComposerMax' | 'uiZoom' | 'diffComputeMs' | 'schedKeepRuns' | 'schedKeepOutputKB', min: number, max: number, step = 1) =>
     <input type="number" min={min} max={max} step={step} value={settings[key]} onChange={event => { const value = Number(event.target.value); if (Number.isFinite(value) && value >= min && value <= max && (step < 1 || Number.isInteger(value))) set(key, value as never); }} />;
   const swipeOpen = useSwipeOpenChoice();
-  const toggle = (key: 'dimInactivePanes' | 'cursorBlink' | 'copyOnSelect' | 'notifyDone' | 'notifyApproval' | 'notifySound' | 'notifyLooking' | 'cacheTimer' | 'cacheSendWarn' | 'idleCompact' | 'tips' | 'followUpQueue' | 'interactiveUi' | 'worktreeGuide' | 'artifactAlways' | 'usageColors' | 'claudeSession' | 'rightClickPaste' | 'optionAsMeta' | 'confirmClose' | 'boldBright' | 'terminalGpu' | 'diffIgnoreWhitespace' | 'diffFoldUnchanged' | 'clock12h' | 'clockSeconds' | 'chatToolsOpen' | 'chatAutoScroll' | 'chatSmoothStream' | 'sidebarCompact' | 'animateInBackground' | 'confirmCloseChat' | 'confirmCloseProject' | 'treeGitColors' | 'feedbackAgentTool' | 'feedbackAiContext' | 'chatDarker') =>
+  const toggle = (key: 'dimInactivePanes' | 'cursorBlink' | 'copyOnSelect' | 'notifyDone' | 'notifyApproval' | 'notifySound' | 'notifyLooking' | 'cacheTimer' | 'schedRepeatSuggest' | 'cacheColdWarn' | 'cacheSendWarn' | 'idleCompact' | 'tips' | 'followUpQueue' | 'interactiveUi' | 'worktreeGuide' | 'artifactAlways' | 'usageColors' | 'claudeSession' | 'rightClickPaste' | 'optionAsMeta' | 'confirmClose' | 'boldBright' | 'terminalGpu' | 'diffIgnoreWhitespace' | 'diffFoldUnchanged' | 'clock12h' | 'clockSeconds' | 'chatToolsOpen' | 'chatAutoScroll' | 'chatSmoothStream' | 'sidebarCompact' | 'animateInBackground' | 'confirmCloseChat' | 'confirmCloseProject' | 'treeGitColors' | 'feedbackAgentTool' | 'feedbackAiContext' | 'chatDarker') =>
     <input type="checkbox" role="switch" checked={settings[key]} onChange={event => set(key, event.target.checked as never)} />;
   // Switch on = the agent is not in the list (shown / alerting).
   const inList = (key: 'agentsOff' | 'agentsMuted', agent: string, label: string) =>
@@ -843,7 +863,8 @@ export function SettingsModal({ settings, onChange, onClose, initialSection, ini
       <h4 className="setting-group">프롬프트 캐시/입력</h4>
       <Row title="프롬프트 캐시 타이머" hint="터미널/채팅 헤더에 캐시가 식기까지 남은 시간을 표시합니다. 사이드바에는 곧 식을 때와 식은 뒤에만 시간을 표시하고, 평소에는 불꽃 아이콘만 둡니다.">{toggle('cacheTimer')}</Row>
       {settings.cacheTimer && <Row title="식기 전 경고 시점" hint="남은 시간이 이 비율 이하이면 노란색(곧 식음)으로 바뀝니다. (5–50%)">{number('cacheWarn', 5, 50)}</Row>}
-      <Row title="캐시 만료 시 전송 경고" hint="캐시가 식었거나 곧 식을 때 메시지를 보내려 하면 먼저 확인합니다. 후속 대기열의 자동 전송에도 적용됩니다.">{toggle('cacheSendWarn')}</Row>
+      <Row title="캐시가 식은 뒤 전송 경고" hint="캐시가 이미 식은 채로 메시지를 보내려 하면 먼저 확인합니다. 대화 전체가 캐시 없이 다시 처리됩니다. 후속 대기열의 자동 전송에도 적용됩니다.">{toggle('cacheColdWarn')}</Row>
+      <Row title="곧 식을 때도 경고" hint="캐시가 식기 직전에 보내려 할 때도 확인합니다. 자주 뜰 수 있어 기본은 꺼짐입니다.">{toggle('cacheSendWarn')}</Row>
       {settings.cacheSendWarn && <Row title="경고 기준 남은 시간(분)" hint="1시간 캐시의 남은 시간이 이 값 이하이면 경고합니다. 5분 캐시는 식은 뒤에만 경고합니다. (1–60분)">{number('cacheSendWarnMinutes', 1, 60)}</Row>}
       <Row title="캐시 만료 전 자동 Compact (채팅)" hint="1시간 캐시의 채팅이 쉬는 동안 캐시가 식기 직전에 /compact를 한 번 실행해, 돌아왔을 때 요약만 새로 기록되게 합니다. 요약은 세부 내용을 잃고, 돌아오지 않아도 사용량을 씁니다. 5분 캐시는 제외, 오케스트레이터 채팅은 이 설정과 상관없이 항상 켜집니다. 채팅마다 /idlecompact로 바꿀 수 있습니다. 터미널은 Claude Code가 직접 합니다.">{toggle('idleCompact')}</Row>
       {settings.idleCompact && <Row title="자동 Compact 기준(k 토큰)" hint="컨텍스트가 이 크기 이상일 때만 합니다. 기본 200k, 최소 100k. (100–1000)">{number('idleCompactMinK', 100, 1000)}</Row>}
@@ -1112,6 +1133,9 @@ export function SettingsModal({ settings, onChange, onClose, initialSection, ini
         </SectionFrame>}
         {shown('orchestration') && <SectionFrame label="오케스트레이션" searching={searching}><OrchestrationSection settings={settings} onChange={onChange} /></SectionFrame>}
         {shown('scheduler') && <SectionFrame label="스케줄러" searching={searching}>
+          <Group title="제안">
+            <Row title="반복 명령 등록 제안" hint="채팅에서 오래 걸리는 같은 명령을 세 번 이상 돌렸을 때 대화 끝에 Command로 등록할지 묻는 카드를 보입니다. 기본은 꺼짐입니다.">{toggle('schedRepeatSuggest')}</Row>
+          </Group>
           <Group title="실행 기록">
             <Row title="보관 개수" hint="Command마다 최근 실행을 이만큼 남깁니다. 넘는 기록은 출력과 함께 지웁니다. (20–5000)">{number('schedKeepRuns', 20, 5000, 10)}</Row>
             <Row title="실행당 출력" hint="한 실행의 출력을 이만큼 남깁니다. 넘으면 앞뒤 절반씩 남기고 가운데를 줄입니다. KB 단위 (64–16384)">{number('schedKeepOutputKB', 64, 16384, 64)}</Row>

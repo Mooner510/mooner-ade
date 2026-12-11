@@ -1,55 +1,64 @@
-/* The sidebar's screens under the orchestrator in front (OrchestratorList.tsx TopicNav) and the project and efficiency screens (NavScreens.tsx), after the 7차 시안's
-   left list (.e-nav, .e-nh, .e-badge) and its project screen. The color of "내 차례" is the one the topic chips give "내 결정" (topics.css .tp-state[data-state=ask]). */
-.orch-nav-list { display: flex; flex-direction: column; gap: 6px; margin: 4px 0 8px; padding: 4px 2px 0; min-width: 0; }
-.orch-nav { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 48px; padding: 8px 12px; border: 1px solid transparent; border-radius: 12px; background: none; color: var(--fg); text-align: left; cursor: pointer; min-width: 0; }
-.orch-nav:hover { background: var(--hover); }
-.orch-nav[aria-current] { background: var(--accent-soft); border-color: color-mix(in srgb, var(--accent) 55%, transparent); }
-.orch-nav:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
-.orch-nav.all { justify-content: space-between; font-weight: 700; font-size: 15px; }
-.orch-nav.all > small { color: var(--muted); font-size: 12.5px; font-weight: 500; }
-.orch-nav.proj { color: var(--muted); font-size: 14px; min-height: 44px; justify-content: space-between; }
-.orch-nav.proj.first { margin-top: 10px; }
-.orch-nav[aria-current].proj { color: var(--fg); }
-.orch-nav-badge { flex: none; padding: 2px 10px; border: 1px solid var(--warn); border-radius: 999px; background: color-mix(in srgb, var(--warn) 12%, transparent); color: var(--warn); font-size: 12.5px; font-weight: 700; white-space: nowrap; }
-.orch-nav-h { display: flex; align-items: baseline; flex-wrap: wrap; gap: 8px; margin: 14px 4px 2px; font-size: 13px; font-weight: 700; color: var(--muted); text-transform: none; letter-spacing: 0; }
-.orch-nav-h b { color: var(--fg); font-variant-numeric: tabular-nums; }
-.orch-nav-h small { font-weight: 500; font-size: 12.5px; }
-.orch-nav-topics { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
-.orch-nav.topic { align-items: center; }
-.orch-nav.topic[data-tier=ask] { box-shadow: inset 4px 0 0 var(--warn); }
-.orch-nav.topic[data-tier=problem] { box-shadow: inset 4px 0 0 var(--error); }
-.orch-nav.topic > .tp-mark { width: 30px; height: 30px; border-radius: 9px; font-size: 14px; background: var(--fg); color: var(--bg); }
-.orch-nav-m { flex: 1; min-width: 0; display: grid; gap: 3px; }
-.orch-nav-t { min-width: 0; overflow-wrap: anywhere; }
-.orch-nav.topic .orch-nav-t { font-weight: 700; font-size: 14.5px; line-height: 1.35; }
-.orch-nav .tp-chips { gap: 2px 10px; }
-.orch-nav .tp-state { font-size: 12.5px; }
+/* The sidebar's screens under the orchestrator in front (OrchestratorList.tsx TopicNav), drawn as a project's tabs are under it (style.css .folder-tabs,
+   .folder-tab): 28px rows on a thin line, the one in front raised. A count of what waits on the user sits at the end: --ask, --done for new results. */
+.orch-nav-list { position: relative; display: flex; flex-direction: column; gap: 1px; margin: 2px 0 4px 10px; min-width: 0; }
+/* The overview leads, in the text colour and a little heavier; the topics are a named group with their own thin line; the other screens follow a rule. */
+.orch-nav.all { color: var(--fg); }
+.orch-nav-sec { display: flex; flex-direction: column; min-width: 0; margin-top: 6px; }
+.orch-nav-h { display: flex; align-items: center; gap: 6px; margin: 0; height: 22px; padding: 0 6px; color: var(--faint); font-size: 11px; font-weight: 600; }
+.orch-nav-h small { color: var(--faint); font-size: 10.5px; font-weight: 500; font-variant-numeric: tabular-nums; }
+.orch-nav-items { display: flex; flex-direction: column; gap: 1px; min-width: 0; margin-left: 12px; padding-left: 4px; border-left: 1px solid var(--border); }
+.orch-nav { display: flex; align-items: center; gap: 6px; width: 100%; height: 28px; padding: 0 4px 0 6px; border: 0; border-radius: 6px; background: none; color: var(--muted); font-size: 12.5px; text-align: left; min-width: 0; }
+.orch-nav:hover { background: var(--surface); color: var(--fg); }
+.orch-nav[aria-current] { background: var(--raised); color: var(--fg); }
+.orch-nav > .icon { flex: none; opacity: .8; }
+.orch-nav[aria-current] > .icon { color: var(--accent); opacity: 1; }
+.orch-nav-t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.orch-nav.all .orch-nav-t { font-weight: 500; }
+.orch-nav.topic { padding-left: 7px; }
+.orch-nav.topic > .tp-dot { margin-right: 1px; }
+/* A count is a soft tint of its colour with the number in that colour, not a filled pill (filled ones shouted down the list). */
+.orch-nav-n { --tone: var(--ask); flex: none; min-width: 16px; height: 16px; padding: 0 5px; border-radius: 8px; background: color-mix(in srgb, var(--tone) 16%, transparent); color: var(--tone); font-size: 10.5px; font-weight: 600; line-height: 16px; font-style: normal; text-align: center; font-variant-numeric: tabular-nums; }
+.orch-nav-n[data-tier=fresh] { --tone: var(--done); }
+.orch-nav-n[data-tier=work] { --tone: var(--accent); }
+.orch-nav-n[data-tier=warn] { background: var(--warn); color: #1a1405; }
+.orch-nav-sep { margin: 4px 0; border: 0; border-top: 1px solid var(--border); }
+.orch-nav-tidy { display: flex; flex-direction: column; gap: 1px; }
+.orch-nav-tidy > summary { display: flex; align-items: center; gap: 6px; height: 28px; padding: 0 4px 0 6px; border-radius: 6px; color: var(--faint); font-size: 12px; cursor: pointer; list-style: none; }
+.orch-nav-tidy > summary::-webkit-details-marker { display: none; }
+.orch-nav-tidy > summary:hover { background: var(--surface); color: var(--fg); }
+.orch-nav-tidy > summary > .icon { transition: transform .12s; }
+.orch-nav-tidy[open] > summary > .icon { transform: rotate(90deg); }
 
 /* the project and efficiency screens: the head a topic's screen has, then sections */
-.nav-screen { gap: 22px; }
+.nav-screen { gap: 16px; }
 .nav-head { display: flex; flex-direction: column; align-items: stretch; gap: 6px; text-align: left; }
 .nav-head .tp-vhead { justify-content: flex-start; }
 .nav-head .nav-goal { justify-content: flex-start; }
-.nav-head h2 small { margin-left: 8px; color: var(--muted); font-size: 14px; font-weight: 500; }
-.nav-goal { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; margin: 0; color: var(--muted); font-size: 14px; }
-.nav-path { padding: 0; border: 0; background: none; color: var(--fg); font-family: var(--mono, ui-monospace, monospace); font-size: 13px; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; overflow-wrap: anywhere; text-align: left; }
-.nav-path:hover { color: var(--accent); }
-.nav-sec { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
-.nav-sec > h3 { margin: 0; font-size: 15px; font-weight: 700; }
-.nav-t { width: 100%; border-collapse: separate; border-spacing: 0; border: 1px solid var(--border); border-radius: 14px; overflow: hidden; background: var(--surface); font-size: 13.5px; }
-.nav-t th, .nav-t td { padding: 6px 12px; border-bottom: 1px solid var(--border); text-align: left; vertical-align: middle; font-weight: 500; }
-.nav-t thead th { font-size: 12px; color: var(--muted); font-weight: 700; }
-.nav-t tfoot th, .nav-t tfoot td { border-bottom: 0; font-weight: 700; }
+.nav-head h2 small { margin-left: 8px; color: var(--muted); font-size: 12.5px; font-weight: 400; }
+.nav-goal { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; margin: 0; color: var(--muted); font-size: 12.5px; }
+.nav-sec { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.nav-sec > h3 { margin: 0; font-size: 13px; font-weight: 600; }
+.nav-sec > p.nav-what { margin: -2px 0 2px; color: var(--muted); font-size: 12px; }
+.nav-t { width: 100%; border-collapse: separate; border-spacing: 0; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; background: var(--surface); font-size: 13px; }
+.nav-t th, .nav-t td { padding: 5px 10px; border-bottom: 1px solid var(--border); text-align: left; vertical-align: middle; font-weight: 500; }
+.nav-t thead th { font-size: 12px; color: var(--muted); font-weight: 500; }
+.nav-t tbody tr:last-child td, .nav-t tbody tr:last-child th { border-bottom: 0; }
+.nav-t tfoot th, .nav-t tfoot td { border-bottom: 0; font-weight: 600; }
 .nav-t .r { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .nav-t td.r .tp-chips { justify-content: flex-end; }
-.nav-link { display: inline-flex; align-items: center; gap: 8px; min-height: 36px; padding: 0; border: 0; background: none; color: var(--fg); font-weight: 700; cursor: pointer; text-align: left; }
-.nav-link:hover { color: var(--accent); }
-.nav-kv { list-style: none; margin: 0; padding: 4px 12px; display: flex; flex-direction: column; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); }
-.nav-kv li { display: flex; justify-content: space-between; gap: 12px; align-items: baseline; padding: 6px 0; border-bottom: 1px solid var(--border); font-size: 13.5px; }
+.nav-link { display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 4px; margin-left: -4px; border: 0; border-radius: 4px; background: none; color: var(--fg); font-weight: 500; cursor: pointer; text-align: left; }
+.nav-link:hover { background: var(--hover); }
+.nav-kv { list-style: none; margin: 0; padding: 2px 10px; display: flex; flex-direction: column; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); }
+.nav-kv li { display: flex; justify-content: space-between; gap: 12px; align-items: baseline; padding: 5px 0; border-bottom: 1px solid var(--border); font-size: 13px; }
 .nav-kv li:last-child { border-bottom: 0; }
 .nav-kv li > span { color: var(--muted); }
-.nav-kv li > b { text-align: right; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
-.nav-calm { margin: 0; color: var(--muted); font-size: 14px; }
+.nav-kv li > b { text-align: right; font-weight: 500; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.nav-kv li > b.nav-root { color: var(--muted); font: 12px var(--mono); }
+.nav-calm { margin: 0; color: var(--muted); font-size: 12.5px; }
 .nav-screen .orch-eff { margin-top: 0; }
-.orch-eff-lede { margin: 0; padding: 10px 12px 0; color: var(--muted); font-size: 13px; }
-.orch-nav-tidy { display: flex; flex-direction: column; gap: 4px; } .orch-nav-tidy > summary { cursor: pointer; padding: 6px 10px; color: var(--muted); font-size: 13px; } .orch-nav-tidy > summary b { font-weight: 700; margin-left: 4px; }
+.orch-eff-lede { margin: 0; padding: 8px 10px 0; color: var(--muted); font-size: 12.5px; }
+
+/* Motion: hovers ease and the finished topics appear when the fold opens. */
+.orch-nav, .orch-nav-tidy > summary { transition: background-color .15s, color .15s; }
+.orch-nav-tidy[open] > :not(summary) { animation: orch-enter 240ms var(--orch-ease) backwards; }
+@media (prefers-reduced-motion: reduce) { .orch-nav, .orch-nav-tidy > summary { transition: none; } .orch-nav-tidy[open] > :not(summary) { animation: none; } }

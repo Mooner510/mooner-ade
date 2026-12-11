@@ -44,7 +44,7 @@ async function rig(t) {
     host: { settings: () => settings, project: async folder => { const id = `p-${path.basename(folder)}`; if (!projects.has(id)) projects.set(id, { id, root: folder, chats: new Map() }); return projects.get(id); },
       projectById: id => projects.get(id), chat: chatAt, openChat: async (project, id, options) => { opened.push(options); return project.chats.get(id) ?? fakeChat(project, id, options); }, closeChat: async (project, id) => { project.chats.delete(id); },
       orchestratorChat: async () => orchChat, account: async () => ({ account: 'cli', auth: 'login' }), events: async () => [], git: async () => hooks.git ?? null, message: formatMessage, changed,
-      waiting: orchId => inbox.waiting(orchId), retired: (orchId, runnerId) => inbox.dropRunner(orchId, runnerId), findTask: (orchId, token) => ledger.find(orchId, token), linkTask: (orchId, taskId, runnerId, options) => ledger.link(orchId, taskId, runnerId, options), ledgerView: orchId => ledger.view(orchId),
+      waiting: orchId => inbox.waiting(orchId), retired: (orchId, runnerId) => inbox.dropRunner(orchId, runnerId), findTask: (orchId, token) => ledger.find(orchId, token), addSteps: (orchId, taskId, list) => ledger.addSteps(orchId, taskId, list), linkTask: (orchId, taskId, runnerId, options) => ledger.link(orchId, taskId, runnerId, options), ledgerView: orchId => ledger.view(orchId),
       createTask: (orchId, args) => ledger.upsert(orchId, args), stepsText: (orchId, taskId) => ledger.stepsText(orchId, taskId), headOf: async () => hooks.startHead ?? null, lastWords: (orchId, runner, text) => hooks.lastWords?.(orchId, runner, text) } });
   inbox = createInbox({ store, now: () => clock, host: { chat: chatAt, orchestratorChat: async () => orchChat, runnerChat: (orchId, runnerId) => runners.chatOf(orchId, runnerId), changed, member: () => null } });
   ledger = createLedger({ store, now: () => clock, newId: () => `task-${++ids}`.padEnd(10, '0'), host: { runners: orchId => runners.brief(orchId), changed, markOf: async (who, since) => hooks.mark?.(who, since) ?? null } });
@@ -101,7 +101,7 @@ test('a task is made, kept current and closed; closing it is what the user is to
   await r.call('task_upsert', { task: made.task, status: 'done', summary: '간격을 8px로 맞췄습니다.' });
   const task = (await r.store.ledger(r.entry.id)).tasks[0];
   assert.deepEqual([task.status, task.summary, task.closedAt], ['done', '간격을 8px로 맞췄습니다.', 1_005_000]);
-  assert.deepEqual(r.notices(), [{ kind: 'done', orchId: r.entry.id, title: '오케', reason: 'done', detail: '로그인 버튼 정렬' }]);
+  assert.deepEqual(r.notices(), [{ kind: 'done', orchId: r.entry.id, title: '오케', reason: 'done', detail: '로그인 버튼 정렬', taskId: task.id }], 'the notice names its task, so a click opens that result');
   assert.deepEqual(orchNotice(r.notices()[0]), { title: '오케 - 작업 완료', body: '로그인 버튼 정렬', sound: 'done' });
   r.changes.length = 0;
   await r.call('task_upsert', { task: made.task, summary: '간격을 8px로 맞췄습니다. 스크린샷 첨부.' });
@@ -119,6 +119,34 @@ test('a task is made, kept current and closed; closing it is what the user is to
   await assert.rejects(r.call('task_upsert', { title: '하나 더' }), { code: 'TASK_LIMIT' });
 });
 
+test('a finished result says what to check and what was not verified, and shows what its summary points at', async t => {
+  const r = await rig(t);
+  const made = await r.call('task_upsert', { title: '설정 화면' });
+  const one = await r.call('runner_start', { project: r.allowed, task: '설정 화면의 저장 버튼을 고쳐라', title: '설정 러너', task_id: made.task });
+  const as = r.as(one.runner);
+  await assert.rejects(r.call('task_done', { summary: '저장 버튼을 고쳤습니다.' }, as), { code: 'INVALID_INPUT', message: /"check"[^\n]*\[\] when there is nothing[^\n]*"unverified"/ }, 'a closing result must say what to check');
+  await assert.rejects(r.call('task_done', { summary: '고쳤습니다.', check: '화면' }, as), { code: 'INVALID_INPUT' }, 'check is a list');
+  await assert.rejects(r.call('task_done', { summary: '고쳤습니다.', check: ['가'.repeat(161)] }, as), { code: 'INVALID_INPUT' }, 'each line is short');
+  await assert.rejects(r.call('task_done', { summary: '고쳤습니다.', check: ['a', 'b', 'c', 'd', 'e'] }, as), { code: 'INVALID_INPUT' }, 'up to four');
+  // A summary that sends the user to a report, on a task that has one, must show it.
+  await r.store.mutate(r.entry.id, ledger => { ledger.tasks.find(task => task.id === made.task).reportIds.push('rep-0001'); });
+  await assert.rejects(r.call('task_done', { summary: '고쳤습니다. 자세한 건 보고서 참조.', check: ['저장 버튼'] }, as), { code: 'INVALID_INPUT', message: /sends the user to a report/ });
+  const told = await r.call('task_done', { summary: '저장 버튼이 다시 저장해요. 자세한 건 보고서.', check: ['설정 화면에서 저장을 눌러 값이 남는지'], unverified: ['맥에서는 돌려 보지 않았어요'], evidence: { report: 'rep-0001', blocks: [2] } }, as);
+  assert.equal(told.recorded, 'done');
+  const task = (await r.store.ledger(r.entry.id)).tasks.find(item => item.id === made.task);
+  assert.deepEqual([task.status, task.check, task.unverified, task.evidence], ['done', ['설정 화면에서 저장을 눌러 값이 남는지'], ['맥에서는 돌려 보지 않았어요'], { report: 'rep-0001', blocks: [2] }]);
+
+  // A blocked report needs none of it; the orchestrator's own close carries the same fields.
+  const other = await r.call('task_upsert', { title: '문서' });
+  const two = await r.call('runner_start', { project: r.allowed, task: '문서를 고쳐라', title: '문서 러너', task_id: other.task });
+  assert.equal((await r.call('task_done', { status: 'blocked', summary: '권한이 없습니다.' }, r.as(two.runner))).recorded, 'blocked');
+  await r.call('task_upsert', { task: other.task, status: 'done', summary: '문서를 직접 고쳤어요.', check: [], unverified: ['링크 검사는 못 했어요'] });
+  const closed = (await r.store.ledger(r.entry.id)).tasks.find(item => item.id === other.task);
+  assert.deepEqual([closed.status, closed.check, closed.unverified], ['done', [], ['링크 검사는 못 했어요']]);
+  await assert.rejects(r.call('task_upsert', { task: other.task, unverified: 'x' }), { code: 'INVALID_INPUT' });
+});
+
+
 test('a runner is put on a task as it starts, moves with new work, and its task_done is what its orchestrator is told', async t => {
   const r = await rig(t);
   const first = await r.call('task_upsert', { title: '로그인' }), second = await r.call('task_upsert', { title: '결제' });
@@ -132,10 +160,10 @@ test('a runner is put on a task as it starts, moves with new work, and its task_
   // The runner reports; nothing is sent for it. The turn's end carries the report, once.
   const chat = r.projects.get('p-allowed').chats.get(one.runner);
   await assert.rejects(r.call('task_done', {}, r.as(one.runner)), { code: 'INVALID_INPUT' });
-  await assert.rejects(r.call('task_done', { summary: 'x', status: 'finished' }, r.as(one.runner)), { code: 'INVALID_INPUT' });
-  await assert.rejects(r.call('task_done', { summary: 'x' }, r.as('not-a-runner')), { code: 'FORBIDDEN' });
-  await assert.rejects(r.call('task_done', { summary: '가'.repeat(201) }, r.as(one.runner)), { code: 'INVALID_INPUT' }, 'a result is one line; the rest goes into the report');
-  const told = await r.call('task_done', { summary: '간격을 "8px"로 맞추고 푸시했습니다.' }, r.as(one.runner));
+  await assert.rejects(r.call('task_done', { check: [], summary: 'x', status: 'finished' }, r.as(one.runner)), { code: 'INVALID_INPUT' });
+  await assert.rejects(r.call('task_done', { check: [], summary: 'x' }, r.as('not-a-runner')), { code: 'FORBIDDEN' });
+  await assert.rejects(r.call('task_done', { check: [], summary: '가'.repeat(201) }, r.as(one.runner)), { code: 'INVALID_INPUT' }, 'a result is one line; the rest goes into the report');
+  const told = await r.call('task_done', { check: [], summary: '간격을 "8px"로 맞추고 푸시했습니다.' }, r.as(one.runner));
   assert.equal(told.recorded, 'done');
   assert.deepEqual(r.orchChat.sent, []);
   r.runners.onChatEvent('p-allowed', one.runner, chat.end('끝났습니다. 자세한 설명...'));
@@ -166,7 +194,7 @@ test('a runner is put on a task as it starts, moves with new work, and its task_
 
   // Blocked or failed: the user is told too.
   r.changes.length = 0;
-  await r.call('task_done', { status: 'blocked', summary: '테스트 계정이 없습니다.' }, r.as(one.runner));
+  await r.call('task_done', { check: [], status: 'blocked', summary: '테스트 계정이 없습니다.' }, r.as(one.runner));
   assert.deepEqual(r.notices(), [{ kind: 'failed', orchId: r.entry.id, title: '오케', runner: '로그인 러너', reason: 'blocked', detail: '테스트 계정이 없습니다.' }]);
   assert.deepEqual(orchNotice(r.notices()[0]), { title: '오케 - 러너 막힘', body: '로그인 러너: 테스트 계정이 없습니다.', sound: 'attention' });
 });
@@ -178,7 +206,7 @@ test('a task with several runners closes when all of them are done; turns that a
   const project = r.projects.get('p-allowed'), first = project.chats.get(made.runner), second = project.chats.get(other.runner);
   // A runner that still runs something it started (a server its report points to) keeps its session when it is done.
   first.busy = () => true;
-  await r.call('task_done', { summary: '앞단 끝' }, r.as(made.runner));
+  await r.call('task_done', { check: [], summary: '앞단 끝' }, r.as(made.runner));
   r.runners.onChatEvent('p-allowed', made.runner, first.end('앞단을 끝냈습니다.'));
   await r.settled(); await r.fire();
   let ledger = await r.store.ledger(r.entry.id);
@@ -204,9 +232,9 @@ test('a task with several runners closes when all of them are done; turns that a
   assert.equal(r.orchChat.sent.length, 2, 'a compact the orchestrator asked for is told');
 
   // The second runner is done too: the task closes, and the summary is the orchestrator's to write when there were several.
-  await r.call('task_done', { summary: '뒷단 끝' }, r.as(other.runner));
+  await r.call('task_done', { check: [], summary: '뒷단 끝' }, r.as(other.runner));
   ledger = await r.store.ledger(r.entry.id);
-  assert.deepEqual([ledger.tasks[0].status, ledger.tasks[0].steps.map(step => step.state)], ['done', ['done', 'done']]);
+  assert.deepEqual([ledger.tasks[0].status, ledger.tasks[0].steps.map(step => step.state)], ['done', ['skipped', 'skipped']], 'steps nobody started are not done with the task');
 });
 
 test('the ledger is what an orchestrator reads back, and what the board draws', async t => {
@@ -279,10 +307,12 @@ test('a runner gets its task and steps in one call, marks the steps itself, and 
   ledger = await r.store.ledger(r.entry.id);
   assert.deepEqual(ledger.tasks[0].steps.map(step => step.state), ['done', 'doing', 'todo', 'todo']);
   assert.equal(r.changes.length, 3, 'the board is told each time');
-  // Done: what it never marked is settled with it, and the task closes (it is the task's only runner).
-  await r.call('task_done', { summary: '고쳤습니다.' }, me);
+  // Done: the step it was on is done with it, and the task closes (it is the task's only runner). Steps it never started are skipped, not done: the
+  // board used to show work nobody did as done.
+  await r.call('task_done', { check: [], summary: '고쳤습니다.' }, me);
   ledger = await r.store.ledger(r.entry.id);
-  assert.deepEqual(ledger.tasks[0].steps.map(step => step.state), ['done', 'done', 'done', 'done']);
+  assert.deepEqual(ledger.tasks[0].steps.map(step => step.state), ['done', 'done', 'skipped', 'skipped']);
+  assert.deepEqual(ledger.tasks[0].steps.map(step => Boolean(step.unmarked)), [false, false, true, true]);
   assert.deepEqual([ledger.tasks[0].status, ledger.tasks[0].summary], ['done', '고쳤습니다.'], 'ADE closes it: the user does not wait for another turn of the orchestrator');
 });
 
@@ -298,10 +328,10 @@ test('runners sharing a task (one per repository) mark only their own steps', as
   await assert.rejects(r.call('task_step', { step: 1, state: 'skipped' }, B), { code: 'INVALID_INPUT', message: /another runner's work/ });
   assert.deepEqual(await states(), ['doing', 'doing', 'todo']);
   // A finishing first settles only its own steps: B is still at work on its own.
-  await r.call('task_done', { summary: 'web 끝' }, A);
+  await r.call('task_done', { check: [], summary: 'web 끝' }, A);
   assert.deepEqual(await states(), ['done', 'doing', 'todo']);
   await r.call('task_step', { step: 3, state: 'done' }, B);
-  await r.call('task_done', { summary: 'api 끝' }, B);
+  await r.call('task_done', { check: [], summary: 'api 끝' }, B);
   assert.deepEqual(await states(), ['done', 'done', 'done']);
 });
 
@@ -330,10 +360,10 @@ test('a runner that answers on a task without task_done: the orchestrator is tol
   assert.equal((await r.store.ledger(r.entry.id)).tasks[0].status, 'active', 'ADE does not close it on a guess');
 });
 
-test('new work for a runner whose task is closed is a task of its own, so the board shows every follow-up', async t => {
+test('new work for a runner whose task is closed goes on a task (the same one with steps, or a new one for different work), so the board shows every follow-up', async t => {
   const r = await rig(t);
   const first = await r.call('runner_start', { project: r.allowed, task: '번호 버그를 고쳐라', new_task: { title: '번호 버그', steps: ['고치기'] } });
-  await r.call('task_done', { summary: '고쳤습니다.' }, r.as(first.runner));
+  await r.call('task_done', { check: [], summary: '고쳤습니다.' }, r.as(first.runner));
   // Measured: the follow-up went to the same runner with no task, and the board kept showing only the first task.
   await assert.rejects(r.call('runner_send', { runner: first.runner, message: 'undone 명령도 추가해라' }), { code: 'INVALID_INPUT', message: /"번호 버그" is done[^]*new_task/ });
   await assert.rejects(r.call('runner_send', { runner: first.runner, message: 'x', task_id: first.task, new_task: { title: 'y' } }), { code: 'INVALID_INPUT' }, 'one or the other');
@@ -344,8 +374,9 @@ test('new work for a runner whose task is closed is a task of its own, so the bo
   assert.match(chat.sent.at(-1).text, /undone 명령도 추가해라\n\nSteps of your task[^]*1\. \[ \] 명령 추가\n2\. \[ \] 테스트/);
   // While its task is open, answers and corrections need no task.
   assert.equal((await r.call('runner_send', { runner: first.runner, message: '테스트 이름은 한국어로' })).status, 'sent');
-  assert.match(toolsFor('orchestrator').find(tool => tool.name === 'runner_send').description, /new_task makes one in the same call/);
-  assert.match(ORCHESTRATOR_PROMPT, /also when it goes to a runner that already worked: give runner_send a new_task/);
+  assert.match(toolsFor('orchestrator').find(tool => tool.name === 'runner_send').description, /task_id names the one it carries on[^]*new_task makes one for different work in the same call/);
+  // One card per piece of work: more of the same work is steps on its task, only different work a new one (the board had a card per request).
+  assert.match(ORCHESTRATOR_PROMPT, /a task is one piece of work on one subject[^\n]*not one request[^\n]*More of the SAME work[^\n]*"steps"[^\n]*Only different work is a new task: new_task, also on runner_send to a runner that already worked/);
   assert.match(RUNNER_PROMPT, /in the language of the user's own messages[^\n]*even when your orchestrator writes to you in another: task_done's summary/, 'measured: runners reported in English to a Korean user');
   assert.match(ORCHESTRATOR_PROMPT, /When you still give them to one runner[^\n]*say why in a few words/);
   // Measured with a small orchestrator: the prompt alone did not make it say why; the note at the moment of its reply did.
@@ -374,20 +405,20 @@ test('task_done marks the commits the runner made for its task; a later task sta
   const one = await r.call('runner_start', { project: r.allowed, task: '번호', new_task: { title: '번호 버그' } });
   const asked = [];
   r.hooks.mark = (who, since) => { asked.push(since); return { root: r.allowed, branch: 'fix', from: since[0], to: 'b'.repeat(40) }; };
-  await r.call('task_done', { summary: '끝' }, r.as(one.runner));
+  await r.call('task_done', { check: [], summary: '끝' }, r.as(one.runner));
   let ledger = await r.store.ledger(r.entry.id);
   assert.deepEqual(asked[0], ['a'.repeat(40)], 'its first task starts at the commit it started on');
   assert.deepEqual(ledger.tasks[0].changes, [{ runner: one.runner, root: r.allowed, branch: 'fix', from: 'a'.repeat(40), to: 'b'.repeat(40) }]);
   const two = await r.call('runner_send', { runner: one.runner, message: '다음', new_task: { title: 'done 명령' } });
   r.hooks.mark = (who, since) => { asked.push(since); return { root: r.allowed, branch: 'fix', from: since[0], to: 'c'.repeat(40) }; };
-  await r.call('task_done', { summary: '끝' }, r.as(one.runner));
+  await r.call('task_done', { check: [], summary: '끝' }, r.as(one.runner));
   ledger = await r.store.ledger(r.entry.id);
   assert.deepEqual(asked[1], ['b'.repeat(40), 'a'.repeat(40)], 'the next task starts where the last report ended');
   assert.deepEqual(ledger.tasks.find(task => task.id === two.task).changes.map(item => [item.from[0], item.to[0]]), [['b', 'c']]);
   // No commit for a task (from = to): nothing is marked.
   const three = await r.call('runner_send', { runner: one.runner, message: '조사만', new_task: { title: '조사' } });
   r.hooks.mark = () => ({ root: r.allowed, branch: 'fix', from: 'c'.repeat(40), to: 'c'.repeat(40) });
-  await r.call('task_done', { summary: '조사 끝' }, r.as(one.runner));
+  await r.call('task_done', { check: [], summary: '조사 끝' }, r.as(one.runner));
   assert.equal((await r.store.ledger(r.entry.id)).tasks.find(task => task.id === three.task).changes, undefined);
 });
 

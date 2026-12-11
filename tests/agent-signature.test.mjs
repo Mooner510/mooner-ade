@@ -7,7 +7,9 @@ import { join } from 'node:path';
 import { ATTRIBUTION_OFF, signatureGuard } from '../apps/local-server/src/agent-signature.js';
 
 const posix = process.platform !== 'win32';
-const git = (cwd, env, ...args) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', ...args], { cwd, env: { ...process.env, ...env }, encoding: 'utf8' });
+// Inside ADE this process inherits the guard's own GIT_CONFIG_* (the hooks path of the app running it), which would make "a commit without the guard" a guarded one.
+const inherited = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^GIT_CONFIG_(COUNT|KEY_\d+|VALUE_\d+)$/.test(key)));
+const git = (cwd, env, ...args) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', ...args], { cwd, env: { ...inherited, ...env }, encoding: 'utf8' });
 
 async function repo(t) {
   const root = await mkdtemp(join(tmpdir(), 'ade-sig-'));

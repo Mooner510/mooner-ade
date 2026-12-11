@@ -142,6 +142,8 @@ test('slash menu: handy ADE commands first, then recent ones, then the rest; a t
   assert.ok(!codex.some(item => item.group === 'featured' && ['stats', 'idlecompact'].includes(item.name)), 'Claude-only commands are not featured elsewhere');
   assert.deepEqual(slashMenu(available, 'co', { agent: 'claude', recent: ['cost'] }).map(item => item.name), ['compact', 'cost'], 'typed: prefix order as before');
   assert.deepEqual(slashMenu(available, 'dep', { agent: 'claude' }).map(item => item.name), ['plugin:deploy']);
+  const chrome = [{ name: 'anthropic-skills:chrome-browser', description: '' }, { name: 'chrome', description: '' }, { name: 'chrome-tools', description: '' }];
+  assert.deepEqual(slashMenu(chrome, 'chrome', { agent: 'claude' }).map(item => item.name), ['chrome', 'anthropic-skills:chrome-browser', 'chrome-tools'], 'the exact name leads, the rest keep their order');
   assert.deepEqual(slashMenu(available, 'claude-api', { agent: 'claude', hidden: new Set(['claude-api']) }).map(item => item.name), ['claude-api']);
   assert.deepEqual(withRecentSlash(['a', 'b', 'c'], 'b'), ['b', 'a', 'c']);
   assert.equal(withRecentSlash(Array.from({ length: 20 }, (_, i) => `n${i}`), 'x').length, 12);
@@ -173,7 +175,7 @@ test('placeholder by situation, with the user\'s keys and nothing extra when tip
   // The orchestrator's conversation: what to say to it, never a shell command or a key.
   const orch = { ...base, orchestrator: true };
   // 7차 시안: one input for everything, sent to the right topic; on a topic's screen it names the topic; narrow, the short line.
-  assert.equal(composerPlaceholder(orch, keys), '새 일이든 추가 지시든 그냥 쓰세요. 알아서 맞는 대주제로 보내요');
+  assert.equal(composerPlaceholder(orch, keys), '새 일이든 추가 지시든 그냥 쓰세요. 알아서 맞는 작업으로 보내요');
   assert.equal(composerPlaceholder({ ...orch, oneLine: true }, keys), '새 일이든 추가 지시든 그냥 쓰세요');
   assert.equal(composerPlaceholder({ ...orch, topic: 'UI 재설계' }, keys), '「UI 재설계」 화면이에요. 새 일이든 이 얘기든 그냥 쓰세요');
   assert.equal(composerPlaceholder({ ...orch, topic: 'UI 재설계', oneLine: true }, keys), '그냥 쓰면 알아서 맞는 곳으로 가요');

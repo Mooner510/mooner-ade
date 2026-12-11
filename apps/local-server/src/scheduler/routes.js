@@ -179,6 +179,16 @@ export function createSchedRoutes({ store, executor, engine = null, inline = nul
         if (!Number.isInteger(index) || index < 0) throw fault('INVALID_INPUT', '조치 번호가 올바르지 않습니다.');
         return executor.act(id(input.id), id(input.runId, '실행'), index, { trigger: triggerOf(plugin) });
       }
+      // The person's answer to what a run asked (result.js options): like an action, only a person gives it.
+      case 'sched/decide': {
+        if (plugin && plugin !== REMOTE) throw fault('NOT_FOUND', '지원하지 않는 작업입니다.', 404);
+        const option = input.option === undefined || input.option === null ? undefined : Number(input.option);
+        if (option !== undefined && (!Number.isInteger(option) || option < 0)) throw fault('INVALID_INPUT', '선택지 번호가 올바르지 않습니다.');
+        if (input.text !== undefined && (typeof input.text !== 'string' || input.text.length > 4000)) throw fault('INVALID_INPUT', '요청은 4000자까지 쓸 수 있습니다.');
+        return executor.decide(id(input.id), id(input.runId, '실행'), { option, text: input.text, dismiss: input.dismiss === true }, { trigger: triggerOf(plugin) });
+      }
+      // What waits for the person to decide, across every Command.
+      case 'sched/inbox': return executor.inbox();
       case 'sched/seen': {
         if (plugin && plugin !== REMOTE) throw fault('NOT_FOUND', '지원하지 않는 작업입니다.', 404);
         return executor.seen(id(input.id), input.runId === undefined ? undefined : id(input.runId, '실행'));

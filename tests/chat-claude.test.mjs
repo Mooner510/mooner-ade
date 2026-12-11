@@ -20,9 +20,10 @@ test('a Monitor line that woke the CLI is a job notice, not a user message', () 
   const row = { type: 'user', uuid: 'fa000000-0000-4000-8000-000000000002', isReplay: true, origin: { kind: 'task-notification', producer: 'session-task' }, timestamp: '2026-12-01T11:38:07.483Z', message: { role: 'user', content: monitorLine } };
   const [event, ...rest] = normalizeClaude(row);
   assert.deepEqual([event.kind, event.taskId, event.description, event.text, rest.length], ['job_notice', 'bq2voqwun', '피어 워크트리 감시', '20:38 | orchestrator dirty=4 PR=#281 OPEN', 0]);
-  // A job's end carries a status, not an event: live, the task's own end event reports it; a transcript has none, so only an import shows it.
+  // A replayed end must not affect a current task, but a live end can be matched by the CLI's task id.
   const end = { ...row, message: { content: '<task-notification>\n<task-id>b1</task-id>\n<status>completed</status>\n<summary>done</summary>\n</task-notification>' } };
   assert.deepEqual(normalizeClaude(end), []);
+  assert.deepEqual(normalizeClaude({ ...end, isReplay: false }), [{ kind: 'task_gone', taskId: 'b1', status: 'completed' }]);
   const transcript = [JSON.stringify({ ...row, isReplay: undefined }), JSON.stringify(end)].join('\n');
   assert.deepEqual(transcriptEvents(transcript).map(item => [item.kind, item.text]), [['job_notice', '20:38 | orchestrator dirty=4 PR=#281 OPEN'], ['job_notice', 'done']]);
 });
@@ -77,6 +78,8 @@ test('argv always asks for host-side permission prompts and resumes by session i
   assert.ok(buildClaudeArgs({ permissionMode: 'default' }).join(' ').includes('--permission-mode manual'));
   assert.ok(buildClaudeArgs({ permissionMode: 'auto' }).join(' ').includes('--permission-mode auto'));
   assert.ok(!buildClaudeArgs({}).includes('--permission-mode'), 'no explicit choice: the CLI follows its own settings');
+  assert.ok(!buildClaudeArgs({}).includes('--chrome') && !buildClaudeArgs({ chrome: false }).includes('--chrome'), 'Chrome stays off unless the chat turned it on');
+  assert.ok(buildClaudeArgs({ sessionId: 'abc', chrome: true }).includes('--chrome'));
   assert.ok(buildClaudeArgs({}).join(' ').includes('--allow-dangerously-skip-permissions'));
   assert.equal(cliPermissionMode('default'), 'manual');
   assert.equal(cliPermissionMode('bypassPermissions'), 'bypassPermissions');
@@ -260,11 +263,11 @@ test('the interactive-UI instructions are passed as an appended system prompt fi
 test('subagent task events normalize by their Agent call id (fields as recorded from claude 2.1.322)', () => {
   const base = { type: 'system', task_id: 'a1', run_id: 'r', tool_use_id: 'toolu_A', subagent_type: 'Explore', session_id: 's', uuid: 'u' };
   assert.deepEqual(normalizeClaude({ ...base, subtype: 'task_started', description: 'count files', is_backgrounded: true, task_type: 'local_agent', prompt: 'p' }),
-    [{ kind: 'task', phase: 'start', toolUseId: 'toolu_A', taskId: 'a1', description: 'count files', agentType: 'Explore', background: true }]); // taskId: what stop_task names
+    [{ kind: 'task', phase: 'start', toolUseId: 'toolu_A', taskId: 'a1', runId: 'r', description: 'count files', agentType: 'Explore', background: true }]); // taskId: what stop_task names
   assert.deepEqual(normalizeClaude({ ...base, subtype: 'task_progress', description: 'Running List files', usage: { total_tokens: 18509, tool_uses: 2, duration_ms: 9905 }, last_tool_name: 'Bash' }),
-    [{ kind: 'task', phase: 'progress', toolUseId: 'toolu_A', activity: 'Running List files', lastTool: 'Bash', tokens: 18509, toolUses: 2, durationMs: 9905 }]);
+    [{ kind: 'task', phase: 'progress', toolUseId: 'toolu_A', taskId: 'a1', runId: 'r', activity: 'Running List files', lastTool: 'Bash', tokens: 18509, toolUses: 2, durationMs: 9905 }]);
   assert.deepEqual(normalizeClaude({ ...base, subtype: 'task_notification', status: 'completed', summary: 'see hand-back', handback_report: { text: 'Count: 28' }, usage: { total_tokens: 21194, tool_uses: 3, duration_ms: 14803 } }),
-    [{ kind: 'task', phase: 'end', toolUseId: 'toolu_A', status: 'completed', report: 'Count: 28', tokens: 21194, toolUses: 3, durationMs: 14803 }]);
+    [{ kind: 'task', phase: 'end', toolUseId: 'toolu_A', taskId: 'a1', runId: 'r', status: 'completed', report: 'Count: 28', tokens: 21194, toolUses: 3, durationMs: 14803 }]);
   // task_updated names no Agent call; it stays a raw, live-only event.
   assert.deepEqual(normalizeClaude({ type: 'system', subtype: 'task_updated', task_id: 'a1', patch: { status: 'completed' } }), [{ kind: 'raw', original: 'system' }]);
 });

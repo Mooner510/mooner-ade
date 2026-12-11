@@ -57,7 +57,7 @@ try {
   check('B1 an open task with no report shows no badge', rows.find(r => r[0] === '문서 정리')?.[1], '-');
   check('B2 a task with two unread reports: count and dot', rows.find(r => r[0] === '로그인 버튼 정렬')?.slice(1, 4), ['2', true, '완료']);
   check('B3 a done task with no report says so', rows.find(r => r[0] === '의존성 점검')?.slice(1, 4), ['보고서 없음', false, '완료']);
-  check('B4 a failed task still says failed and has its report', rows.find(r => r[0] === '배포 빌드')?.slice(1, 4), ['1', true, '실패']);
+  check('B4 a task closed as failed reads as finished and has its report', rows.find(r => r[0] === '배포 빌드')?.slice(1, 4), ['1', true, '완료']);
   check('B5 the sidebar rows carry the same badges', await c.ev(`return [...document.querySelectorAll('.orch-side-task')].map(b => [b.querySelector('.orch-side-title').textContent, (b.querySelector('.orch-rbadge')?.textContent ?? '').replace('description', ''), b.querySelector('.orch-rbadge')?.dataset.unread !== undefined])`),
     [['문서 정리', '', false], ['로그인 버튼 정렬', '2', true], ['테스트 보강', '1', true], ['의존성 점검', '', false], ['배포 빌드', '1', true]]);
   check('N1 the finished tasks are marked 새로 until opened', await c.ev(`return [...document.querySelectorAll('${D} .orch-closed[data-new]')].map(b => b.querySelector(':scope > span:not(.icon):not(.orch-fresh)')?.textContent)`), ['로그인 버튼 정렬', '테스트 보강', '의존성 점검', '배포 빌드']);
@@ -65,7 +65,7 @@ try {
   const tabCount = () => c.ev(`return Number([...document.querySelectorAll('.mode-switch [role=tab]')].find(b => b.getAttribute('aria-label') === '오케스트레이션')?.querySelector('.mode-count')?.textContent || 0)`);
   const before = await tabCount();
   check('N3 the mode switch counts the unread reports', before >= 4);
-  check('N4 the orchestrator row shows its unread report count', await c.ev(`return [...document.querySelectorAll('.orch-list .folder-head')].find(h => h.textContent.includes(${JSON.stringify(name)}))?.querySelector('.orch-unread-count')?.textContent`), '4');
+  check('N4 the orchestrator row shows no report count (the board has the badges)', await c.ev(`return [...document.querySelectorAll('.orch-list .folder-head')].find(h => h.textContent.includes(${JSON.stringify(name)}))?.querySelector('.orch-unread-count, em:not(.question-alert)')?.textContent ?? null`), null);
   check('C1 the button over the board counts what is unread', await c.ev(`return document.querySelector('${D} .orch-reports-open')?.textContent.replace('description', '')`), '보고서4');
   await c.shot('report-badges-board');
   await c.clickSel(`${D} .orch-reports-open`);

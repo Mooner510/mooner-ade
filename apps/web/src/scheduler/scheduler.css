@@ -446,3 +446,67 @@ html.quick-dragging iframe { pointer-events: none !important; }
 .sched-link { border: 0; background: none; padding: 0; color: var(--accent); font-size: 11.5px; cursor: pointer; }
 .sched-session { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; }
 .sched-session small { color: var(--muted); }
+
+/* ---- 받은 보고서 (Inbox.tsx): the inbox, a report page, the bar that answers a run ---- */
+.sched-status[data-tone=rest] { color: var(--muted); }
+.sched-inbox { margin-bottom: 22px; }
+.sched-inbox h2 small { margin-left: 4px; color: var(--warn); font-size: 13px; }
+.sched-inbox ul { list-style: none; margin: 0; padding: 0; border: 1px solid color-mix(in srgb, var(--warn) 35%, var(--border)); border-radius: 10px; background: color-mix(in srgb, var(--warn) 5%, var(--surface)); overflow: hidden; }
+.sched-inbox-row { display: flex; align-items: center; gap: 10px; padding: 0 14px 0 0; min-width: 0; color: var(--faint); }
+.sched-inbox-row + .sched-inbox-row { border-top: 1px solid var(--border); }
+.sched-inbox-row:hover { background: var(--hover); }
+.sched-inbox-open { flex: 1; display: flex; align-items: center; gap: 12px; min-width: 0; padding: 10px 0 10px 14px; border: 0; background: none; color: inherit; text-align: left; cursor: pointer; }
+.sched-inbox-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.sched-inbox-text b { color: var(--fg); font-size: 13.5px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sched-inbox-text small { font-size: 11.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sched-inbox-quick { flex: none; height: 26px; padding: 0 10px; }
+.sched-inbox > .sched-link { margin-top: 8px; }
+.sched-card-ask { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--fg); }
+
+.sched-report { flex: 1 0 auto; display: flex; flex-direction: column; gap: 16px; width: 100%; max-width: 860px; margin: 0 auto; padding: 14px 24px 0; min-width: 0; }
+.sched-report-head { display: flex; align-items: flex-start; gap: 10px; min-width: 0; }
+.sched-report-title { flex: 1; display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.sched-report-title h2 { margin: 2px 0 0; font-size: 18px; line-height: 1.35; }
+.sched-report-title small { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 6px; font-size: 12px; }
+.sched-report-title .sched-link { font-size: 12px; }
+.sched-report-section { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.sched-report-section + .sched-report-section { padding-top: 16px; border-top: 1px dashed var(--border); }
+.sched-report-step { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin: 0; font-size: 13px; font-weight: 600; }
+.sched-report-step > span { color: var(--muted); font-weight: 400; }
+.sched-report-asked { margin: 0; padding: 6px 10px; border-left: 3px solid var(--accent); background: var(--surface); border-radius: 0 6px 6px 0; font-size: 12.5px; white-space: pre-wrap; }
+.sched-report-part { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.sched-report-summary { margin: 0; padding: 10px 14px; border-radius: 8px; background: var(--surface); border: 1px solid var(--border); font-size: 14px; line-height: 1.6; white-space: pre-wrap; }
+.sched-report-wait { display: flex; align-items: center; gap: 8px; }
+.sched-report-body { position: relative; min-width: 0; border: 1px solid var(--border); border-radius: 8px; background: var(--bg); }
+.sched-report-body .sched-answer { padding: 4px 16px; font-size: 13.5px; line-height: 1.65; overflow-x: auto; }
+.sched-report-body[data-folded] .sched-answer { max-height: 340px; overflow: hidden; mask-image: linear-gradient(to bottom, #000 70%, transparent); }
+.sched-report-body-foot { display: flex; gap: 14px; justify-content: flex-end; padding: 6px 12px 8px; border-top: 1px solid var(--border); }
+.sched-report-body-foot .sched-link, .sched-art-copy { display: inline-flex; align-items: center; gap: 4px; }
+.sched-art-copy { float: right; margin: 0 0 6px 8px; }
+.sched-report-end { display: flex; align-items: center; gap: 6px; margin: 0 0 20px; color: var(--muted); font-size: 12.5px; }
+
+/* The answer bar sticks to the bottom of the scheduler's scroll, so the question stays in sight while the report is read. */
+.sched-decide { position: sticky; bottom: 0; z-index: 2; display: flex; flex-direction: column; gap: 10px; margin: 4px -24px 0; padding: 12px 24px 14px; border-top: 1px solid color-mix(in srgb, var(--warn) 40%, var(--border)); background: color-mix(in srgb, var(--warn) 6%, var(--bg)); box-shadow: 0 -8px 18px -12px #000a; }
+.sched-decide[data-compact] { position: static; margin: 0; padding: 10px 12px; border: 1px solid color-mix(in srgb, var(--warn) 40%, var(--border)); border-radius: 8px; box-shadow: none; }
+.sched-decide-ask { display: flex; align-items: center; gap: 7px; margin: 0; font-size: 14px; font-weight: 600; }
+.sched-decide-ask .icon { flex: none; color: var(--warn); }
+.sched-decide-options { display: flex; flex-wrap: wrap; gap: 8px; }
+.sched-decide-options .set-btn { height: 30px; padding: 0 14px; gap: 6px; font-size: 13px; }
+.sched-decide-options .set-btn.primary { background: var(--accent); color: var(--accent-fg); border-color: var(--accent); font-weight: 600; }
+.sched-decide-options .set-btn.primary small { color: inherit; opacity: .75; font-size: 11px; }
+.sched-decide-skip { margin-left: auto; color: var(--muted); }
+.sched-decide-compose { flex: none; margin: 0; }
+.sched-decide-compose textarea { field-sizing: content; min-height: 24px; max-height: 160px; }
+.sched-decide-compose .chat-send { color: var(--accent-fg); }
+.sched-result-wrap { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.sched-result-title { display: flex; align-items: center; gap: 10px; margin: 0; font-size: 13px; }
+.sched-result-note { color: var(--muted); font-size: 12px; }
+.sched-result .sched-link { margin-left: auto; }
+@container sched (max-width: 560px) {
+  .sched-report { padding: 10px 12px 0; }
+  .sched-decide { margin: 4px -12px 0; padding: 10px 12px 12px; }
+  .sched-decide-skip { margin-left: 0; }
+}
+.sched-list-inbox { color: var(--muted); }
+.sched-list-inbox > small { color: var(--warn); font-size: 11px; font-weight: 600; }
+.sched-result-wrap > .sched-link { align-self: flex-start; }

@@ -2297,6 +2297,9 @@ dialog.image-gallery { --image-gutter: clamp(54px, 9vw, 76px); }
 .md-color-swatch > span { display: block; width: 100%; height: 100%; }
 .md-file .file-glyph { display: inline-block; width: 1.1em; height: 1.1em; margin-right: 4px; vertical-align: -0.2em; }
 .md-file span { text-underline-offset: 2px; }
+.md-file .md-file-missing { position: relative; display: inline-block; width: 1.1em; height: 1.1em; margin-right: 4px; vertical-align: -0.2em; color: var(--error); }
+.md-file .md-file-missing .icon { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); font-size: 1.4em !important; line-height: 1; width: auto; height: auto; text-decoration: none; }
+.md-file[data-missing] { color: var(--muted); }
 :is(.md-file, .md-color):is(:hover, :focus-visible) { background: color-mix(in srgb, var(--fg) 12%, transparent); color: var(--fg); }
 .md-file:is(:hover, :focus-visible) span, .md-color:is(:hover, :focus-visible) .md-color-label { text-decoration: underline; text-underline-offset: 2px; }
 :is(.md-file, .md-color):focus-visible { outline: 1px solid var(--focus); outline-offset: 1px; }
@@ -4052,6 +4055,9 @@ dialog.usage-review > header .spacer { flex: 1; }
 .console-password-note { color: var(--warn); }
 .console-password-row { display: flex; align-items: center; gap: 8px; }
 .console-password-row input[type="password"] { flex: 1; min-width: 0; }
+/* A confirmation a remote device answers (the PC shows its own dialog instead). */
+.console-confirm-detail { max-height: 120px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--muted); }
+.console-confirm-row { justify-content: flex-end; }
 .console-password-row label { display: flex; align-items: center; gap: 4px; color: var(--muted); }
 .console-composer { padding: 8px 12px; border-radius: 12px; }
 .console-composer textarea { font-family: var(--mono); font-size: 12px; }

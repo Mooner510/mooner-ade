@@ -402,9 +402,18 @@ lists: [{ id: 'phones', title: '페어링한 폰', empty: '아직 없습니다.'
 빈 탭 런처에 플러그인 이름이 나오고, 누르면 탭이 열립니다. 사람이 명령을 입력하면 플러그인이 실행하고 출력을 돌려보냅니다.
 승인 창에 "콘솔 탭" 권한이 표시됩니다. 예: 비공개 플러그인 저장소의 관리자 셸(`admin-shell`).
 
-- **데스크톱 창 전용입니다.** 요청과 출력은 MoonerADE main 프로세스와 그 창 사이(`ade:plugins:console`, `ade:plugins-console`)로만 오가고
-  로컬 서버를 지나지 않습니다. 그래서 원격 화면, 폰, 작업공간 세션(`workspace`)은 콘솔을 쓸 수 없고 탭에는 안내만 보입니다.
-  MCP나 터미널 PATH·환경 변수도 주지 않으므로 AI 에이전트가 쓸 수 있는 길이 아닙니다.
+- **로컬 서버를 지나지 않습니다.** 요청과 출력은 MoonerADE main 프로세스와 그 창 사이(`ade:plugins:console`, `ade:plugins-console`)로 오갑니다.
+  작업공간 세션(`workspace`)은 콘솔을 쓸 수 없고, MCP나 터미널 PATH·환경 변수도 주지 않으므로 AI 에이전트가 쓸 수 있는 길이 아닙니다.
+- **원격 화면과 폰**(다른 PC의 창, 폰 앱)은 원격 접속 플러그인을 거쳐 같은 탭을 씁니다(`plugin-core.js` "console tabs on a remote device").
+  - 탭 목록: `plugins/list`의 행에 `console: true`와 `icon`이 붙은 플러그인입니다.
+  - 출력: 기기가 콘솔 탭을 열면 `console/watch { on: true }`를 보내고, 그동안만 MoonerADE가 콘솔 이벤트를 원격 접속 플러그인에
+    `{type:'console/event', event}`로 넘깁니다. 기기에는 `{type:'plugin/console', event}` 메시지로 갑니다. 원격 탭은 다른 곳(PC 창, 다른 기기)에서 시작한 명령도
+    보이도록 `run` 요청마다 `{op:'command', run, command}`를 받습니다.
+  - 요청: `console/request { plugin, request }`(제어 권한만)를 플러그인이 `{type:'console/request', id, plugin, request}`로 넘기면 MoonerADE가 위 표의
+    계약으로 검사해 그 플러그인에 보내고 `{type:'console/result', id, ok, error?}`로 답합니다. 보기 권한 기기는 출력만 봅니다.
+  - 확인 창: 마지막 콘솔 요청이 원격 기기에서 왔으면 플러그인의 `confirm`(예: 관리자 셸 잠금 해제)을 PC 대화 상자 대신 기기에
+    `{op:'confirm', id, message, detail, confirmLabel}`로 보냅니다(제어 권한 기기만). 기기가 `request: {op:'confirm', id, ok}`로 답하면 `confirm-result`가 갑니다.
+    2분 안에 답이 없거나 보는 기기가 모두 떠나면 거절로 답합니다. 플러그인 설정의 버튼(`action`)이나 PC 창의 요청 뒤에는 PC에서 묻습니다.
 - 탭은 화면 배치에 `{ kind: 'console', plugin: '<id>' }`로 저장되어 다시 열면 돌아옵니다. 지난 출력은 저장하지 않습니다.
   탭을 닫으면 그 탭이 시작한 명령에 `TERM`을 보냅니다.
 - 화면은 출력을 일반 텍스트로 그립니다(ANSI 제거). 명령마다 1 MiB(넘으면 오래된 앞부분부터 버립니다), 탭마다 최근 200개까지 보관합니다.
@@ -523,7 +532,7 @@ MoonerADE → 플러그인
 - `show: true`: 그 프로젝트를 연 창에 채팅이 새 탭으로 나타납니다. 창이 그 프로젝트를 열고 있지 않으면 탭은 생기지 않고 채팅은 그대로 실행됩니다.
 - 턴이 끝나면 `{type:'chat/event', id, event:{kind:'result', status:'success'|'failed', text, costUsd, durationMs}}`가 옵니다(먼저 `subscribe`).
 
-- 플러그인 하나가 세션을 16개, 터미널을 8개까지 열 수 있습니다.
+- 플러그인 하나가 세션을 16개, 터미널을 8개까지 열 수 있습니다. 원격 접속 플러그인(`mooner-remote`)의 터미널은 PC의 한도(프로젝트마다 32개, 전체 128개)만 따릅니다.
 - 알림을 읽지 않아 쌓이면 그 세션을 닫습니다.
 - 플러그인이 멈추거나 종료되면 그 플러그인의 세션을 모두 닫습니다.
 - 세션이 열려 있는 동안 자동 업데이트는 작업 중으로 보고 기다립니다. `quiet`로 연 세션은 세지 않습니다.

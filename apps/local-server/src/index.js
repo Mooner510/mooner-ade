@@ -69,7 +69,7 @@ import { createInbox } from './orchestration/inbox.js';
 import { createLimits } from './orchestration/limits.js';
 import { createQueue } from './orchestration/queue.js';
 import { createLedger } from './orchestration/ledger.js';
-import { createBlocked } from './orchestration/blocked.js';
+import { NEGLECT, createBlocked } from './orchestration/blocked.js';
 import { createAccess, extraFolder, scopeOf, withinScope } from './orchestration/access.js';
 import { createClaims } from './orchestration/claims.js';
 import { createNotes } from './orchestration/notes.js';
@@ -800,6 +800,7 @@ const orchRunners = createRunners({ store: orchStore, host: {
   reach: async orchId => { const scope = await scopeOf({ settings: orchSettings, config: await orchStore.config(orchId) }); return [...scope.projects, ...scope.devFolders]; },
   headOf: root => taskHead(root),
   findTask: (orchId, token) => orchLedger.usable(orchId, token),
+  addSteps: (orchId, taskId, list, owner) => orchLedger.addSteps(orchId, taskId, list, owner),
   linkTask: (orchId, taskId, runnerId, options) => orchLedger.link(orchId, taskId, runnerId, options),
   createTask: (orchId, args, options) => orchLedger.upsert(orchId, args, options),
   stepsText: (orchId, taskId) => orchLedger.stepsText(orchId, taskId),
@@ -816,6 +817,7 @@ const orchLedger = createLedger({ store: orchStore, host: { keepMs: async orchId
   mail: caller => orchRunners.mailAtStep(caller),
   // What a finished session adds to its topic (orchestration/topics.js).
   closeout: (caller, input, options) => orchRunners.closeout(caller, input, options),
+  topicOutcome: (orchId, topicId, line) => orchRunners.topics.outcome(orchId, topicId, line),
   // A task's reason to wait changed: its card for the user and its recheck follow (orchestration/blocked.js).
   blocked: (orchId, taskId, before, extra) => orchBlocked.sync(orchId, taskId, before, extra),
   // The commits a runner made for its task, from its own folder (its worktree, or the project folder); diffs are read from the project folder later.
@@ -832,7 +834,9 @@ const orchLedger = createLedger({ store: orchStore, host: { keepMs: async orchId
   // The spending rules that hold right now, and the work that was put off.
   spending: async orchId => ({ stops: (await orchLimits.view(orchId)).stops, queue: await orchQueue.board(orchId) }),
   // What the context work costs and saves (orchestration/stats.js): on the board unless the context rules are off.
-  efficiency: async orchId => orchSettings.contextMode === 'off' ? {} : { efficiency: await orchRunners.efficiency(orchId).catch(() => undefined) } } });
+  efficiency: async orchId => orchSettings.contextMode === 'off' ? {} : { efficiency: await orchRunners.efficiency(orchId).catch(() => undefined) },
+  // The topics' names (orchestration/topics.js), for the board's cards.
+  topicNames: orchId => orchRunners.topics.list(orchId) } });
 // The user's standing rules for every orchestrator (orchestration/rules.js): only the user changes them; an orchestrator proposes, the user applies from a card.
 // Every orchestrator's prompt starts with them (chat-prompt.js), as they are when its chat starts.
 const orchRules = createRules({ file: path.join(dataRoot, 'orchestration', 'rules.json'), changed: () => orchChanged() });
@@ -871,7 +875,6 @@ const orchClaims = createClaims({ root: path.join(dataRoot, 'orchestration'), st
     return withinScope(folder, { settings: orchSettings, config: await orchStore.config(orchId) }, [runner.root, runner.cwd, state?.worktreeInfo?.path, ...(state?.addDirs ?? []), ...(project ? [path.join(project.directory, 'worktrees')] : [])].filter(Boolean));
   },
   note: (orchId, key, line) => orchRunners.waker.note(orchId, key, line),
-  notice: (orchId, notice) => orchInbox.notify(orchId, notice),
   changed: orchChanged
 } });
 // What an orchestrator answered in words only goes on the board as a finished task with one report (orchestration/autopost.js).
@@ -1031,7 +1034,7 @@ const schedRoute = createSchedRoutes({ store: schedStore, executor: schedExecuto
 setInterval(() => { if (orchRunners.live()) void orchRunners.tick().catch(() => {}); void orchRunners.thinSessions().catch(() => {}); void orchLimits.tick().catch(() => {}); }, 60_000).unref();
 setInterval(() => void orchRunners.sweep().catch(() => {}), 3_600_000).unref(); // parked runners past their keep time are retired
 setInterval(() => void orchLedger.sweep().catch(() => {}), 3_600_000).unref(); // closed tasks past their keep time (tasks.keepDays) are removed for good
-setInterval(() => void orchBlocked.sweep().catch(() => {}), 3_600_000).unref(); // a task that waits with no reason is marked and told to its orchestrator
+setInterval(() => void orchBlocked.sweep().catch(() => {}), NEGLECT.everyMs).unref(); // a task that waits with no reason, or is open with nobody on it, is marked and told to its orchestrator
 
 // A chat is busy while it answers, waits for an approval or still runs a background subagent.
 const chatBusy = chat => chat.busy();
@@ -2274,6 +2277,12 @@ async function route(action, input, project, plugin = null) {
       }
       return {};
     }
+    case 'chat/chrome': {
+      const chat = project.chats.get(input.id);
+      if (!chat) throw fault('NOT_FOUND', '채팅을 찾을 수 없습니다.', 404);
+      await chat.setChrome(input.chrome);
+      return {};
+    }
     case 'chat/plan-handoff': {
       const chat = project.chats.get(input.id);
       if (!chat) throw fault('NOT_FOUND', '채팅을 찾을 수 없습니다.', 404);
@@ -2428,7 +2437,8 @@ async function route(action, input, project, plugin = null) {
       const { root, target } = await resolveIdeTarget(requested, roots);
       if (action === 'ide/resolve') {
         const stat = await fs.stat(target).catch(() => null), open = openChoices(target, stat); // `open`: whether the menu may offer the browser and the default program
-        if (input.editor !== true || !stat) return { path: target, open }; // no "open in ADE" for a file that is not there (a dead tab saying it was deleted)
+        if (!stat) return { path: target, open, missing: true }; // the menu then says so instead of offering editors that cannot open it
+        if (input.editor !== true) return { path: target, open }; // no "open in ADE" for a file that is not there (a dead tab saying it was deleted)
         const relative = path.relative(workspace.root, target);
         if (!relative) return { path: target, open };
         const inProject = relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative);
@@ -2841,8 +2851,9 @@ async function pluginApi(client, action, input, { confirmed = false } = {}) {
   if (!request) throw fault('NOT_FOUND', '이 플러그인 API 버전에서는 지원하지 않는 작업입니다.', 404);
   // The scheduler is the remote plugin's on any version (its own allow-list decides what a device may do), another plugin's from API v4 on.
   if (action.startsWith('sched/') && plugin !== 'mooner-remote' && !(client.apiVersion >= 4) && !internal) throw fault('NOT_FOUND', '이 플러그인 API 버전에서는 지원하지 않는 작업입니다.', 404);
+  // The remote plugin opens what a person asks for on a phone or another PC: it has the PC's own limits (per project, in all), not a plugin's.
   const max = workspaceContract.limits.terminals;
-  if (action === 'terminal/open' && pluginTerminals(plugin) >= max) throw fault('TERMINAL_LIMIT', `플러그인은 터미널을 최대 ${max}개까지 열 수 있습니다.`);
+  if (action === 'terminal/open' && plugin !== 'mooner-remote' && pluginTerminals(plugin) >= max) throw fault('TERMINAL_LIMIT', `플러그인은 터미널을 최대 ${max}개까지 열 수 있습니다.`);
   // A remote device that opened a `!` card asks for its live output (and stops asking when it closes the card): what the run has printed so far comes back, the rest as events.
   // The page turns data saving on or off for its session (always before it subscribes; lazy-output.js).
   if (action === 'session/lazy') {

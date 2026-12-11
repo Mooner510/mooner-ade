@@ -261,6 +261,16 @@ test('signed in with a Hub that cannot be read: a plugin that only names GitHub 
   assert.deepEqual(github.calls, []);
   await assert.rejects(env.manager.checkUpdates('ghonly'), { code: 'HUB_BUSY' });
   assert.deepEqual(github.calls, []);
+  // Not shown as checked and up to date (what a phone's plugin page read as "nothing new"): it says it could not be checked, and why.
+  const update = env.plugin('ghonly').update;
+  assert.equal(update.status, 'error');
+  assert.equal(update.available, false);
+  assert.match(update.error, /Hub의 플러그인 목록을 받지 못해/);
+  // Once the Hub answers again, the plugin is asked of GitHub as before (this spy fails) and the Hub's note goes away.
+  env.fake.unavailable = false;
+  await env.manager.runUpdateRound();
+  assert.deepEqual(github.calls.map(call => call.id), ['ghonly']);
+  assert.doesNotMatch(env.plugin('ghonly').update.error ?? '', /Hub의 플러그인 목록/);
 });
 
 test('signing in: the browser is sent to the Hub\'s page, the code is shown until it is approved, then the list and updates are fetched', async t => {
