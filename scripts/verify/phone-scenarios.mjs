@@ -77,8 +77,14 @@ export async function sendChat(page, text, adb = null) {
   await page.waitFor(`!document.querySelector('.chat-send.stop') && document.querySelector(${JSON.stringify(COMPOSER)}) && !document.querySelector(${JSON.stringify(COMPOSER)}).disabled`, 60000, '이전 응답이 끝나고 입력창이 열림');
   const typed = async () => (await composerValue(page)).includes(text);
   if (adb) {
-    for (let attempt = 0; attempt < 2 && !await typed(); attempt++) { await page.tap(COMPOSER); await sleep(700); adb.typeText(text); await sleep(500); }
-    if (!await typed()) { await page.ev(`document.querySelector(${JSON.stringify(COMPOSER)}).focus()`); await page.insertText(text); await sleep(300); }
+    // One real typing only: typing it again on top of a keyboard that is slow or capitalised the first letter (an emulator's Gboard does) doubles the text.
+    // When what the keyboard put in is not the text, the composer is emptied and the text is inserted directly.
+    await page.tap(COMPOSER); await sleep(700); adb.typeText(text); await sleep(1200);
+    if (!await typed()) {
+      await page.ev(`const t = document.querySelector(${JSON.stringify(COMPOSER)}); t.focus(); t.select();`); await sleep(150);
+      await page.pressKey('Backspace', 'Backspace', 8); await sleep(250);
+      await page.insertText(text); await sleep(300);
+    }
   } else {
     // The composer re-renders when the previous turn ends and can lose focus right after: focus again and retry until the text is in.
     for (let attempt = 0; attempt < 4 && !await typed(); attempt++) { await page.ev(`const t = document.querySelector(${JSON.stringify(COMPOSER)}); t.focus(); t.select?.();`); await sleep(200); await page.insertText(text); await sleep(300); }

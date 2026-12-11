@@ -159,8 +159,9 @@ ADE, 그다음 플러그인이다. 앱 변경은 없다(페이지 CSP는 매니�
 원격 화면은 PC 창과 같은 기능을 쓴다. 허용 목록(`remote/lib/dispatch.js`)에서 빠진 것은 다음뿐이다.
 
 - PC 창 자체에 작용하는 것: 프로젝트 닫기, 창의 서랍·포커스·열린 목록(`ui`, `app/state`의 `state`), 시스템 폴더 선택 창, IDE 열기(`ide/open`).
-- AI 계정의 로그인과 키(`agent-accounts/*`의 로그인·추가·가져오기). 프롬프트 캐시 유지 시간(`agent-accounts/cache-ttl`)은 바꿀 수 있다.
+- AI 계정의 로그인과 키(`agent-accounts/*`의 로그인·추가·가져오기)와 계정 편집(`default`, `update`, `remove`, `refresh`, `discover`). 설정의 AI 툴은 계정 목록을 읽기 전용으로 보이고(편집 줄은 `can()`이 거짓이면 숨는다) 채팅마다 쓰는 계정만 채팅 상태바에서 바꾼다. 프롬프트 캐시 유지 시간(`agent-accounts/cache-ttl`)은 바꿀 수 있다.
 - 플러그인 설치·승인·비밀값, PC 창이 Hub와 맞추는 사용량 장부(`usage/ledger/*`), 검증용 요청.
+- 계약(`apps/plugin-api/v1/workspace.js`, `workspace-requests.json`)에 없는 필드, 이벤트, 상태 키는 조용히 떨어진다. 웹이 새로 쓰는 것은 계약에도 같이 더하고 `tests/remote-contract-gaps.test.mjs` 꼴로 확인한다(턴의 바뀐 파일 카드와 파일 되돌리기, 라이브 비용, 컨텍스트 방식, 스케줄러 결과 조치 등이 이 때문에 폰에서 빠졌었다).
 - 보기 권한 기기의 비밀 파일 경로(`.env`, 키 파일 등). 메시지 전용(`peer`) 기기는 버스만 쓴다.
 
 터미널 수는 PC와 같다(프로젝트마다 32개, 전체 128개). 플러그인 콘솔 탭(관리자 셸, 서버 셸)도 원격에서 열린다(docs/PLUGINS.md "콘솔 탭").

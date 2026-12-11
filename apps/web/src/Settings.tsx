@@ -401,7 +401,8 @@ function ChatAuthSettings({ agent }: { agent: KeyAgent }) {
   const setMessage = (text: string) => setNote(text ? { text } : null);
   const fail = (error: Error) => setNote({ text: error.message, error: true });
   const reload = () => api<AgentAccounts>('agent-accounts/status').then(setStatus, fail);
-  const find = () => { setFinding(true); void api<Discovered[]>('agent-accounts/discover', { agent }).then(setFound, fail).finally(() => setFinding(false)); };
+  // A remote device only reads the list (agent-accounts/status): adding, changing and finding accounts is on the PC (docs/REMOTE_UI.md), so no ask goes out for them.
+  const find = () => { if (isRemote) return; setFinding(true); void api<Discovered[]>('agent-accounts/discover', { agent }).then(setFound, fail).finally(() => setFinding(false)); };
   useEffect(() => { setFound(null); setLogin(null); setAdding(false); void reload(); find(); }, [agent]); // eslint-disable-line react-hooks/exhaustive-deps
   // The sign-in runs in the CLI on the server; the page follows it until the browser is done.
   useEffect(() => {
@@ -423,11 +424,12 @@ function ChatAuthSettings({ agent }: { agent: KeyAgent }) {
   const remove = (account: AgentAccount) => { setConfirming(null); void act('agent-accounts/remove', { id: account.id, force: true }, '지웠습니다.').then(find); };
   const importFound = (item: Discovered) => item.action === 'login' ? startLogin(item.email) : void api<AgentAccount>('agent-accounts/import', { agent, source: item.source }).then(added => { setMessage(`${added.label}을(를) 추가했습니다.`); void reload(); find(); }, fail);
   const saveName = (id: string) => { if (!renaming?.label.trim()) return; void act('agent-accounts/update', { id, label: renaming.label }, '이름을 바꿨습니다.'); setRenaming(null); };
-  const accountsList = entry?.accounts ?? [];
+  const accountsList = entry?.accounts ?? [], editable = !isRemote || can('agent-accounts/default');
   return <>
     <h4 className="setting-group">채팅 계정</h4>
     <Row title="새 채팅 시작 계정" hint="새로 만드는 채팅이 이 계정으로 시작합니다. 열려 있는 채팅은 바뀌지 않고, 채팅마다 상태바에서 따로 바꿀 수 있습니다.">
-      {entry && <Dropdown label={`${agentNames[agent]} 새 채팅 시작 계정`} value={entry.defaultId}
+      {entry && !editable && <span>{accountsList.find(account => account.id === entry.defaultId)?.label ?? ''}</span>}
+      {entry && editable && <Dropdown label={`${agentNames[agent]} 새 채팅 시작 계정`} value={entry.defaultId}
         options={accountsList.map(account => ({ value: account.id, label: account.label, hint: accountDetail(account) }))}
         onChange={value => void act('agent-accounts/default', { id: value }, '새 채팅부터 이 계정으로 시작합니다.')} />}
     </Row>
@@ -444,7 +446,7 @@ function ChatAuthSettings({ agent }: { agent: KeyAgent }) {
           : <span className="account-text"><strong>{account.label}</strong><small>{account.locked ? '키체인 잠김' : accountDetail(account) || ' '}</small></span>}
         {entry?.defaultId === account.id && <span className="account-badge">새 채팅</span>}
         {(use[account.id] ?? 0) > 0 && <span className="account-badge muted">채팅 {use[account.id]}</span>}
-        {account.kind !== 'cli' && <>
+        {!isRemote && account.kind !== 'cli' && <>
           {account.kind !== 'key' && <IconButton icon="refresh" label="계정 정보 다시 읽기" onClick={() => void act('agent-accounts/refresh', { id: account.id }, '계정 정보를 다시 읽었습니다.')} />}
           <IconButton icon="edit" label="이름 바꾸기" onClick={() => setRenaming({ id: account.id, label: account.label })} />
           <IconButton icon="x" label="지우기" onClick={() => setConfirming(account.id)} />
@@ -456,11 +458,12 @@ function ChatAuthSettings({ agent }: { agent: KeyAgent }) {
         </span>}
       </div>)}
     </div>
-    <div className="account-actions">
+    {isRemote && <p className="setting-note">계정을 추가하거나 바꾸는 일은 PC에서 합니다. 채팅마다 쓰는 계정은 채팅 상태바에서 바꿀 수 있습니다.</p>}
+    {!isRemote && <div className="account-actions">
       {agent === 'cursor' && <small className="setting-note">Cursor 로그인은 이 PC에 하나라서 다른 Cursor 계정은 그 계정의 API 키로 추가합니다.</small>}
       {source.login && <button type="button" className="set-btn" disabled={login?.state === 'waiting'} onClick={() => startLogin()}><span className="icon material-symbols-outlined" aria-hidden="true">add</span>{source.login} 추가</button>}
       <button type="button" className="set-btn" onClick={() => setAdding(!adding)} aria-expanded={adding}><span className="icon material-symbols-outlined" aria-hidden="true">key</span>API 키 추가</button>
-    </div>
+    </div>}
     {adding && <Row title="API 키" hint={`${source.where}에서 발급받으세요. 끝 4자리만 표시합니다.`}>
       <input value={keyLabel} placeholder="이름 (선택)" maxLength={60} aria-label="키 이름" onChange={event => setKeyLabel(event.target.value)} />
       <input type="password" value={key} placeholder={source.placeholder} autoComplete="off" spellCheck={false} aria-label={`${agentNames[agent]} API 키`}
@@ -487,7 +490,7 @@ function ChatAuthSettings({ agent }: { agent: KeyAgent }) {
       </>}
       {login.state !== 'waiting' && <div className="account-login-row end"><button type="button" className="set-btn" onClick={() => setLogin(null)}>닫기</button></div>}
     </div>}
-    <div className="account-found">
+    {!isRemote && <div className="account-found">
       <div className="account-found-head"><strong>이 PC에서 찾은 계정</strong><IconButton icon="refresh" label="다시 찾기" busy={finding} onClick={find} /></div>
       {found && !found.length && <p className="account-empty">이 PC에서 찾은 계정이 없습니다.</p>}
       {found?.map(item => <div key={item.source} className="account-item">
@@ -497,8 +500,8 @@ function ChatAuthSettings({ agent }: { agent: KeyAgent }) {
           : item.kind === 'cli' ? <span className="account-badge muted">CLI 로그인</span>
           : item.action && <button type="button" className="set-btn" disabled={item.action === 'login' && login?.state === 'waiting'} title={item.action === 'login' ? '이 폴더의 로그인은 몇 시간마다 바뀌어 그대로 가져올 수 없습니다. 같은 계정으로 한 번 더 승인하면 추가됩니다.' : undefined} onClick={() => importFound(item)}>{item.action === 'login' ? '로그인해서 추가' : '추가'}</button>}
       </div>)}
-    </div>
-    {agent === 'claude' && <Row title="프롬프트 캐시 유지 시간" hint="자동은 CLI 기본값(API 키는 5분, 구독 로그인은 1시간)을 따릅니다. 1시간은 캐시 쓰기 요금이 입력의 2배(5분은 1.25배)지만 오래 쉬었다 이어도 캐시를 씁니다. 다음에 시작하는 채팅부터 적용합니다.">
+    </div>}
+    {agent === 'claude' && (!isRemote || can('agent-accounts/cache-ttl')) && <Row title="프롬프트 캐시 유지 시간" hint="자동은 CLI 기본값(API 키는 5분, 구독 로그인은 1시간)을 따릅니다. 1시간은 캐시 쓰기 요금이 입력의 2배(5분은 1.25배)지만 오래 쉬었다 이어도 캐시를 씁니다. 다음에 시작하는 채팅부터 적용합니다.">
       {status && <Dropdown label="프롬프트 캐시 유지 시간" value={status.cacheTtl ?? 'auto'}
         options={[{ value: 'auto', label: '자동' }, { value: '5m', label: '5분 강제' }, { value: '1h', label: '1시간 강제' }]}
         onChange={value => void api<AgentAccounts>('agent-accounts/cache-ttl', { cacheTtl: value as CacheTtl }).then(setStatus, fail)} />}
@@ -741,7 +744,7 @@ export function ThemePicker({ value, onChange }: { value: ThemeId; onChange(id: 
 
 const mobileCategories: { label: string; sections: Section[] }[] = [
   { label: '환경', sections: ['appearance', 'terminal', 'status'] },
-  { label: '작업 도구', sections: ['ai', 'chat', 'git', 'wakatime', 'keys', 'plugins'] },
+  { label: '작업 도구', sections: ['ai', 'chat', 'orchestration', 'scheduler', 'git', 'wakatime', 'keys', 'plugins'] },
   { label: '지원', sections: ['feedback', 'about'] }
 ];
 
@@ -946,7 +949,7 @@ export function SettingsModal({ settings, onChange, onClose, initialSection, ini
         {searching && <p className="search-empty">일치하는 설정이 없습니다.</p>}
         {shown('appearance') && <SectionFrame label="외관" searching={searching}>
           <Group title="전체">
-            <Row title="색 테마" hint="화면, 터미널, diff에 함께 적용됩니다. 이름에 올리면 오른쪽 미리보기가 그 테마로 바뀝니다. 기본 다크가 아닌 다크 테마는 Chat 화면만 더 어둡게 할 수 있습니다." preview="theme">
+            <Row title="색 테마" hint={`화면, 터미널, diff에 함께 적용됩니다. ${narrow ? '' : '이름에 올리면 오른쪽 미리보기가 그 테마로 바뀝니다. '}기본 다크가 아닌 다크 테마는 Chat 화면만 더 어둡게 할 수 있습니다.`} preview="theme">
               <ThemePicker value={settings.theme} onChange={value => set('theme', value)} />
               {narrow && appearance && <details className="settings-inline-preview">
                 <summary>테마 미리 보기</summary>
