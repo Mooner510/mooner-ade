@@ -37,7 +37,7 @@ import { chatGit, digestEvents, finishLine, finishPolicy, hasRemotes, judge, sta
 import { refreshUserToken, sharedPushLogin } from '../git-auth.js';
 import { LIMITS, effective } from './settings.js';
 import { extraFolder, projectFolder } from './access.js';
-import { knowledgeLine, knowledgeView } from './knowledge.js';
+import { knowledgeLookup, knowledgeView, lookupLine, lookupQuery, lookupView } from './knowledge.js';
 // runner_start's project for work outside every project (host.scratch: <data>/orchestration/scratch/<orchestrator id>).
 export const SCRATCH = 'scratch';
 import { defineTool, toolsFor } from './tools.js';
@@ -790,7 +790,7 @@ export function createRunners({ store, host, now = Date.now, newId = randomUUID,
       const startHead = repo ? await Promise.resolve(host.headOf?.(root)).catch(() => null) : null;
       const runner = { id, orchId, chatId: id, projectId: project.id, root, cwd: root, agent, ...picked, account, title, task: clip(task, 400), state: 'live', startedAt: now(), turns: 0, costUsd: 0, ...(topic && { topicId: topic.id }), ...(startHead && { startHead }), ...(worktree && { worktree: true }), ...(addDirs.length && { addDirs }), ...(compactWindow !== undefined && { compactWindow }), ...(agent === 'claude' && { idleCompact: rules.compact.idle }) };
       await store.mutate(orchId, draft => { draft.runners.push(runner); });
-      let budget;
+      let budget, lookup;
       if (taskId) await host.linkTask(orchId, taskId, id);
       byChat.set(key(project.id, id), { orchId, runnerId: id });
       try {
@@ -805,7 +805,9 @@ export function createRunners({ store, host, now = Date.now, newId = randomUUID,
         if (args.artifact === true && agent === 'claude') await chat.setArtifact?.();
         await guard(orchId, chat);
         if (costed(agent)) budget = await grant(orchId, runner, chat, budgetUsd);
-        const know = knowledgeLine(rules.knowledge), steps = taskId ? await host.stepsText?.(orchId, taskId).catch(() => '') ?? '' : '';
+        // ADE searches the knowledge store for the task itself (knowledge.js knowledgeLookup); without an answer the runner is told to search.
+        lookup = await knowledgeLookup(rules.knowledge, lookupQuery(named, task), { root }).catch(() => null);
+        const know = lookupLine(rules.knowledge, lookup), steps = taskId ? await host.stepsText?.(orchId, taskId).catch(() => '') ?? '' : '';
         // With a topic the session starts from its layers (the project's notes in full, what is understood, the state now); without, from the start of the notes.
         // What the notes said when it started is kept either way (`notesSeen`): a later message of the orchestrator tells it only when they changed.
         const pack = topic ? await packFor(orchId, runner, topic, task) : null, excerpt = await host.excerpt?.(root).catch(() => '') ?? '', notes = pack ? '' : excerpt;
@@ -832,7 +834,7 @@ export function createRunners({ store, host, now = Date.now, newId = randomUUID,
       if (reason) await store.journal(orchId, { kind: 'decision', text: `${title}: ${picked.model ?? ''} ${picked.effort ?? ''}`.replace(/\s+/g, ' ').trim() + ` (${reason})`, ...(taskId && { task: taskId }) });
       host.changed();
       const where = chat.state().worktreeInfo?.path;
-      return { runner: id, ...(taskId && { task: taskId }), project: root, agent, ...(budget && { budget }), model: chat.state().model ?? picked.model ?? null, effort: chat.state().effort ?? picked.effort ?? null, permissionMode: chat.state().permissionMode,
+      return { runner: id, ...(taskId && { task: taskId }), project: root, agent, ...(budget && { budget }), ...(lookup && { knowledge: lookupView(lookup) }), model: chat.state().model ?? picked.model ?? null, effort: chat.state().effort ?? picked.effort ?? null, permissionMode: chat.state().permissionMode,
         ...(topic && { topic: { id: topic.id, title: topic.title, ...(topic.created && { created: true, definition: NEW_TOPIC }) } }), ...(args.topic !== undefined && !topic && { topicNote: 'The context rules are off for this project (contextMode), so the topic was not used.' }),
         worktree: worktree ? where || true : false, ...(addDirs.length && { add_dirs: addDirs }), compact_window: compactWindow === undefined ? 'not adjustable for this agent' : compactWindow === 0 ? 'off' : compactWindow,
         ...(rule !== 'auto' && args.worktree !== undefined && args.worktree !== worktree && { worktreeRule: `The user fixed this project to "${rule}": that wins over what you asked for.` }),
@@ -881,14 +883,17 @@ export function createRunners({ store, host, now = Date.now, newId = randomUUID,
       const linked = taskId ? await host.linkTask(orchId, taskId, runner.id) : undefined;
       // What changed since the runner last read it: the topic (note, above: the understanding and the sessions that ended meanwhile) and the project's notes (here, only when they differ from what it was handed).
       const notes = await host.excerpt?.(runner.root).catch(() => '') ?? '', fresh = seen(notes) !== runner.notesSeen;
-      const how = await deliver(orchId, runner, [note, text, steps, args.new_task !== undefined ? knowledgeLine((await config(orchId)).effective.knowledge) : '', fresh && notes ? `${NOTES_CHANGED}\n${notes}` : ''].filter(Boolean).join('\n\n'), { impact: args.impact });
+      // New work on a new task: the knowledge store is searched for it as at a start.
+      const knowledge = args.new_task !== undefined ? (await config(orchId)).effective.knowledge : undefined;
+      const lookup = knowledge ? await knowledgeLookup(knowledge, lookupQuery(args.new_task?.title, text), { root: runner.root }).catch(() => null) : null;
+      const how = await deliver(orchId, runner, [note, text, steps, knowledge ? lookupLine(knowledge, lookup) : '', fresh && notes ? `${NOTES_CHANGED}\n${notes}` : ''].filter(Boolean).join('\n\n'), { impact: args.impact });
       if (fresh) await patch(orchId, runner.id, { notesSeen: seen(notes) });
       // New work: what it reported about the last one is no longer its word on this one. A message held for a working runner is not new work yet.
       if (how !== 'queued') await store.mutate(orchId, draft => { const item = draft.runners.find(found => found.id === runner.id); if (item) { delete item.report; item.state = 'live'; } });
       // What it was given to do now (the result card's 맡긴 일): the start's words were shown for every later round of work on the task.
       if (taskId) await patch(orchId, runner.id, { task: clip(text, 400) });
       if (runner.state !== 'live' || taskId || runner.report) host.changed();
-      return { runner: runner.id, status: how, ...(taskId && { task: taskId }), ...(budget && { budget }), ...(revived && { continued: revived }), ...leftNote(linked?.left ?? []),
+      return { runner: runner.id, status: how, ...(taskId && { task: taskId }), ...(budget && { budget }), ...(lookup && { knowledge: lookupView(lookup) }), ...(revived && { continued: revived }), ...leftNote(linked?.left ?? []),
         ...(how === 'queued' ? { note: `It works, so ADE did not break into its turn: it reads this in the result of its next task_step or at the start of its next turn, and ADE folds it in as an amendment after ${MAIL.delayMs / 60_000} minutes at the latest. Do not send it again. (impact "stops" goes in at once.)` }
           : args.new_task !== undefined ? { note: ONE_RUNNER_WHY } : {}) };
     },
