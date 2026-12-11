@@ -123,7 +123,10 @@ export type Efficiency = {
   topics: EfficiencyTopic[];
   signals: { id: string; level: 'warn'; text: string; topic?: string }[];
 };
-export type Board = { efficiency?: Efficiency; id: string; rev: number; topics?: { id: string; title: string; taskIds: string[] }[]; tasks: OrchTask[]; runners: BoardRunner[]; reports: ReportHead[]; unread?: { reports: string[]; tasks: string[] }; projects: BoardProject[]; claims: BoardClaim[]; stops: BoardStop[]; queue: BoardJob[]; decisions: { at: number; text: string; task?: string }[]; totals: { costUsd: number; turns: number } };
+// A card the user was asked (the ledger's ask, inbox.js): what was asked, what they answered, and what the orchestrator says that answer settled (ledger.js decide).
+export type BoardAsk = { id: string; kind?: string; state: 'open' | 'queued' | 'answered' | 'dismissed'; taskId?: string; about?: string; question: string; answer?: string[]; at: number; closedAt?: number;
+  settled?: { text: string; at: number; picked?: { report: string; blocks: number[] } } };
+export type Board = { efficiency?: Efficiency; id: string; rev: number; asks?: BoardAsk[]; topics?: { id: string; title: string; taskIds: string[] }[]; tasks: OrchTask[]; runners: BoardRunner[]; reports: ReportHead[]; unread?: { reports: string[]; tasks: string[] }; projects: BoardProject[]; claims: BoardClaim[]; stops: BoardStop[]; queue: BoardJob[]; decisions: { at: number; text: string; task?: string }[]; totals: { costUsd: number; turns: number } };
 // One copy of each board for the whole window: the sidebar (its task rows) and the screen (the selected task) read the same one, and a change
 // of the orchestration state is one request for both (the second caller sees the first one's request for that state still on its way).
 const boards = new Map<string, Board>(), loading = new Map<string, OrchState>(), boardListeners = new Set<() => void>();

@@ -13,8 +13,9 @@ import { useFolds } from './Decisions';
 import { Now, SeatChip, TopicChips, topicTint, hm as when } from './TopicParts';
 import { nowOf } from './TopicBoard';
 import { ContentTab, StepsTab } from './WorkTabs';
+import { ProgressStrip } from './Progress';
 import type { LaterApi, useSeen } from './topics-data';
-import { parseBrief, reportOf, roundOf, seatOf, seatTask, stepsOf, SUB_LABEL, type SubState, type Topic, type Turn } from './topics';
+import { doneLines, parseBrief, reportOf, roundOf, seatOf, seatTask, stepsOf, SUB_LABEL, type SubState, type Topic, type Turn } from './topics';
 import type { Board, Orchestrator } from './store';
 
 // The ids the rest of the screen still uses to open a topic (topic-nav.ts NavTab): what waits on the user ('turn') is under 단계, a result already checked
@@ -49,6 +50,7 @@ export const TopicView = memo(function TopicView({ orch, board, topic: whole, ta
   const tasks = whole.subs.filter(sub => sub.task), verdict = only?.task ? reportOf(board, only.task.id)?.verdict : undefined;
   const brief = useMemo(() => parseBrief(topic.record?.understanding ?? ''), [topic.record?.understanding]);
   const live = topic.turns.filter(turn => !turn.later);
+  const done = useMemo(() => doneLines(topic, brief, board, Boolean(only)), [topic, brief, board, only]);
   const round = roundOf(stepsOf(topic)), seat = seatOf(topic);
   // One card open at a time (Decisions.tsx useFolds); a notice that was clicked opens its card even if it was put off.
   const folds = useFolds(topic.turns), unfold = folds.set;
@@ -81,6 +83,8 @@ export const TopicView = memo(function TopicView({ orch, board, topic: whole, ta
     </nav>}
     {only?.task && tasks.length > 1 && <section className="tp-taskbox" aria-label="이 작업"><h4>이 작업 <small>{SUB_LABEL[only.state]}</small></h4>{(verdict || only.task.summary || only.line) && <p>{verdict || only.task.summary?.split('\n')[0] || only.line}</p>}</section>}
     {def && <p className="tp-lede">{def}</p>}
+    {/* Where the work stands, always in sight: whose turn it is, what is being done, what has come out of it (Progress.tsx). */}
+    <ProgressStrip topic={topic} board={board} done={done} onTab={onTab} />
     {/* The step the work is on is a line of progress: when something waits on the user (a decision, a new result) that comes first and the step is left to the 단계 tab. */}
     {!live.length && <div className="tp-stat">
       <Now topic={topic} line={nowOf(topic)} />
@@ -91,7 +95,7 @@ export const TopicView = memo(function TopicView({ orch, board, topic: whole, ta
       </button>)}
     </div></div>
     <div className="tp-panel" id="tp-panel" role="tabpanel" aria-labelledby={`tp-tab-${tab}`} tabIndex={0}>
-      {tab === 'ov' && <ContentTab topic={topic} brief={brief} board={board} narrowed={Boolean(only)} />}
+      {tab === 'ov' && <ContentTab topic={topic} brief={brief} board={board} narrowed={Boolean(only)} orch={orch} settings={settings} onTab={onTab} />}
       {tab === 'tk' && <StepsTab topic={topic} board={board} deck={deck} folds={folds} onRunner={onRunner} />}
     </div>
   </div>;

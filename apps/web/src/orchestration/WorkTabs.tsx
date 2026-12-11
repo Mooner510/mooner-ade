@@ -6,8 +6,11 @@ import { Icon } from '../Icon';
 import { ModelTag } from './Board';
 import { TurnList, type DeckProps, type Folds } from './Decisions';
 import { waitWords } from './TopicParts';
+import type { Settings } from '../Editor';
+import { DecisionChain } from './Progress';
+import { chainOf, taskIdsOf } from './decision-chain';
 import { doneLines, roundOf, stepsOf, type Brief, type DoneLine as Line, type Topic, type Turn, type WorkStep } from './topics';
-import type { Board, BoardRunner, OrchTask } from './store';
+import type { Board, BoardRunner, OrchTask, Orchestrator } from './store';
 
 const SHOWN = 5;
 // The day of a line, as the mockup writes it: 12-10.
@@ -18,14 +21,17 @@ function List({ lines, kind, label }: { lines: Line[]; kind: 'done' | 'open' | '
 }
 
 // 내용: what the work is (the definition sits above the tabs), what is in place, what is left (the orchestrator's ## Next, then ## Open), what the user decided.
-export const ContentTab = memo(function ContentTab({ topic, brief, board, narrowed }: { topic: Topic; brief: Brief; board: Board; narrowed: boolean }) {
+export const ContentTab = memo(function ContentTab({ topic, brief, board, narrowed, orch, settings, onTab }: { topic: Topic; brief: Brief; board: Board; narrowed: boolean; orch: Orchestrator; settings: Settings; onTab(tab: 'ov' | 'tk'): void }) {
   const [all, setAll] = useState(false);
   const done = useMemo(() => doneLines(topic, brief, board, narrowed), [topic, brief, board, narrowed]);
   const left: Line[] = [...brief.next, ...brief.open].map(text => ({ text }));
-  const mine: Line[] = brief.decided.filter(item => item.by === 'me').map(item => ({ text: item.text }));
-  if (!done.length && !left.length && !mine.length) return <p className="tp-calm">첫 일이 끝나면 오케스트레이터가 이 작업을 정리해 여기를 채워요.</p>;
+  // The user's decisions as the ledger holds them (their words, what they chose) come first; the overview's own list stands in only while there are none.
+  const chained = useMemo(() => chainOf(board.asks, taskIdsOf(topic)).length > 0, [board.asks, topic]);
+  const mine: Line[] = chained ? [] : brief.decided.filter(item => item.by === 'me').map(item => ({ text: item.text }));
+  if (!done.length && !left.length && !mine.length && !chained) return <p className="tp-calm">첫 일이 끝나면 오케스트레이터가 이 작업을 정리해 여기를 채워요.</p>;
   const shown = all ? done : done.slice(0, SHOWN), more = done.length - SHOWN;
   return <article className="wd-doc" aria-label="내용">
+    {chained && <DecisionChain topic={topic} board={board} orch={orch} settings={settings} onTab={onTab} />}
     <section className="tp-sec"><h3>되어 있는 것</h3>
       {done.length ? <><List lines={shown} kind="done" label="되어 있는 것" />
         {more > 0 && <button type="button" className="wd-more" aria-expanded={all} onClick={() => setAll(value => !value)}>{all ? '최근 것만 보기' : `이전 ${more}개 더 보기`}</button>}</>
