@@ -38,9 +38,8 @@ const updates = {
   prefs: () => ipcRenderer.invoke('ade:get-update-prefs'),
   setPrefs: patch => ipcRenderer.invoke('ade:set-update-prefs', patch && typeof patch === 'object' ? { ...patch } : {}),
   status: () => ipcRenderer.invoke('ade:update-status'),
-  preBuildStatus: () => ipcRenderer.invoke('ade:pre-build-status'),
-  installPreBuild: () => ipcRenderer.invoke('ade:install-pre-build'),
-  installOfficialBuild: () => ipcRenderer.invoke('ade:install-official-build'),
+  preBuildStatus: branch => ipcRenderer.invoke('ade:pre-build-status', typeof branch === 'string' ? branch : undefined),
+  setPreFollow: branch => ipcRenderer.invoke('ade:set-pre-follow', typeof branch === 'string' ? branch : null),
   apply: () => ipcRenderer.invoke('ade:apply-downloaded-update'),
   skipCountdown: () => ipcRenderer.invoke('ade:skip-restart-countdown'),
   onStatus(listener) {

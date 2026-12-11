@@ -66,6 +66,76 @@ export function pickPreRelease(releases, { asset }) {
 // What the settings button shows: `available` (a build newer than this app), `older` (the build is not newer), `none` (nothing published).
 export const preBuildState = (picked, current) => !picked ? 'none' : isNewer(picked.version, current) ? 'available' : 'older';
 
+// ---- branch builds (settings: branch field, "받기", "이 브랜치 따라가기") ----
+// master's pre build keeps its `pre-` tag (the only one an app without this code reads). Any other branch of this repository is published
+// as `prb-<version>.pre.<run>` with the branch name as the release title, so older apps never take it for master's build. A `pre-` release
+// is always master's (manual branch runs used to share that prefix; each new master build removes them).
+export const BRANCH_TAG_PREFIX = 'prb-';
+// A git branch name as the release title can carry it: no spaces or shell characters, no `..`, no leading `-`, `/` or `.`.
+export function validBranchName(name) {
+  return typeof name === 'string' && name.length > 0 && name.length <= 100 && /^[A-Za-z0-9._/-]+$/.test(name)
+    && !/^[-/.]|[/.]$|\.\.|\/\/|\/\.|\.lock$/.test(name);
+}
+// The branch a pre build was made from, or null when the release is not one.
+export function preBuildBranch(release) {
+  const tag = typeof release?.tag_name === 'string' ? release.tag_name : '';
+  if (tag.startsWith(PRE_TAG_PREFIX)) return 'master';
+  if (tag.startsWith(BRANCH_TAG_PREFIX) && validBranchName(release.name)) return release.name;
+  return null;
+}
+const preVersion = tag => tag.replace(/^pr[eb]-/, '');
+// The newest build of `branch` that carries this platform's zip: { release, version, branch } or null.
+export function pickBranchBuild(releases, { asset, branch }) {
+  let best = null;
+  for (const release of releases ?? []) {
+    if (!release || release.draft || preBuildBranch(release) !== branch) continue;
+    const version = preVersion(release.tag_name);
+    if (!VERSION_PATTERN.test(version) || !isPreBuild(version)) continue;
+    if (!(release.assets ?? []).some(item => item.name === asset)) continue;
+    if (!best || compareVersions(version, best.version) > 0) best = { release: { ...release, assets: release.assets ?? [] }, version, branch };
+  }
+  return best;
+}
+// Whether the newest build of a branch can be installed over the app running now. `currentBranch`: the branch the running build came from
+// (null when unknown or a regular release). `available`: newer. `switch`: not newer, but this app is a pre build of another (or an unknown)
+// branch, and moving to a branch is the one time a lower version is installed. `older`: nothing to take. `none`: no build of that branch.
+export function branchBuildState(picked, current, currentBranch) {
+  if (!picked) return 'none';
+  if (isNewer(picked.version, current)) return 'available';
+  if (picked.version !== current && isPreBuild(current) && currentBranch !== picked.branch) return 'switch';
+  return 'older';
+}
+
+// The pre builds the workflow removes (.github/workflows/pre-build.yml, scripts/pre-builds.mjs): per branch only the newest complete build
+// stays; a branch that no longer exists and a branch build older than `maxAgeMs` go entirely (master's newest always stays). A release
+// without any zip that is younger than `buildingMs` may still be uploading and is left alone. `keep`: the tag just published.
+export const PRE_BUILD_MAX_AGE_MS = 14 * 24 * 60 * 60 * 1000;
+export function stalePreBuilds(releases, { branches, now, keep = null, maxAgeMs = PRE_BUILD_MAX_AGE_MS, buildingMs = 2 * 60 * 60 * 1000 }) {
+  const known = new Set(branches), groups = new Map(), drop = new Set();
+  for (const release of releases ?? []) {
+    const tag = typeof release?.tag_name === 'string' ? release.tag_name : '';
+    if (!tag.startsWith(PRE_TAG_PREFIX) && !tag.startsWith(BRANCH_TAG_PREFIX)) continue;
+    const branch = preBuildBranch(release), version = preVersion(tag);
+    const complete = (release.assets ?? []).some(item => /\.zip$/.test(item.name ?? ''));
+    const age = now - Date.parse(release.created_at ?? release.published_at ?? 0);
+    if (tag === keep) { groups.set(branch, { ...(groups.get(branch) ?? {}), kept: tag }); continue; }
+    if (!complete && age < buildingMs) continue;
+    if (!branch || !VERSION_PATTERN.test(version) || !isPreBuild(version) || !complete) { drop.add(tag); continue; }
+    const group = groups.get(branch) ?? { builds: [] };
+    (group.builds ??= []).push({ tag, version, age });
+    groups.set(branch, group);
+  }
+  for (const [branch, group] of groups) {
+    const builds = (group.builds ?? []).sort((a, b) => compareVersions(b.version, a.version));
+    const gone = branch !== 'master' && !known.has(branch);
+    builds.forEach((build, index) => {
+      const newest = index === 0 && !group.kept;
+      if (gone || !newest || (branch !== 'master' && build.age > maxAgeMs)) drop.add(build.tag);
+    });
+  }
+  return [...drop];
+}
+
 // Versions the user answered "later" to. A background check does not ask about them again until the app is restarted;
 // the manual check button always asks.
 export function createDeclined() {

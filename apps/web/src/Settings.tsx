@@ -110,25 +110,46 @@ function RemoteUpdates() {
   </>;
 }
 
-// One-time "pre-beta 받기" under the beta setting: master (or a chosen branch) built by hand, installed like an update. Only on the PC itself; enabled when a build newer than this app exists.
-const preReason = (pre: PreBuildStatus | null) => !pre ? '확인 중…' : pre.state === 'available' ? `v${pre.version} 빌드를 받을 수 있습니다.` : pre.state === 'none' ? '받을 pre-beta 빌드가 없습니다.' : pre.state === 'older' ? `받을 빌드(v${pre.version})가 이 앱보다 새롭지 않습니다.` : pre.state === 'unsupported' ? '설치된 앱에서만 쓸 수 있습니다.' : `확인하지 못했습니다${pre.message ? `: ${pre.message}` : ''}`;
-function PreBuildRow() {
+// "따라갈 브랜치" under the update switches: empty, the update check takes the releases (beta ones with the beta setting), and on a pre-beta build
+// it takes the newest release even if older, which is the way back; a branch of this repository, it takes that branch's newest build instead,
+// under the same switches (with the automatic update, downloaded without asking and installed when the app quits). Only on the PC itself.
+const preReason = (pre: PreBuildStatus | null) => !pre ? '확인 중…'
+  : pre.state === 'available' ? `지금 받을 빌드: v${pre.version}.`
+  : pre.state === 'switch' ? `지금 받을 빌드: v${pre.version}(지금보다 낮은 버전, 브랜치를 옮김).`
+  : pre.state === 'none' ? `${pre.branch ?? ''} 브랜치의 빌드가 아직 없습니다.`
+  : pre.state === 'older' ? `이 브랜치의 최신 빌드(v${pre.version})를 쓰고 있습니다.`
+  : pre.state === 'unsupported' ? '설치된 앱에서만 쓸 수 있습니다.' : `확인하지 못했습니다${pre.message ? `: ${pre.message}` : ''}`;
+const BRANCH_NAME = /^[A-Za-z0-9._/-]{1,100}$/;
+const PRE_VERSION = /^\d+\.\d+\.\d+-[0-9A-Za-z]+\.pre\.\d+$/;
+function BranchRow({ prefs }: { prefs: { detect: boolean; auto: boolean } | null }) {
   const bridge = updatesBridge();
-  const [pre, setPre] = useState<PreBuildStatus | null>(null), [busy, setBusy] = useState(false);
-  const look = () => { void bridge?.preBuildStatus?.().then(setPre, () => setPre({ state: 'error', version: null, current: '' })); };
-  useEffect(look, []); // eslint-disable-line react-hooks/exhaustive-deps
-  if (!bridge?.preBuildStatus || !bridge.installPreBuild) return null;
-  // Running a pre-beta build (1.2.3-beta4.pre.5): it sorts above the release it came from, so no update check offers that release; the revert
-  // row does. The download row stays too: a newer pre build (a higher run number) is still offered, and it is disabled when there is none.
-  const onPre = !!pre && /^\d+\.\d+\.\d+-[0-9A-Za-z]+\.pre\.\d+$/.test(pre.current) && !!bridge.installOfficialBuild;
-  return <>
-    <Row title="pre-beta 받기" hint={`${preReason(pre)} 아직 확인하지 않은 빌드입니다(master 또는 지정한 브랜치). 서명이 없고, 데이터 형식이 앞서 바뀔 수 있으며, 되돌리려면 정식 버전을 다시 설치해야 합니다. 한 번만 적용하고 이후에는 원래 채널로 돌아갑니다.`}>
-      <button type="button" disabled={busy || pre?.state !== 'available'} onClick={() => { setBusy(true); void bridge.installPreBuild!().finally(() => { setBusy(false); look(); }); }}><Icon name="download" />{busy ? '받는 중…' : '받기'}</button>
-    </Row>
-    {onPre && <Row title="정식 버전으로 되돌아가기" hint="지금 pre-beta 빌드를 쓰고 있습니다. 베타 업데이트 받기 설정에 맞는 최신 정식(또는 베타) 버전을 받아 설치하고 다시 시작합니다. 현재 빌드보다 낮은 버전일 수 있습니다.">
-      <button type="button" disabled={busy} onClick={() => { setBusy(true); void bridge.installOfficialBuild!().finally(() => { setBusy(false); look(); }); }}><Icon name="undo" />{busy ? '확인 중…' : '되돌아가기'}</button>
-    </Row>}
-  </>;
+  const [pre, setPre] = useState<PreBuildStatus | null>(null), [branch, setBranch] = useState(''), [ready, setReady] = useState(false), [failed, setFailed] = useState('');
+  const saved = useRef<string | null>(null);
+  const wanted = branch.trim(), valid = !wanted || BRANCH_NAME.test(wanted);
+  // First look: the branch saved (the field starts with it), or the releases.
+  useEffect(() => {
+    void bridge?.preBuildStatus?.().then(value => { saved.current = value?.follow ?? ''; setBranch(saved.current); setPre(value); setReady(true); }, () => setReady(true));
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  // Typing saves the branch once the typing stops, and looks it up.
+  useEffect(() => {
+    if (!ready || !valid || !bridge?.setPreFollow) return;
+    const timer = setTimeout(() => {
+      setFailed('');
+      // Only a change is saved (saving looks for an update at once); the field coming back to the saved name just looks it up again.
+      const save = wanted === saved.current ? Promise.resolve() : bridge.setPreFollow!(wanted || null).then(() => { saved.current = wanted; });
+      void save.then(() => bridge.preBuildStatus?.(wanted || undefined)).then(value => setPre(value ?? null), (error: Error) => setFailed(error.message));
+    }, 700);
+    return () => clearTimeout(timer);
+  }, [wanted]); // eslint-disable-line react-hooks/exhaustive-deps
+  if (!bridge?.preBuildStatus || !bridge.setPreFollow) return null;
+  const how = !prefs?.detect ? '새 업데이트 감지가 꺼져 있어 확인하지 않습니다.' : prefs.auto ? '새 빌드는 묻지 않고 받아 두었다가 앱을 종료할 때 설치합니다.' : '새 빌드가 나오면 받을지 묻습니다.';
+  const hint = !valid ? '브랜치 이름은 영문, 숫자와 . _ / - 만 씁니다.'
+    : failed ? `저장하지 못했습니다: ${failed}`
+    : !wanted ? `비워 두면 정식 배포된 버전만 받습니다.${pre && PRE_VERSION.test(pre.current) ? ` 지금은 pre-beta 빌드(v${pre.current})라서 다음 확인 때 최신 정식 버전으로 돌아갑니다(지금보다 낮을 수 있음).` : ''}`
+    : `이 저장소 ${wanted} 브랜치의 최신 빌드를 받습니다(아직 검토하지 않은 빌드, master가 아니면 Windows만). ${preReason(pre)} ${how} 비우면 정식 버전으로 돌아갑니다.`;
+  return <Row title="따라갈 브랜치" hint={hint}>
+    <input type="text" style={{ width: 200 }} value={branch} placeholder="비우면 정식 버전" maxLength={100} spellCheck={false} aria-label="따라갈 브랜치" onChange={event => { setPre(null); setBranch(event.target.value); }} />
+  </Row>;
 }
 
 function AboutSettings() {
@@ -151,7 +172,7 @@ function AboutSettings() {
     {prefs && <Row title="베타 업데이트 받기" hint="정식 버전이 아닌 개발 버전도 받습니다. 정식 버전보다 불안정할 수 있습니다.">
       <input type="checkbox" role="switch" aria-label="베타 업데이트 받기" checked={prefs.beta} disabled={locked} onChange={event => change({ beta: event.target.checked })} />
     </Row>}
-    {!isRemote && <PreBuildRow />}
+    {!isRemote && <BranchRow prefs={prefs} />}
     {prefs && <Row title="업데이트 카운트다운 위치" hint="업데이트로 다시 시작하기 전 카운트다운을 표시할 위치입니다.">
       <Dropdown label="업데이트 카운트다운 위치" value={prefs.countdownPosition} options={countdownPositionOptions} locked={!editable ? 'PC에서 바꿀 수 있습니다' : saving ? '저장 중…' : undefined} onChange={value => change({ countdownPosition: value as CountdownPosition })} />
     </Row>}

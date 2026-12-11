@@ -1,12 +1,13 @@
 // Stand-in for the `electron` module, so tests can load apps/desktop/src/updater.js outside Electron (see electron-hooks.mjs).
 // A test sets globalThis.__adeElectron before importing the updater:
-//   { version, appPath, onMessage(options) -> response index, messages: [], errors: [], quits: 0 }
+//   { version, appPath, userData, onMessage(options) -> response index, messages: [], errors: [], quits: 0 }
 const state = () => globalThis.__adeElectron;
 
 export const app = {
   getName: () => 'MoonerADE',
   getVersion: () => state().version,
   getAppPath: () => state().appPath,
+  getPath: name => { if (name !== 'userData' || !state().userData) throw new Error(`no ${name} path in this test`); return state().userData; },
   quit: () => { state().quits++; },
 };
 
