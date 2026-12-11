@@ -32,6 +32,7 @@ type UpdatesBridge = {
   apply(): Promise<string>;
   preBuildStatus?(): Promise<PreBuildStatus | null>;
   installPreBuild?(): Promise<string>;
+  installOfficialBuild?(): Promise<string>;
 };
 
 // Whether a pre-beta build (master built by hand, apps/desktop/src/updater.js preBuildStatus) can be installed now.
