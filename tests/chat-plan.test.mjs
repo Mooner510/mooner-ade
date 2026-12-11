@@ -82,6 +82,26 @@ test('자동 계획: the plan is approved the moment it is asked for, the chat l
   assert.match(said, /plan=allow\|\[\{"type":"setMode","mode":"auto","destination":"session"\}\]\|/);
 });
 
+test('the mode an approved plan continues in is reported as the last pick, by hand or by 자동 계획, and a refusal reports nothing', { timeout: 30_000 }, async t => {
+  const picked = [];
+  const options = { onModePicked: mode => picked.push(mode) };
+  const manual = await open(t, 'pick-manual', { options });
+  await manual.send('planask');
+  await until(() => manual.state().pending === 1);
+  const requestId = manual.replay().events.find(event => event.kind === 'approval' && event.phase === 'request').requestId;
+  await manual.approve(requestId, { allow: true, mode: 'acceptEdits' });
+  assert.deepEqual(picked, ['acceptEdits']);
+  const auto = await open(t, 'pick-auto', { defaults: { autoPlan: true }, options });
+  await auto.send('planask');
+  await until(() => picked.length === 2);
+  assert.deepEqual(picked, ['acceptEdits', 'auto']);
+  const refused = await open(t, 'pick-refused', { options });
+  await refused.send('planask');
+  await until(() => refused.state().pending === 1);
+  await refused.approve(refused.replay().events.find(event => event.kind === 'approval' && event.phase === 'request').requestId, { allow: false });
+  assert.deepEqual(picked, ['acceptEdits', 'auto']);
+});
+
 test('without 자동 계획 the plan waits for the user, and turning it on later only affects the next plan', { timeout: 20_000 }, async t => {
   const session = await open(t, 'manual-plan');
   await session.send('planask');

@@ -231,3 +231,29 @@ test('a task a workflow step reports starts by itself in the workflow\'s own sub
   assert.ok(runs, 'the handler ran');
   assert.deepEqual(runs.map(run => [run.job.taskId, run.status]), [['W-1', 'done']]);
 });
+
+test('a Command\'s Job rules: its own words for done and in progress, and the handler of a jobType or of any task named by id', { skip: !posix }, async t => {
+  assert.equal(jobStatus({ status: '배포됨' }, [], { done: ['배포됨'], doing: [] }), 'done');
+  assert.equal(jobStatus({ status: '검토 대기' }, [], { done: [], doing: ['검토'] }), 'progress');
+  assert.equal(jobStatus({ status: '배포됨' }, []), 'new');
+  const root = mkdtempSync(path.join(tmpdir(), 'ade-sched-jobrules-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const reportFile = path.join(root, 'report.txt');
+  writeFileSync(reportFile, ['```json', JSON.stringify({ tasks: [{ id: 'A', status: '배포됨', title: 'a', jobType: 'reply-draft' }, { id: 'B', title: 'b', jobType: 'odd-type' }, { id: 'C', title: 'c' }] }), '```'].join('\n'));
+  const store = createSchedulerStore({ root: path.join(root, 'data') });
+  const host = { home: () => root, shell: () => ({ id: '/bin/sh', path: '/bin/sh' }), env: () => process.env, changed: () => {}, notify: () => {} };
+  const executor = createExecutor({ store, host, pollMs: 20 });
+  t.after(() => executor.shutdown());
+  const shell = (name, script, extra = {}) => store.upsert({ kind: 'shell', name, shell: { source: 'inline', script, cwd: root }, once: { concurrent: true }, ...extra });
+  const replier = await shell('회신 담당', 'echo r'), anyone = await shell('나머지 담당', 'echo n'), named = await shell('reply-draft', 'echo d');
+  await assert.rejects(store.upsert({ kind: 'shell', name: 'bad', shell: { source: 'inline', script: 'true' }, jobs: { handlers: { 'a b': replier.id } } }), /Job 종류/);
+  const research = await shell('research', `cat '${reportFile}'`, { jobs: { done: ['배포됨'], handlers: { 'reply-draft': replier.id, '*': anyone.id } } });
+  assert.deepEqual(research.jobs, { done: ['배포됨'], doing: [], handlers: { 'reply-draft': replier.id, '*': anyone.id } });
+  const started = await executor.start(research.id);
+  await until(async () => (await store.run(research.id, started.id))?.status === 'done');
+  const { jobs } = await executor.jobs(research.id), card = id => jobs.find(item => item.id === id);
+  assert.equal(card('A').status, 'done', 'its own word for done');
+  assert.equal(card('A').handler.id, replier.id, 'the rule wins over the Command named like the jobType');
+  assert.equal(card('B').handler.id, anyone.id); assert.equal(card('C').handler.id, anyone.id, 'a task without a jobType goes to *');
+  assert.ok(named);
+});

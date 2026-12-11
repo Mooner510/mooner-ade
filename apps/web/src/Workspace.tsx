@@ -1952,7 +1952,7 @@ ${where}`, [
     <ErrorToast scope={root} active={active} />
     <SchedRootContext.Provider value={root}><div className="workbench">
       <ProjectTree key={project.root} projectId={project.id} root={project.root} visible={active} open={treeOpen} gitColors={settings.treeGitColors} expanded={treeExpanded} setExpanded={setTreeExpanded}
-        onClose={() => setTreeOpen(false)} call={call} watch={watchFiles} onOpen={openProjectFile} host={treeHost} gitTick={gitTick} />
+        onClose={() => setTreeOpen(false)} call={call} watch={watchFiles} onOpen={path => { openProjectFile(path); if (mobile) setTreeOpen(false); }} host={treeHost} gitTick={gitTick} />
       {center}{rightOpen && rightPanel}{!settings.gitLogDock && gitDrawer}
     </div></SchedRootContext.Provider>
     {settings.gitLogDock && gitDrawer}

@@ -20,11 +20,12 @@ const bad = message => fault('INVALID_INPUT', message);
 // A regex the user wrote in a condition. It runs on the server's one thread, so one that can run away (a repeat inside a repeat, like (a+)+) or an
 // overlong one is refused when the workflow is saved and never run: the same check guards both places.
 const REGEX_LONGEST = 200, REPEAT_IN_REPEAT = /\([^)]*[+*}][^)]*\)\s*[+*{]/;
-function userRegex(source) {
+// A script Command's result rules (model.js, result.js) use it too.
+export function userRegex(source, flags = '') {
   const text = String(source ?? '');
   if (text.length > REGEX_LONGEST || REPEAT_IN_REPEAT.test(text)) return null;
   // nosemgrep: javascript.lang.security.audit.detect-non-literal-regexp.detect-non-literal-regexp -- the pattern is the workflow author's own, capped at 200 characters, and refused above when it nests repeats (ReDoS)
-  try { return new RegExp(text); } catch { return null; }
+  try { return new RegExp(text, flags); } catch { return null; }
 }
 const object = value => value && typeof value === 'object' && !Array.isArray(value) ? value : {};
 

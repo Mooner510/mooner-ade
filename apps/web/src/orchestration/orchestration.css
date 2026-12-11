@@ -11,8 +11,8 @@
 .mode-ico { position: relative; flex: none; display: inline-grid; place-items: center; width: 16px; height: 16px; }
 .mode-ico > .icon { line-height: 1; }
 .mode-ico:has(> .mode-count) { margin-right: 5px; }
-.mode-ico > .mode-count { position: absolute; right: -7px; bottom: -5px; min-width: 13px; height: 13px; padding: 0 3px; box-sizing: border-box; border-radius: 7px; background: var(--ask); color: #fff; font-size: 8.5px; font-weight: 700; line-height: 13px; font-style: normal; text-align: center; font-variant-numeric: tabular-nums; box-shadow: 0 0 0 2px var(--surface); pointer-events: none; }
-.mode-switch [role=tab][aria-selected=true] .mode-ico > .mode-count { box-shadow: 0 0 0 2px var(--raised); }
+.mode-ico > .mode-count { position: absolute; right: -7px; bottom: -5px; --badge-ring: var(--surface); box-shadow: 0 0 0 2px var(--badge-ring); }
+.mode-switch [role=tab][aria-selected=true] .mode-ico > .mode-count { --badge-ring: var(--raised); }
 /* Narrower than the longest name needs (the sidebar dragged to its minimum): icons only, the name is on hover; an ellipsis ("오…") would read worse than no word. */
 @container (max-width: 190px) { .mode-label { display: none; } .mode-switch [role=tab] { flex: 1 1 0; padding: 0; } .mode-switch [role=tab]:not(:has(.mode-label)) { flex: 1 1 0; } }
 .mode-switch [role=tab]:hover { color: var(--fg); background: var(--hover); }
@@ -20,7 +20,7 @@
 .mode-switch [role=tab][aria-selected=true] .icon { color: var(--accent); }
 .shell.compact .mode-switch { margin: 0 0 8px; padding: 0; border: 0; background: none; justify-content: center; }
 /* What waits, on the mode switch: a soft tint with the number in the colour of 확인 필요 (a filled red pill shouted over the sidebar). */
-.mode-count { font-style: normal; font-size: 10.5px; font-weight: 600; min-width: 16px; padding: 0 5px; line-height: 16px; text-align: center; border-radius: 8px; background: color-mix(in srgb, var(--ask) 16%, transparent); color: var(--ask); flex: none; }
+.welcome-remote .mode-count { flex: none; box-shadow: none; }
 /* The links under the start screen's card sit side by side where the single "다른 PC에 접속" link was. */
 .welcome-links { position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%); display: flex; gap: 8px; justify-content: center; white-space: nowrap; }
 .welcome-links .welcome-remote { position: static; transform: none; }

@@ -79,6 +79,20 @@ test('values pass on: env for a shell step, ${...} in text', () => {
   assert.equal(substitute('${steps.build.output} 배포, ${vars.who}, ${vars.none}, ${steps.nope.output}', context), 'v1.2 배포, 팀, ${vars.none}, ${steps.nope.output}');
 });
 
+test('filters an AI would reach for: default, join, replace, case, urlencode, quote, and times from ${now}', () => {
+  const at = Date.parse('2026-12-11T00:30:00Z');
+  const context = { steps: { list: { output: 'a\nb\nc' } }, vars: { empty: '', path: 'feat/x', who: "it's" }, now: () => at, zone: 'Asia/Seoul' };
+  const is = (text, want) => assert.equal(substitute(text, context), want, text);
+  is('${vars.branch|default:master} ${vars.empty|default:없음} ${vars.path|default:x}', 'master 없음 feat/x');
+  is('${steps.list.output|join} / ${steps.list.output|join:+} / ${steps.list.output|join:\\n}', 'a, b, c / a+b+c / a\nb\nc');
+  is('${vars.path|replace:/=>-|upper} ${vars.path|replace:feat/=>|lower}', 'FEAT-X x');
+  is('q=${vars.path|urlencode} ${vars.who|quote}', "q=feat%2Fx 'it'\\''s'");
+  is('${now|date:YYYY-MM-DD HH:mm} ${now|add:-1d|date:YYYYMMDD} ${now|add:2h|date:HH}', '2026-12-11 09:30 20261210 11');
+  is('${now|date:iso}', '2026-12-11T00:30:00.000Z');
+  assert.throws(() => cleanWorkflow({ nodes: [node('s', 'start'), node('n', 'notify', { text: '${vars.x|replace:abc}' })], edges: [edge('s', 'n')] }), /replace:찾을=>바꿀/);
+  assert.throws(() => cleanWorkflow({ nodes: [node('s', 'start'), node('n', 'notify', { text: '${now|add:3y}' })], edges: [edge('s', 'n')] }), /필터/);
+});
+
 test('steps in order pass their output, a branch picks by it, variables count, and a notice says them', { skip: !posix }, async t => {
   const { shell, flow, run, store, notices } = setup(t);
   const make = await shell('make', 'printf "build-42"');

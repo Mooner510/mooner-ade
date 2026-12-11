@@ -28,7 +28,7 @@ export function chatCapabilities(agent) {
   const cursor = isAcpAgent(agent), name = agent === 'grok' ? 'Grok Build' : 'Cursor';
   return { images: true, steer: !cursor, cancelSteer: agent === 'claude', branch: !cursor, rewind: !cursor, worktree: true, addDirs: !cursor,
     terminal: true, terminalToChat: true, cost: agent === 'claude', tokens: !cursor || agent === 'grok', context: true,
-    permissionModes: cursor ? ['default', 'plan', 'ask'] : ['default', 'acceptEdits', 'plan', 'auto', 'bypassPermissions'],
+    permissionModes: cursor ? ['default', 'ask', 'plan'] : ['default', 'acceptEdits', 'plan', 'auto', 'bypassPermissions'],
     planFlow: agent !== 'codex',
     sandboxes: agent === 'codex' ? SANDBOXES : agent === 'cursor' ? CURSOR_SANDBOXES : [], runEverything: cursor, efforts: agent === 'claude' ? ['low', 'medium', 'high', 'xhigh', 'max'] : [], catalog: [], configOptions: [],
     limitations: { branch: '완료된 응답의 분기 기록을 저장한 뒤 사용할 수 있습니다.', rewind: '완료된 응답의 복원 기록을 저장한 뒤 사용할 수 있습니다.',

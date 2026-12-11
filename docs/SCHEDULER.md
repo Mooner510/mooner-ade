@@ -53,6 +53,7 @@
   - `.sh`, `.bash`: bash. `.zsh`: zsh.
   - 그 밖의 파일은 직접 실행합니다.
 - 셸, 작업 폴더, 환경 변수, 제한 시간(기본 600초)을 정합니다.
+- **결과 판정 규칙**(`result.rules`, 10개까지, `model.js` `resultRules`, `result.js` `judgeRun`): `done`이나 `failed`로 끝난 실행을 위에서부터 처음 맞는 규칙이 다시 판정합니다. 규칙은 `{ id?, match?(출력에 든 정규식), exit?(종료 코드 목록), outcome: done | failed | attention, title?, ask?, actions?: [{ label, commandId }] }`이고 `match`와 `exit` 중 하나는 있어야 하며 둘 다 주면 둘 다 맞아야 합니다. `attention`에는 질문(`ask`)이 꼭 있어야 하고, 그 실행은 AI 채팅처럼 받은함에 들어가 조치 버튼과 "넘기기"로 답합니다. 예: 출력에 `WARN`이 있으면 확인 필요, 종료 코드 3은 "바뀐 것 없음"으로 성공, 깨끗하게 끝나도 `^FATAL`이면 실패. AI 에이전트가 정하고, 편집기에는 읽기 전용으로 보입니다.
 - 기본 출력은 읽기 전용 로그입니다. stderr는 로그에서 빨간색으로 보입니다(로그 파일에는 색 코드로 남고, 마지막 줄과 워크플로 단계의 출력에서는 뺍니다).
 - "터미널에서 실행"을 고르면 프로젝트 창에 터미널 탭으로 열리고(`sched/terminal` 이벤트), 실행 버튼을 직접 눌렀을 때만 그 탭이 앞으로 옵니다. 스케줄, 에이전트, 플러그인, 워크플로가 실행하면 탭만 뒤에 더하고 포커스를 가져가지 않습니다(`background`), 실행 기록에는 PID와 터미널 id가 남습니다. macOS와 Linux에서는 탭 이름이 Command 이름이고, 스크립트가 끝나도 탭이 남아 종료 코드를 보여 줍니다. Enter를 누르면 닫힙니다. 실행은 스크립트가 끝날 때 끝납니다(작은 `sh`가 감싸서 보이지 않는 끝 표시를 보냅니다). Windows는 스크립트를 그대로 실행하고 끝나면 탭이 닫힙니다.
 
@@ -236,6 +237,14 @@ Command 안에 Command를 둘 수 있습니다. 그 Command 안에서만 쓰려�
     | `json:경로` | 글을 JSON으로 읽어 그 경로의 값(`tasks[0].id`). 글 전체가 JSON이 아니면 **마지막 ` ```json ` 코드 블록**을 읽습니다. `[*]`는 배열의 모든 원소로, 결과는 쉼표로 이은 목록입니다(`tasks[*].id`가 `T-1,T-2`) |
     | `except:state.이름`, `except:vars.이름` | 목록에서 그 저장 변수나 변수의 목록에 이미 든 항목을 뺌 |
     | `count` | 목록의 항목 수 |
+    | `default:값` | 비었거나 아직 없는 변수면 그 값(`${vars.branch|default:master}`) |
+    | `join:구분자` | 목록(줄이나 쉼표)을 한 줄로 이음. 기본은 `, `, `\n`은 줄바꿈 |
+    | `replace:찾을=>바꿀` | 글자 그대로 모두 바꿈(바꿀 글이 비면 지움) |
+    | `upper`, `lower` | 대문자, 소문자 |
+    | `urlencode`, `quote` | URL 값으로, 셸 인자 하나(작은따옴표)로 |
+    | `add:-1d` | 시각을 s, m, h, d, w만큼 옮김(시각은 ms나 날짜 글, 비면 지금) |
+    | `date:형식` | 시각을 `YYYY`, `MM`, `DD`, `HH`, `mm`, `ss`나 `iso`로 씀(스케줄 시간대) |
+    `${now}`는 지금 시각입니다. 예: `${now|add:-1d|date:YYYY-MM-DD}`는 어제 날짜입니다.
     없는 필터나 잘못된 인자를 새로 입력하거나 변경하면 저장할 때 거절합니다(알림 문구와 값 설정). 이전에 저장된 같은 문구는 그대로 보존합니다. 실행하는 중에 읽지 못하는 `${...}`(실행하지 않은 단계, 읽지 못하는 필터)는 쓴 그대로 남습니다. 저장 변수가 아직 없으면 빈 글입니다.
     필터 기능이 없던 버전에서 유효한 필터 모양으로 저장한 문구는 지금은 필터로 실행됩니다. 저장 기록만으로 그때 문구를 그대로 쓰려 했는지 구분할 수 없습니다.
   - **목록**은 쉼표나 줄바꿈으로 나눈 글입니다(앞뒤 공백 제거, 빈 항목과 중복 제거). `append`는 목록에 항목을 넣고(500개를 넘으면 오래된 것부터 버림), `remove`는 뺍니다.
@@ -278,6 +287,7 @@ AI 실행이 보고한 할 일을 카드로 보여 주고 버튼 하나로 착�
 - **중복 방지(멱등)**: 그 Command가 이미 그 task로 실행 중이거나 성공한 Job은 다시 착수하지 않습니다(`force`로만). 아직 끝나지 않은 `blockedBy` Job이 있어도 착수하지 않습니다.
 - **어디서 보나**: 보고한 Command의 화면에 Job 칸이 생깁니다. 워크플로 화면에는 그 단계들이 보고한 Job이 모입니다. `jobType`과 같은 이름의 Command가 없으면 카드가 그렇게 알려 줍니다(처리 Command를 보고한 Command의 하위 Command로 두면 그 안에서 먼저 찾고, 단계가 보고한 Job이면 워크플로의 하위 Command로 둬도 찾습니다).
 - **바로 처리(`job.auto`)**: 처리 Command에서 "보고된 할 일 바로 처리"를 켜면, 보고에 새로 나온 Job(상태 신규, 착수한 실행 없음, 막힌 것 없음, 켠 뒤에 처음 보고된 것)을 기다리지 않고 바로 착수합니다(계기 `job`, 화면에는 "자동 착수"). 켠 시각은 `job.autoSince`로 남고 켜 둔 동안 유지되므로, 켜기 전에 있던 Job이 한꺼번에 돌지 않습니다. 앱 전체에서 한 번에 둘까지 돌고, 나머지는 줄을 서서 앞의 것이 끝나면 시작합니다. 처리 Command의 1회성 규칙(연속 실행, 쿨다운)에 막히면 30초 뒤에 다시 봅니다. 줄은 앱을 다시 켜면 비지만, 다음 보고가 착수하지 않은 Job을 다시 채웁니다(멱등이라 두 번 돌지 않음). 초안 작성처럼 밖으로 내보내지 않는 일에만 켜고, 그 결과는 보고서로 받아 고릅니다(위 "실행 결과").
+- **Job 규칙**(`jobs`, 보고하는 Command에, `model.js` `jobRules`): `{ done?: [단어], doing?: [단어], handlers?: { <jobType 또는 *>: <Command id> } }`. `done`과 `doing`은 보고의 상태 글에서 완료와 진행으로 읽을 말을 더합니다(기본 말도 그대로). `handlers`는 그 jobType을 맡을 Command를 이름 맞추기 대신 정하고, `*`는 다른 항목이 없는 모든 할 일(jobType 없는 것 포함)을 맡깁니다. 보고한 Command의 규칙이 먼저, 워크플로 화면에서는 그 워크플로의 규칙이 다음입니다. 부를 수 없는 Command는 고르지 않습니다. AI 에이전트가 정하고 편집기에는 읽기 전용으로 보입니다.
 - 요청은 `sched/jobs`, `sched/job/start`, MCP는 `sched_jobs`, `sched_job_start`입니다.
 
 ## 이어 쓰는 채팅과 AI 채팅 옵션
@@ -360,6 +370,8 @@ Command 페이지의 "버튼 위치"에서 버튼을 놓을 자리를 고릅니�
 
 알림은 Command의 `notify`에 따라 OS 알림(main의 Electron `Notification`)으로 보냅니다. 같은 내용이 `sched/changed`의 `notice`로 원격 기기에도 갑니다.
 
+**방해 금지**(`quiet.js`, 앱 설정 `schedQuiet` `{ on, from: 'HH:MM', to: 'HH:MM' }`, 기본 꺼짐, 설정 > 스케줄러 > 알림): 이 PC 시각으로 그 시간 안에 온 알림은 OS 알림과 폰 푸시를 보내지 않고 모아 둡니다(받은함과 기록에는 바로 보이고 창은 바로 새로 읽습니다). 시간이 끝나면 "방해 금지 동안 알림 N건"(확인 필요, 실패, 그 밖 건수와 앞의 셋) 하나를 보냅니다. 자정을 넘는 구간(22:00~08:00)도 한 구간입니다. 끄면 모아 둔 것을 바로 보냅니다. 모아 둔 것은 앱을 다시 켜면 사라지지만 받은함에는 남습니다.
+
 ## 요청 (`sched/*`)
 
 | 요청 | 입력 | 결과 |
@@ -367,6 +379,7 @@ Command 페이지의 "버튼 위치"에서 버튼을 놓을 자리를 고릅니�
 | `sched/list` | — | `{ commands, summary }` (실행 중 개수, 마지막 실행, 쿨다운 끝) |
 | `sched/get` | `id` | Command |
 | `sched/command/upsert` | `command` | `{ command }` |
+| `sched/command/patch` | `id`, `set` | 바꿀 것만 합쳐 저장(`model.js` `mergePatch`): 객체는 키별로 합치고 `null`은 필드를 지우며 다른 값과 배열은 바꿈. id가 있는 항목의 목록(워크플로 노드와 연결, 결과 판정 규칙)은 id별로 합치고 새 id는 더하며 `{ id, remove: true }`는 뺌. 합친 전체를 저장과 같이 검사 |
 | `sched/command/delete` | `id` | 실행 중인 것을 멈춘 뒤 지움 |
 | `sched/reorder` | `ids` | 순서 바꾸기 |
 | `sched/run` | `id`, `note?`, `wait?`와 보기 옵션 | 시작한 실행. `wait`(초, 최대 600)를 주면 끝날 때까지 기다렸다가 `sched/wait`와 같은 답 |
@@ -417,7 +430,7 @@ Command 페이지의 "버튼 위치"에서 버튼을 놓을 자리를 고릅니�
 
 ## AI 에이전트 도구 (MCP `scheduler`)
 
-도구는 `sched_list`, `sched_command_upsert`, `sched_command_delete`, `sched_state`, `sched_state_clear`, `sched_jobs`, `sched_job_start`, `sched_session_reset`, `sched_schedule_upsert`, `sched_schedule_delete`, `sched_placement_upsert`, `sched_placement_delete`, `sched_placement_reorder`, `sched_inline_list`, `sched_inline_get`, `sched_inline_starter`, `sched_inline_upsert`, `sched_inline_delete`, `sched_cron_preview`, `sched_run`, `sched_wait`, `sched_stop`, `sched_instances`, `sched_runs`, `sched_run_log`, `sched_inbox`입니다. 실행이 물은 것에 답하는 `sched/decide`와 조치를 누르는 `sched/act`는 사람만 하므로 도구가 없습니다. 각각 위 요청과 같고, `sched_run_log`만 `view`의 기본값이 `digest`입니다(전체는 `view: "full"`). 반복하는 빌드나 테스트는 Command로 한 번 만들어 두고 `sched_run`에 `wait`를 주면, 에이전트는 셸 명령을 매번 쓰고 출력을 읽는 대신 한 번 불러 요약만 받습니다. `wait` 동안 도구 호출 하나가 열려 있으므로, 에이전트는 자기 MCP 도구 시간 제한보다 짧게 정하고 넘으면 `sched_wait`로 다시 기다립니다. 요청은 `agent` 계기로 기록되고, 위의 Bypass 규칙이 적용됩니다. 버튼 도구(`sched_placement_*`)는 Command 페이지의 "버튼 위치"와 같은 요청이라 모든 창과 기기에 바로 반영되고, 사용자가 달라고 할 때만 쓰게 안내합니다. 인라인 플러그인 도구(`sched_inline_*`)는 페이지를 만들고 고치고 지웁니다. 그 페이지는 사용자가 직접 만든 것과 같은 샌드박스에서 돌고, Command 실행은 페이지 안의 클릭이나 키 입력으로만 되므로 에이전트가 만든 페이지가 Command를 저절로 실행하지는 못합니다. `placements.json`을 직접 고치지 않습니다(떠 있는 ADE의 메모리 목록이 덮어씁니다). 에이전트는 이미 셸을 돌릴 수 있으므로 셸 Command를 만들게 해도 위험이 더 커지지 않습니다.
+도구는 `sched_list`, `sched_command_upsert`, `sched_command_patch`(작은 변경은 이쪽: 바꿀 것만 보내 비용이 적고 건드리지 않은 것을 잃지 않음), `sched_command_delete`, `sched_state`, `sched_state_clear`, `sched_jobs`, `sched_job_start`, `sched_session_reset`, `sched_schedule_upsert`, `sched_schedule_delete`, `sched_placement_upsert`, `sched_placement_delete`, `sched_placement_reorder`, `sched_inline_list`, `sched_inline_get`, `sched_inline_starter`, `sched_inline_upsert`, `sched_inline_delete`, `sched_cron_preview`, `sched_run`, `sched_wait`, `sched_stop`, `sched_instances`, `sched_runs`, `sched_run_log`, `sched_inbox`입니다. 실행이 물은 것에 답하는 `sched/decide`와 조치를 누르는 `sched/act`는 사람만 하므로 도구가 없습니다. 각각 위 요청과 같고, `sched_run_log`만 `view`의 기본값이 `digest`입니다(전체는 `view: "full"`). 반복하는 빌드나 테스트는 Command로 한 번 만들어 두고 `sched_run`에 `wait`를 주면, 에이전트는 셸 명령을 매번 쓰고 출력을 읽는 대신 한 번 불러 요약만 받습니다. `wait` 동안 도구 호출 하나가 열려 있으므로, 에이전트는 자기 MCP 도구 시간 제한보다 짧게 정하고 넘으면 `sched_wait`로 다시 기다립니다. 요청은 `agent` 계기로 기록되고, 위의 Bypass 규칙이 적용됩니다. 버튼 도구(`sched_placement_*`)는 Command 페이지의 "버튼 위치"와 같은 요청이라 모든 창과 기기에 바로 반영되고, 사용자가 달라고 할 때만 쓰게 안내합니다. 인라인 플러그인 도구(`sched_inline_*`)는 페이지를 만들고 고치고 지웁니다. 그 페이지는 사용자가 직접 만든 것과 같은 샌드박스에서 돌고, Command 실행은 페이지 안의 클릭이나 키 입력으로만 되므로 에이전트가 만든 페이지가 Command를 저절로 실행하지는 못합니다. `placements.json`을 직접 고치지 않습니다(떠 있는 ADE의 메모리 목록이 덮어씁니다). 에이전트는 이미 셸을 돌릴 수 있으므로 셸 Command를 만들게 해도 위험이 더 커지지 않습니다.
 
 ### 반복 감지 (등록 제안 카드)
 
@@ -465,7 +478,9 @@ Command 페이지의 "버튼 위치"에서 버튼을 놓을 자리를 고릅니�
 - 받은함과 보고서 화면은 `scripts/verify/t-scheduler-inbox.mjs`로 확인합니다(실행 기록을 심어 두므로 AI를 부르지 않음). 첫 화면과 사이드바의 받은함, 보고서의 요약과 펼친 초안과 접힌 답변, 아래에 붙은 결정 줄, 닫기 선택지와 넘기기, 답한 실행의 표시, 편집기의 "보고된 할 일 바로 처리".
 - `tests/scheduler-cron.test.mjs`: Cron 문법과 오류 문구, 시간대, 일광 절약 시간(없는 시각, 두 번 오는 시각), 한국어 설명, 달력 구간, 횟수 제한.
 - `tests/scheduler-engine.test.mjs`: 가짜 시계로 놓친 실행 세 가지 정책, 기간 제한 건너뜀(구간마다 한 번), 총 횟수 종료와 알림, 시작과 종료 일시, 지속 실행 켜기와 끄기, 저장 검사와 Bypass 스케줄 규칙, 연속 실행 안 하는 Command가 돌 때 온 시각은 하나만 기다렸다 실행(버튼 실행 뒤에도).
-- `tests/scheduler-server.test.mjs`: 실제 서버에서 Command와 스케줄 요청, Cron 미리보기.
+- `tests/scheduler-server.test.mjs`: 실제 서버에서 Command와 스케줄 요청, Cron 미리보기, 부분 수정(id별 노드 합치기, null로 지우기, 깨지는 수정 거절).
+- `tests/scheduler-quiet.test.mjs`: 방해 금지 구간(하루 안, 자정을 넘는 것), 모아 둔 알림을 끝날 때 한 번에, 끄면 바로 보냄.
+- 결과 판정 규칙은 `tests/scheduler-executor.test.mjs`(출력 문구로 확인 필요와 받은함, 종료 코드로 성공, 문구로 실패, 맞는 규칙이 없으면 그대로), Job 규칙은 `tests/scheduler-jobs.test.mjs`(완료와 진행 말, jobType별과 `*` 처리 Command), 새 필터는 `tests/scheduler-workflow.test.mjs`에서 확인합니다.
 - `tests/scheduler-prefer-hook.test.mjs`: 같은 줄 판정(필터, 리디렉션, `cd`, 끝의 `echo`, worktree와 다른 폴더, 일부만 같은 줄), 세션별 한 번만 거절, 파일이 없거나 깨졌을 때 침묵, 설정 조각을 셸로 실행(Command가 없으면 node를 띄우지 않음).
 - 화면은 공용 세션에서 `scripts/verify/t-scheduler.mjs`로 확인합니다. 모드 전환, 편집기로 셸 Command 만들기, 실행과 로그, 쿨다운, Cron 미리보기와 오류, 스케줄 저장, 지속 실행의 확인 창과 스위치와 인스턴스와 끄기.
 - `tests/scheduler-workflow.test.mjs`: 그래프 검사(시작 하나, 반복 횟수 없는 고리, 연결할 수 없는 곳, 없는 단계를 읽는 조건), 조건(AND와 OR, JSON 경로, 포트, 파일, 시각과 요일), 값 전달, 실제 셸로 순서와 분기와 변수와 알림, 병렬과 합류 두 가지, 재시도, 횟수로 묶인 반복, 실패 연결, 실패 처리와 마무리 경로, 세 가지 대기, 전체 제한 시간, 중지 뒤 마무리, 중첩과 자기 실행 거절, 쓰이는 Command 지우기 거절, 앱 재시작 뒤 끊긴 단계부터 이어 가기(끝난 단계는 다시 돌리지 않고 출력은 이어 씀, 확인은 다시 물음, 한 번만).

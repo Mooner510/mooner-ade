@@ -218,25 +218,51 @@ const FILTERS = {
   // The value at a JSON path in the text (the whole text, or its last ```json block); `[*]` gives a list of the elements' values.
   json: { check: arg => PATH.test(arg ?? ''), run: (text, arg) => jsonText(jsonAt(text, arg)) },
   // The items of a list that the list `state.name` or `vars.name` does not hold yet.
-  except: { check: arg => KEPT_REF.test(arg ?? ''), run: (text, arg, context) => { const [scope, name] = arg.split('.'), known = new Set(listOf(scope === 'state' ? (Object.hasOwn(context.state ?? {}, name) ? context.state[name] : '') : context.vars[name])); return listOf(text).filter(item => !known.has(item)).join(','); } }
+  except: { check: arg => KEPT_REF.test(arg ?? ''), run: (text, arg, context) => { const [scope, name] = arg.split('.'), known = new Set(listOf(scope === 'state' ? (Object.hasOwn(context.state ?? {}, name) ? context.state[name] : '') : context.vars[name])); return listOf(text).filter(item => !known.has(item)).join(','); } },
+  // An empty value (or a variable never set) becomes `arg`: ${vars.branch|default:master}.
+  default: { check: arg => typeof arg === 'string' && arg.length <= 200, run: (text, arg) => text.trim() ? text : arg },
+  // The items of a list (lines or commas) joined by `arg` (default ", "; \n, \t and \s stand for a new line, a tab and a space).
+  join: { check: arg => arg === undefined || arg.length <= 20, run: (text, arg) => listOf(text).join(arg === undefined ? ', ' : arg.replace(/\\([nts])/g, (_, c) => ({ n: '\n', t: '\t', s: ' ' })[c])) },
+  // Every `find` becomes `to`, as plain text: replace:/=>- . An empty `to` takes `find` away.
+  replace: { check: arg => typeof arg === 'string' && arg.indexOf('=>') > 0 && arg.length <= 200, run: (text, arg) => { const at = arg.indexOf('=>'); return text.split(arg.slice(0, at)).join(arg.slice(at + 2)); } },
+  upper: { check: arg => arg === undefined, run: text => text.toUpperCase() },
+  lower: { check: arg => arg === undefined, run: text => text.toLowerCase() },
+  // For a URL's query, and for a shell: one argument in single quotes, whatever it holds.
+  urlencode: { check: arg => arg === undefined, run: text => encodeURIComponent(text) },
+  quote: { check: arg => arg === undefined, run: text => `'${text.replace(/'/g, `'\\''`)}'` },
+  // A time moved by N seconds, minutes, hours, days or weeks (a time is ms since the epoch or a date text; empty is now): ${now|add:-1d|date:YYYY-MM-DD}.
+  add: { check: arg => /^[+-]?\d{1,6}[smhdw]$/.test(arg ?? ''), run: (text, arg, context) => { const at = timeOf(text, context); if (at === null) return text; const unit = { s: 1e3, m: 6e4, h: 36e5, d: 864e5, w: 6048e5 }[arg.at(-1)]; return String(at + Number(arg.slice(0, -1)) * unit); } },
+  // A time written as `arg` in the schedule's zone: YYYY, MM, DD, HH, mm, ss, or iso.
+  date: { check: arg => typeof arg === 'string' && arg.length > 0 && arg.length <= 40, run: (text, arg, context) => { const at = timeOf(text, context); return at === null ? text : formatTime(at, arg, context.zone); } }
 };
+const timeOf = (text, context) => { const value = String(text).trim(); if (!value || value === 'now') return context.now?.() ?? Date.now(); if (/^\d{10,14}$/.test(value)) return Number(value); const parsed = Date.parse(value); return Number.isNaN(parsed) ? null : parsed; };
+function formatTime(at, pattern, zone) {
+  if (pattern === 'iso') return new Date(at).toISOString();
+  let parts;
+  try { parts = Object.fromEntries(new Intl.DateTimeFormat('en-CA', { timeZone: zone || undefined, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' }).formatToParts(new Date(at)).map(part => [part.type, part.value])); }
+  catch { return new Date(at).toISOString(); }
+  return pattern.replace(/YYYY|MM|DD|HH|mm|ss/g, token => ({ YYYY: parts.year, MM: parts.month, DD: parts.day, HH: parts.hour, mm: parts.minute, ss: parts.second })[token]);
+}
 const filtersOf = raw => raw.split('|').slice(1).map(item => { const text = item.trim(), at = text.indexOf(':'); return at < 0 ? { name: text } : { name: text.slice(0, at), arg: text.slice(at + 1) }; });
 const badFilter = ({ name, arg }) => !Object.hasOwn(FILTERS, name) || !FILTERS[name].check(arg);
-const REF = /\$\{\s*(steps\.([A-Za-z][A-Za-z0-9_]*)\.(output|exit|status|answer)|vars\.([A-Za-z][A-Za-z0-9_]*)|state\.([A-Za-z][A-Za-z0-9_]*))((?:\s*\|[^|{}]*)*)\s*\}/g;
+const REF = /\$\{\s*(steps\.([A-Za-z][A-Za-z0-9_]*)\.(output|exit|status|answer)|vars\.([A-Za-z][A-Za-z0-9_]*)|state\.([A-Za-z][A-Za-z0-9_]*)|(now))((?:\s*\|[^|{}]*)*)\s*\}/g;
+const FILTER_LIST = 'trim, firstline, lastline, count, line:N, head:N, tail:N, after:글자, json:경로, except:state.이름, default:값, join:구분자, replace:찾을=>바꿀, upper, lower, urlencode, quote, add:-1d, date:YYYY-MM-DD';
 // A text that names a filter that does not exist (or gives it a wrong argument) is refused when the workflow is saved.
 function checkTemplate(text, where) {
-  for (const match of String(text).matchAll(REF)) for (const filter of filtersOf(match[6])) {
-    if (badFilter(filter)) throw bad(`${where}: 필터 "${filter.arg === undefined ? filter.name : `${filter.name}:${filter.arg}`}"을 쓸 수 없습니다(trim, firstline, lastline, count, line:N, head:N, tail:N, after:글자, json:경로, except:state.이름).`);
+  for (const match of String(text).matchAll(REF)) for (const filter of filtersOf(match[7])) {
+    if (badFilter(filter)) throw bad(`${where}: 필터 "${filter.arg === undefined ? filter.name : `${filter.name}:${filter.arg}`}"을 쓸 수 없습니다(${FILTER_LIST}).`);
   }
 }
 // A name that is not known (a step that did not run) stays as written; a kept value never set is empty; a filter that cannot run leaves it as written too.
 export function substitute(text, context) {
-  return String(text).replace(REF, (whole, _all, step, field, name, saved, rawFilters) => {
+  return String(text).replace(REF, (whole, _all, step, field, name, saved, isNow, rawFilters) => {
     let value;
-    if (name) { if (!(name in context.vars)) return whole; value = String(context.vars[name]); }
+    const filters = filtersOf(rawFilters);
+    if (isNow) value = String(context.now?.() ?? Date.now());
+    else if (name) { if (!(name in context.vars)) { if (!filters.some(item => item.name === 'default')) return whole; value = ''; } else value = String(context.vars[name]); }
     else if (saved) value = Object.hasOwn(context.state ?? {}, saved) ? String(context.state[saved]) : '';
     else { const found = context.steps[step]; if (!found) return whole; value = String(found[field] ?? ''); }
-    for (const filter of filtersOf(rawFilters)) { if (badFilter(filter)) return whole; value = FILTERS[filter.name].run(value, filter.arg, context); }
+    for (const filter of filters) { if (badFilter(filter)) return whole; value = FILTERS[filter.name].run(value, filter.arg, context); }
     return value;
   });
 }
@@ -257,7 +283,7 @@ export function runWorkflow({ command, run, api, store, host, write, progress, n
   const flow = command.workflow, byId = new Map(flow.nodes.map(node => [node.id, node]));
   const out = (id, handle) => flow.edges.filter(edge => edge.from === id && edge.handle === handle);
   const incoming = id => flow.edges.filter(edge => edge.to === id);
-  const context = { steps: {}, vars: Object.fromEntries(flow.vars.map(item => [item.name, item.value])), state: {}, depth: depth + 1 };
+  const context = { steps: {}, vars: Object.fromEntries(flow.vars.map(item => [item.name, item.value])), state: {}, depth: depth + 1, now, zone };
   const nodes = {}, taken = new Map();
   let stopWhy = '', timedOut = false, current = null, saving = null;
   const mark = (id, change) => {
