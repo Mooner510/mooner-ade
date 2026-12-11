@@ -229,6 +229,18 @@ test('a held wait is dropped when its runner is given more work or the orchestra
   assert.equal((await task(r, one.task)).blockedOn, undefined, 'nothing stale comes back');
 });
 
+// Seen: a decision card refused for lacking evidence was set again as external with who "사용자". The task then waited with no card, no runner and no result.
+test('external is never the user: a wait on the user is a card, and the prompt says so', async t => {
+  const r = await orchRig(t);
+  const id = await made(r);
+  for (const who of ['사용자', 'user', 'The user', ' 사용자님 ', '본인']) await assert.rejects(r.call('task_upsert', { task: id, status: 'waiting', blocked_on: { kind: 'external', who, what: '페이지에서 A~D 고르기' } }), error => error.code === 'INVALID_INPUT' && /user_decision/.test(error.message), who);
+  assert.equal((await task(r, id)).blockedOn, undefined);
+  await r.call('task_upsert', { task: id, status: 'waiting', blocked_on: { kind: 'external', who: '사용자 지원팀', what: '답장' } });
+  assert.equal((await task(r, id)).blockedOn.kind, 'external');
+  assert.match(ORCHESTRATOR_PROMPT, /external is someone other than the user/);
+  assert.match(ORCHESTRATOR_PROMPT, /you read \(report_read\) before you tell them it is there/);
+});
+
 test('external: ADE looks again on a schedule, tells the orchestrator each time, and asks the user after the last check', async t => {
   const r = await orchRig(t);
   const id = await made(r, '노션 정리');

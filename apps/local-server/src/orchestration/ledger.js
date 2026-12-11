@@ -55,6 +55,9 @@ export function addSteps(task, list, at, owner) {
 // external are watched by ADE (a recheck in the queue, blocked.js); error is a stop nobody is waiting for.
 export const BLOCKED = { kinds: ['user_decision', 'user_action', 'until_time', 'external', 'error'], rechecks: 6, defaultMinutes: 120, minMinutes: 5, maxEveryMs: 24 * 3_600_000, maxDays: 30 };
 export const BLOCKED_USER = ['user_decision', 'user_action'], BLOCKED_TIMED = ['until_time', 'external'];
+// An external wait whose `who` is the user (seen: a decision card refused for lacking evidence came back as external, who "사용자": the board then showed
+// no card, nothing in progress and no result, while the reply told the user to choose).
+const WAITS_FOR_USER = /^\s*(?:the\s+)?(?:user|me|myself|사용자|유저|본인)(?:님)?\s*$/i;
 const flat = (value, max) => { const text = String(value ?? '').replace(/\s+/g, ' ').trim(); return text.length > max ? `${text.slice(0, max - 1)}…` : text; };
 const str = (value, name, max) => { if (typeof value !== 'string' || !value.trim() || value.length > max) throw fault('INVALID_INPUT', `"${name}" must be text of 1 to ${max} characters.`); return value.trim(); };
 const one = (value, name, list) => { if (!list.includes(value)) throw fault('INVALID_INPUT', `"${name}" must be one of ${list.join(', ')}.`); return value; };
@@ -128,6 +131,7 @@ export function pick(list, token, what) {
 export function blockedOn(value, now, previous) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw fault('INVALID_INPUT', `"blocked_on" must be { kind (${BLOCKED.kinds.join(', ')}), what, who?, recheck_at? }, or null to clear it.`);
   const kind = one(value.kind, 'blocked_on.kind', BLOCKED.kinds), user = BLOCKED_USER.includes(kind), what = user ? line(value.what, 'blocked_on.what', RICH.title, '"summary", "steps" and "note"') : flat(str(value.what, 'blocked_on.what', 300), 300), who = value.who === undefined ? '' : flat(str(value.who, 'blocked_on.who', 80), 80);
+  if (kind === 'external' && WAITS_FOR_USER.test(who)) throw fault('INVALID_INPUT', 'external waits for someone other than the user, and shows the user no card. What the user has to decide or look at is user_decision (a card in 확인 필요: give it the summary and the evidence it needs, also when it was refused for lacking them); one thing they must do themselves is user_action.');
   let recheckAt;
   if (BLOCKED_TIMED.includes(kind)) {
     if (value.recheck_at !== undefined) {
