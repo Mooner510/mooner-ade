@@ -98,14 +98,15 @@ export async function checkForUpdate({ repo, asset, window, manual = false, beta
     if (manual) await say(window, { type: 'info', title: '업데이트', message: '설치된 앱(Windows 포터블, macOS .app)에서만 자동 업데이트를 지원합니다.', detail: '소스에서 실행 중이면 git pull로 직접 갱신하세요.' });
     return 'unsupported';
   }
-  const follow = manual ? null : preFollow();
-  if (!manual && !detect && !follow) return 'off';
+  if (!manual && !detect) return 'off';
   if (running || applying) return 'updating';
   running = true;
   try {
-    // Following a branch replaces the release channel's background check (the settings button still checks the channel).
-    if (follow) return await followBranch({ repo, asset, window, branch: follow, getCountdownPosition });
+    // A branch in the settings field replaces the releases as what is looked at, the button and the timer alike.
+    const follow = preFollow();
+    if (follow) return await followBranch({ repo, asset, window, branch: follow, manual, auto: detect && auto, getBusy, getCountdownPosition, beforeRestart, remoteGuard });
     if (pendingUpdate) return manual ? await manageStaged({ window, getBusy, beforeRestart, remoteGuard }) : 'staged';
+    if (isPreBuild(app.getVersion())) return await backToRelease({ repo, asset, beta, window, manual, auto: detect && auto, getBusy, getCountdownPosition, beforeRestart, remoteGuard });
     return await check({ repo, asset, window, manual, beta, auto: detect && auto, getBusy, getCountdownPosition, beforeRestart, remoteGuard });
   }
   catch (error) {
@@ -396,8 +397,9 @@ const rememberBuild = (version, branch) => { const state = readPreState(); write
 // The branch this app was built from, when it was installed from here (null for a regular release or a build installed some other way).
 const runningBranch = () => readPreState().builds[app.getVersion()] ?? null;
 export const preFollow = () => readPreState().follow;
-// Turns following on (a branch name) or off (null). Off leaves the running build as it is; the settings offer the way back to a release.
+// The branch whose builds the update check takes (a name), or the releases (null). Back to null on a pre build, the next check offers the release.
 export function setPreFollow(branch) {
+  if (branch === '') branch = null;
   if (branch !== null && !validBranchName(branch)) throw new Error('브랜치 이름이 올바르지 않습니다.');
   writePreState({ ...readPreState(), follow: branch });
   return branch;
@@ -418,76 +420,35 @@ export async function preBuildStatus({ repo, asset }, branch = 'master') {
   return { ...base, state: branchBuildState(picked, current, base.running), version: picked?.version ?? null };
 }
 
-// The settings button "받기": installs the newest build of `branch` the way an update is installed (download, hash check, swap, restart).
-export async function installPreBuild({ repo, asset, window, getBusy, getCountdownPosition, beforeRestart, remoteGuard }, branch = 'master') {
-  if (!portable()) return 'unsupported';
-  if (!validBranchName(branch)) return 'none';
-  if (running || applying) return 'updating';
-  running = true;
-  try {
-    if (pendingUpdate) {
-      await say(window, { type: 'info', title: '업데이트', message: `v${pendingUpdate.version}을 이미 받아 두었습니다.`, detail: '먼저 그 업데이트를 적용한 뒤 pre-beta를 받으세요.' });
-      return 'staged';
-    }
-    const picked = await listBranchBuild(repo, asset, branch);
-    const state = branchBuildState(picked, app.getVersion(), runningBranch());
-    if (state !== 'available' && state !== 'switch') {
-      await say(window, { type: 'info', title: '업데이트', message: picked ? `${branch}의 빌드(v${picked.version})가 이 앱보다 새롭지 않습니다.` : `${branch} 브랜치의 빌드가 없습니다.`, detail: `현재 버전은 ${app.getVersion()}입니다.` });
-      return 'latest';
-    }
-    rememberBuild(picked.version, branch);
-    return await offer({ picked, asset, window, manual: true, auto: false, getBusy, getCountdownPosition, beforeRestart, remoteGuard });
-  } catch (error) {
-    await say(window, { type: 'error', title: '업데이트', message: `pre-beta 빌드를 확인하지 못했습니다: ${describeFailure(error)}` });
-    return 'error';
-  } finally { running = false; }
-}
-
-// Following a branch (the background check, instead of the release channel): a newer build of the branch, or the first build after moving to
-// it, is downloaded and installed when the app quits (the sidebar card can apply it sooner). A newer build replaces one still waiting.
-async function followBranch({ repo, asset, window, branch, getCountdownPosition }) {
+// The settings field "따라갈 브랜치": with a branch, the update check looks at that branch's builds instead of the releases, under the same
+// settings (detection on: it is offered; automatic update on: it is downloaded without asking and installed when the app quits). A newer build
+// of the branch, or the first one after moving to it (update-policy.js branchBuildState), counts; a newer build replaces one still waiting.
+async function followBranch({ repo, asset, window, branch, manual, auto, getBusy, getCountdownPosition, beforeRestart, remoteGuard }) {
   const picked = await listBranchBuild(repo, asset, branch);
   const state = branchBuildState(picked, app.getVersion(), runningBranch());
-  if (state !== 'available' && state !== 'switch') return 'latest';
-  if (pendingUpdate?.version === picked.version) return 'staged';
-  if (failures.blocked(picked.version)) return 'error';
+  if (state !== 'available' && state !== 'switch') {
+    if (manual) await say(window, { type: 'info', title: '업데이트', message: picked ? `${branch}의 최신 빌드(v${picked.version})를 쓰고 있거나 이 앱이 더 새롭습니다.` : `${branch} 브랜치의 빌드가 없습니다.`, detail: `현재 버전은 ${app.getVersion()}입니다.` });
+    return 'latest';
+  }
+  if (pendingUpdate?.version === picked.version) return manual ? manageStaged({ window, getBusy, beforeRestart, remoteGuard }) : 'staged';
+  if (!manual && failures.blocked(picked.version)) return 'error';
   if (pendingUpdate) discardPendingUpdate();
   rememberBuild(picked.version, branch);
-  return offer({ picked, asset, window, manual: false, auto: false, stage: true, getCountdownPosition });
+  return offer({ picked, asset, window, manual, auto: false, stage: auto && !manual, getBusy, getCountdownPosition, beforeRestart, remoteGuard });
 }
 
-// The settings button "정식 버전으로 되돌아가기", only while a pre-beta build runs: the newest regular release of the user's channel
-// (beta: betas included), even when it is older than this build (0.7.0-beta27 < 0.7.0-beta27.pre.47), installed like an update.
-export async function installOfficialBuild({ repo, asset, beta, window, getBusy, getCountdownPosition, beforeRestart, remoteGuard }) {
-  if (!portable()) return 'unsupported';
-  if (!isPreBuild(app.getVersion())) return 'notpre';
-  if (running || applying) return 'updating';
-  running = true;
-  // Going back ends following a branch, or the next background check would bring the branch build back. Kept when the user says "나중에".
-  const following = preFollow();
-  let result = 'error';
-  try {
-    if (pendingUpdate) {
-      await say(window, { type: 'info', title: '업데이트', message: `v${pendingUpdate.version}을 이미 받아 두었습니다.`, detail: '먼저 그 업데이트를 적용한 뒤 되돌아가세요.' });
-      return 'staged';
-    }
-    const response = await fetch(`${UPDATE_API}/repos/${repo}/releases?per_page=30`, { headers: { Accept: 'application/vnd.github+json', 'User-Agent': app.getName() }, signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
-    if (!response.ok) throw new Error(`GitHub 응답 오류 (HTTP ${response.status})`);
-    const picked = pickRelease(await response.json(), { beta, asset });
-    if (!picked) {
-      await say(window, { type: 'info', title: '업데이트', message: `되돌아갈 ${beta ? '정식·베타' : '정식'} 버전을 찾지 못했습니다.`, detail: `현재 버전은 ${app.getVersion()}입니다.` });
-      return 'none';
-    }
-    if (following) setPreFollow(null);
-    result = await offer({ picked, asset, window, manual: true, auto: false, revert: true, getBusy, getCountdownPosition, beforeRestart, remoteGuard });
-    return result;
-  } catch (error) {
-    await say(window, { type: 'error', title: '업데이트', message: `되돌아갈 버전을 확인하지 못했습니다: ${describeFailure(error)}` });
-    return 'error';
-  } finally {
-    if (following && (result === 'declined' || result === 'error') && preFollow() === null) setPreFollow(following);
-    running = false;
+// No branch in the field while a pre-beta build runs: the newest release of the user's channel (beta: betas included) is taken even when it is
+// older than this build (0.7.0-beta27 < 0.7.0-beta27.pre.47), so clearing the field is the way back to the released app. Asked like any
+// update; with the automatic update on, it is taken without asking.
+async function backToRelease({ repo, asset, beta, window, manual, auto, getBusy, getCountdownPosition, beforeRestart, remoteGuard }) {
+  const response = await fetch(`${UPDATE_API}/repos/${repo}/releases?per_page=30`, { headers: { Accept: 'application/vnd.github+json', 'User-Agent': app.getName() }, signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
+  if (!response.ok) throw new Error(`GitHub 응답 오류 (HTTP ${response.status})`);
+  const picked = pickRelease(await response.json(), { beta, asset });
+  if (!picked || picked.version === app.getVersion()) {
+    if (manual) await say(window, { type: 'info', title: '업데이트', message: `받을 ${beta ? '정식·베타' : '정식'} 버전을 찾지 못했습니다.`, detail: `현재 버전은 ${app.getVersion()}입니다.` });
+    return 'latest';
   }
+  return offer({ picked, asset, window, manual, auto, revert: !isNewer(picked.version, app.getVersion()), getBusy, getCountdownPosition, beforeRestart, remoteGuard });
 }
 
 // The release to offer from api.github.com, or null when it is not newer than this app.

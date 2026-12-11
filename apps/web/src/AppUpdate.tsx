@@ -31,9 +31,7 @@ type UpdatesBridge = {
   onStatus(listener: (status: UpdateStatus) => void): () => void;
   apply(): Promise<string>;
   preBuildStatus?(branch?: string): Promise<PreBuildStatus | null>;
-  installPreBuild?(branch?: string): Promise<string>;
   setPreFollow?(branch: string | null): Promise<string | null>;
-  installOfficialBuild?(): Promise<string>;
 };
 
 // Whether the newest pre-beta build of a branch (apps/desktop/src/updater.js preBuildStatus) can be installed now: `switch` is a lower version
