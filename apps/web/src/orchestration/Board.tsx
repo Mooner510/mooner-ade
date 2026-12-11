@@ -11,7 +11,7 @@ import { clock } from './QueueList';
 import { isNewlyFinished, markTaskSeen, missingReport, reportsOf, unreadIn, useReadMap } from './report-read';
 import type { Board, BoardRunner, OrchTask, TaskStep } from './store';
 import { stopOver } from './space-racks';
-import { plainWait } from './topics';
+import { plainWait, stoppedTask, STOPPED } from './topics';
 
 export const STATUS_LABEL: Record<OrchTask['status'], string> = { active: '진행 중', waiting: '대기 중', done: '완료', failed: '완료', cancelled: '취소' };
 // What each status means, for the hover of the status word.
@@ -28,7 +28,8 @@ export const WAIT_KIND: Record<NonNullable<OrchTask['blockedOn']>['kind'], { lab
   error: { label: '진행 중', tone: 'wait', icon: 'clock', tip: '러너가 멈췄어요. 오케스트레이터가 처리 중이고, 오래 가면 내 결정으로 올라와요' }
 };
 const NEGLECTED = { label: '대기 중', tone: 'wait' as const, icon: 'clock' as IconName, tip: '맡은 러너가 없어요. 오케스트레이터에게 알렸어요' };
-export const waitMark = (task: OrchTask) => task.status !== 'waiting' ? null : task.blockedOn ? WAIT_KIND[task.blockedOn.kind] : task.neglectedAt ? NEGLECTED : null;
+const STOPPED_MARK = { label: STOPPED.label, tone: 'wait' as const, icon: 'clock' as IconName, tip: STOPPED.tip };
+export const waitMark = (task: OrchTask) => stoppedTask(task) ? STOPPED_MARK : task.status !== 'waiting' ? null : task.blockedOn ? WAIT_KIND[task.blockedOn.kind] : task.neglectedAt ? NEGLECTED : null;
 export const statusLabel = (task: OrchTask) => waitMark(task)?.label ?? STATUS_LABEL[task.status];
 export const statusTip = (task: OrchTask) => waitMark(task)?.tip ?? STATUS_TIP[task.status];
 // What a waiting task waits for, with who and since when (and until when, or the next look).

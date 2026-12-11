@@ -44,7 +44,7 @@ function handover(tag, root, adopted) {
     'Do not start their work again. Read what you need (runner_read), give each task its steps (task_upsert), and send more work to these runners as it comes. Answer in one short line what you will watch.'].join('\n');
 }
 
-export function createOrchRoutes({ store, host, inbox, ledger: board, runners, reports, notes, claims, queue, limits, rules }) {
+export function createOrchRoutes({ store, host, inbox, ledger: board, runners, reports, notes, claims, queue, limits, rules, blocked }) {
   // The topics as the window reads them (topic-view.js): their records, one per topic. Nothing is edited here: the cleanup session writes the understanding, the user reads it.
   let topicViewOf = null;
   const topicView = () => topicViewOf ??= createTopicView({ store, topics: runners.topics });
@@ -167,7 +167,11 @@ export function createOrchRoutes({ store, host, inbox, ledger: board, runners, r
     if (action === 'orch/ask/answer') return inbox.answer(id, text(input.ask, '질문 ID', 64), input.answer);
     if (action === 'orch/ask/dismiss') return inbox.dismiss(id, text(input.ask, '질문 ID', 64));
     // A task the orchestrator is still taking up (what the user said about it) is marked, so the window shows it in progress, not as closed.
-    if (action === 'orch/board') { const shown = await board.board(id), following = await inbox.following(id, shown.tasks); return following.size ? { ...shown, tasks: shown.tasks.map(task => following.has(task.id) ? { ...task, following: true } : task) } : shown; }
+    // An open task nothing moves, which its orchestrator left that way (blocked.js left), is marked `idle`: the window shows it stopped, never in progress.
+    if (action === 'orch/board') {
+      const shown = await board.board(id), following = await inbox.following(id, shown.tasks), idle = entry.archivedAt ? new Set() : await Promise.resolve(blocked?.left(id)).catch(() => null) ?? new Set();
+      return following.size || idle.size ? { ...shown, tasks: shown.tasks.map(task => following.has(task.id) ? { ...task, following: true } : idle.has(task.id) ? { ...task, idle: true } : task) } : shown;
+    }
     if (action === 'orch/task/follow') return inbox.follow(id, text(input.task, '작업 ID', 64));
     // The numbers behind the board's "효율" block, whole (the window exports them as JSON).
     if (action === 'orch/efficiency') return runners.efficiency(id, { fresh: true });

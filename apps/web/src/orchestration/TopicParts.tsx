@@ -8,7 +8,7 @@ import { modelFamily } from '../chat-model';
 import { ModelTag, money, runnerMark, stepState, stepTip } from './Board';
 import { Dot, say, type DotKind } from './Decisions';
 import { PurgeButton } from './Closed';
-import { markOf, plainWait, roundOf, stepAt, stepWords, stepsOf, workAt, type Sub, type SubState, type Topic, type WorkStep } from './topics';
+import { markOf, plainWait, roundOf, stepAt, stepWords, stepsOf, stoppedTask, STOPPED, workAt, type Sub, type SubState, type Topic, type WorkStep } from './topics';
 import type { BlockedOn, BoardRunner, OrchTask, Orchestrator } from './store';
 
 // The soft colour of a piece of the screen is its AI agent's colour and its model's colour blended (topics.css `[data-pa]`, `[data-pm]`): the orchestrator's
@@ -25,14 +25,17 @@ export const StateWord = ({ state, count }: { state: SubState; count?: number })
 
 // What a topic needs from the user and what is going on, in the order of urgency; a topic with nothing left says so.
 export function TopicChips({ topic }: { topic: Topic }) {
+  const stopped = topic.subs.filter(sub => stoppedTask(sub.task)).length;
   const bits = [
     topic.asks > 0 && <span key="a" className="tp-state" data-state="ask"><Dot kind="ask" size={12} />결정 <b>{topic.asks}</b></span>,
     topic.fresh.length > 0 && <span key="f" className="tp-state" data-state="fresh"><Dot kind="fresh" size={12} />새 결과 <b>{topic.fresh.length}</b></span>,
     // A runner at work on a piece of work that also waits on the user (a decision of an earlier step): both are true, so both show.
-    (topic.counts.work > 0 || topic.subs.some(sub => sub.runners.some(runner => runner.status === 'working'))) && <span key="w" className="tp-state" data-state="work"><Dot kind="work" size={12} />진행 중{topic.counts.work > 0 && <b>{topic.counts.work}</b>}</span>
+    (topic.counts.work > 0 || topic.subs.some(sub => sub.runners.some(runner => runner.status === 'working'))) && <span key="w" className="tp-state" data-state="work"><Dot kind="work" size={12} />진행 중{topic.counts.work > 0 && <b>{topic.counts.work}</b>}</span>,
+    // Work that stands still with nothing to wait for is said apart from work that waits its turn: it is the one the user would take for running.
+    stopped > 0 && <span key="s" className="tp-state" data-state="wait" data-stopped="" title={STOPPED.tip}><Dot kind="wait" size={12} />{STOPPED.label} <b>{stopped}</b></span>
   ].filter(Boolean);
   // Nothing at work and nothing for the user: 모두 끝남 only when it is so; work that waits its turn says so in the words of the work's summary.
-  const waits = topic.counts.wait + (topic.asks ? 0 : topic.counts.ask);
+  const waits = topic.counts.wait + (topic.asks ? 0 : topic.counts.ask) - stopped;
   return <span className="tp-chips">{bits.length ? bits : waits ? <StateWord state="wait" count={waits} /> : <span className="tp-state" data-state="done"><Dot kind="done" size={12} />모두 끝남</span>}</span>;
 }
 
@@ -98,7 +101,7 @@ export function waitWords(wait: BlockedOn, now = Date.now()) {
 // An open task nobody is on (its runner went to another task) says so instead of nothing: it waited with an empty reason (seen: 작업 한 층으로 되돌리기).
 const nobody = (sub: Sub) => Boolean(sub.task && sub.state === 'wait' && !sub.task.blockedOn && !sub.runners.some(runner => runner.state !== 'archived'));
 const unmanned = (sub: Sub) => sub.task?.neglectedAt ? '맡은 러너가 없어요, 오케스트레이터에게 알렸어요' : '맡은 러너가 없어요';
-const whyOf = (sub: Sub) => sub.state === 'ask' ? '결정을 기다려요' : sub.state === 'work' || sub.state === 'wait' ? nobody(sub) ? [unmanned(sub), whereOf(sub)].filter(Boolean).join(', ') : whereOf(sub) || sub.line || ''
+const whyOf = (sub: Sub) => sub.state === 'ask' ? '결정을 기다려요' : sub.state === 'work' || sub.state === 'wait' ? stoppedTask(sub.task) ? [STOPPED.line, whereOf(sub)].filter(Boolean).join(', ') : nobody(sub) ? [unmanned(sub), whereOf(sub)].filter(Boolean).join(', ') : whereOf(sub) || sub.line || ''
   : sub.task?.status === 'cancelled' ? `취소했어요${sub.line ?? sub.task.summary ? `, ${sub.line ?? sub.task.summary}` : ''}` : sub.line ?? sub.task?.summary ?? '';
 const facts = (sub: Sub) => {
   const runner = sub.runners[0];
