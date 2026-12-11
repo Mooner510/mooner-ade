@@ -23,7 +23,7 @@ import { createKeychainGuide } from './keychain-guide.js';
 import { clearRendezvous, markHostCopy, newEndpoint, prepareHostCopy, processAlive, readRendezvous, sweepHostCopies, writeRendezvous } from './pty-host-files.js';
 import { describeReasons, isPrerelease, normalizeReport, QUIT_CANCEL, QUIT_KEEP, quitPrompt, unknownReport } from './update-policy.js';
 import { bundledNodePath } from './installed-build.js';
-import { applyDownloadedUpdate, applyStagedUpdate, checkForUpdate, clearRemoteStatusCache, discardPendingUpdate, installOfficialBuild, installPreBuild, onUpdateStatus, preBuildStatus, remoteUpdate, remoteUpdateStatus, stagedUpdateVersion, sweepStaleUpdates, updateRestartPending, updateStatus, UPDATE_CHECK_INTERVAL_MS } from './updater.js';
+import { applyDownloadedUpdate, applyStagedUpdate, checkForUpdate, clearRemoteStatusCache, discardPendingUpdate, installOfficialBuild, installPreBuild, onUpdateStatus, preBuildStatus, remoteUpdate, remoteUpdateStatus, skipRestartCountdown, stagedUpdateVersion, sweepStaleUpdates, updateRestartPending, updateStatus, UPDATE_CHECK_INTERVAL_MS } from './updater.js';
 import { confirmMacRemoteRestart, MAC_UPDATE_WORK } from './update-mac.js';
 
 // Keep the existing profile when changing the displayed product name. ADE_USER_DATA_DIR gives a copy of the app started from a shell
@@ -590,6 +590,7 @@ const remoteAppAction = async (action, input, { apiVersion, pluginId }) => {
   }
   throw Object.assign(new Error('이 MoonerADE에서는 쓸 수 없는 요청입니다.'), { code: 'UNSUPPORTED' });
 };
+ipcMain.handle('ade:skip-restart-countdown', event => fromMainWindow(event) && !quitting && skipRestartCountdown());
 ipcMain.handle('ade:apply-downloaded-update', event => fromMainWindow(event) && !quitting && applyDownloadedUpdate(updateTarget()));
 
 function installMenu() {
