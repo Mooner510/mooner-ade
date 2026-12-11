@@ -371,9 +371,10 @@ test('more of the same work goes on the same task as steps: a finished one opens
   const ledger = await r.store.ledger(r.entry.id), [task] = ledger.tasks;
   assert.equal(ledger.tasks.length, 1, 'one piece of work, one card');
   assert.equal(task.status, 'active');
-  assert.deepEqual(task.steps.map(step => step.text), ['앞단', '뒷단', '병합', '비밀번호 찾기 링크']);
+  // The first result's check was the user's step; the work going on leaves it behind (skipped) and the next result brings its own.
+  assert.deepEqual(task.steps.map(step => step.text), ['앞단', '뒷단', '로그인 화면', '병합', '비밀번호 찾기 링크']);
   assert.deepEqual(task.results.map(item => item.summary), ['앞단과 뒷단 끝'], 'the first result is kept');
-  assert.match(one.chat.sent.at(-1).text, /3\. \[ \] 병합\n4\. \[ \] 비밀번호 찾기 링크/);
+  assert.match(one.chat.sent.at(-1).text, /3\. \[.\] the user's check of the result \(not yours\): 로그인 화면\n4\. \[ \] 병합\n5\. \[ \] 비밀번호 찾기 링크/);
   // What it was given to do now is what the next result card says it was asked.
   assert.match(ledger.runners.find(item => item.id === one.runner).task, /^병합하고 비밀번호 찾기/);
 });

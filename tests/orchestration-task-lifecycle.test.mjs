@@ -34,10 +34,11 @@ test('a follow-up on a finished task opens the same card again however long ago 
   assert.equal(await r.ledger.addSteps(r.entry.id, id, ['병합']), 1);
   let [task] = await r.tasks();
   assert.equal(task.status, 'active'); assert.equal(task.closedAt, undefined); assert.equal(task.summary, undefined);
-  assert.deepEqual(task.steps.map(step => step.text), ['화면', '시험', '병합']);
-  assert.ok(task.steps[2].at && !task.steps[0].at);
+  // The user's check of the first result was a step of its own; the work going on leaves it behind (skipped), and the next result brings its own.
+  assert.deepEqual(task.steps.map(step => [step.text, step.state, step.kind ?? '']), [['화면', 'todo', ''], ['시험', 'todo', ''], ['보드에서 확인', 'skipped', 'review'], ['병합', 'todo', '']]);
+  assert.ok(task.steps[3].at && !task.steps[0].at);
   assert.equal(task.results.length, 1);
-  assert.deepEqual([task.results[0].summary, task.results[0].check, task.results[0].unverified, task.results[0].upTo, task.results[0].status], ['화면 끝', ['보드에서 확인'], ['폰'], 2, 'done']);
+  assert.deepEqual([task.results[0].summary, task.results[0].check, task.results[0].unverified, task.results[0].upTo, task.results[0].status], ['화면 끝', ['보드에서 확인'], ['폰'], 3, 'done']);
   // Closed again and opened by the orchestrator itself: the second result goes after the first.
   await r.ledger.upsert(r.entry.id, { task: id, status: 'done', summary: '병합함', check: [] });
   await r.ledger.upsert(r.entry.id, { task: id, status: 'active' });

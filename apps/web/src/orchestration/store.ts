@@ -47,7 +47,9 @@ export const needsCount = (state: OrchState | null, built: Record<string, number
 export const orchCall = <T = any>(action: string, input: object = {}) => api<T>(action, input).finally(() => { void refreshOrchestration(); });
 
 // The board of one orchestrator (orchestration/ledger.js `board`): its tasks, its runners as they stand, what was asked and decided.
-export type TaskStep = { text: string; state: 'todo' | 'doing' | 'done' | 'skipped'; at?: number };
+// by: the runner that marked it last; owner: who it is given to (a runner id, or 'user' for the user's review of a result); note: one line on what is done in it;
+// kind 'review': the user's check of the task's result (task.check), open until the user answers it (seen.js, ledger.js reviewStep).
+export type TaskStep = { text: string; state: 'todo' | 'doing' | 'done' | 'skipped'; at?: number; by?: string; owner?: string; note?: string; kind?: 'review'; unmarked?: boolean };
 export type TaskResult = { at: number; status: OrchTask['status']; summary?: string; check?: string[]; unverified?: string[]; evidence?: { report: string; blocks: number[] }; links?: Link[]; upTo?: number; runnerIds?: string[]; report?: string; asked?: string };
 // Why a task waits (orchestration/ledger.js blockedOn): the user's decision, something the user does, a time, someone else, an error.
 // What a card or a line of work points to: another page, a report or a task of the board (orchestration/rich.js links).
@@ -74,6 +76,8 @@ export type BoardRunner = {
   report?: { status: 'done' | 'blocked' | 'failed'; summary: string; at: number };
   // Its auto compact window as set (0: off), where its context is compacted by itself right now, and what its compactions did.
   compactWindow?: number; compactAt?: number; compactions?: number; swaps?: number; lastSwap?: { at: number; tokens?: number }; swapLog?: { at: number; why: 'size' | 'idle'; tokens?: number }[]; lastCompact?: { at: number; trigger: string; pre: number | null; post: number | null };
+  // The subagents it runs right now (orchestration/subagents.js): what each was given, its kind, the model its call named, what it does now.
+  agents?: { id: string; text: string; type?: string; model?: string; now?: string }[];
 };
 // A report (docs/ORCHESTRATOR.md, "보고서"): the board carries one line per report, the blocks are read when it is shown.
 export type ReportBy = { kind: 'orchestrator' } | { kind: 'runner'; id: string; title: string };

@@ -413,6 +413,32 @@ export async function installPreBuild({ repo, asset, window, getBusy, getCountdo
   } finally { running = false; }
 }
 
+// The settings button "정식 버전으로 되돌아가기", only while a pre-beta build runs: the newest regular release of the user's channel
+// (beta: betas included), even when it is older than this build (0.7.0-beta27 < 0.7.0-beta27.pre.47), installed like an update.
+export async function installOfficialBuild({ repo, asset, beta, window, getBusy, getCountdownPosition, beforeRestart, remoteGuard }) {
+  if (!portable()) return 'unsupported';
+  if (!isPreBuild(app.getVersion())) return 'notpre';
+  if (running || applying) return 'updating';
+  running = true;
+  try {
+    if (pendingUpdate) {
+      await say(window, { type: 'info', title: '업데이트', message: `v${pendingUpdate.version}을 이미 받아 두었습니다.`, detail: '먼저 그 업데이트를 적용한 뒤 되돌아가세요.' });
+      return 'staged';
+    }
+    const response = await fetch(`${UPDATE_API}/repos/${repo}/releases?per_page=30`, { headers: { Accept: 'application/vnd.github+json', 'User-Agent': app.getName() }, signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
+    if (!response.ok) throw new Error(`GitHub 응답 오류 (HTTP ${response.status})`);
+    const picked = pickRelease(await response.json(), { beta, asset });
+    if (!picked) {
+      await say(window, { type: 'info', title: '업데이트', message: `되돌아갈 ${beta ? '정식·베타' : '정식'} 버전을 찾지 못했습니다.`, detail: `현재 버전은 ${app.getVersion()}입니다.` });
+      return 'none';
+    }
+    return await offer({ picked, asset, window, manual: true, auto: false, revert: true, getBusy, getCountdownPosition, beforeRestart, remoteGuard });
+  } catch (error) {
+    await say(window, { type: 'error', title: '업데이트', message: `되돌아갈 버전을 확인하지 못했습니다: ${describeFailure(error)}` });
+    return 'error';
+  } finally { running = false; }
+}
+
 // The release to offer from api.github.com, or null when it is not newer than this app.
 async function newerRelease(repo, asset, beta) {
   const headers = { Accept: 'application/vnd.github+json', 'User-Agent': app.getName() };
@@ -446,7 +472,7 @@ async function check({ repo, asset, window, manual, beta, auto, getBusy, getCoun
 }
 
 // What a found release does: ask (or, automatic, stage it) and install it. The settings button for a pre-beta build comes here too.
-async function offer({ picked, asset, window, manual, auto, getBusy, getCountdownPosition, beforeRestart, remoteGuard }) {
+async function offer({ picked, asset, window, manual, auto, revert = false, getBusy, getCountdownPosition, beforeRestart, remoteGuard }) {
   const { release, version } = picked, label = isPreBuild(version) ? 'pre-beta 빌드' : isPrerelease(version) ? '베타 버전' : '버전';
   // The timer does not ask again about a version the user answered "later" to (and so does not even fetch its manifest).
   if (!manual && declined.has(version)) return 'declined';
@@ -470,7 +496,7 @@ async function offer({ picked, asset, window, manual, auto, getBusy, getCountdow
   // "나중에" is the default: the prompt can appear while typing, and a stray Enter must not end every session.
   const { response, takenOver } = await ask(window, {
     type: 'info', buttons: ['지금 업데이트', '나중에'], defaultId: 1, cancelId: 1, title: '업데이트',
-    message: `새 ${label} ${version}을 사용할 수 있습니다.`,
+    message: revert ? `정식 ${label} ${version}(으)로 되돌아갈 수 있습니다.` : `새 ${label} ${version}을 사용할 수 있습니다.`,
     detail: `현재 버전은 ${app.getVersion()}입니다. 다운로드 크기는 ${mb(file.size || 0)} MB입니다.\n\n지금 업데이트를 선택하면 내려받은 뒤 ${COUNTDOWN_MS / 1000}초 뒤에 다시 시작합니다. 터미널과 채팅 작업은 끊기지 않습니다.`,
   });
   // Closed by a remote update: nobody said "나중에", so the version is not set aside.
