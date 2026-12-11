@@ -67,6 +67,7 @@ import { needsCount, onOrchEvent, refreshOrchestration, tellOrchEvents, useOrche
 import { useNeeds } from './orchestration/topic-nav';
 import { orchNotice } from './orchestration/notify';
 import { goResult } from './orchestration/topic-nav';
+import { saveSettingsHere, settingsToSave, sharedSettings } from './remote-settings';
 import { deviceView, keepDeviceView, orchBack, orchHere, orchSettingsHere, orchSettingsOf, sameOrchSettings } from './orchestration/remote';
 import { SchedulerView, newCommand } from './scheduler/SchedulerView';
 import { SchedulerList } from './scheduler/SchedulerList';
@@ -449,7 +450,14 @@ function Shell() {
   const endTabDrag = () => { setDrag(null); setDropAt(null); };
   const [menu, setMenu] = useState<TabMenuTarget | null>(null), [projectMenu, setProjectMenu] = useState<ProjectMenuTarget | null>(null);
   const [projectDrag, setProjectDrag] = useState(''), [projectDrop, setProjectDrop] = useState<{ root: string; after: boolean } | null>(null);
-  const onSettingsChanged = useCallback((changed: Partial<Settings>) => setSettings(previous => ({ ...previous, ...changed })), []);
+  // What the PC last said of the settings (a remote device saves only what differs from it: below).
+  const pcSettings = useRef<Settings | null>(null);
+  const onSettingsChanged = useCallback((told: Partial<Settings>) => {
+    // A remote device keeps what is its own (its zoom, its layout), and takes the rest as the PC has it.
+    const changed = isRemote ? sharedSettings(told) : told;
+    if (pcSettings.current) pcSettings.current = { ...pcSettings.current, ...changed };
+    setSettings(previous => ({ ...previous, ...changed }));
+  }, []);
   const { hub, connection } = useHub(ready, onSettingsChanged);
   // The two screens of the app (docs/ORCHESTRATOR.md). A remote device has the orchestration mode when its PC's remote plugin lets it ask for it;
   // which screen it shows is its own (orchestration/remote.ts), the orchestrators and their settings are the PC's.
@@ -571,7 +579,7 @@ function Shell() {
 
   // The open list, the active project and shared settings survive restarts.
   useEffect(() => {
-    // A phone shows the PC's projects and settings but does not rewrite them: the desktop window keeps its own open list and look.
+    // A remote device does not rewrite the PC window's open list and look; it saves its settings on their own (`app/settings`, below).
     if (!booted || isRemote) return;
     const timer = setTimeout(() => {
       const open = entries.filter((entry, index) => entry.id && entries.findIndex(other => other.id === entry.id) === index).map(({ root, id }) => ({ root, id }));
@@ -582,7 +590,7 @@ function Shell() {
     return () => clearTimeout(timer);
   }, [booted, entries, current, settings, report]);
 
-  // A remote device keeps its own screen and layout of the orchestration mode (it saves no app settings on the PC).
+  // A remote device keeps its own screen and layout of the orchestration mode (not saved on the PC).
   useEffect(() => { if (booted && isRemote) keepDeviceView({ appMode: settings.appMode, orchestrationLayout: settings.orchestrationLayout, orchestrationChatWidth: settings.orchestrationChatWidth }); }, [booted, settings.appMode, settings.orchestrationLayout, settings.orchestrationChatWidth]);
   // …while the app-wide orchestration settings are the PC's: what `orch/state` says replaces what the device holds, and a change made here is
   // saved whole (`orch/settings/set`) the way the PC window saves its settings, a moment after the last edit.
@@ -602,6 +610,21 @@ function Shell() {
     const timer = setTimeout(() => { orchSaved.current = now; void api('orch/settings/set', { settings: settings.orchestration }).catch(cause => { orchSaved.current = ''; report(cause); void refreshOrchestration(); }); }, 400);
     return () => clearTimeout(timer);
   }, [booted, settings.orchestration, report]);
+
+  // The general settings are the PC's one value, as the orchestration ones are: a change made here is saved a moment after the last edit (only what differs
+  // from what the PC said; `app/settings`), and the PC's windows and the other devices show it. An older remote plugin does not know the action: the change then
+  // applies to this screen only. A change that fails stays on this screen too, and the error says so.
+  useEffect(() => {
+    if (!booted || !saveSettingsHere) return;
+    if (!pcSettings.current) { pcSettings.current = settings; return; }
+    const changed = settingsToSave(settings, pcSettings.current);
+    if (!Object.keys(changed).length) return;
+    const timer = setTimeout(() => {
+      pcSettings.current = { ...(pcSettings.current ?? settings), ...changed };
+      void api('app/settings', { settings: changed }).catch(report);
+    }, 400);
+    return () => clearTimeout(timer);
+  }, [booted, settings, report]);
 
   const onLegacySettings = useCallback((legacy: Partial<Settings>) => {
     if (globalSettings.current) return;

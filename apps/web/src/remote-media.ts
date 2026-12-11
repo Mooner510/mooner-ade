@@ -14,9 +14,13 @@ const IMAGE_BUDGET = (lowMemory ? 20 : 40) * MiB;               // decoded-from-
 export const savesData = dataSaver;
 
 // `orch`: a picture or video kept with an orchestration report, read with `orch/media` instead (the report, not a chat's folder, holds it).
-export type MediaRef = { projectId: string; chatId: string; path: string; orch?: OrchMedia };
+// `file`: a file of the project (the media tab, read with `project/media`; `version` counts the changes on disk), not one a chat names.
+export type MediaRef = { projectId: string; chatId: string; path: string; orch?: OrchMedia; file?: { version: number } };
 export type OrchMedia = { id: string; report: string; asset: string };
-export const mediaKey = (ref: MediaRef) => ref.orch ? `orch\n${ref.orch.id}\n${ref.orch.report}\n${ref.orch.asset}` : `${ref.projectId}\n${ref.chatId}\n${ref.path}`;
+export const mediaKey = (ref: MediaRef) => ref.file ? `file
+${ref.projectId}
+${ref.path}
+${ref.file.version}` : ref.orch ? `orch\n${ref.orch.id}\n${ref.orch.report}\n${ref.orch.asset}` : `${ref.projectId}\n${ref.chatId}\n${ref.path}`;
 export type Piece = { type: string; size: number; version: string; reduced?: boolean; original?: number; oversize?: boolean; start?: number; end?: number; data?: string };
 export type Loaded = { blob: Blob; size: number; reduced: boolean; original: number };
 export type Result = { kind: 'ready'; loaded: Loaded } | { kind: 'oversize'; size: number } | { kind: 'toolarge'; size: number } | { kind: 'info'; size: number };
@@ -41,7 +45,7 @@ async function ask(ref: MediaRef, input: object, signal: AbortSignal): Promise<P
   const release = await slot(signal);
   try {
     if (signal.aborted) throw new Stopped();
-    return await (ref.orch ? call<Piece>('orch/media', { ...ref.orch, ...input }) : call<Piece>('chat/media', { projectId: ref.projectId, id: ref.chatId, path: ref.path, ...input }));
+    return await (ref.file ? call<Piece>('project/media', { projectId: ref.projectId, path: ref.path, ...input }) : ref.orch ? call<Piece>('orch/media', { ...ref.orch, ...input }) : call<Piece>('chat/media', { projectId: ref.projectId, id: ref.chatId, path: ref.path, ...input }));
   }
   finally { release(); }
 }

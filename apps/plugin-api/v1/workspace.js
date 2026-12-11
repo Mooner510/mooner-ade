@@ -150,6 +150,8 @@ const events = new Map(Object.entries({
   // The scheduler changed (docs/SCHEDULER.md): which Command, schedule or inline plugin, or the buttons; `events` are runs a device may notify about.
   // The server sends it to the remote plugin and to API v4 plugins only (v4/workspace.js narrows it further).
   'sched/changed': 'commandId scheduleId removed placements inline events',
+  // A setting changed on the PC or on another device: only the settings a device may see (the server sends it to the remote plugin alone).
+  'settings/changed': 'settings',
   snapshot: 'snapshot',
   terminal: 'id data sequence status',
   'terminal/agent': 'id agent ssh',
@@ -176,6 +178,10 @@ export function event(value) {
   if (out.type === 'error') out.error = pick(out.error, 'code message files');
   if (out.type === 'ui/changed') out.paneTabs = paneTabs(out.paneTabs);
   if (out.type === 'orch/changed' && out.events) out.events = map(out.events, item => pick(item, 'kind orchId title runner reason detail'));
+  if (out.type === 'settings/changed') {
+    out.settings = pick(out.settings, settingFields);
+    if (!out.settings || !Object.keys(out.settings).length) return null;
+  }
   if (out.type === 'sched/changed' && out.events) out.events = map(out.events, item => pick(item, 'kind title body runId'));
   return out;
 }
@@ -205,6 +211,8 @@ const settingFields = [
   // What the chat and the file tree read, which a device otherwise replaced with its own default (the PC's value never arrived).
   'chatFileChipLabel chatKoreanSlash chatPasteRefs schedRepeatSuggest treeGitColors worktreeGuide',
 ].join(' ');
+// The names a device may see of the PC's settings (and, minus the locked and the device's own, save: `app/settings`, local-server/src/ui-state.js).
+export const settingNames = new Set(keys(settingFields));
 function appState(value) {
   const out = pick(value, 'version openProjects activeProjectId settings');
   if (out?.openProjects) out.openProjects = map(out.openProjects, item => pick(item, 'id root'));

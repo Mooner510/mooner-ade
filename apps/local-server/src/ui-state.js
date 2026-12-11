@@ -193,6 +193,23 @@ export function validateUi(ui) {
 // are not in app-state.json at all.)
 export const SETTINGS_LOCKED = new Set(['chatDefaultPermission', 'chatPermissionAutoSet', 'claudeArgs', 'codexArgs', 'cursorArgs', 'grokArgs', 'terminalShell', 'mcpTrust',
   'feedbackAgentTool', 'feedbackAiContext', 'wakatime', 'wakatimeAiSync', 'orchestration']); // orchestration: what an orchestrator and its runners may do on their own (docs/ORCHESTRATOR.md)
+// What a remote device (a phone, another PC's window) may save on this PC (`app/settings`): the settings of the one screen of settings, as they are on the
+// PC. Never the locked ones above, and never what only means something on the device that holds it (its zoom, its screen and layout, the widths of
+// its panels, its own first-run guide): those stay on the device (web/src/remote-settings.ts has the same list). Everything is checked again by validateAppState.
+export const DEVICE_SETTINGS = new Set(['uiZoom', 'appMode', 'orchestrationLayout', 'orchestrationChatWidth', 'sidebarWidth', 'sidebarCompact', 'agentDrawerWidth',
+  'gitBranchesWidth', 'gitDetailsWidth', 'gitLogHeight', 'reviewWidth', 'onboarded', 'tourVersion', 'hintsSeen', 'tips', 'chatTipPending', 'gitTipPending']);
+// `known`: the names the remote contract lets a device see (a setting the PC has not saved yet is still a setting). Returns the next settings and what changed.
+export function deviceSettingsPatch(current, patch, known) {
+  if (!patch || typeof patch !== 'object' || Array.isArray(patch) || !Object.keys(patch).length || Object.keys(patch).length > 64) throw fault('INVALID_INPUT', '바꿀 설정을 1~64개 주세요.');
+  const changed = {};
+  for (const [key, value] of Object.entries(patch)) {
+    if (SETTINGS_LOCKED.has(key)) throw fault('SETTING_LOCKED', `${key}는 보안 설정이라 원격 기기에서 바꿀 수 없습니다. 이 PC의 설정 화면에서 바꿔 주세요.`, 403);
+    if (DEVICE_SETTINGS.has(key)) continue;
+    if (!known.has(key) || value === undefined) continue; // a screen setting the PC does not keep stays on that screen
+    changed[key] = value;
+  }
+  return { settings: { ...current, ...changed }, changed };
+}
 // `current` with `patch` applied. Only settings the window has already saved can change (the server does not know the defaults of new ones),
 // and every value is checked again by validateAppState. Returns the next settings and what changed.
 export function patchSettings(current, patch) {
