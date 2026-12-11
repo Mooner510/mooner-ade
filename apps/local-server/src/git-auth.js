@@ -57,3 +57,13 @@ export function sharedPushLogin(cwd, { run, now = Date.now, ...rest } = {}) {
   if (kept.size > 64) kept.delete(kept.keys().next().value);
   return promise;
 }
+
+// A runner's first message starts its process, and every later one goes through here too: whatever GH_TOKEN the user set after ADE started is taken up before
+// the process is made, not only when a push is already refused. At most once a minute, and only while ADE has none (a registry read each time would be waste).
+let adoptedAt = -Infinity;
+export async function refreshUserToken({ now = Date.now, ...options } = {}) {
+  const env = options.env ?? process.env;
+  if (env.GH_TOKEN || now() - adoptedAt < KEEP_MS) return false;
+  adoptedAt = now();
+  return adoptUserToken(options).catch(() => false);
+}

@@ -71,3 +71,17 @@ test('a rejected saved login is tried again with the user GH_TOKEN before the us
   const bad = { ok: false, text: 'fatal: Authentication failed' };
   assert.equal(await pushLogin('x', { run: async () => bad, platform: 'win32', env: {}, query: async () => REG }), 'rejected', 'a token that is also turned away still asks the user');
 });
+
+test('a GH_TOKEN set after ADE started is taken up before a runner starts, asked for at most once a minute', async () => {
+  const { refreshUserToken } = await import('../apps/local-server/src/git-auth.js');
+  let asked = 0, clock = 1_000_000;
+  const query = async () => { asked++; return ''; };
+  const options = { platform: 'win32', env: {}, query, now: () => clock };
+  assert.equal(await refreshUserToken(options), false);
+  assert.equal(await refreshUserToken(options), false);
+  assert.equal(asked, 1);
+  clock += 61_000;
+  options.query = async () => REG;
+  assert.equal(await refreshUserToken(options), true);
+  assert.equal(options.env.GH_TOKEN, 'ghp_secretvalue');
+});
