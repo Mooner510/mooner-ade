@@ -1,0 +1,203 @@
+/* What a unit of the canvas looks like (SpaceUnit.tsx): a flat panel like the front of a rack unit. A head line (a screw at each end, a state LED, the
+   runner's folder, a vent, a small mark), the cell of the work it holds now (name, where it stands, a step bar, buttons), then thin lines. The colours are the ones space.css
+   sets on .sp. Every line has a fixed height: space-layout.ts rackHeight counts them to place the units before they are drawn. */
+.sp-unit { box-sizing: border-box; width: 300px; border: 1px solid var(--border); border-radius: 5px; overflow: hidden; user-select: none; color: var(--fg); font-size: 13px; line-height: 1.45;
+  background: linear-gradient(var(--sp-panel-a), var(--sp-panel-b)); box-shadow: inset 0 1px 0 var(--sp-hi), inset 0 -1px 0 var(--sp-shade), 0 1px 0 var(--sp-line), 0 10px 22px var(--sp-drop); }
+.sp-unit * { box-sizing: border-box; }
+.sp-unit:hover { border-color: var(--border-strong); }
+.sp-unit[data-state=need] { border-color: color-mix(in srgb, var(--sp-need) 50%, transparent); }
+.sp-unit[data-state=done] { opacity: .45; }
+/* 내가 확인할 것만 강하게: 결정·물음은 주황, 새 결과는 초록 테두리이고, 나머지는 차분하다. */
+.sp-unit[data-state=need] { border-color: var(--sp-need); } .sp-unit[data-state=fresh] { border-color: var(--sp-fresh); }
+.sp-unit[data-picked] { outline: 2px solid var(--accent); outline-offset: 2px; opacity: 1; }
+.sp-unit[data-cursor]:not([data-picked]) { outline: 1px dashed var(--muted); outline-offset: 2px; }
+.sp-more { flex: none; width: 18px; height: 18px; display: grid; place-items: center; padding: 0; border: 0; border-radius: 4px; background: none; color: var(--faint); cursor: pointer; }
+.sp-more:hover { background: var(--hover); color: var(--fg); }
+
+.sp-head { position: relative; display: flex; align-items: center; gap: 8px; height: 28px; padding: 0 24px; border-bottom: 1px solid var(--border); white-space: nowrap; font-size: 11px; color: var(--muted);
+  background: linear-gradient(var(--sp-head-a), var(--sp-head-b)); box-shadow: inset 0 -1px 0 var(--sp-shade); }
+.sp-unit[data-slim] .sp-head { height: 28px; border-bottom: 0; }
+/* 머리줄 양 끝의 나사. */
+.sp-head::before, .sp-head::after { content: ""; position: absolute; top: 50%; width: 8px; height: 8px; margin-top: -4px; border-radius: 50%;
+  background: linear-gradient(45deg, transparent 42%, var(--sp-ink) 42% 58%, transparent 58%), color-mix(in srgb, var(--muted) 45%, var(--border-strong)); box-shadow: 0 0 0 1px var(--sp-shade); }
+.sp-head::before { left: 8px; } .sp-head::after { right: 8px; transform: rotate(70deg); }
+.sp-head > span:not(.sp-r), .sp-head > strong, .sp-head > .sp-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.sp-r { margin-left: auto; flex: none; display: flex; align-items: center; gap: 8px; }
+.sp-head code { font: 10.5px var(--mono); color: var(--faint); letter-spacing: .04em; }
+.sp-head .tp-chips { display: flex; gap: 8px; min-width: 0; overflow: hidden; }
+.sp-head .tp-state { font-size: 11px; } .sp-head .tp-dot { display: none; }
+.sp-vent { width: 44px; height: 9px; background: radial-gradient(circle, var(--sp-ink) 1.1px, transparent 1.5px) 0 0 / 5px 4.5px; }
+.sp-led { flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--sp-led-off); box-shadow: 0 0 0 1.5px var(--sp-led-ring); }
+.sp-led[data-s=run] { background: var(--sp-led-run); animation: sp-blink 2.4s ease-in-out infinite; }
+.sp-led[data-s=need] { background: var(--sp-need); } .sp-led[data-s=fresh] { background: var(--sp-fresh); } .sp-led[data-s=stop] { background: var(--sp-stop); }
+.sp-led[data-s=ok] { background: var(--sp-ok); }
+@keyframes sp-blink { 50% { opacity: var(--sp-dim, .35); } }
+
+.sp-name { display: block; max-width: 100%; height: 20px; margin: 0 0 3px; padding: 0; border: 0; background: none; color: inherit; font: inherit; font-size: 14px; font-weight: 620; line-height: 20px; letter-spacing: -.01em; text-align: start; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; }
+.sp-name:hover { text-decoration: underline; text-underline-offset: 3px; }
+.sp-head .sp-name { height: auto; margin: 0; font-size: 12px; font-weight: 560; line-height: inherit; letter-spacing: 0; color: var(--fg); }
+.sp-unit[data-state=wait] .sp-name { color: var(--muted); }
+.sp-cell p { margin: 0; height: 18px; line-height: 18px; color: var(--muted); font-size: 11.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sp-steps { display: flex; gap: 3px; margin-top: 12px; height: 2px; }
+.sp-steps span { flex: 1; background: var(--border-strong); }
+.sp-steps span[data-s] { background: var(--sp-led-run); } .sp-steps span[data-s=now] { animation: sp-blink 1.8s ease-in-out infinite; }
+.sp-acts { display: flex; gap: 6px; margin-top: 12px; height: 26px; }
+.sp-fold .sp-head .sp-name { color: var(--muted); font-weight: 500; }
+.sp-acts button { height: 26px; padding: 0 10px; border-radius: 6px; border: 1px solid var(--border-strong); background: var(--overlay); color: var(--fg); font: inherit; font-size: 11.5px; cursor: pointer; }
+.sp-acts button:hover { background: var(--raised); }
+.sp-acts button[data-main] { --main: var(--sp-need); background: var(--main); border-color: var(--main); color: color-mix(in srgb, var(--main) 12%, #000); font-weight: 620; }
+.sp-acts button[data-main=fresh] { --main: var(--sp-fresh); }
+
+
+/* 정보를 세 갈래로: 바뀌지 않는 것은 섀시에 새기고(낮은 대비의 얇은 글자·1px 선), 바뀌는 것은 어두운 표시창 안에, 점 하나로 되는 것은 표시등으로.
+   높이는 space-layout.ts rackHeight·displayHeight와 같다. */
+.sp-rack .sp-head { height: 34px; font-size: 12px; }
+.sp-rack-name { display: flex; align-items: center; gap: 9px; min-width: 0; padding: 0; border: 0; background: none; color: var(--sp-engrave); font: inherit; cursor: pointer; }
+/* 러너 번호가 랙의 주 식별자: 크게 새기고, 폴더 이름은 그 옆의 보조 각인. */
+.sp-num { flex: none; font: 600 16px/1 var(--mono); letter-spacing: .02em; color: var(--sp-engrave-strong); }
+.sp-folder { min-width: 0; overflow: hidden; text-overflow: ellipsis; font: 11.5px/1 var(--mono); letter-spacing: .02em; color: var(--sp-engrave); }
+.sp-folder[data-title] { font: 600 11px/1 var(--mono); letter-spacing: .08em; color: var(--sp-engrave-strong); }
+button.sp-rack-name:hover .sp-folder, button.sp-rack-name:hover .sp-num { text-decoration: underline; text-underline-offset: 3px; }
+.sp-rack .sp-vent { width: 28px; }
+.sp-rack .sp-head .sp-r { gap: 8px; }
+.sp-engrave { display: flex; align-items: center; font-size: 11px; font-weight: 500; line-height: 1; color: var(--sp-engrave); }
+/* 작은 표시창: 개수처럼 바뀌는 숫자 하나. */
+.sp-count { min-width: 22px; padding: 0 5px; border: 1px solid var(--sp-line); border-radius: 2px; background: var(--sp-screen); color: var(--sp-screen-fg); font: 10.5px/16px var(--mono); text-align: center; }
+/* 이름판: 에이전트·모델·작업 폴더를 새긴 줄. 칸 사이는 1px 세로줄. */
+.sp-plate { display: flex; align-items: center; height: 20px; padding: 0 14px; border-bottom: 1px solid var(--sp-line); font-size: 11px; font-weight: 500; color: var(--sp-engrave); white-space: nowrap; overflow: hidden; }
+/* 칸마다 위아래 가운데에 놓는다(글줄 높이가 달라 글자가 한쪽으로 쏠리지 않게): 칸은 이름판 높이를 다 쓰고 안을 가운데 맞춤. */
+.sp-plate > span { display: flex; align-items: center; height: 100%; line-height: 1; }
+.sp-plate > span + span::before { content: ""; flex: none; width: 1px; height: 10px; margin: 0 9px; background: var(--sp-line); }
+/* 이름판의 모델과 Effort는 ADE 다른 곳과 같은 색(모델 계열 색, Effort 색과 막대): 새긴 글자 스타일을 따르지 않는다. */
+.sp-plate .orch-model-tag { font-size: 11px; font-weight: 550; gap: 6px; line-height: 1; }
+.sp-plate .orch-model-tag > span { line-height: 1; }
+.sp-plate .orch-model-tag > span + span::before { content: none; }
+/* 표시창: 단색 어두운 면과 얇은 테두리. 안의 줄마다 높이가 정해져 있다. */
+.sp-disp-wrap { padding: 8px 10px; }
+/* 긴 제목: 두 줄까지 접고 넘치면 둘째 줄 끝에서 말줄임. 한국어는 낱말 중간에서 끊지 않고, 경로처럼 띄어쓰기 없는 긴 낱말만 글자 단위로 끊는다.
+   줄 수와 높이는 Space.tsx가 같은 글꼴로 재서 정한다(space-layout.ts bayHeight·titleHeight). */
+.sp-unit [data-wrap] > .sp-name { height: auto; white-space: normal; }
+.sp-unit [data-wrap] > .sp-name > span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; word-break: keep-all; overflow-wrap: anywhere; }
+.sp-unit [data-wrap="3"] > .sp-name > span, .sp-c-rows > div[data-wrap="3"] > span { -webkit-line-clamp: 3; }
+.sp-line[data-wrap] { flex-wrap: wrap; align-items: flex-start; align-content: flex-start; row-gap: 0; padding-top: 3px; padding-bottom: 3px; }
+.sp-line[data-wrap] > .sp-name { line-height: 18px; }
+.sp-line[data-wrap] > .sp-slot, .sp-line[data-wrap] > .sp-next { line-height: 18px; }
+.sp-line[data-wrap] > .sp-led { margin-top: 6px; } .sp-line[data-wrap] > .sp-with { margin-top: 1px; }
+/* 상태·시간·버튼은 제목 아래 줄의 오른쪽으로: 제목 폭을 빼앗지 않는다. */
+.sp-line[data-under] > .sp-r { flex: 0 0 100%; height: 22px; justify-content: flex-end; }
+.sp-disp .sp-cell-top[data-wrap] { flex-wrap: wrap; align-items: flex-start; align-content: flex-start; row-gap: 0; }
+.sp-disp .sp-cell-top[data-wrap] > .sp-name { margin-top: 1px; line-height: 20px; }
+.sp-disp .sp-cell-top[data-wrap] > .sp-more, .sp-disp .sp-cell-top[data-wrap] > .sp-with { margin-top: 2px; }
+.sp-disp .sp-cell-top[data-under] > .sp-r { flex: 0 0 100%; height: 20px; justify-content: flex-end; }
+.sp-disp .sp-cell-top > .sp-r { gap: 8px; }
+.sp-disp { --d-need: var(--sp-d-need); --d-fresh: var(--sp-d-fresh); --d-stop: var(--sp-d-stop); --d-run: var(--sp-d-run);
+  padding: 6px 10px; border: 1px solid var(--sp-line); border-radius: 3px; background: var(--sp-screen); color: var(--sp-screen-fg); overflow: hidden; }
+.sp-d-status { display: flex; align-items: center; gap: 8px; height: 18px; font: 11px var(--mono); color: var(--sp-screen-dim); white-space: nowrap; }
+.sp-d-status b { font-weight: 600; color: var(--sp-screen-fg); }
+.sp-d-status b[data-tone=run] { color: var(--d-run); } .sp-d-status b[data-tone=need] { color: var(--d-need); } .sp-d-status b[data-tone=done] { color: var(--d-fresh); } .sp-d-status b[data-tone=stop] { color: var(--d-stop); }
+/* 표시창 맨 아랫줄의 수치(비용·턴·컨텍스트…): 첫 줄이 넘치지 않게 따로 둔다. */
+.sp-d-facts { height: 16px; font: 10.5px/16px var(--mono); color: var(--sp-screen-dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sp-d-facts span + span::before { content: ", "; }
+/* 표시창이 지금 읽는 베이 번호. */
+.sp-d-bay { flex: none; padding: 0 4px; border: 1px solid var(--sp-screen-rail); border-radius: 2px; font: 9.5px/13px var(--mono); color: var(--sp-screen-dim); }
+.sp-disp .sp-cell-top { display: flex; align-items: center; gap: 8px; height: 22px; }
+.sp-disp .sp-name { flex: 1; min-width: 0; height: 22px; margin: 0; color: var(--sp-screen-fg); font-size: 14.5px; line-height: 22px; }
+.sp-disp .sp-cell-sub { display: flex; align-items: center; gap: 8px; height: 18px; }
+.sp-disp p { margin: 0; flex: 1; min-width: 0; height: 18px; line-height: 18px; font-size: 12px; color: var(--sp-screen-dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sp-disp .sp-word { flex: none; font-size: 11.5px; color: var(--sp-screen-dim); white-space: nowrap; }
+.sp-disp[data-state=run] .sp-word { color: var(--d-run); } .sp-disp[data-state=need] .sp-word, .sp-disp .sp-reason[data-tone=need] { color: var(--d-need); }
+.sp-disp[data-state=fresh] .sp-word { color: var(--d-fresh); } .sp-disp[data-state=stop] .sp-word, .sp-disp .sp-reason[data-tone=stop] { color: var(--d-stop); }
+.sp-disp .sp-time { color: var(--sp-screen-dim); }
+.sp-disp .sp-with { border-color: var(--sp-screen-rail); color: var(--sp-screen-dim); }
+.sp-disp .sp-more { color: var(--sp-screen-dim); }
+.sp-d-empty { color: var(--sp-screen-dim) !important; }
+/* 마지막 출력: 표시창 아래 줄의 고정폭 한 줄. */
+.sp-disp .sp-out { font: 11.5px/18px var(--mono); }
+.sp-disp .sp-out[data-tone=need] { color: var(--d-need); } .sp-disp .sp-out[data-tone=stop] { color: var(--d-stop); }
+/* 작업 칸 테두리는 작업 상태(랙 테두리는 러너 상태): 러너는 완료인데 작업은 진행 중인 때가 있다. */
+.sp-disp[data-state=need] { border-color: var(--sp-need); } .sp-disp[data-state=fresh] { border-color: var(--sp-fresh); } .sp-disp[data-state=stop] { border-color: var(--sp-stop); }
+.sp-rack[data-runner=need] { border-color: var(--sp-need); } .sp-rack[data-runner=done] { border-color: var(--sp-fresh); } .sp-rack[data-runner=stop] { border-color: var(--sp-stop); }
+/* 다 완료된 러너만 흐리다. 완료 칸으로 옮기기 전에 제자리에서 먼저 흐려진다(Space.tsx SETTLE_DELAY). */
+.sp-rack { transition: opacity .4s ease; }
+.sp-rack[data-dim] { opacity: .5; } .sp-rack[data-dim]:hover { opacity: .8; }
+/* 단계: 가로로 긴 점 표시. 한 단계에 점 하나, 끝에 n/m. */
+.sp-dots { display: flex; align-items: center; gap: 8px; height: 12px; }
+.sp-dots > span { flex: 1; min-width: 0; display: flex; gap: 3px; overflow: hidden; }
+.sp-dots i { flex: none; width: 5px; height: 5px; border-radius: 1px; background: var(--sp-screen-rail); }
+.sp-dots i[data-s] { background: var(--d-run, var(--sp-d-run)); } .sp-dots i[data-s=now] { animation: sp-blink 1.8s ease-in-out infinite; }
+.sp-dots code { flex: none; font: 10px var(--mono); color: var(--sp-screen-dim); }
+/* 누를 것은 표시창 밖, 섀시의 버튼으로. */
+.sp-press { height: 34px; padding: 1px 10px 5px; }
+.sp-press .sp-acts { margin-top: 0; height: 28px; } .sp-press .sp-acts button { height: 28px; font-size: 12px; }
+.sp-acts[data-small] { flex: none; margin-top: 0; height: 20px; gap: 4px; } .sp-acts[data-small] button { height: 20px; padding: 0 7px; font-size: 11px; }
+.sp-disp .sp-acts[data-small] button:not([data-main]) { background: none; border-color: var(--sp-screen-rail); color: var(--sp-screen-fg); }
+.sp-line[data-state=need] { border-color: color-mix(in srgb, var(--sp-need) 60%, var(--sp-line)); } .sp-line[data-state=fresh] { border-color: color-mix(in srgb, var(--sp-fresh) 60%, var(--sp-line)); } .sp-line[data-state=stop] { border-color: color-mix(in srgb, var(--sp-stop) 60%, var(--sp-line)); }
+.sp-line .sp-out { margin: 0; flex: 1; min-width: 0; font-size: 12px; line-height: 24px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sp-line .sp-out[data-mono] { font: 11.5px/24px var(--mono); } .sp-line .sp-out[data-tone=need] { color: var(--sp-need); } .sp-line .sp-out[data-tone=stop] { color: var(--sp-stop); }
+/* 베이의 딱지는 작은 표시창: 바뀌는 상태와 남은 시간. */
+.sp-badge { flex: none; max-width: 160px; padding: 0 6px; border: 1px solid var(--sp-line); border-radius: 2px; background: var(--sp-screen); color: var(--sp-screen-fg); font-size: 11px; line-height: 17px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sp-badge[data-tone=need] { color: var(--sp-d-need); } .sp-badge[data-tone=fresh] { color: var(--sp-d-fresh); } .sp-badge[data-tone=stop] { color: var(--sp-d-stop); }
+.sp-qact { flex: none; width: 20px; height: 20px; display: grid; place-items: center; padding: 0; border: 1px solid var(--border); border-radius: 4px; background: none; color: var(--muted); cursor: pointer; }
+.sp-qact:hover { color: var(--fg); border-color: var(--border-strong); }
+.sp-word { flex: none; font-size: 12px; color: var(--muted); white-space: nowrap; }
+.sp-time { flex: none; font: 10.5px var(--mono); color: var(--faint); white-space: nowrap; }
+.sp-line[data-state=run] .sp-word { color: var(--sp-led-run); } .sp-line[data-state=need] .sp-word { color: var(--sp-need); } .sp-line[data-state=fresh] .sp-word { color: var(--sp-fresh); } .sp-line[data-state=stop] .sp-word { color: var(--sp-stop); }
+.sp-with { flex: none; padding: 0 5px; border: 1px solid var(--border-strong); border-radius: 3px; font-size: 10.5px; line-height: 15px; color: var(--muted); }
+.sp-lines { padding: 0 10px 6px; }
+.sp-line { display: flex; align-items: center; gap: 8px; height: 26px; margin-top: 4px; padding: 0 10px; border: 1px solid var(--sp-line); border-radius: 3px; background: var(--sp-tray); }
+.sp-line .sp-name { flex: 1; min-width: 0; height: 22px; margin: 0; font-size: 12.5px; font-weight: 500; line-height: 22px; color: var(--fg); }
+.sp-line[data-state=done] .sp-name { color: var(--muted); }
+.sp-line .sp-r { gap: 7px; }
+.sp-line .sp-num { font-size: 11px; color: var(--sp-engrave); }
+.sp-slot { flex: none; margin-right: -2px; font: 600 9.5px var(--mono); letter-spacing: .04em; color: var(--sp-engrave); }
+/* 지금 작업의 베이: 진행 중이면 파랑(일하는 중 색), 결정·새 결과·오류면 그 색. 표시창이 이 베이를 읽어 띄운다. */
+.sp-line[data-current] { border-color: var(--border-strong); }
+.sp-line[data-current][data-state=run] { border-color: var(--sp-led-run); } .sp-line[data-current][data-state=need] { border-color: var(--sp-need); }
+.sp-line[data-current][data-state=fresh] { border-color: var(--sp-fresh); } .sp-line[data-current][data-state=stop] { border-color: var(--sp-stop); }
+.sp-next { flex: none; font: 600 9.5px var(--mono); letter-spacing: .1em; color: var(--sp-engrave); }
+.sp-fold-n { flex: none; height: 18px; padding: 0 6px; border: 1px solid var(--border); border-radius: 4px; background: none; color: var(--muted); font: 10.5px var(--mono); cursor: pointer; }
+.sp-fold-n:hover { color: var(--fg); border-color: var(--border-strong); }
+/* 고른 칸은 테두리 바깥에 띄운 고리로: 지금 작업 베이의 파란 테두리(진행 중)와 헷갈리지 않게. */
+.sp-disp[data-picked], .sp-line[data-picked] { outline: 2px solid var(--accent); outline-offset: 1px; }
+.sp-disp[data-cursor]:not([data-picked]), .sp-line[data-cursor]:not([data-picked]), .sp-retired[data-cursor] { outline: 1px dashed var(--muted); outline-offset: -1px; }
+
+/* 오케스트레이터: 머리줄에 이름과 에이전트를 새기고, 표시창에 무엇이 몇인지 글자로, 아래 줄에 번호가 새겨진 러너 표시등. 높이는 CORE_H와 같다. */
+.sp-core { width: 296px; border-color: var(--border-strong); }
+.sp-core .sp-head { height: 30px; color: var(--fg); font-size: 12px; }
+.sp-core .sp-head strong { font-weight: 600; }
+.sp-screen { --d-need: var(--sp-d-need); --d-fresh: var(--sp-d-fresh); --d-run: var(--sp-d-run); height: 132px; margin: 10px; padding: 8px 12px; display: grid; grid-template-rows: 36px 20px 1fr; gap: 4px; border-radius: 3px; border: 1px solid var(--sp-line); background: var(--sp-screen); color: var(--sp-screen-fg); overflow: hidden; }
+.sp-c-main { display: flex; align-items: baseline; gap: 4px; white-space: nowrap; }
+.sp-c-main b { font: 300 30px/36px -apple-system, "Helvetica Neue", sans-serif; letter-spacing: -.02em; }
+.sp-c-main small { font-size: 14px; color: var(--sp-screen-dim); }
+.sp-c-main span { margin-left: auto; font-size: 11px; color: var(--sp-screen-dim); }
+.sp-c-stats { display: flex; align-items: center; gap: 12px; font-size: 11px; color: var(--sp-screen-dim); white-space: nowrap; }
+.sp-c-stats b { margin-left: 3px; font: 600 11.5px var(--mono); color: var(--sp-screen-fg); }
+.sp-need { --tone: var(--d-need); padding: 0; border: 0; background: none; font: inherit; color: var(--tone); cursor: pointer; } .sp-need[data-tone=fresh] { --tone: var(--d-fresh); }
+.sp-need b { color: var(--tone); } .sp-need:hover { text-decoration: underline; text-underline-offset: 2px; }
+.sp-c-rows { display: grid; align-content: start; gap: 4px; min-height: 0; }
+.sp-c-rows > div { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 10px; height: 14px; font-size: 11px; color: var(--sp-screen-dim); }
+.sp-c-rows > div > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sp-c-rows > div[data-wrap] { align-items: start; }
+.sp-c-rows > div[data-wrap] > span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-height: 14px; white-space: normal; word-break: keep-all; overflow-wrap: anywhere; }
+.sp-c-rows .sp-dots { height: 14px; } .sp-c-rows .sp-dots > span { flex: none; }
+.sp-c-rows p { margin: 0; font-size: 11px; color: var(--sp-screen-dim); }
+.sp-leds { display: flex; align-items: center; gap: 6px; height: 28px; padding: 0 12px; border-top: 1px solid var(--sp-line); }
+.sp-leds > .sp-led { margin: 0 8px 0 2px; }
+.sp-lights { flex: 1; min-width: 0; display: flex; align-items: center; gap: 2px; overflow: hidden; }
+/* 러너 표시등 판: 등마다 번호를 새긴다(마우스를 올리면 이름과 상태). 종료된 러너는 꺼진 등으로 자리만. */
+/* 점이 12개보다 적어도 한 줄의 가운데에 놓이게, 칸 수는 실제 점 수(최대 12)로 센다. */
+.sp-lightgrid { display: grid; grid-template-columns: repeat(var(--n, 12), 22px); grid-auto-rows: 30px; justify-content: center; padding: 4px 8px; }
+.sp-light { display: grid; justify-items: center; align-content: center; gap: 4px; padding: 0; border: 0; background: none; cursor: pointer; }
+.sp-light small { font: 600 8.5px/1 var(--mono); color: var(--sp-engrave); }
+.sp-light[data-gone] { opacity: .35; }
+.sp-light:hover small { color: var(--sp-engrave-strong); }
+
+@media (prefers-reduced-motion: reduce) {
+  .sp-led[data-s=run], .sp-dots i[data-s=now] { animation: none; }
+  .sp-rack { transition: none; }
+}
+
+/* 에이전트 이름 왼쪽의 로고: ADE의 에이전트 색을 따른다. */
+.sp-agent { display: inline-flex; align-items: center; gap: 5px; line-height: 1; --agent: var(--sp-engrave); }
+.sp-agent[data-agent=claude] { --agent: var(--brand-claude); } .sp-agent[data-agent=codex] { --agent: var(--brand-codex); } .sp-agent[data-agent=cursor] { --agent: var(--brand-cursor); } .sp-agent[data-agent=grok] { --agent: var(--brand-grok); }
+.sp-agent .icon { flex: none; color: var(--agent); }

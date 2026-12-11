@@ -189,6 +189,17 @@ button.tp-gc:hover, button.tp-gc[aria-expanded=true] { background: var(--hover);
 .tp-back { display: inline-flex; align-items: center; gap: 2px; height: 26px; padding: 0 8px 0 4px; border: 0; border-radius: 6px; background: none; color: var(--muted); font-size: 12.5px; }
 .tp-back:hover { background: var(--hover); color: var(--fg); }
 .tp-lede { margin: 0; color: var(--muted); font-size: 13px; line-height: 1.55; max-width: 80ch; overflow-wrap: anywhere; }
+/* 캔버스에서 작업 하나를 열었을 때: 그 작업이 속한 주제 이름, 같은 주제의 작업들 사이를 오가는 줄, 그 작업의 상태와 요약. */
+.tp-vhead .tp-of { color: var(--muted); font-size: 12px; }
+.tp-tasks { display: flex; flex-wrap: wrap; gap: 6px; }
+.tp-tasks button { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; height: 26px; padding: 0 10px; border: 1px solid var(--border); border-radius: 13px; background: none; color: var(--muted); font: inherit; font-size: 12px; cursor: pointer; }
+.tp-tasks button span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tp-tasks button small { flex: none; color: var(--faint); font-size: 11px; }
+.tp-tasks button:hover { color: var(--fg); border-color: var(--border-strong); }
+.tp-tasks button[aria-current] { border-color: var(--accent); color: var(--fg); }
+.tp-taskbox { padding: 8px 12px; border: 1px solid var(--border); border-radius: 8px; }
+.tp-taskbox h4 { margin: 0 0 4px; font-size: 12px; font-weight: 600; color: var(--muted); } .tp-taskbox h4 small { margin-left: 6px; font-weight: 500; color: var(--fg); }
+.tp-taskbox p { margin: 0; font-size: 13px; line-height: 1.55; overflow-wrap: anywhere; }
 .tp-stat { display: flex; align-items: center; gap: 6px 14px; flex-wrap: wrap; }
 .tp-stat .tp-now { flex: 1 1 320px; }
 .tp-tabbar { position: sticky; top: calc(-1 * var(--dash-pad-top, 12px)); z-index: 2; margin-inline: calc(-1 * var(--dash-pad-x, 16px)); padding: 0 var(--dash-pad-x, 16px); background: var(--bg); }
@@ -404,3 +415,42 @@ button.tp-gc:hover, button.tp-gc[aria-expanded=true] { background: var(--hover);
 .tp-res-check li > div, .tp-res-gap li > div, .tp-do li > div { display: inline; }
 .tp-res-check li > div > p, .tp-res-gap li > div > p, .tp-do li > div > p { display: inline; }
 .tp-res-verdict > p { margin: 0; }
+
+/* ---- 작업 상세의 두 탭 (WorkTabs.tsx, 2차 시안): 내용 and 단계 ---- */
+.wd-doc { display: flex; flex-direction: column; gap: 18px; max-width: 860px; }
+.wd-out { list-style: none; margin: 0; padding: 0; }
+.wd-out li { display: grid; grid-template-columns: 14px minmax(0, 1fr) auto; gap: 8px; align-items: start; padding: 7px 0; border-top: 1px solid var(--border); font-size: 13px; line-height: 1.55; overflow-wrap: anywhere; }
+.wd-out li:first-child { border-top: 0; }
+.wd-out li::before { content: "✓"; color: var(--done); font-size: 12px; line-height: 1.7; }
+.wd-out[data-k=open] li::before { content: "○"; color: var(--muted); }
+.wd-out[data-k=dec] li::before { content: "◆"; color: var(--ask); font-size: 10px; line-height: 2.1; }
+.wd-out time { color: var(--muted); font-size: 12px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.wd-more { justify-self: start; border: 0; background: none; padding: 4px 0 0 22px; color: var(--muted); font-size: 12px; }
+.wd-more:hover { color: var(--fg); text-decoration: underline; }
+.wd-steps { display: flex; flex-direction: column; gap: 6px; max-width: 860px; container-type: inline-size; }
+.wd-grp { display: flex; align-items: center; gap: 6px; margin: 8px 0 6px; font-size: 12px; font-weight: 600; color: var(--muted); }
+.wd-grp b { color: var(--fg); font-weight: 600; }
+.wd-steps > section:first-child .wd-grp { margin-top: 0; }
+.wd-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.wd-step { display: grid; grid-template-columns: 18px minmax(0, 1fr) auto; gap: 4px 10px; align-items: start; padding: 10px 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); }
+.wd-ic { width: 16px; height: 16px; margin-top: 2px; border-radius: 50%; display: grid; place-items: center; font-size: 10px; color: var(--muted); border: 1.5px dashed var(--muted); }
+.wd-step[data-s=doing] .wd-ic { border: 2px solid var(--accent); background: radial-gradient(var(--accent) 32%, transparent 38%); }
+.wd-step[data-orch] .wd-ic { border-style: solid; }
+.wd-step[data-s=time] .wd-ic { border: 1.5px solid var(--warn); color: var(--warn); }
+.wd-t { display: flex; flex-direction: column; gap: 2px; min-width: 0; overflow-wrap: anywhere; font-size: 13px; line-height: 1.5; }
+.wd-t b { font-weight: 600; color: var(--fg); }
+.wd-s { color: var(--muted); font-size: 12.5px; }
+.wd-who { display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 10px; border: 1px solid var(--border-strong); border-radius: 999px; background: color-mix(in srgb, var(--fg) 5%, transparent); color: var(--fg); font-size: 12px; white-space: nowrap; }
+button.wd-who:hover { background: var(--hover); border-color: var(--accent); }
+.wd-who[data-quiet] { opacity: .85; }
+.wd-who[data-plain] { color: var(--muted); }
+.wd-go { color: var(--muted); }
+.wd-subs { grid-column: 2 / 4; display: flex; flex-direction: column; gap: 6px; margin-top: 6px; padding-left: 12px; border-left: 2px solid var(--border); }
+.wd-lbl { font-size: 11px; color: var(--muted); }
+.wd-sub { display: flex; align-items: flex-start; gap: 8px; font-size: 12.5px; }
+.wd-sub .wd-t { flex: 1; font-size: 12.5px; }
+@container (max-width: 480px) {
+  .wd-step { grid-template-columns: 18px minmax(0, 1fr); }
+  .wd-step > .wd-who { grid-column: 2; justify-self: start; }
+  .wd-subs { grid-column: 2; }
+}

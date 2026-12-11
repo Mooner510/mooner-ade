@@ -44,10 +44,11 @@ import { IMPACT, MAIL, createMailbox, frame, impactOf } from './mailbox.js';
 import { TOPIC, createTopics, doneCount, lineOf } from './topics.js';
 import { adviceOf } from './advice.js';
 import { liveSubagents } from './subagents.js';
-import { leftNote, pick } from './ledger.js';
+import { dropNext, leftNote, pick } from './ledger.js';
 import { THIN, changesSince, primerText, swapDue } from './thin.js';
 import { efficiencyOf, firstRequest, prefixOf } from './stats.js';
 import { createStartGate, gateKeyOf } from './start-gate.js';
+import { createLiveLines } from './live-line.js';
 
 // The runner tools ADE serves, as the CLI receives them: an app update that changes one changes every runner's prefix (stats.js prefixOf).
 const runnerToolsKey = () => JSON.stringify(toolsFor('runner'));
@@ -163,6 +164,7 @@ export function createRunners({ store, host, now = Date.now, newId = randomUUID,
   // chat -> its runner, for the events every chat emits: only a runner's are looked at.
   const byChat = new Map(), key = (projectId, chatId) => `${projectId}\0${chatId}`;
   const stalled = new Map(); // runner id -> the last event time it was reported stalled at
+  const liveLines = createLiveLines({ changed: () => host.changed(), setTimer, clearTimer });
   const idleTold = new Map(); // runner id -> the turn end it was reminded about while idle with steps open
   // How the context rules apply in a project (docs/plan/ORCH_CONTEXT_PACK_20261208.md): its own switch (notes.js prefs), else the app-wide one (settings.js).
   // 'off' is the behavior from before the mailbox: a message to a working runner is folded into its turn.
@@ -221,7 +223,8 @@ export function createRunners({ store, host, now = Date.now, newId = randomUUID,
   }
   // A runner whose chat the user took back (detach) takes no more work from the orchestrator.
   const active = async (orchId, token) => { const runner = await find(orchId, token); if (runner.detached) throw fault('DETACHED', 'The user took this chat back from you. Start a new runner for more work.', 409); return runner; };
-  const patch = (orchId, runnerId, change) => store.mutate(orchId, ledger => { const runner = ledger.runners.find(item => item.id === runnerId); if (runner) Object.assign(runner, typeof change === 'function' ? change(runner) : change); return runner; });
+  // A retired runner takes nothing next: the tasks that named it (task_upsert next_runner) go back to having nobody planned.
+  const patch = (orchId, runnerId, change) => store.mutate(orchId, ledger => { const runner = ledger.runners.find(item => item.id === runnerId); if (runner) { Object.assign(runner, typeof change === 'function' ? change(runner) : change); if (runner.state === 'archived') dropNext(ledger, runner.id); } return runner; });
   // A turn failed for want of a login, and the runner is still on the account that failed. One switched to another account since waits for nothing.
   const loginPending = (digest, account) => Boolean(digest.loginRequired) && !(digest.loginAccount && account && digest.loginAccount !== account);
   // The other accounts of a runner's agent the user allowed for runners, as the notice names them (ids and names only).
@@ -290,7 +293,7 @@ export function createRunners({ store, host, now = Date.now, newId = randomUUID,
   // Parked: the session ends, the conversation stays. A place may have come free for work that waits for one (queue.js).
   async function rest(orchId, runner, next, by) {
     const project = host.projectById(runner.projectId), chat = host.chat(runner.projectId, runner.chatId);
-    byChat.delete(key(runner.projectId, runner.chatId)); stalled.delete(runner.id);
+    byChat.delete(key(runner.projectId, runner.chatId)); stalled.delete(runner.id); liveLines.forget(key(runner.projectId, runner.chatId));
     // A chat the user handed over stays open in their tab: it only stops being a runner.
     if (runner.adopted) await letGo(runner, chat);
     else if (chat && project) await host.closeChat(project, runner.chatId, { forget: false });
@@ -864,8 +867,10 @@ export function createRunners({ store, host, now = Date.now, newId = randomUUID,
           ...((state?.account?.id ?? runner.account) && { account: state?.account?.id ?? runner.account }),
           ...(digest && loginPending(digest, state?.account?.id ?? runner.account) && state?.status !== 'working' && { loginRequired: true }),
           ...(runner.adopted && { adopted: true }), ...(runner.detached && { detached: true }),
+          // 쉬거나 닫힌 때: 쉬는 러너가 언제 종료되는지(sweep의 keepDays) 화면이 셀 수 있게.
+          ...(runner.closedAt && { closedAt: runner.closedAt }),
           ...(runner.lastTurnAt && { lastTurnAt: runner.lastTurnAt }), ...(runner.taskId && { taskId: runner.taskId }), ...(state?.contextTokens !== undefined && { contextTokens: state.contextTokens }), ...(usedTokens(state?.tokens) ?? usedTokens(runner.tokens) ? { tokens: usedTokens(state?.tokens) ?? usedTokens(runner.tokens) } : {}),
-          ...(last && { lastLine: clip(last.text.split('\n').find(line => line.trim()) ?? '', 200) }), ...(asked && { asked }), ...(state?.liveTasks?.length && { subagents: state.liveTasks.length, agents: liveSubagents(chat.storedEvents(), state.liveTasks) }), ...(chat && { approvals: chat.replay(Number.MAX_SAFE_INTEGER).approvals?.length ?? 0 }),
+          ...(last && { lastLine: clip(last.text.split('\n').find(line => line.trim()) ?? '', 200) }), ...(working(chat) && liveLines.line(key(runner.projectId, runner.chatId)) && { liveLine: liveLines.line(key(runner.projectId, runner.chatId)) }), ...(asked && { asked }), ...(state?.liveTasks?.length && { subagents: state.liveTasks.length, agents: liveSubagents(chat.storedEvents(), state.liveTasks) }), ...(chat && { approvals: chat.replay(Number.MAX_SAFE_INTEGER).approvals?.length ?? 0 }),
           ...(runner.report && { report: { status: runner.report.status, summary: runner.report.summary, at: runner.report.at } }),
           // `compactAt`: where its context is compacted by itself, when that is below the model's own window (Claude says so itself; a codex window is taken as set).
           ...(runner.compactWindow !== undefined && { compactWindow: runner.compactWindow }), ...(compactAt(runner, state) && { compactAt: compactAt(runner, state) }),
@@ -897,6 +902,7 @@ export function createRunners({ store, host, now = Date.now, newId = randomUUID,
     // Every chat event passes here; only a runner's turn ending is acted on.
     onChatEvent(projectId, chatId, event) {
       const mine = byChat.get(key(projectId, chatId));
+      if (mine) liveLines.take(key(projectId, chatId), event, () => { const state = host.chat(projectId, chatId)?.state(); return state?.worktreeInfo?.path || state?.cwd || ''; });
       // Another agent's message reached an orchestrator over the agent bus (the user reads the board, not that chat): it is written down in the journal
       // (who sent it and how long it was, never its words), so a message between orchestrators never passes without a trace.
       if (!mine && (event?.kind === 'user' || (event?.kind === 'steer' && event.phase === 'queued')) && event.by === 'plugin' && typeof event.text === 'string' && event.text.startsWith('[ADE agent bus')) {
@@ -976,7 +982,13 @@ export function createRunners({ store, host, now = Date.now, newId = randomUUID,
             : task?.status === 'waiting' && task.blockedOn ? waitLine(task)
             : task?.status === 'active' ? ` Its task "${clip(task.title, 60).replaceAll('"', "'")}" is still open on the user's board: close it with task_upsert when nothing is left, or keep its steps current.`
             : task?.status === 'done' && report.status === 'done' ? ` ADE closed its task "${clip(task.title, 60).replaceAll('"', "'")}" on the board${park ? ' and parked the runner' : ''}: unless more work follows from it, there is nothing to do.${unmarkedLine(task)}${task.topicId ? doneMergeLine(await doneOf(mine.orchId, task.topicId)) : ''}` : '';
-          waker.note(mine.orchId, runner.id, `runner ${runner.id.slice(0, 8)} "${clip(runner.title, 60)}" (${runner.agent}, ${path.basename(runner.root)}) ${how}.${taskLine}${spent ? BUDGET_HINT : ''}${mailed ? ` ADE then gave it the ${mailed} amendment${mailed === 1 ? '' : 's'} you sent while it worked, as its next turn: do not send them again.` : ''}${event.status === 'success' && last && !report ? ` Its last words: "${clipEnd(last.text, 300).replaceAll('"', "'")}"` : ''}${event.status === 'success' && last && !report && !asked && endsWithQuestion(last.text) ? ` Its last words end with a question: when the user's request and the ledger settle it, answer it with runner_send; ask_user only when only the user can decide.` : ''}${asked ? ` It asked the user "${clip(asked, 160).replaceAll('"', "'")}" and waits for that answer: the user sees the question, so do not answer it for them.` : ''}`);
+          // The task its orchestrator planned for it next (task_upsert next_runner) is named once it is done: the plan does not get lost in a long conversation.
+          const planned = report?.status === 'done' ? (await store.ledger(mine.orchId)).tasks.filter(item => item.nextRunner === runner.id && !CLOSED_TASK.includes(item.status)).sort((a, b) => a.createdAt - b.createdAt) : [];
+          // Every task planned for it is named, not only one: the rest would be lost the same way.
+          const quote = item => `"${clip(item.title, 60).replaceAll('"', "'")}"`;
+          // The oldest first, in the words one plan always had; the others after it.
+          const nextLine = planned.length ? ` You planned its next task: ${quote(planned[0])} (next_runner); give it with runner_send task_id "${planned[0].id}" unless that changed.${planned.length > 1 ? ` Also planned for it after that: ${planned.slice(1, 5).map(item => `${quote(item)} (task_id "${item.id}")`).join(', ')}${planned.length > 5 ? `, and ${planned.length - 5} more` : ''}.` : ''}` : '';
+          waker.note(mine.orchId, runner.id, `runner ${runner.id.slice(0, 8)} "${clip(runner.title, 60)}" (${runner.agent}, ${path.basename(runner.root)}) ${how}.${taskLine}${nextLine}${spent ? BUDGET_HINT : ''}${mailed ? ` ADE then gave it the ${mailed} amendment${mailed === 1 ? '' : 's'} you sent while it worked, as its next turn: do not send them again.` : ''}${event.status === 'success' && last && !report ? ` Its last words: "${clipEnd(last.text, 300).replaceAll('"', "'")}"` : ''}${event.status === 'success' && last && !report && !asked && endsWithQuestion(last.text) ? ` Its last words end with a question: when the user's request and the ledger settle it, answer it with runner_send; ask_user only when only the user can decide.` : ''}${asked ? ` It asked the user "${clip(asked, 160).replaceAll('"', "'")}" and waits for that answer: the user sees the question, so do not answer it for them.` : ''}`);
         }
         if (park) await rest(mine.orchId, runner, 'parked', 'done');
         else { host.changed(); if (runner.report?.status === 'done') void Promise.resolve(host.slotFreed?.(mine.orchId)).catch(() => {}); }
@@ -1104,7 +1116,7 @@ export function createRunners({ store, host, now = Date.now, newId = randomUUID,
     async detach(orchId, runnerId) {
       const runner = await find(orchId, runnerId);
       if (!runner.adopted) throw fault('INVALID_INPUT', '오케스트레이터가 만든 러너는 뗄 수 없습니다. 보드에서 정리하세요.', 409);
-      byChat.delete(key(runner.projectId, runner.chatId)); stalled.delete(runner.id);
+      byChat.delete(key(runner.projectId, runner.chatId)); stalled.delete(runner.id); liveLines.forget(key(runner.projectId, runner.chatId));
       await letGo(runner);
       await patch(orchId, runner.id, { state: 'archived', closedAt: now(), detached: true });
       await host.released?.(orchId, runner.id);

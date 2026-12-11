@@ -484,3 +484,67 @@ test('a runner that stopped blocked and is told to go on works on its task again
   await r.call('runner_send', { runner: asked.runner, message: '기다리는 동안 오타만 고쳐 줘' });
   assert.equal((await task(r, asked.task)).blockedOn.kind, 'user_decision');
 });
+
+test('next_runner: a task a busy runner takes next is its plan, not neglect, and goes once that runner is on it, the task closes or the runner retires', async t => {
+  const r = await orchRig(t);
+  const upsert = toolsFor('orchestrator').find(tool => tool.name === 'task_upsert');
+  assert.match(upsert.description, /next_runner: a runner that is busy with another task/);
+  const busy = await r.call('runner_start', { project: r.allowed, task: '분석', new_task: { title: '프로젝트 분석' } });
+  const later = await made(r, '프로젝트 평가');
+  // Seen: R6 was on 프로젝트 분석 and 프로젝트 평가 waited for it as "응답 대기", with nobody on it. Now it may wait for that runner by name.
+  const planned = await r.call('task_upsert', { task: later, status: 'waiting', next_runner: busy.runner.slice(0, 6) });
+  assert.equal(planned.next_runner, busy.runner);
+  assert.deepEqual([(await task(r, later)).status, (await task(r, later)).nextRunner, (await task(r, later)).runnerIds], ['waiting', busy.runner, []]);
+  assert.equal((await r.store.ledger(r.entry.id)).runners.find(item => item.id === busy.runner).taskId, busy.task, 'the runner stays on its own task');
+  assert.equal((await r.call('overview')).tasks.find(item => item.id === later).next_runner, busy.runner);
+  // The sweep sees a reason: not neglected after the wait time, nor an open task nobody holds.
+  const idle = await made(r, '다음 순서'); await r.call('task_upsert', { task: idle, next_runner: busy.runner });
+  r.tick(NEGLECT.hours * HOUR + MINUTE);
+  await r.blocked.sweep(); await r.fire();
+  for (const id of [later, idle]) assert.equal((await task(r, id)).neglectedAt, undefined, id);
+  // When the runner reports done, its orchestrator is reminded of the plan.
+  await (await r.runnerCall(r, busy.runner))('task_done', { check: [], status: 'done', summary: '분석 끝' });
+  r.runners.onChatEvent('p-allowed', busy.runner, { kind: 'result', status: 'success', costUsd: 0.1, seq: 1, at: r.now() });
+  await r.until(async () => { await r.fire(); return /You planned its next task: "프로젝트 평가"/.test(told(r)); });
+  assert.match(told(r), new RegExp(`runner_send task_id "${later}"`));
+  // On the task: the plan is done.
+  await r.call('runner_send', { runner: busy.runner, message: '평가해 줘', task_id: later });
+  assert.deepEqual([(await task(r, later)).nextRunner, (await task(r, later)).status], [undefined, 'active']);
+  // null clears it; a closed task drops it and takes none; a retired runner is no one's next.
+  await r.call('task_upsert', { task: idle, next_runner: null });
+  assert.equal((await task(r, idle)).nextRunner, undefined);
+  await r.call('task_upsert', { task: idle, next_runner: busy.runner });
+  await r.call('task_upsert', { task: idle, status: 'cancelled', summary: '필요 없음' });
+  assert.equal((await task(r, idle)).nextRunner, undefined);
+  await assert.rejects(r.call('task_upsert', { task: idle, next_runner: busy.runner }), { code: 'CLOSED' });
+  const third = await made(r, '세 번째');
+  await r.call('task_upsert', { task: third, next_runner: busy.runner });
+  await r.call('runner_close', { runner: busy.runner, archive: true });
+  assert.equal((await task(r, third)).nextRunner, undefined);
+  await assert.rejects(r.call('task_upsert', { task: third, next_runner: busy.runner }), { code: 'INVALID_INPUT' });
+  // Without it, a task on waiting still needs its reason.
+  await assert.rejects(r.call('task_upsert', { task: third, status: 'waiting' }), { code: 'INVALID_INPUT' });
+});
+
+test('next_runner: a resting runner takes no plan (nothing would remind the orchestrator): it is given the task now', async t => {
+  const r = await orchRig(t);
+  const one = await r.call('runner_start', { project: r.allowed, task: '하나', new_task: { title: '하나' } });
+  const two = await made(r, '둘');
+  // Done: ADE parks the runner (a notice of its report is all that was left to say).
+  await (await r.runnerCall(r, one.runner))('task_done', { check: [], status: 'done', summary: '끝' });
+  r.runners.onChatEvent('p-allowed', one.runner, { kind: 'result', status: 'success', costUsd: 0.1, seq: 1, at: r.now() });
+  await r.until(async () => (await r.store.ledger(r.entry.id)).runners.find(item => item.id === one.runner)?.state === 'parked');
+  await assert.rejects(r.call('task_upsert', { task: two, next_runner: one.runner }), { code: 'INVALID_INPUT', message: /resting: give it the task now with runner_send/ });
+  assert.equal((await task(r, two)).nextRunner, undefined);
+});
+
+test('next_runner: naming the runner in runners puts it on the task and ends the plan; naming its own task is no plan', async t => {
+  const r = await orchRig(t);
+  const one = await r.call('runner_start', { project: r.allowed, task: '하나', new_task: { title: '하나' } });
+  const two = await made(r, '둘');
+  await r.call('task_upsert', { task: two, next_runner: one.runner });
+  await r.call('task_upsert', { task: two, runners: [one.runner] });
+  assert.equal((await task(r, two)).nextRunner, undefined);
+  await r.call('task_upsert', { task: two, next_runner: one.runner });
+  assert.equal((await task(r, two)).nextRunner, undefined, 'it is on that task already');
+});
