@@ -10,6 +10,7 @@ import { TaskChanges } from './Changes';
 import { clock } from './QueueList';
 import { isNewlyFinished, markTaskSeen, missingReport, reportsOf, unreadIn, useReadMap } from './report-read';
 import type { Board, BoardRunner, OrchTask, TaskStep } from './store';
+import { stopOver } from './space-racks';
 import { plainWait } from './topics';
 
 export const STATUS_LABEL: Record<OrchTask['status'], string> = { active: '진행 중', waiting: '대기 중', done: '완료', failed: '완료', cancelled: '취소' };
@@ -39,6 +40,12 @@ export function BlockedLine({ task }: { task: OrchTask }) {
   return <p className="orch-blocked" data-kind={wait.kind} data-tone={mark.tone} title={mark.tip}><Icon name={mark.icon} size={13} /><span>{wait.who && <b>{wait.who}</b>}{wait.what}</span><small>{when}</small></p>;
 }
 export const settled = (step: TaskStep) => step.state === 'done' || step.state === 'skipped';
+// How a step reads on a task that may be closed: one left to do (or being done) on a finished, failed or cancelled task will not be done, so it reads as
+// skipped, never as waiting. The server settles them when a task closes (ledger.js settleSteps); this covers tasks closed before it did.
+export const stepState = (step: TaskStep, status?: OrchTask['status']): TaskStep['state'] =>
+  status && status !== 'active' && status !== 'waiting' && (step.state === 'todo' || step.state === 'doing') ? 'skipped' : step.state;
+// Its tooltip: the state in words, and for a skipped one why (the runner's note), so a skipped step says what happened instead of looking undone.
+export const stepTip = (state: TaskStep['state'], note?: string) => { const word = { todo: '할 일', doing: '하는 중', done: '끝남', skipped: '건너뜀' }[state]; return state === 'skipped' && note ? `${word}: ${note}` : word; };
 export const money = (usd: number) => usd >= 100 ? `$${usd.toFixed(0)}` : usd >= 0.005 ? `$${usd.toFixed(2)}` : '$0';
 export const tokens = (count: number) => count >= 1_000_000 ? `${(count / 1_000_000).toFixed(1)}M` : count >= 1000 ? `${Math.round(count / 1000)}k` : String(count);
 // "Sonnet 보통": the model as the chat's picker names it, and the effort in words.
@@ -67,9 +74,11 @@ export function runnerMark(runner: BoardRunner, task?: OrchTask): { label: strin
   if (runner.approvals || runner.asked || runner.status === 'attention') return { label: '확인 필요', tone: 'ask', icon: 'alert', tip: '승인이나 답을 기다려요' };
   if (runner.status === 'working') return { label: '일하는 중', tone: 'work', tip: '지금 일하고 있어요' };
   if (runner.loginRequired) return { label: '계정 로그인 필요', tone: 'ask', icon: 'alert', tip: '러너가 사용하는 계정에 다시 로그인해야 계속할 수 있어요' };
-  if (runner.report?.status === 'blocked' && plainWait(task)) return { label: '대기 중', tone: 'rest', tip: '작업이 이유가 있어 기다리는 중이에요. 이유는 작업에 적혀 있어요' };
-  if (runner.report?.status === 'blocked') return { label: '멈춤', tone: 'fail', icon: 'block', tip: '더 할 수 없는 이유를 보고했어요' };
-  if (runner.report?.status === 'failed') return { label: '멈춤', tone: 'fail', icon: 'error', tip: '맡은 일을 끝내지 못했다고 보고했어요' };
+  // A stop its task closed after is over (space-racks.ts stopOver): the runner reads as resting or ended, not stopped.
+  const stop = !stopOver(runner, task);
+  if (stop && runner.report?.status === 'blocked' && plainWait(task)) return { label: '대기 중', tone: 'rest', tip: '작업이 이유가 있어 기다리는 중이에요. 이유는 작업에 적혀 있어요' };
+  if (stop && runner.report?.status === 'blocked') return { label: '멈춤', tone: 'fail', icon: 'block', tip: '더 할 수 없는 이유를 보고했어요' };
+  if (stop && runner.report?.status === 'failed') return { label: '멈춤', tone: 'fail', icon: 'error', tip: '맡은 일을 끝내지 못했다고 보고했어요' };
   if (runner.report?.status === 'done') return { label: '완료', tone: 'done', icon: 'check', tip: '맡은 일을 끝냈다고 보고했어요' };
   if (runner.detached) return { label: '가져감', tone: 'rest', tip: 'ADE 모드에서 이 채팅을 오케스트레이터에서 떼었어요' };
   return runner.state === 'live' ? { label: '대기 중', tone: 'rest', tip: '다음 지시를 기다려요' }
@@ -88,17 +97,16 @@ export function ReportBadge({ board, task }: { board: Board | null; task: OrchTa
 }
 
 // The steps as a to-do list that is read, not ticked: round marks, so nothing looks like a box to click.
-export function Steps({ steps }: { steps: TaskStep[] }) {
+export function Steps({ steps, status }: { steps: TaskStep[]; status?: OrchTask['status'] }) {
   if (!steps.length) return null;
-  const TIP = { todo: '할 일', doing: '하는 중', done: '끝남', skipped: '건너뜀' };
-  return <ol className="orch-steps" aria-label="진행 단계">{steps.map((step, index) => <li key={index} data-state={step.state} title={TIP[step.state]}>
-    <i aria-hidden="true">{step.state === 'done' ? <Icon name="check" size={10} /> : step.state === 'skipped' ? <Icon name="x" size={9} /> : null}</i><span>{step.text}</span>
-  </li>)}</ol>;
+  return <ol className="orch-steps" aria-label="진행 단계">{steps.map((step, index) => { const state = stepState(step, status); return <li key={index} data-state={state} title={stepTip(state, step.note)}>
+    <i aria-hidden="true">{state === 'done' ? <Icon name="check" size={10} /> : state === 'skipped' ? <Icon name="x" size={9} /> : null}</i><span>{step.text}</span>
+  </li>; })}</ol>;
 }
 // How far a task is, as a count and a thin bar.
-export function StepProgress({ steps }: { steps: TaskStep[] }) {
+export function StepProgress({ steps, status }: { steps: TaskStep[]; status?: OrchTask['status'] }) {
   if (!steps.length) return null;
-  const done = steps.filter(settled).length;
+  const done = steps.filter(step => settled({ ...step, state: stepState(step, status) })).length;
   return <span className="orch-step-count" title={`단계 ${steps.length}개 중 ${done}개 끝남`}><i><b style={{ width: `${Math.round(done / steps.length * 100)}%` }} /></i>{done}/{steps.length}</span>;
 }
 
@@ -118,16 +126,16 @@ export const TaskDetail = memo(function TaskDetail({ board, task, onRunner, onPi
   // The user's review of the result is their turn, not a step of the work (ledger.js reviewStep).
   const steps = task.steps.filter(step => step.kind !== 'review');
   return <section className="orch-detail" aria-label="작업 상세">
-    <header className="orch-pane-head"><strong>{task.title}</strong><em data-status={task.status} data-wait={waitMark(task)?.tone} title={statusTip(task)}>{statusLabel(task)}</em><StepProgress steps={steps} /><ReportBadge board={board} task={task} />{cost > 0 && <small title="이 작업의 러너가 쓴 비용">{money(cost)}</small>}{onPick && board.tasks.length > 1 && <IconButton icon="chevronDown" className="orch-task-switch" label="다른 작업 보기" onClick={onPick} />}{onClose && <IconButton icon="x" className="orch-detail-close" label="닫기" onClick={onClose} />}</header>
+    <header className="orch-pane-head"><strong>{task.title}</strong><em data-status={task.status} data-wait={waitMark(task)?.tone} title={statusTip(task)}>{statusLabel(task)}</em><StepProgress steps={steps} status={task.status} /><ReportBadge board={board} task={task} />{cost > 0 && <small title="이 작업의 러너가 쓴 비용">{money(cost)}</small>}{onPick && board.tasks.length > 1 && <IconButton icon="chevronDown" className="orch-task-switch" label="다른 작업 보기" onClick={onPick} />}{onClose && <IconButton icon="x" className="orch-detail-close" label="닫기" onClick={onClose} />}</header>
     <div className="orch-detail-scroll">
       <BlockedLine task={task} />
       {task.summary && <p className="orch-summary">{task.summary}</p>}
       {/* The reports come first: what the work came to matters more than what files it touched (those are folded in 바뀐 것). */}
       {children}
-      <Steps steps={steps} />
+      <Steps steps={steps} status={task.status} />
       <TaskChanges orchId={board.id} task={task} ask={ask} />
       {runners.length > 0 && <section className="orch-detail-part" aria-label="맡은 러너"><h3>맡은 러너</h3><ul className="orch-runner-rows">{runners.map(runner => {
-        const mark = runnerMark(runner);
+        const mark = runnerMark(runner, board.tasks.find(item => item.id === runner.taskId));
         return <li key={runner.id}><button type="button" className="orch-runner-row" data-tone={mark.tone} data-agent={runner.agent} onClick={() => onRunner(runner.id)} title="대화 보기">
           <span className="orch-runner-name"><Icon name={runner.agent} size={13} /><b>{runner.title}</b><small title={runner.root}>{basename(runner.root)}</small></span>
           <RunnerFacts runner={runner} />

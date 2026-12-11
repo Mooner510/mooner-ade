@@ -34,13 +34,15 @@ export function Command({ text }: { text: string }) {
 // Blocks of a report (pictures, numbers, a diff) drawn inside a card: what the asker put there to be seen, so the user need not look it up.
 // `blocks: 'auto'`: a result written before results named their evidence: its report's first numbers and first picture, outside any fold (what the report shows
 // first, not its process).
-export function Evidence({ board, orch, evidence, settings, onDiffLayout }: { board: Pick<Board, 'id' | 'reports'>; orch: Pick<Orchestrator, 'id' | 'chatId'>; evidence: { report: string; blocks: number[] | 'auto' }; settings: Settings; onDiffLayout?(layout: DiffLayoutChoice): void }) {
+// `noText`: only what shows (numbers, pictures, a diff, an app): a result's card says its conclusion in its own lines, so a report's prose named as
+// evidence (the conclusion again, the grounds at length: one real card ran to 6,600 pixels) stays in the report, a chip away.
+export function Evidence({ board, orch, evidence, settings, onDiffLayout, noText }: { board: Pick<Board, 'id' | 'reports'>; orch: Pick<Orchestrator, 'id' | 'chatId'>; evidence: { report: string; blocks: number[] | 'auto' }; settings: Settings; onDiffLayout?(layout: DiffLayoutChoice): void; noText?: boolean }) {
   const head = findReport(board, evidence.report), { report } = useReport(orch.id, head ?? { id: '', taskId: '', title: '', by: { kind: 'orchestrator' }, createdAt: 0, updatedAt: 0, blocks: 0 }, Boolean(head));
   const picked = useMemo(() => {
     if (!report || !head) return null;
     const open = report.blocks.filter(block => !block.fold), blocks = evidence.blocks === 'auto' ? (['metrics', 'media'] as const).flatMap(type => open.filter(block => block.type === type).slice(0, 1)) : evidence.blocks.map(number => report.blocks[number - 1]);
-    return { ...report, blocks: blocks.filter(Boolean).map(block => ({ ...block, fold: undefined })) };
-  }, [report, head, evidence.blocks]);
+    return { ...report, blocks: blocks.filter(block => block && !(noText && block.type === 'text')).map(block => ({ ...block, fold: undefined })) };
+  }, [report, head, evidence.blocks, noText]);
   if (!picked?.blocks.length) return null;
   return <div className="tp-evidence"><ReportBlocks orchId={orch.id} report={picked} author={{ projectId: '', chatId: orch.chatId }} sendTo={orch.chatId} settings={settings} onDiffLayout={onDiffLayout ?? (() => {})} /></div>;
 }

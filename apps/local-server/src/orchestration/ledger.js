@@ -21,6 +21,11 @@ import { cleanCloseout } from './topics.js';
 export const TASKS = { open: 40, kept: 200, steps: 30, decisions: 8 };
 export const TASK_STATUS = ['active', 'waiting', 'done', 'failed', 'cancelled'], STEP_STATE = ['todo', 'doing', 'done', 'skipped'], REPORT_STATUS = ['done', 'blocked', 'failed'];
 const CLOSED = ['done', 'failed', 'cancelled'];
+// Another runner still on the task: it is on it now and has not reported since it was given work (runners.js clears a runner's report when it is sent some).
+// A runner that reported (done, blocked, failed) or was retired or put on another task is not.
+export function othersOnIt(ledger, task, self) {
+  return task.runnerIds.some(id => { if (id === self) return false; const item = ledger.runners.find(other => other.id === id); return Boolean(item) && item.taskId === task.id && item.state !== 'archived' && !item.report; });
+}
 // A finished task takes a follow-up of the same work on the same card (task_id), however long ago it closed (the user decided: no time limit): it is opened
 // again, its result goes to the task's results (kept, never wiped), and the new steps go under the old ones. A cancelled task is not taken up again.
 export const REUSABLE = ['done', 'failed'];
@@ -80,6 +85,31 @@ export function reviewed(task) {
   return changed;
 }
 export const openReview = task => (task?.steps ?? []).some(step => step.kind === REVIEW && step.state === 'todo');
+// What the board shows of the tasks: a step a runner marked doing is in progress only while that runner works (a turn under way, or an approval it waits on).
+// One whose runner's turn is over shows as not started, so a task nobody works on never reads 진행 중 (seen: a runner's turn ended during a restart and its
+// step stayed "doing" on the board for good). The ledger keeps what the runner marked: its orchestrator reads it, and the runner goes on from it.
+const AT_WORK = ['working', 'attention'];
+export function shownTasks(tasks, runners = []) {
+  const working = new Set(runners.filter(runner => AT_WORK.includes(runner.status)).map(runner => runner.id));
+  const stopped = step => step.state === 'doing' && Boolean(step.by ?? step.owner) && !working.has(step.by ?? step.owner);
+  return tasks.map(task => !['active', 'waiting'].includes(task.status) || !task.steps?.some(stopped) ? task : { ...task, steps: task.steps.map(step => stopped(step) ? { ...step, state: 'todo', stopped: true } : step) });
+}
+// A task closes (done, failed, cancelled): no step of it is left to do or being done, whoever closes it. Left as they were, they stood on the board as work
+// still waiting on a finished or cancelled task (seen: 3 of 124 tasks, each closed by the orchestrator's task_upsert, and a merged-away task).
+// Done: a step being done is done with it; on failed or cancelled it is skipped. A step nobody started is skipped and marked `unmarked`, so the orchestrator
+// is told which (runners.js unmarkedLine) and the screens can say it was left, not done. The user's open review is not work of the task: it stays.
+// Returns the texts of the steps it skipped.
+export function settleSteps(task, status = task.status) {
+  const skipped = [];
+  for (const step of task.steps) {
+    delete step.unmarked;
+    if (step.kind === REVIEW || (step.state !== 'todo' && step.state !== 'doing')) continue;
+    if (step.state === 'doing' && status === 'done') { step.state = 'done'; continue; }
+    step.state = 'skipped'; step.unmarked = true; skipped.push(step.text);
+  }
+  return skipped;
+}
+const skippedNote = texts => texts.length ? { skipped_steps: texts.map(text => flat(text, 80)), skipped_note: 'The task closed with these steps never finished, so the board shows them skipped (not done, not waiting). If that work is still to do, give it to a runner (runner_send task_id with steps).' } : {};
 function steps(value) {
   if (!Array.isArray(value) || value.length > TASKS.steps) throw fault('INVALID_INPUT', `"steps" must be a list of up to ${TASKS.steps} steps.`);
   return value.map(item => {
@@ -137,12 +167,33 @@ export function leave(ledger, task, runnerIds) {
   }
   return left;
 }
+// The runner the orchestrator named to take a task once it is free (task_upsert next_runner). It only shows the plan: it puts nobody on the task, and
+// it goes once that runner is on the task (link), the task closes, or the runner is retired (runners.js patch).
+export function dropNext(ledger, runnerId) { for (const task of ledger.tasks) if (task.nextRunner === runnerId) delete task.nextRunner; }
 export const leftNote = left => left.length ? { left_without_runner: left.map(item => ({ task: item.id, title: item.title, status: item.status })),
   left_note: `${left.map(item => `"${flat(item.title, 80)}"`).join(', ')} ${left.length > 1 ? 'are' : 'is'} still open with no runner now: the board shows it waiting with no reason. In this same turn close it (task_upsert status done or cancelled, with a summary saying where its work went), or put a runner on it.` } : {};
 
 export function createLedger({ store, host, now = Date.now, newId = randomUUID }) {
   // A change of a task's reason to wait reaches the card and the recheck (blocked.js); a failure there never undoes what the ledger holds.
   const sync = (orchId, taskId, before, extra) => Promise.resolve(host.blocked?.(orchId, taskId, before, extra)).catch(() => {});
+  // Tasks closed before closing settled their steps (settleSteps) kept them open in the ledger: seen 13 steps on 4 closed tasks, one closed after the fix was
+  // merged but by an older app. Settled here as a close would have (a step being done is done on a done task, the rest skipped and marked unmarked); the
+  // user's open review is left. Steps already settled keep their marks. Written only when something changes.
+  async function settleClosed(orchId) {
+    const open = task => CLOSED.includes(task.status) && task.steps.some(step => step.kind !== REVIEW && (step.state === 'todo' || step.state === 'doing'));
+    if (!(await store.ledger(orchId)).tasks.some(open)) return 0;
+    const count = await store.mutate(orchId, ledger => {
+      let settled = 0;
+      for (const task of ledger.tasks.filter(open)) for (const step of task.steps) {
+        if (step.kind === REVIEW || (step.state !== 'todo' && step.state !== 'doing')) continue;
+        if (step.state === 'doing' && task.status === 'done') step.state = 'done'; else { step.state = 'skipped'; step.unmarked = true; }
+        settled++;
+      }
+      return settled;
+    });
+    if (count) host.changed?.();
+    return count;
+  }
   const api = {
     // task_upsert: a new task (no `task`), or a change to one. `steps` replaces the list; `runners` names who works on it.
     // `quiet` (ADE's own calls only, never a tool's input): no alert for a task that is made closed, as when the user hands over a finished chat.
@@ -156,12 +207,13 @@ export function createLedger({ store, host, now = Date.now, newId = randomUUID }
         ...richOutcome(args)
       };
       if (args.runners !== undefined && (!Array.isArray(args.runners) || args.runners.length > 32)) throw fault('INVALID_INPUT', '"runners" must be a list of runner ids.');
+      if (args.next_runner !== undefined && args.next_runner !== null && typeof args.next_runner !== 'string') throw fault('INVALID_INPUT', '"next_runner" must be a runner id, or null to clear it.');
       // `blocked_on`: why the task waits (an object), or null for "no longer". It puts the task on waiting; any other status you give ends the wait.
       const wait = args.blocked_on;
       if (wait !== undefined && wait !== null) { blockedOn(wait, now(), null); if (args.status !== undefined && args.status !== 'waiting') throw fault('INVALID_INPUT', '"blocked_on" goes with status waiting (or none).'); }
       if (wait) { const own = args.task === undefined ? undefined : pick((await store.ledger(orchId)).tasks, args.task, 'task'), gap = waitGap(wait, own?.reportIds?.length ?? 0); if (gap) throw fault('INVALID_INPUT', gap); }
       const choices = wait && BLOCKED_USER.includes(wait.kind) && wait.options !== undefined ? cardOptions(wait.options) : undefined;
-      let before = '', was = null, left = [];
+      let before = '', was = null, left = [], skippedNow = [];
       const task = await store.mutate(orchId, ledger => {
         let found;
         if (args.task === undefined) {
@@ -171,8 +223,13 @@ export function createLedger({ store, host, now = Date.now, newId = randomUUID }
           ledger.tasks.push(found);
         } else { found = pick(ledger.tasks, args.task, 'task'); before = found.status; }
         was = found.blockedOn ? structuredClone(found.blockedOn) : null;
+        const next = typeof args.next_runner === 'string' ? pick(ledger.runners, args.next_runner, 'runner') : null;
+        if (next && (next.state === 'archived' || next.detached)) throw fault('INVALID_INPUT', 'That runner was retired: it takes no more work. Start a new one or name another.');
+        // A resting runner (its session closed) never ends another turn, so nothing would remind the orchestrator of the plan: it is given the task now.
+        if (next && next.taskId !== found.id && next.state === 'parked') throw fault('INVALID_INPUT', 'That runner is resting: give it the task now with runner_send. next_runner is for a runner that is busy with another task.');
+        if (next && next.taskId !== found.id) found.nextRunner = next.id; else if (next || args.next_runner === null) delete found.nextRunner;
         // A task never waits without saying why: the moment it is put on waiting (not for a place in the queue) the reason is asked for, not found hours later.
-        if (change.status === 'waiting' && wait === undefined && !was && !queued) throw fault('INVALID_INPUT', 'A task on waiting needs its reason: give "blocked_on" { kind, what } (the user, a time, someone else), or leave it active.');
+        if (change.status === 'waiting' && wait === undefined && !was && !queued && !found.nextRunner) throw fault('INVALID_INPUT', 'A task on waiting needs its reason: give "blocked_on" { kind, what } (the user, a time, someone else), or leave it active.');
         // What the user was asked does not vanish by another action: it ends when the user answers (the card), or with the task. The orchestrator may end it
         // itself only by saying what the user told it ("user_said"), which is kept in the journal.
         const ends = wait === null || (wait && wait.kind !== was?.kind) || (change.status && change.status !== 'waiting' && !CLOSED.includes(change.status));
@@ -181,6 +238,8 @@ export function createLedger({ store, host, now = Date.now, newId = randomUUID }
         if (before && CLOSED.includes(before) && change.status && !CLOSED.includes(change.status)) archiveResult(ledger, found);
         const closesNow = change.status && CLOSED.includes(change.status) && !CLOSED.includes(found.status);
         Object.assign(found, change, change.steps && { steps: keepSteps(found.steps, change.steps) }, { updatedAt: now() });
+        // Closed by the orchestrator: the steps left open go with it (settleSteps), and it is told which were skipped.
+        if (closesNow) skippedNow = settleSteps(found);
         // The orchestrator closes it with what to check: the user's review is a step of the task until they answer (as a runner's task_done does).
         if (closesNow && found.status === 'done' && found.check?.length) reviewStep(found, now(), found.check[0]);
         delete found.neglectedAt; // the orchestrator looked at it
@@ -189,6 +248,8 @@ export function createLedger({ store, host, now = Date.now, newId = randomUUID }
           found.status = 'waiting'; found.blockedOn = blockedOn(wait, now(), found.blockedOn);
         } else if (wait === null || (change.status && change.status !== 'waiting')) delete found.blockedOn;
         if (CLOSED.includes(found.status)) delete found.blockedOn;
+        // The orchestrator said what the task waits for (or that it waits for nothing, or closed it): a runner's wait held back for it (report) is settled.
+        if (wait !== undefined || CLOSED.includes(found.status)) delete found.heldWait;
         if (!found.summary) delete found.summary;
         if (CLOSED.includes(found.status)) found.closedAt ??= now(); else delete found.closedAt;
         if (args.runners !== undefined) {
@@ -197,6 +258,11 @@ export function createLedger({ store, host, now = Date.now, newId = randomUUID }
           left = leave(ledger, found, ids);
           for (const runner of ledger.runners) { if (ids.includes(runner.id)) runner.taskId = found.id; else if (runner.taskId === found.id) delete runner.taskId; }
           found.runnerIds = ids;
+          if (ids.includes(found.nextRunner)) delete found.nextRunner;
+        }
+        if (CLOSED.includes(found.status) && found.nextRunner) {
+          if (next) throw fault('CLOSED', 'This task is closed: no runner takes it next. Reopen it (status active or waiting) first.', 409);
+          delete found.nextRunner;
         }
         // Closed tasks are kept for the board's history; the oldest go first.
         const closed = ledger.tasks.filter(item => CLOSED.includes(item.status)).sort((a, b) => (a.closedAt ?? 0) - (b.closedAt ?? 0));
@@ -213,7 +279,7 @@ export function createLedger({ store, host, now = Date.now, newId = randomUUID }
       await sync(orchId, task.id, was, { options: choices, quiet });
       host.changed(quiet ? [] : closing && task.status === 'done' ? [{ kind: 'done', orchId, title: entry.title, reason: 'done', detail: task.title, taskId: task.id }]
         : closing && task.status === 'failed' ? [{ kind: 'failed', orchId, title: entry.title, reason: 'task', detail: task.summary ? `${task.title}: ${flat(task.summary, 120)}` : task.title }] : []);
-      return { task: task.id, title: task.title, status: task.status, steps: progress(task), runners: task.runnerIds, ...(task.blockedOn && { blocked_on: blockedView(task.blockedOn) }), ...leftNote(left) };
+      return { task: task.id, title: task.title, status: task.status, steps: progress(task), runners: task.runnerIds, ...(task.nextRunner && { next_runner: task.nextRunner }), ...(task.blockedOn && { blocked_on: blockedView(task.blockedOn) }), ...leftNote(left), ...skippedNote(skippedNow) };
     },
     // Two jobs were merged (queue.js merge): the steps of the folded task move to the one that goes on, and the folded task is closed as cancelled with a
     // line saying where its work went, so the board holds the work once. A step already there (same text) is not copied.
@@ -227,7 +293,8 @@ export function createLedger({ store, host, now = Date.now, newId = randomUUID }
       if (!from || !into || from === into) return null;
       const have = new Set(into.steps.map(step => step.text));
       for (const step of from.steps) if (!have.has(step.text) && into.steps.length < TASKS.steps) into.steps.push({ ...step });
-      delete from.blockedOn;
+      delete from.blockedOn; delete from.nextRunner;
+      settleSteps(from, 'cancelled'); // its open steps went to the task that goes on
       from.status = 'cancelled'; from.summary = flat(`Merged into "${into.title}".`, 300); from.closedAt ??= now(); from.updatedAt = now(); into.updatedAt = now();
       return { task: into.id, title: into.title };
     }),
@@ -265,7 +332,11 @@ export function createLedger({ store, host, now = Date.now, newId = randomUUID }
     },
     // Every orchestrator: closed tasks past the keep time (settings tasks.keepDays) are removed. Run at the start of the server and every hour.
     async sweep() {
-      for (const entry of await store.list()) { if (entry.archivedAt) continue; const keep = await host.keepMs?.(entry.id); if (keep) await api.remove(entry.id, { olderThan: now() - keep }).catch(() => {}); }
+      for (const entry of await store.list()) {
+        if (entry.archivedAt) continue;
+        const keep = await host.keepMs?.(entry.id); if (keep) await api.remove(entry.id, { olderThan: now() - keep }).catch(() => {});
+        await settleClosed(entry.id).catch(() => {});
+      }
     },
     // `reopen: false`: the runner joins a task that is closed on purpose (a handed-over chat's answered task is put on the board as done); only a follow-up reopens one.
     async link(orchId, taskId, runnerId, { reopen = true } = {}) {
@@ -291,6 +362,9 @@ export function createLedger({ store, host, now = Date.now, newId = randomUUID }
         // new_task, or steps added for it). On a shared task each runner's steps are named when they are added (runner_send) or when it marks them.
         if (task.runnerIds.every(id => id === runnerId)) for (const step of task.steps) if (!step.owner && !step.by && step.kind !== 'review' && (step.state === 'todo' || step.state === 'doing')) step.owner = runnerId;
         if (!task.runnerIds.includes(runnerId)) task.runnerIds.push(runnerId);
+        if (task.nextRunner === runnerId) delete task.nextRunner;
+        // A runner given more work on the task goes on with it: the wait it reported and that was held back (report) no longer stands.
+        if (task.heldWait?.runner === runnerId) delete task.heldWait;
         // A task that waited for a runner place is worked on now. So is one that waited for something else: a runner put on it goes on with it, and the
         // wait is over (its card for the user and its recheck go with it).
         if (task.status === 'waiting' && !again) { task.status = 'active'; was = task.blockedOn ?? null; delete task.blockedOn; delete task.neglectedAt; }
@@ -313,7 +387,7 @@ export function createLedger({ store, host, now = Date.now, newId = randomUUID }
       // A result that closes (done, waiting for nothing) is read on its card: it says what to check and shows what its summary points at (rich.js resultGap).
       if (status === 'done' && !wait && mine) { const gap = resultGap({ check: told.check, summary, evidence: told.evidence, reports: mineTask?.reportIds?.length ?? 0 }); if (gap) throw fault('INVALID_INPUT', gap); }
       const choices = wait && BLOCKED_USER.includes(wait.kind) && wait.options !== undefined ? cardOptions(wait.options) : undefined;
-      let waited = null, waitTask = '';
+      let waited = null, waitTask = '', heldOptions, heldKind = '', deferred = false;
       const entry = await store.get(caller.orch);
       if (!entry || entry.archivedAt) throw fault('NOT_FOUND', 'This orchestrator no longer exists.', 404);
       let closed = null, ended = null;
@@ -334,8 +408,17 @@ export function createLedger({ store, host, now = Date.now, newId = randomUUID }
         // Done: the steps it was on are done too (on a shared task only its own, the others may still be working). When it is the task's only runner,
         // so is what it never marked (the work is over either way).
         const task = status === 'done' && found.taskId ? ledger.tasks.find(item => item.id === found.taskId) : undefined;
-        // It waits for something (its own task, and no other runner on it: with several runners the orchestrator says what the task waits for).
-        const waits = own && !CLOSED.includes(own.status) && own.runnerIds.length <= 1 && (status === 'blocked' || (status === 'done' && wait));
+        // It waits for something: its own task, when no other runner is still on it (with one still working, that one's report may change what the task
+        // waits for). Runners that already reported do not count: a task keeps every runner it ever had, so a third runner's question on a task whose two
+        // earlier runners had finished was dropped, and the task stood "in progress" with no card for a day (seen: beta27 배포, its Hub note runner).
+        const busy = own ? othersOnIt(ledger, own, found.id) : false;
+        const stops = status === 'blocked' || (status === 'done' && wait);
+        const waits = own && !CLOSED.includes(own.status) && !busy && stops;
+        // With another runner still on it, the wait is held on the task and put on it once nobody works on it any more (below, on a later report).
+        if (own && !CLOSED.includes(own.status) && busy && wait) deferred = true, own.heldWait = { runner: found.id, wait: blockedOn(wait, now(), null), ...(choices && { options: choices }), at: now() };
+        else if (own?.heldWait?.runner === found.id) delete own.heldWait;
+        // Another runner's held wait: this report leaves nobody working on the task, so the task waits for it now instead of closing or standing in progress.
+        const held = !waits && own && !CLOSED.includes(own.status) && own.heldWait && own.heldWait.runner !== found.id && !busy ? own.heldWait : null;
         if (task && !CLOSED.includes(task.status)) {
           // Every runner of the task has reported it done (since the task was made): ADE closes it now. Left to the orchestrator, the task stayed
           // "in progress" and the user was told only after one more of its turns. On a shared task a runner finishes only the steps it started.
@@ -345,11 +428,11 @@ export function createLedger({ store, host, now = Date.now, newId = randomUUID }
           // (seen: the user's check and a cleanup step). When the task closes, such a step is skipped (the orchestrator is told which, runners.js).
           for (const step of task.steps) if (step.kind !== 'review' && step.state === 'doing' && (over || alone || step.by === found.id)) step.state = 'done';
           task.updatedAt = now();
-          if (over && !waits) {
+          if (over && !waits && !held) {
             if (task.blockedOn) ended = structuredClone(task.blockedOn);
-            delete task.blockedOn;
+            delete task.blockedOn; delete task.nextRunner;
             Object.assign(task, { status: 'done', closedAt: now() });
-            for (const step of task.steps) { delete step.unmarked; if (step.kind !== 'review' && step.state === 'todo') { step.state = 'skipped'; step.unmarked = true; } }
+            settleSteps(task, 'done');
             if (task.runnerIds.length <= 1 || !task.summary) { task.summary = summary; if (args.links?.length) task.links = richLinks(args.links); delete task.check; delete task.unverified; delete task.evidence; delete task.outcome; Object.assign(task, told); }
             // What the user has to check is a step of the task until they answer it; a result with nothing to check ([]) needs no answer.
             if (task.check?.length) reviewStep(task, now(), task.check[0]);
@@ -359,10 +442,14 @@ export function createLedger({ store, host, now = Date.now, newId = randomUUID }
         if (waits) {
           waited = own.blockedOn ? structuredClone(own.blockedOn) : null; waitTask = own.id;
           own.status = 'waiting'; own.blockedOn = blockedOn(wait ?? { kind: 'error', what: summary }, now(), own.blockedOn); own.updatedAt = now();
+        } else if (held) {
+          waited = own.blockedOn ? structuredClone(own.blockedOn) : null; waitTask = own.id; heldOptions = held.options; heldKind = held.wait.kind;
+          own.status = 'waiting'; own.blockedOn = { ...held.wait, since: now() }; own.updatedAt = now();
+          delete own.heldWait;
         }
         return { ...found };
       });
-      if (waitTask) await sync(caller.orch, waitTask, waited, { options: choices });
+      if (waitTask) await sync(caller.orch, waitTask, waited, { options: heldKind ? heldOptions : choices });
       else if (closed && ended) await sync(caller.orch, closed.id, ended);
       await store.journal(caller.orch, { kind: 'runner_report', runner: runner.id, status, summary: flat(summary, 300), ...(runner.taskId && { task: runner.taskId }) });
       if (closed) await store.journal(caller.orch, { kind: 'task', task: closed.id, title: closed.title, status: 'done', summary: flat(closed.summary, 300), by: 'ade' });
@@ -370,12 +457,12 @@ export function createLedger({ store, host, now = Date.now, newId = randomUUID }
       if (status !== 'blocked') await host.released?.(caller.orch, runner.id);
       // What the user is told: a task that closed, or a runner that could not go on. A wait for the user is told by its card in 확인 필요 (blocked.js), not twice.
       // A wait for a time or someone else's answer is a plain wait too (its recheck tells the orchestrator): only a stop with no such reason is a failure notice.
-      const userTurn = Boolean(waitTask) && (BLOCKED_USER.includes(wait?.kind) || BLOCKED_TIMED.includes(wait?.kind));
+      const userTurn = Boolean(waitTask) && [...BLOCKED_USER, ...BLOCKED_TIMED].includes(heldKind || wait?.kind);
       host.changed(closed ? [{ kind: 'done', orchId: caller.orch, title: entry.title, reason: 'done', detail: closed.title, taskId: closed.id }]
         : status === 'done' || userTurn ? [] : [{ kind: 'failed', orchId: caller.orch, title: entry.title, runner: runner.title, reason: status === 'blocked' ? 'blocked' : 'error', detail: flat(summary, 160) }]);
       // A finished session adds what it learned to its topic. A blocked one goes on, and says it when it is done.
       const kept = status === 'blocked' ? null : await Promise.resolve(host.closeout?.(caller, args.closeout, { summary, status, outcome: doneLine({ outcome: told.outcome, summary }) })).catch(() => null);
-      return { recorded: status, ...(kept && { topic: kept.topic, closeout: kept.folded ? 'kept and folded into what is understood' : 'kept' }), note: wait && !waitTask ? 'Your task has other runners or is closed, so ADE did not put it on waiting: your orchestrator reads this and decides what it waits for. End your turn now.' : 'Your orchestrator reads this when your turn ends. End your turn now; do not repeat the result in a message.' };
+      return { recorded: status, ...(kept && { topic: kept.topic, closeout: kept.folded ? 'kept and folded into what is understood' : 'kept' }), note: deferred ? 'Another runner is still on your task, so ADE did not put it on waiting yet: it does once the other runners have reported, and your orchestrator is told now. End your turn now.' : wait && !waitTask ? 'Your task is closed, so ADE did not put it on waiting: your orchestrator reads this and decides what it waits for. End your turn now.' : 'Your orchestrator reads this when your turn ends. End your turn now; do not repeat the result in a message.' };
     },
     // task_step, from a runner: it marks the steps of its own task as it goes (the board shows them), or adds one it found it needs.
     async step(caller, args) {
@@ -436,7 +523,7 @@ export function createLedger({ store, host, now = Date.now, newId = randomUUID }
       const ledger = await store.ledger(orchId), open = ledger.tasks.filter(task => !CLOSED.includes(task.status));
       // The finished ones too, with their last result in a line: more of the same work goes on that task (it opens again however old), so it must be findable.
       const closed = ledger.tasks.filter(task => CLOSED.includes(task.status)).sort((a, b) => (b.closedAt ?? 0) - (a.closedAt ?? 0)).slice(0, 15);
-      return { tasks: open.map(task => ({ id: task.id, title: task.title, status: task.status, steps: task.steps.map(step => `[${step.state === 'done' ? 'x' : step.state === 'doing' ? '~' : step.state === 'skipped' ? '-' : ' '}] ${step.kind === 'review' ? `user's check: ${step.text}` : step.text}`), runners: task.runnerIds, ...(task.summary && { summary: task.summary }), ...(task.blockedOn && { blocked_on: blockedView(task.blockedOn) }),
+      return { tasks: open.map(task => ({ id: task.id, title: task.title, status: task.status, steps: task.steps.map(step => `[${step.state === 'done' ? 'x' : step.state === 'doing' ? '~' : step.state === 'skipped' ? '-' : ' '}] ${step.kind === 'review' ? `user's check: ${step.text}` : step.text}`), runners: task.runnerIds, ...(task.nextRunner && { next_runner: task.nextRunner }), ...(task.summary && { summary: task.summary }), ...(task.blockedOn && { blocked_on: blockedView(task.blockedOn) }),
         ...((ledger.reports ?? []).some(report => report.taskId === task.id) && { reports: ledger.reports.filter(report => report.taskId === task.id).map(report => ({ id: report.id, title: report.title, by: report.by.kind === 'runner' ? report.by.id : 'you', blocks: report.blocks })) }) })),
         closed: closed.map(task => ({ id: task.id, title: task.title, status: task.status, ...(task.summary && { result: flat(task.summary, 100) }), ...(openReview(task) && { user_check: 'open' }) })), decisions: await api.decisions(orchId) };
     },
@@ -447,7 +534,7 @@ export function createLedger({ store, host, now = Date.now, newId = randomUUID }
       // a card was titled by its first task ("시안과 다른 점 점검" for the whole redesign) and the tasks it holds through its runners scattered as cards of their own.
       const named = await Promise.resolve(host.topicNames?.(orchId)).catch(() => null) ?? [];
       const topics = named.map(topic => ({ id: topic.id, title: topic.title, taskIds: ledger.tasks.filter(task => task.topicId === topic.id || (!task.topicId && ledger.runners.some(runner => runner.taskId === task.id && runner.topicId === topic.id))).map(task => task.id) }));
-      return { id: orchId, rev: ledger.rev, ...(topics.length && { topics }), tasks: ledger.tasks, runners, asks: ledger.asks, reports: ledger.reports ?? [], unread: unreadOf(ledger, await store.seen(orchId)), decisions: await api.decisions(orchId, 20), config: await store.config(orchId), ...await host.places?.(orchId, runners), ...await host.spending?.(orchId), ...await host.efficiency?.(orchId),
+      return { id: orchId, rev: ledger.rev, ...(topics.length && { topics }), tasks: shownTasks(ledger.tasks, runners), runners, asks: ledger.asks, reports: ledger.reports ?? [], unread: unreadOf(ledger, await store.seen(orchId)), decisions: await api.decisions(orchId, 20), config: await store.config(orchId), ...await host.places?.(orchId, runners), ...await host.spending?.(orchId), ...await host.efficiency?.(orchId),
         totals: { costUsd: runners.reduce((sum, item) => sum + (item.costUsd ?? 0), 0), turns: runners.reduce((sum, item) => sum + (item.turns ?? 0), 0) } };
     }
   };
@@ -457,12 +544,12 @@ export function createLedger({ store, host, now = Date.now, newId = randomUUID }
   const EVIDENCE_SCHEMA = { type: 'object', properties: { report: text, blocks: { type: 'array', items: { type: 'integer' } } }, required: ['report', 'blocks'], additionalProperties: false };
   // What a result tells the user beside its summary (rich.js outcome), shown on its card and counted on its line.
   const OUTCOME_SCHEMA = { outcome: text, check: { type: 'array', items: text }, unverified: { type: 'array', items: text }, evidence: EVIDENCE_SCHEMA };
-  const OUTCOME_HELP = `outcome: ONE line of what is in place now that it is done, in the user's language, not the steps you took ("설정 화면에 다크 모드 토글이 있음 (PR #12)", up to ${RICH.result} characters): the user's overview of the work lists it under what is done; without it the summary's first sentence is used. check: what the user should look at to accept the result, up to ${RICH.points} short lines each saying what and where (a screen, a pull request, a command and what it shows), [] when there is nothing for them to look at; unverified: what you could not check or did not do (up to ${RICH.points} lines), kept out of the summary so it stands apart on the card; evidence: { report, blocks } the report blocks (numbers, a picture, a diff) that show the result, drawn on its card. The user decides from the result's card whether to clear it or look closer, without opening the report.`;
+  const OUTCOME_HELP = `outcome: ONE line of what is in place now that it is done, in the user's language, not the steps you took ("설정 화면에 다크 모드 토글이 있음 (PR #12)", up to ${RICH.result} characters): the user's overview of the work lists it under what is done; without it the summary's first sentence is used. check: what the user should look at to accept the result, up to ${RICH.points} short lines each saying what and where (a screen, a pull request, a command and what it shows), [] when there is nothing for them to look at; never proof of your own step (a merge commit, a PR's merged state, git log): that is the summary's; unverified: what you could not check, or left undone, that the user should know before accepting it (up to ${RICH.points} lines), kept out of the summary so it stands apart on the card; never what you were told not to do or kept as told (no deploy or release, branches and worktrees kept, tests not run again after a clean merge): the card leaves those out; evidence: { report, blocks } the report blocks (numbers, a picture, a diff) that show the result, drawn on its card. The user decides from the result's card whether to clear it or look closer, without opening the report.`;
   const BLOCKED_SCHEMA = { type: 'object', properties: { kind: { type: 'string', enum: BLOCKED.kinds }, what: text, summary: text, steps: { type: 'array', items: { type: 'object', properties: { text, command: text }, required: ['text'], additionalProperties: false } }, then: { type: 'array', items: text }, note: text, links: { type: 'array', items: linkItem }, detail: text, facts: { type: 'array', items: { type: 'object', properties: { label: text, value: text, sub: text, tone: { type: 'string', enum: ['ok', 'warn', 'err', 'info'] } }, required: ['label', 'value'], additionalProperties: false } }, evidence: { type: 'object', properties: { report: text, blocks: { type: 'array', items: { type: 'integer', minimum: 1 } } }, required: ['report', 'blocks'], additionalProperties: false }, who: text, recheck_at: text, options: { type: 'array', items: { type: 'object', properties: { label: text, description: text, recommended: { type: 'boolean' } }, required: ['label'], additionalProperties: false } } }, required: ['kind', 'what'], additionalProperties: false };
   const BLOCKED_HELP = `{ kind, what, summary?, detail?, facts?, evidence?, steps?, then?, note?, links?, who?, recheck_at?, options? }. kind: user_decision (only the user can decide: what is the title of the question, a noun phrase of up to ${RICH.title} characters; options: 2 to 6 choices each with a one-line description, recommended: true on your recommendation; the card is all the user reads, so give summary (one line of what hangs on it) and detail (what changed, what was checked and what was not, what each choice costs: shown right under the summary as one explanation, up to ${RICH.detail} characters; anything longer goes in a report you link or show with evidence), facts for the deciding numbers, and evidence { report, blocks } for the pictures or the diff that decide: ADE refuses a decision that sends the user to a report in words, or that comes with no grounds at all), user_action (the user has to do ONE thing themselves that ends with a click, such as logging in or entering a token; to have them check something and tell you whether it works, use user_decision with the outcomes as options, never user_action: what is the title of the thing to do ("GitHub 다시 로그인"), summary one line on why, steps [{ text, command? }] the user can follow (a command is shown in a box with a copy button: never inside the text), then what happens after in short phrases, note anything else; they get a card with a "done" button and a box for their own words; links: chips that open a report, a task or an https page), for both a title longer than ${RICH.title} characters is refused, until_time (it waits for a time: recheck_at is that time), external (someone else has to answer or act: who, what; ADE has you look again at recheck_at, by default in ${BLOCKED.defaultMinutes} minutes, then at the same gap, and asks the user after ${BLOCKED.rechecks} checks without a result), error (it cannot go on, such as an expired login: what). The user's cards are shown in 확인 필요; what and who are read by the user, so write them in their language, short.`;
   defineTool({ name: 'task_upsert', roles: ['orchestrator'],
-    description: `Record or update a task on the user's board: one task per request of the user, with its steps as a to-do list. Without "task" a new one is made (it needs a title) and its id is returned; with "task" (an id from overview, or its first 4+ characters) only what you name changes. steps replaces the whole list: send every step each time, each { text, state } with state ${STEP_STATE.join(', ')} (default todo). status: ${TASK_STATUS.join(', ')} (waiting: on the user or on a queued job). blocked_on: why a task that stops is stopped, so the board shows the reason and the right thing follows; it puts the task on waiting. ${BLOCKED_HELP} Pass null to clear it (any other status ends the wait too), except a wait for the user: that ends with their answer on the card; only when they told you in chat, say what in user_said. A task on waiting always needs blocked_on. runners: the runner ids working on it. summary: ONE line on the outcome when you close it (up to ${RICH.result} characters: a longer one is refused; what more there is goes in a report); links: chips that open a report, a task or an https page ({ label, report | task | url }). When you close a task yourself (status done with a summary), give the same as a runner's task_done: ${OUTCOME_HELP} Keep it current while runners work: it is what the user watches instead of this chat.`,
-    inputSchema: { type: 'object', properties: { task: text, title: text, status: { type: 'string', enum: TASK_STATUS }, steps: { type: 'array', items: { type: 'object', properties: { text, state: { type: 'string', enum: STEP_STATE } }, required: ['text'], additionalProperties: false } }, runners: { type: 'array', items: text }, summary: text, links: { type: 'array', items: linkItem }, user_said: text, blocked_on: { anyOf: [BLOCKED_SCHEMA, { type: 'null' }] }, ...OUTCOME_SCHEMA }, additionalProperties: false },
+    description: `Record or update a task on the user's board: one task per request of the user, with its steps as a to-do list. Without "task" a new one is made (it needs a title) and its id is returned; with "task" (an id from overview, or its first 4+ characters) only what you name changes. steps replaces the whole list: send every step each time, each { text, state } with state ${STEP_STATE.join(', ')} (default todo). status: ${TASK_STATUS.join(', ')} (waiting: on the user or on a queued job). blocked_on: why a task that stops is stopped, so the board shows the reason and the right thing follows; it puts the task on waiting. ${BLOCKED_HELP} Pass null to clear it (any other status ends the wait too), except a wait for the user: that ends with their answer on the card; only when they told you in chat, say what in user_said. A task on waiting always needs blocked_on. runners: the runner ids working on it. next_runner: a runner that is busy with another task and should take this one when it is free (it knows this code, or one runner per folder): the board shows it as that runner's next work instead of a task nobody holds, and the task may stay on waiting without blocked_on. It sends nothing and puts nobody on the task: when that runner is free, give it the task with runner_send task_id. It is cleared once that runner is on the task, the task closes, or the runner is retired; null clears it. summary: ONE line on the outcome when you close it (up to ${RICH.result} characters: a longer one is refused; what more there is goes in a report); links: chips that open a report, a task or an https page ({ label, report | task | url }). When you close a task yourself (status done with a summary), give the same as a runner's task_done: ${OUTCOME_HELP} Keep it current while runners work: it is what the user watches instead of this chat.`,
+    inputSchema: { type: 'object', properties: { task: text, title: text, status: { type: 'string', enum: TASK_STATUS }, steps: { type: 'array', items: { type: 'object', properties: { text, state: { type: 'string', enum: STEP_STATE } }, required: ['text'], additionalProperties: false } }, runners: { type: 'array', items: text }, next_runner: { anyOf: [text, { type: 'null' }] }, summary: text, links: { type: 'array', items: linkItem }, user_said: text, blocked_on: { anyOf: [BLOCKED_SCHEMA, { type: 'null' }] }, ...OUTCOME_SCHEMA }, additionalProperties: false },
     run: (caller, args) => api.upsert(caller.orch, args.summary === undefined ? args : { ...args, summary: line(args.summary, 'summary', RICH.result, 'a report') }) });
   defineTool({ name: 'decision_log', roles: ['orchestrator'],
     description: 'Note a decision worth remembering beyond this conversation: what the user decided, a constraint you learned, why a runner or a model was chosen. One or two sentences. overview returns the latest ones, so they survive a compaction or a restart of this chat. task_id: the task it belongs to, if any.',

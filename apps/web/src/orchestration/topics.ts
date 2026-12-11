@@ -160,14 +160,16 @@ export type Brief = {
   def: string; why: string[]; look: string[]; decided: { text: string; by: 'me' | 'assumed' | null }[]; map: string[]; open: string[]; learned: string[]; pitfalls: string[];
   // `next`: what the topic does next, in the order the orchestrator set (## Next); empty when it wrote none (the 작업 tab says so, it invents no order).
   next: string[]; empty: boolean;
+  // `done`: what is in place, oldest first (## Done, one dated line per finished result: topics.js mergeDone); `at` is its day (YYYY-MM-DD) when the line has one.
+  done: { at?: string; text: string }[];
 };
 // A list item: a bullet, or a numbered line ("1. …", as ## Next is written).
 const ITEM = /^\s*(?:[-*]|\d+[.)])\s+(.*)$/;
 const bullets = (text: string) => text.split('\n').map(line => ITEM.exec(line)?.[1]?.trim()).filter((line): line is string => Boolean(line));
 const BY_ME = /\s*\((?:the user said so|사용자[^)]*)\)\s*$/i, BY_GUESS = /\s*\((?:assumed|가정[^)]*)\)\s*$/i;
-const SECTIONS: Record<string, keyof Brief | 'touched'> = { why: 'why', look: 'look', map: 'map', decided: 'decided', learned: 'learned', pitfalls: 'pitfalls', open: 'open', next: 'next', touched: 'touched' };
+const SECTIONS: Record<string, keyof Brief | 'touched'> = { done: 'done', why: 'why', look: 'look', map: 'map', decided: 'decided', learned: 'learned', pitfalls: 'pitfalls', open: 'open', next: 'next', touched: 'touched' };
 export function parseBrief(text: string): Brief {
-  const out: Brief = { def: '', why: [], look: [], decided: [], map: [], open: [], learned: [], pitfalls: [], next: [], empty: true }, touched: string[] = [];
+  const out: Brief = { def: '', why: [], look: [], decided: [], map: [], open: [], learned: [], pitfalls: [], next: [], done: [], empty: true }, touched: string[] = [];
   const parts = String(text ?? '').replace(/\r\n?/g, '\n').split(/\n(?=## )/), head: string[] = [];
   for (const part of parts) {
     const match = /^## (\w+)[ \t]*\n?([\s\S]*)$/.exec(part), field = match ? SECTIONS[match[1]!.toLowerCase()] : undefined;
@@ -183,13 +185,14 @@ export function parseBrief(text: string): Brief {
     });
     else if (field === 'touched') touched.push(...list);
     else if (field === 'next') out.next = list;
+    else if (field === 'done') out.done = list.map(line => { const day = /^(\d{4}-\d{2}-\d{2})\s+(.*)$/.exec(line); return day ? { at: day[1]!, text: day[2]! } : { text: line }; });
     else if (field === 'why' || field === 'look' || field === 'map' || field === 'open' || field === 'learned' || field === 'pitfalls') out[field] = list.length || field === 'open' || field === 'learned' || field === 'pitfalls' ? list : body.split(/\n{2,}/).map(item => item.trim()).filter(Boolean);
   }
   const free = head.filter(Boolean).join('\n\n').split(/\n{2,}/).map(item => item.replace(/\s*\n\s*/g, ' ').trim()).filter(Boolean);
   // The first free line is the one-line definition (the summary's first line); the rest tells why.
   if (free.length) { out.def = free[0]!; if (!out.why.length) out.why = free.slice(1); }
   if (!out.map.length) out.map = touched;
-  out.empty = !out.def && !out.why.length && !out.look.length && !out.decided.length && !out.map.length && !out.open.length;
+  out.empty = !out.def && !out.why.length && !out.look.length && !out.decided.length && !out.map.length && !out.open.length && !out.done.length;
   return out;
 }
 
@@ -211,19 +214,41 @@ export function stepAt(task?: Pick<OrchTask, 'steps'>): { at: number; total: num
 export const stepWords = (step: { at: number; total: number; text: string }) => `단계 ${step.at}/${step.total}, ${step.text}`;
 // The newest report of a task, if it has one.
 export const reportOf = (board: Pick<Board, 'reports'>, taskId: string) => board.reports.filter(item => item.taskId === taskId).sort((a, b) => b.updatedAt - a.updatedAt)[0];
-// A result in one line: its report's conclusion, else the first sentence of its summary.
-export function outcomeOf(board: Pick<Board, 'reports'>, task: Pick<OrchTask, 'id' | 'summary'>) {
-  const verdict = reportOf(board, task.id)?.verdict;
-  if (verdict) return verdict;
+// The report of the result now on the card: the task's newest report that no earlier result of it named. A task that opened again (a merge after the
+// work, a second try) keeps its earlier results with the report each one used (ledger.js archiveResult); that report tells the earlier round ("PR을
+// 열었습니다", "빌드를 시작하지 못했습니다"), so its conclusion and pictures are not this result's (13 of 20 real results showed one, 5 of them saying
+// the opposite of the newer summary).
+export function currentReport(board: Pick<Board, 'reports'>, task: Pick<OrchTask, 'id'> & { results?: { report?: string }[] }) {
+  const earlier = new Set((task.results ?? []).map(kept => kept.report).filter(Boolean));
+  return board.reports.filter(item => item.taskId === task.id && !earlier.has(item.id)).sort((a, b) => b.updatedAt - a.updatedAt)[0];
+}
+// A result in one line: what is in place now (outcome), else this result's report conclusion, else the first sentence of its summary.
+export function outcomeOf(board: Pick<Board, 'reports'>, task: Pick<OrchTask, 'id' | 'summary' | 'outcome' | 'results'>) {
+  const line = task.outcome || currentReport(board, task)?.verdict;
+  if (line) return line;
   const text = (task.summary ?? '').replace(/\s+/g, ' ').trim();
   return /^(.+?[.!?。])(?=\s|$)/.exec(text)?.[1] ?? text;
 }
+// What a result's card leaves out of what its worker wrote, because it tells the user nothing to act on (the task's own page still has every line):
+// - "not done" lines that are only what the work was told not to do: no deploy, no release, no pre build, branches and worktrees kept, the tests not run
+//   again after a merge ("배포·릴리스는 하지 않았습니다(요청대로)"). What could not be done ("못 …") always stays: it is a gap.
+// - "to check" lines that only prove the worker's own step: a merge commit, a PR's MERGED state, git log ("PR #575 상태가 MERGED인지").
+const ROUTINE_WHAT = /배포|릴리스|pre ?빌드|브랜치|워크트리|병합 (?:뒤|후)|deploy|release|branch|worktree/i;
+const ROUTINE_NOT = /(?:(?<![가-힣])하|지우|삭제하|정리하|실행하|돌리)지\s?않|안\s?(?:함|했)|요청대로|지시대로|as (?:told|asked)|not (?:deleted|deployed|released)/i;
+export const routineGap = (line: string) => ROUTINE_WHAT.test(line) && ROUTINE_NOT.test(line) && !/못/.test(line);
+const PROOF = /\bMERGED\b|Merge pull request|병합 커밋|git log|master 기록|병합 시점(?:의)? 검사/i;
+export const proofCheck = (line: string) => PROOF.test(line);
+export const checkOf = (task: Pick<OrchTask, 'check'>) => task.check?.filter(line => !proofCheck(line));
+export const gapsOf = (task: Pick<OrchTask, 'unverified'>) => task.unverified?.filter(line => !routineGap(line));
+// A task's name as the user reads it: a follow-up the screen asked for ("「…」 결과(작업 5383d74c)에 대해 묻습니다: …") carries the asked task's id for the
+// orchestrator; the name on a card does without it.
+export const taskName = (title: string) => title.replace(/\s*\(작업 [0-9a-f]{6,}\)/g, '').trim();
 // What the user still needs to do with a result, in the words of its line and card: how many things to check (or none), how many were not verified.
-// Nothing for a result written before results said so (it is not "nothing to check": nobody said).
-export const resultCounts = (task: Pick<OrchTask, 'check' | 'unverified'>) => [
-  ...(task.check ? [task.check.length ? `확인할 것 ${task.check.length}` : '확인할 것 없음'] : []),
-  ...(task.unverified?.length ? [`못 한 것 ${task.unverified.length}`] : [])
-];
+// Nothing for a result written before results said so (it is not "nothing to check": nobody said). Counted as the card shows them (checkOf, gapsOf).
+export const resultCounts = (task: Pick<OrchTask, 'check' | 'unverified'>) => {
+  const check = checkOf(task), gaps = gapsOf(task);
+  return [...(check ? [check.length ? `확인할 것 ${check.length}` : '확인할 것 없음'] : []), ...(gaps?.length ? [`못 한 것 ${gaps.length}`] : [])];
+};
 
 // ---- one piece of work (작업 한 층, docs/plan/orchestration-redesign/WORK_ONE_LAYER.md) ----
 // A card is one piece of work: the tasks the ledger keeps for it are read as one list of steps and one record of results in time order. More of the same work
@@ -248,7 +273,7 @@ export function resultsOf(topic: Pick<Topic, 'subs'>): WorkResult[] {
   const out: WorkResult[] = [];
   for (const task of topic.subs.flatMap(sub => sub.task ? [sub.task] : [])) {
     (task.results ?? []).forEach((kept, index) => out.push({ key: `${task.id}:${index}`, at: kept.at, past: true, ...(kept.asked && { asked: kept.asked }), ...(kept.report && { report: kept.report }),
-      task: { ...task, status: kept.status, summary: kept.summary, check: kept.check, unverified: kept.unverified, evidence: kept.evidence, links: kept.links, closedAt: kept.at, updatedAt: kept.at, runnerIds: kept.runnerIds ?? task.runnerIds, results: undefined } }));
+      task: { ...task, status: kept.status, summary: kept.summary, outcome: kept.outcome, check: kept.check, unverified: kept.unverified, evidence: kept.evidence, links: kept.links, closedAt: kept.at, updatedAt: kept.at, runnerIds: kept.runnerIds ?? task.runnerIds, results: undefined } }));
     if (!OPEN.includes(task.status) && (task.summary || task.status !== 'cancelled')) out.push({ key: task.id, at: task.closedAt ?? task.updatedAt, past: false, task });
   }
   return out.sort((a, b) => b.at - a.at);
@@ -259,6 +284,21 @@ export function resultLine(board: Pick<Board, 'reports'>, result: WorkResult) {
   const verdict = result.past ? (result.report ? board.reports.find(item => item.id === result.report)?.verdict : undefined) : reportOf(board, result.task.id)?.verdict;
   const text = verdict || (/^(.+?[.!?。])(?=\s|$)/.exec((result.task.summary ?? '').replace(/\s+/g, ' ').trim())?.[1] ?? (result.task.summary ?? '').replace(/\s+/g, ' ').trim());
   return text.length > 160 ? `${text.slice(0, 159)}…` : text;
+}
+const pad2 = (value: number) => String(value).padStart(2, '0');
+export const dayOf = (at: number) => { const date = new Date(at); return `${date.getFullYear()}-${pad2(date.getMonth() + 1)}-${pad2(date.getDate())}`; };
+export type DoneLine = { at?: string; text: string };
+// What is in place, newest first: the lines of ## Done, then what finished since the last fold (the record's `done`, not folded in yet). A piece of work narrowed
+// to one task, or one whose overview has no Done yet, reads its own results instead (the conclusion of each, its day).
+export function doneLines(topic: Topic, brief: Brief, board: Pick<Board, 'reports'>, narrowed: boolean): DoneLine[] {
+  const seen = new Set<string>(), out: DoneLine[] = [];
+  const add = (line: DoneLine) => { const key = line.text.replace(/\s+/g, ' ').trim().toLowerCase(); if (!key || seen.has(key)) return; seen.add(key); out.push(line); };
+  if (!narrowed) {
+    for (const item of [...(topic.record?.done ?? [])].reverse()) add({ at: dayOf(item.at), text: item.text });
+    for (const item of [...brief.done].reverse()) add(item);
+  }
+  if (!out.length) for (const result of resultsOf(topic)) if (result.task.status === 'done') add({ at: dayOf(result.at), text: resultLine(board, result) });
+  return out;
 }
 // The runner on the piece of work now (the card's seat chip): the live one that worked last.
 // The task a runner works on, among the topic's own.

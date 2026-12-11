@@ -1,9 +1,14 @@
 name: Pre-beta build
-# Builds master by hand for the settings button "pre-beta 받기" (one-time install through the normal update path). Run it from the master branch only.
+# Builds master for the settings button "pre-beta 받기" (one-time install through the normal update path): on every push to master, and by hand. Master only.
+# A push build cancels the build still running (a newer master makes the older one pointless; the next successful build's tidy job removes any half-made
+# release it left). Docs-only pushes and the "chore: release" commit (Release.yml builds that one) start nothing.
 # The release is tagged pre-<package.json version>.pre.<run number>: the tag does not start with a digit, so apps that do not know pre builds never
 # see it, and the stable and beta channels ignore it. There is only ever the newest pre build: once this one is up, every older pre-* release
 # and its tag is deleted (and a build that failed removes its own half-made release). Release.yml (v* tags) is not involved.
 on:
+  push:
+    branches: [master]
+    paths-ignore: ['docs/**', '**.md']
   workflow_dispatch:
     inputs:
       ref:
@@ -11,11 +16,14 @@ on:
         default: master
 permissions:
   contents: write
+# One group, so two builds never tidy each other's release. Only a push cancels what is running; a manual run waits its turn. The release commit gets its
+# own group: it is skipped below, and a skipped run in the shared group would still cancel the build that is running.
 concurrency:
-  group: pre-build
+  group: "pre-build${{ startsWith(github.event.head_commit.message, 'chore: release') && '-skip' || '' }}"
+  cancel-in-progress: ${{ github.event_name == 'push' }}
 jobs:
   create:
-    if: github.ref == 'refs/heads/master'
+    if: "github.ref == 'refs/heads/master' && !startsWith(github.event.head_commit.message, 'chore: release')"
     runs-on: ubuntu-latest
     env:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

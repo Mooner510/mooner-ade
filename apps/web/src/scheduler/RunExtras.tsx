@@ -2,6 +2,7 @@
 // the Job cards (tasks an AI run reported) with their start button, and the chat a "same chat" Command continues.
 import { useCallback, useEffect, useState } from 'react';
 import { api } from '../api';
+import { isRemote } from '../transport';
 import { errorText } from '../errors';
 import { Icon, type IconName } from '../Icon';
 import { Markdown } from '../Markdown';
@@ -34,12 +35,34 @@ export function ConfirmCards({ command, runs }: { command: Command; runs: Run[] 
 // ---- the files a run made ----
 const KIND_ICON_NAME: Record<Artifact['kind'], IconName> = { image: 'image', markdown: 'file', html: 'code', zip: 'archive', text: 'file', other: 'file', dir: 'folder' };
 const size = (bytes: number) => bytes < 1024 ? `${bytes}B` : bytes < 1024 * 1024 ? `${Math.round(bytes / 1024)}KB` : `${(bytes / 1024 / 1024).toFixed(1)}MB`;
-// A page in a frame that runs nothing (no scripts, no network); 412px wide is a phone.
-function PageFrame({ html }: { html: string }) {
-  const [phone, setPhone] = useState(true);
+// A page. On the computer ADE runs on it is opened on a real server of its own (a page that draws itself with scripts shows nothing otherwise), and the server ends
+// when this frame goes away (a heartbeat keeps it up meanwhile). Anywhere else, or if the server cannot start, it is drawn from the bundled document in a frame that
+// runs nothing (no scripts, no network). 412px wide is a phone.
+const SITE_BEAT_MS = 20_000;
+function PageFrame({ html, command, run, index, entry }: { html: string; command: Command; run: Run; index: number; entry?: string }) {
+  const [phone, setPhone] = useState(true), [site, setSite] = useState<string | null>(null), [failed, setFailed] = useState(isRemote);
+  useEffect(() => {
+    if (isRemote) return;
+    let live = true, token = '', timer = 0;
+    setSite(null); setFailed(false);
+    api<{ token: string; url: string }>('sched/artifact/serve', { id: command.id, runId: run.id, index, ...(entry !== undefined && { entry }) }).then(value => {
+      token = value.token;
+      if (!live) { void api('sched/artifact/stop', { token }).catch(() => {}); return; }
+      setSite(value.url);
+      timer = window.setInterval(() => { void api<{ alive: boolean }>('sched/artifact/keep', { token }).then(answer => { if (live && !answer.alive) setFailed(true); }, () => {}); }, SITE_BEAT_MS);
+    }, () => { if (live) setFailed(true); });
+    const leave = () => { if (token) void api('sched/artifact/stop', { token }).catch(() => {}); };
+    window.addEventListener('pagehide', leave);
+    return () => { live = false; window.clearInterval(timer); window.removeEventListener('pagehide', leave); leave(); };
+  }, [command.id, run.id, index, entry]);
+  const width = { width: phone ? 412 : '100%' };
   return <div className="sched-page">
     <div className="sched-page-bar"><button type="button" className="set-btn" aria-pressed={phone} onClick={() => setPhone(true)}>폰 412px</button><button type="button" className="set-btn" aria-pressed={!phone} onClick={() => setPhone(false)}>꽉 차게</button></div>
-    <div className="sched-page-stage"><iframe title="미리보기" sandbox="" srcDoc={html} referrerPolicy="no-referrer" style={{ width: phone ? 412 : '100%' }} /></div>
+    <div className="sched-page-stage">
+      {!failed && !site ? <p className="sched-empty">화면을 여는 중…</p>
+        : failed || !site ? <iframe title="미리보기" sandbox="" srcDoc={html} referrerPolicy="no-referrer" style={width} />
+        : <iframe title="미리보기" src={site} sandbox="allow-scripts allow-same-origin allow-forms allow-popups" referrerPolicy="no-referrer" style={width} />}
+    </div>
   </div>;
 }
 function ArtifactPreview({ command, run, index, artifact }: { command: Command; run: Run; index: number; artifact: Artifact }) {
@@ -59,7 +82,7 @@ function ArtifactPreview({ command, run, index, artifact }: { command: Command; 
   else if (view.type === 'image') body = <img className="sched-art-image" alt={view.name} src={`data:${view.mime};base64,${view.data}`} />;
   else if (view.type === 'markdown') body = <div className="sched-answer"><Markdown text={view.text} assistantReply /></div>;
   else if (view.type === 'text') body = <pre className="sched-output">{view.text}</pre>;
-  else if (view.type === 'page') body = <PageFrame html={view.html} />;
+  else if (view.type === 'page') body = <PageFrame html={view.html} command={command} run={run} index={index} entry={entry} />;
   else if (view.type === 'zip') body = <div className="sched-zip">
     {view.page && <button type="button" className="set-btn primary" onClick={() => setEntry(view.page!)}><Icon name="play" size={12} />{view.page.split('/').pop()} 화면으로 보기</button>}
     <ul>{view.entries.map(item => <li key={item.name}><button type="button" onClick={() => setEntry(item.name)}><span>{item.name}</span><small>{size(item.size)}</small></button></li>)}</ul>

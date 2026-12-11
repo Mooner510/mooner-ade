@@ -19,9 +19,9 @@ type View =
 
 const readyOf = (loaded: Loaded, url: string): View => ({ s: 'ready', url, blob: loaded.blob, reduced: loaded.reduced, original: loaded.original });
 
-export function RemoteChatMedia({ media, projectId, chatId, orch }: { media: ChatMediaSpec; projectId: string; chatId: string; orch?: OrchMedia }) {
+export function RemoteChatMedia({ media, projectId, chatId, orch, file }: { media: ChatMediaSpec; projectId: string; chatId: string; orch?: OrchMedia; file?: { version: number } }) {
   const { type, alt } = media, label = alt || (type === 'image' ? '이미지' : '영상');
-  const ref = useMemo<MediaRef>(() => ({ projectId, chatId, path: media.src, ...(orch && { orch }) }), [projectId, chatId, media.src, orch?.id, orch?.report, orch?.asset]);
+  const ref = useMemo<MediaRef>(() => ({ projectId, chatId, path: media.src, ...(orch && { orch }), ...(file && { file }) }), [projectId, chatId, media.src, orch?.id, orch?.report, orch?.asset, file?.version]);
   const [view, setView] = useState<View>(() => { const held = peek(ref); return held ? readyOf(held.loaded, held.url) : { s: 'idle' }; });
   const [progress, setProgress] = useState<{ received: number; total: number } | null>(null), [near, setNear] = useState(false);
   const figure = useRef<HTMLElement>(null), running = useRef<AbortController | null>(null), menu = useMediaMenu();

@@ -11,6 +11,24 @@ export const readOf = (boards: Pick<Board, 'id' | 'unread'>[]): Read => ({
   task: (orchId, id) => Boolean(boards.find(board => board.id === orchId)?.unread?.tasks.includes(id))
 });
 
+// What a remote device marked when its PC could not keep it: the PC's remote-access plugin lists no `orch/seen` (one installed before it was added, 2026-12-07,
+// refuses it on the device before anything is sent), so 확인함 there used to fold the card, fail and bring it back every time. The device keeps those marks
+// itself: per id, whether the user wants it unread and the moment of the report (`updatedAt`) or the finished task (`closedAt`) it was made at. A mark holds
+// only while that moment is the board's: a report that changed or a task that finished again is the server's to say again.
+export type DeviceMarks = Record<string, { unread: boolean; at: number }>;
+const momentOf = (board: Pick<Board, 'tasks' | 'reports'>, id: string) => board.tasks.find(task => task.id === id)?.closedAt ?? board.reports.find(head => head.id === id)?.updatedAt;
+export function deviceMark(marks: DeviceMarks | undefined, board: Pick<Board, 'tasks' | 'reports'> | undefined, id: string): boolean | undefined {
+  const mark = marks?.[id];
+  return mark && board && momentOf(board, id) === mark.at ? mark.unread : undefined;
+}
+// The marks after `change` (id → unread), keeping only what the board still has at the moment it was marked.
+export function withDeviceMarks(marks: DeviceMarks | undefined, board: Pick<Board, 'tasks' | 'reports'>, change: ReadonlyMap<string, boolean>): DeviceMarks {
+  const next: DeviceMarks = {};
+  for (const [id, mark] of Object.entries(marks ?? {})) if (momentOf(board, id) === mark.at) next[id] = mark;
+  for (const [id, unread] of change) { const at = momentOf(board, id); if (at !== undefined) next[id] = { unread, at }; }
+  return next;
+}
+
 // The reports of one task, the newest first.
 export const reportsOf = (board: Board, task: OrchTask) => board.reports.filter(item => item.taskId === task.id).sort((a, b) => b.updatedAt - a.updatedAt);
 export const unreadIn = (map: Read, orchId: string, heads: ReportHead[]) => heads.filter(head => isUnread(map, orchId, head)).length;

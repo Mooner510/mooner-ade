@@ -49,8 +49,10 @@ export const orchCall = <T = any>(action: string, input: object = {}) => api<T>(
 // The board of one orchestrator (orchestration/ledger.js `board`): its tasks, its runners as they stand, what was asked and decided.
 // by: the runner that marked it last; owner: who it is given to (a runner id, or 'user' for the user's review of a result); note: one line on what is done in it;
 // kind 'review': the user's check of the task's result (task.check), open until the user answers it (seen.js, ledger.js reviewStep).
-export type TaskStep = { text: string; state: 'todo' | 'doing' | 'done' | 'skipped'; at?: number; by?: string; owner?: string; note?: string; kind?: 'review'; unmarked?: boolean };
-export type TaskResult = { at: number; status: OrchTask['status']; summary?: string; check?: string[]; unverified?: string[]; evidence?: { report: string; blocks: number[] }; links?: Link[]; upTo?: number; runnerIds?: string[]; report?: string; asked?: string };
+export type TaskStep = { text: string; state: 'todo' | 'doing' | 'done' | 'skipped'; at?: number; by?: string; owner?: string; note?: string; kind?: 'review'; unmarked?: boolean;
+  // The board's view (ledger.js shownTasks): its runner marked it doing and no longer works, so it is shown as not started.
+  stopped?: boolean };
+export type TaskResult = { at: number; status: OrchTask['status']; summary?: string; outcome?: string; check?: string[]; unverified?: string[]; evidence?: { report: string; blocks: number[] }; links?: Link[]; upTo?: number; runnerIds?: string[]; report?: string; asked?: string };
 // Why a task waits (orchestration/ledger.js blockedOn): the user's decision, something the user does, a time, someone else, an error.
 // What a card or a line of work points to: another page, a report or a task of the board (orchestration/rich.js links).
 export type Link = { label: string; url?: string; report?: string; task?: string };
@@ -62,17 +64,23 @@ export type BlockedOn = { kind: 'user_decision' | 'user_action' | 'until_time' |
 export type OrchTask = { following?: boolean; id: string; title: string; status: 'active' | 'waiting' | 'done' | 'failed' | 'cancelled'; steps: TaskStep[]; runnerIds: string[]; reportIds: string[]; summary?: string; links?: Link[]; createdAt: number; updatedAt: number; closedAt?: number;
   // Why it waits, and that nobody has looked at it for a long time though it waits for nothing (blocked.js sweep).
   blockedOn?: BlockedOn; neglectedAt?: number;
+  // 지금 일이 끝나면 이 작업을 맡을 러너(오케스트레이터가 정한 계획). 러너를 붙이지는 않는다.
+  nextRunner?: string;
   // What its result tells the user beside the summary (rich.js outcome): what to check ([] for nothing), what was not verified, the report blocks that show it.
   check?: string[]; unverified?: string[]; evidence?: { report: string; blocks: number[] };
+  // What is in place now that it is done, in one line (rich.js outcome): the headline of its result.
+  outcome?: string;
   // The commits each runner made for it (ledger.js report): read as files and diffs with `orch/task/changes` (Changes.tsx).
   changes?: { runner: string; branch: string; from: string; to: string }[];
   // Its earlier results, oldest first: a task that opened again keeps what it had answered (ledger.js archiveResult).
   results?: TaskResult[] };
 export type BoardRunner = {
   id: string; title: string; task: string; state: 'live' | 'parked' | 'archived'; status: string; agent: ChatAgent; account?: string; model: string | null; effort: string | null;
-  projectId: string; chatId: string; root: string; cwd: string; project?: string; worktree?: boolean; turns: number; costUsd: number; startedAt: number; lastTurnAt?: number; adopted?: boolean; detached?: boolean; taskId?: string; contextTokens?: number; tokens?: { input: number; output: number; cacheRead: number; cacheCreate: number }; lastLine?: string; loginRequired?: boolean; asked?: string; approvals?: number;
+  projectId: string; chatId: string; root: string; cwd: string; project?: string; worktree?: boolean; turns: number; costUsd: number; startedAt: number; lastTurnAt?: number; closedAt?: number; adopted?: boolean; detached?: boolean; taskId?: string; contextTokens?: number; tokens?: { input: number; output: number; cacheRead: number; cacheCreate: number }; lastLine?: string; loginRequired?: boolean; asked?: string; approvals?: number;
   // How many of its own subagents (the agent's Task/Agent calls) run right now.
   subagents?: number;
+  // 일하는 동안 지금 하는 일 한 줄(도구 호출이나 쓰는 중인 글). 턴이 끝나면 없다.
+  liveLine?: string;
   report?: { status: 'done' | 'blocked' | 'failed'; summary: string; at: number };
   // Its auto compact window as set (0: off), where its context is compacted by itself right now, and what its compactions did.
   compactWindow?: number; compactAt?: number; compactions?: number; swaps?: number; lastSwap?: { at: number; tokens?: number }; swapLog?: { at: number; why: 'size' | 'idle'; tokens?: number }[]; lastCompact?: { at: number; trigger: string; pre: number | null; post: number | null };

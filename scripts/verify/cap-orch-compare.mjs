@@ -142,7 +142,7 @@ try {
   if (await clickIn(`${O} button, ${O} a`, 'topics-')) { await sleep(800); await snap('r-project-detail'); await clickIn(`${O} button`, '전체'); await sleep(500); } else console.log('MISSING project path link');
   await clickIn('nav.projects button', '효율'); await sleep(800); await snap('r-efficiency');
   // receipt: say something
-  await clickIn('nav.projects button', '전체 보기'); await sleep(600);
+  await clickIn('.orch-list .folder.active .folder-name'); await sleep(600);
   await c.ev(`const t = document.querySelector('${O} textarea'); t.focus(); return 1`);
   await c.send('Input.insertText', { text: '폰 화면도 꼭 넣어 줘' }); await sleep(300);
   await c.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 }); await c.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 }); await sleep(1500);

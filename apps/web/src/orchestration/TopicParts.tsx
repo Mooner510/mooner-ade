@@ -5,7 +5,7 @@
 import { memo, useState } from 'react';
 import { Icon } from '../Icon';
 import { modelFamily } from '../chat-model';
-import { ModelTag, money, runnerMark } from './Board';
+import { ModelTag, money, runnerMark, stepState, stepTip } from './Board';
 import { Dot, say, type DotKind } from './Decisions';
 import { PurgeButton } from './Closed';
 import { markOf, plainWait, roundOf, stepAt, stepWords, stepsOf, workAt, type Sub, type SubState, type Topic, type WorkStep } from './topics';
@@ -39,12 +39,17 @@ export function TopicChips({ topic }: { topic: Topic }) {
 // "지금": one line saying how far the work going on has come: the step it is on (단계 3/6, …), else what it last said. Each piece of work going on opens under it,
 // with its step and its last words.
 const whereOf = (sub: Sub) => { const wait = sub.task?.blockedOn; if (wait) return waitWords(wait); const step = stepAt(sub.task); return step ? stepWords(step) : ''; };
-export function Now({ topic, line }: { topic: Topic; line?: string }) {
-  const live = topic.subs.filter(sub => sub.state !== 'done' && (whereOf(sub) || sub.line || sub.task?.summary));
-  const lead = live.find(sub => sub.state === 'work' && whereOf(sub)) ?? live.find(sub => !sub.task?.blockedOn && whereOf(sub)) ?? live.find(sub => whereOf(sub));
+const liveOf = (topic: Topic) => topic.subs.filter(sub => sub.state !== 'done' && (whereOf(sub) || sub.line || sub.task?.summary));
+const leadOf = (live: Sub[]) => live.find(sub => sub.state === 'work' && whereOf(sub)) ?? live.find(sub => !sub.task?.blockedOn && whereOf(sub)) ?? live.find(sub => whereOf(sub));
+// The words of that line, for the places that say it without the fold (the canvas's units, Space.tsx).
+export function nowWords(topic: Topic, line?: string) {
+  const lead = leadOf(liveOf(topic));
   // One piece of work, one list of steps: the step it is on across all of it (단계 11/14, …), with no task's name in front; what it waits for in that step's place.
   const steps = roundOf(stepsOf(topic)), now = topic.subs.some(sub => sub.state !== 'done') ? workAt(steps).now : null, held = now ? steps[now.at - 1]?.task : undefined;
-  const text = now ? `단계 ${now.at}/${now.total}, ${held?.blockedOn ? waitWords(held.blockedOn) : now.text}` : lead ? whereOf(lead) : line;
+  return now ? `단계 ${now.at}/${now.total}, ${held?.blockedOn ? waitWords(held.blockedOn) : now.text}` : lead ? whereOf(lead) : line;
+}
+export function Now({ topic, line }: { topic: Topic; line?: string }) {
+  const live = liveOf(topic), lead = leadOf(live), text = nowWords(topic, line);
   if (!text) return null;
   const one = text.split(String.fromCharCode(10))[0];
   const more = live.length > 1 || one.length < text.length || Boolean(lead?.runners[0]?.lastLine);
@@ -189,10 +194,11 @@ export function StepSection({ steps, folded = false }: { steps: WorkStep[]; fold
 function StepList({ steps, onFold }: { steps: WorkStep[]; onFold?(): void }) {
   // Only the steps left to do are listed; the finished ones are one line with their count that opens them (no names: there can be hundreds).
   const done = steps.filter(item => item.seen), round = roundOf(steps), [all, setAll] = useState(false), shown = all ? steps : round;
-  const kind = (state: WorkStep['state']) => state === 'done' ? 'done' : state === 'doing' ? 'work' : 'wait';
+  // A skipped step (or one left on a closed task) has its own quiet mark: it is not waiting, and must not look like it (it used to share the 대기 dot).
+  const kind = (state: WorkStep['state']): DotKind => state === 'done' ? 'done' : state === 'doing' ? 'work' : state === 'skipped' ? 'skip' : 'wait';
   if (!steps.length) return null;
   return <div className="wk-sec"><h4>단계{onFold && <button type="button" className="wk-more wk-shut" aria-label="단계 접기" onClick={onFold}><Icon name="chevronDown" size={12} /></button>}</h4>
     {done.length > 0 && <button type="button" className="wk-more" aria-expanded={all} onClick={() => setAll(value => !value)}><Dot kind="done" size={12} />완료 <b>{done.length}</b><Icon name={all ? 'chevronDown' : 'chevronRight'} size={12} /></button>}
-    {shown.length > 0 && <ol className="wk-steps">{shown.map((step, index) => <li key={`${step.task.id}:${index}:${step.text}`} data-s={step.state}><Dot kind={kind(step.state)} size={12} /><span className="wk-st-t">{step.text}</span>{step.added && <small>{hm(step.added)} 더함</small>}</li>)}</ol>}
+    {shown.length > 0 && <ol className="wk-steps">{shown.map((step, index) => { const state = stepState(step, step.task.status); return <li key={`${step.task.id}:${index}:${step.text}`} data-s={state} title={stepTip(state, step.note)}><Dot kind={kind(state)} size={12} /><span className="wk-st-t">{step.text}</span>{step.added && <small>{hm(step.added)} 더함</small>}</li>; })}</ol>}
   </div>;
 }

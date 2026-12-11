@@ -118,13 +118,17 @@ function PreBuildRow() {
   const look = () => { void bridge?.preBuildStatus?.().then(setPre, () => setPre({ state: 'error', version: null, current: '' })); };
   useEffect(look, []); // eslint-disable-line react-hooks/exhaustive-deps
   if (!bridge?.preBuildStatus || !bridge.installPreBuild) return null;
-  // Running a pre-beta build (1.2.3-beta4.pre.5): it sorts above the release it came from, so no update check offers that release; this button does.
-  if (pre && /^\d+\.\d+\.\d+-[0-9A-Za-z]+\.pre\.\d+$/.test(pre.current) && bridge.installOfficialBuild) return <Row title="정식 버전으로 되돌아가기" hint="지금 pre-beta 빌드를 쓰고 있습니다. 베타 업데이트 받기 설정에 맞는 최신 정식(또는 베타) 버전을 받아 설치하고 다시 시작합니다. 현재 빌드보다 낮은 버전일 수 있습니다.">
-    <button type="button" disabled={busy} onClick={() => { setBusy(true); void bridge.installOfficialBuild!().finally(() => { setBusy(false); look(); }); }}><Icon name="undo" />{busy ? '확인 중…' : '되돌아가기'}</button>
-  </Row>;
-  return <Row title="pre-beta 받기" hint={`${preReason(pre)} 아직 확인하지 않은 빌드입니다(master 또는 지정한 브랜치). 서명이 없고, 데이터 형식이 앞서 바뀔 수 있으며, 되돌리려면 정식 버전을 다시 설치해야 합니다. 한 번만 적용하고 이후에는 원래 채널로 돌아갑니다.`}>
-    <button type="button" disabled={busy || pre?.state !== 'available'} onClick={() => { setBusy(true); void bridge.installPreBuild!().finally(() => { setBusy(false); look(); }); }}><Icon name="download" />{busy ? '받는 중…' : '받기'}</button>
-  </Row>;
+  // Running a pre-beta build (1.2.3-beta4.pre.5): it sorts above the release it came from, so no update check offers that release; the revert
+  // row does. The download row stays too: a newer pre build (a higher run number) is still offered, and it is disabled when there is none.
+  const onPre = !!pre && /^\d+\.\d+\.\d+-[0-9A-Za-z]+\.pre\.\d+$/.test(pre.current) && !!bridge.installOfficialBuild;
+  return <>
+    <Row title="pre-beta 받기" hint={`${preReason(pre)} 아직 확인하지 않은 빌드입니다(master 또는 지정한 브랜치). 서명이 없고, 데이터 형식이 앞서 바뀔 수 있으며, 되돌리려면 정식 버전을 다시 설치해야 합니다. 한 번만 적용하고 이후에는 원래 채널로 돌아갑니다.`}>
+      <button type="button" disabled={busy || pre?.state !== 'available'} onClick={() => { setBusy(true); void bridge.installPreBuild!().finally(() => { setBusy(false); look(); }); }}><Icon name="download" />{busy ? '받는 중…' : '받기'}</button>
+    </Row>
+    {onPre && <Row title="정식 버전으로 되돌아가기" hint="지금 pre-beta 빌드를 쓰고 있습니다. 베타 업데이트 받기 설정에 맞는 최신 정식(또는 베타) 버전을 받아 설치하고 다시 시작합니다. 현재 빌드보다 낮은 버전일 수 있습니다.">
+      <button type="button" disabled={busy} onClick={() => { setBusy(true); void bridge.installOfficialBuild!().finally(() => { setBusy(false); look(); }); }}><Icon name="undo" />{busy ? '확인 중…' : '되돌아가기'}</button>
+    </Row>}
+  </>;
 }
 
 function AboutSettings() {
@@ -188,6 +192,7 @@ const aiTabs: { id: AiTab; label: string; icon: IconName }[] = [
 ];
 import { statusLabels } from './status-labels';
 import { can, closeRemote, dataSaverChoice, hello, isRemote, openDeviceSettings, setDataSaver } from './transport';
+import { saveSettingsHere } from './remote-settings';
 export { statusLabels };
 const statusHints: Record<string, string> = {
   claudeusage: '5시간/주간 한도 사용률. Claude Code 로그인 정보로 조회합니다. 선택한 창이 이 에이전트일 때만 나타납니다.',
@@ -938,7 +943,7 @@ export function SettingsModal({ settings, onChange, onClose, initialSection, ini
                 </div>
               </section>;
             })}
-            {phone && <p className="setting-note">여기서 바꾼 설정은 현재 원격 화면에만 적용됩니다.</p>}
+            {phone && <p className="setting-note">{saveSettingsHere ? '여기서 바꾼 설정은 이 PC에도 저장되어 PC 창과 다른 원격 화면에 함께 적용됩니다. 화면 배율과 배치처럼 이 기기만의 설정, 보안·계정 설정은 제외입니다.' : '여기서 바꾼 설정은 현재 원격 화면에만 적용됩니다.'}</p>}
           </nav>}
         </div>}
         {device && deviceDetail && <Group>
