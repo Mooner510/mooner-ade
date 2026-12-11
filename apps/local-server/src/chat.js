@@ -97,7 +97,7 @@ export function withUtf8Ctype(env, platform = process.platform) {
 
 // `procHost` (the pty-host's piped processes, pty-client.js) runs the agent outside this server: `detach()` then leaves it running for the
 // next server, which takes it over from `live.json` exactly where this one stopped reading. Without it the agent is a child of this server.
-export async function openChatSession({ directory, id, projectId, cwd, agent = 'claude', env = {}, spawnProcess = spawnAgent, procHost = null, keyAvailable = () => true, spend = null, executable = agent === 'cursor' ? 'cursor-agent' : agent === 'grok' ? 'grok' : agent, executableArgs = [], onEvent, onState, prepare, recover, defaults, account, quietMs = BACKGROUND_QUIET_MS, shell = null, shellEnv = null, shellTimeoutMs = SHELL_TIMEOUT_MS, cursorModels = null, trusted = () => [], readUsage = null, limitPollMs = POLL_MS, idleCompact = () => null, tagInMessage = () => false, primer = null, modelSwap = null, idleLead = IDLE_LEAD, idleMs = null, chatText = createChatTextStore(directory), onLedger = null, onWindows = null, onTurnUsage = null, accounts = null, guard = null, onPlanHandoff = null }) {
+export async function openChatSession({ directory, id, projectId, cwd, agent = 'claude', env = {}, spawnProcess = spawnAgent, procHost = null, keyAvailable = () => true, spend = null, executable = agent === 'cursor' ? 'cursor-agent' : agent === 'grok' ? 'grok' : agent, executableArgs = [], onEvent, onState, prepare, recover, defaults, onModePicked, account, quietMs = BACKGROUND_QUIET_MS, shell = null, shellEnv = null, shellTimeoutMs = SHELL_TIMEOUT_MS, cursorModels = null, trusted = () => [], readUsage = null, limitPollMs = POLL_MS, idleCompact = () => null, tagInMessage = () => false, primer = null, modelSwap = null, idleLead = IDLE_LEAD, idleMs = null, chatText = createChatTextStore(directory), onLedger = null, onWindows = null, onTurnUsage = null, accounts = null, guard = null, onPlanHandoff = null }) {
   if (!chatAgents.includes(agent)) throw fault('INVALID_INPUT', '지원하지 않는 에이전트입니다.');
   const root = chatFolder(directory, id);
   // Captures the agent makes for the user (ADE_MEDIA_DIR): the one place outside the work folder that /chat-media may read, so it must not be /tmp or any shared folder.
@@ -133,10 +133,15 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
   }
   // Last catalog and per-model options, so the bar is filled before cursor-agent answers. `null` in tests and for other agents.
   const cursorModelCache = (agent === 'cursor' || agent === 'grok') && typeof cursorModels === 'function' ? cursorModels(agent === 'grok' ? grokDirOf() : cursorDirOf()) : null;
-  // Settings' defaults for a brand-new chat; a saved chat keeps what it has. Only modes this agent can apply, and never bypassPermissions.
+  // Settings' defaults for a brand-new chat; a saved chat keeps what it has. Only modes this agent can apply, and bypassPermissions only when the project's
+  // last pick was it (`allowBypass`, set by the server from last-picks.json): Settings, a plugin or a remote device cannot start a chat in it.
   if (saved === null && defaults) {
     const caps = chatCapabilities(agent);
-    if (caps.permissionModes.includes(defaults.permissionMode) && defaults.permissionMode !== 'bypassPermissions') meta.permissionMode = defaults.permissionMode;
+    if (caps.permissionModes.includes(defaults.permissionMode) && (defaults.permissionMode !== 'bypassPermissions' || defaults.allowBypass === true)) meta.permissionMode = defaults.permissionMode;
+    // The project's last sandbox (Codex, Cursor), Codex's network switch and Cursor and Grok Build's Run Everything (their Bypass).
+    if (typeof defaults.sandbox === 'string' && caps.sandboxes?.includes(defaults.sandbox)) meta.sandbox = defaults.sandbox;
+    if (agent === 'codex' && defaults.network === true) meta.network = true;
+    if (caps.runEverything && defaults.runEverything === true) meta.runEverything = true;
     if (typeof defaults.model === 'string' && ((agent === 'cursor' || agent === 'grok') ? /^[\w.\[\],=:-]{1,200}$/ : /^[\w.\[\]-]{1,100}$/).test(defaults.model)) meta.model = defaults.model;
     if (EFFORTS.includes(defaults.effort)) meta.effort = defaults.effort;
     // Plan mode's two helpers (chat-plan.js): approve the plan on its own, and the model that builds it. Only where a plan has an approval step.
@@ -1936,7 +1941,12 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
       }
       if (toolMode) { meta.permissionMode = state.permissionMode = toolMode; void saveMeta().catch(reportStorage); }
       // Approving a plan makes the CLI leave plan mode (back to what it was before); it says nothing about it, so the mode chip is moved here.
-      if (agent === 'claude' && pending.tool === 'ExitPlanMode' && answer.allow === true && state.permissionMode === 'plan') { meta.permissionMode = state.permissionMode = planMode ?? prePlanMode; void saveMeta().catch(() => {}); publish(); }
+      if (agent === 'claude' && pending.tool === 'ExitPlanMode' && answer.allow === true && state.permissionMode === 'plan') {
+        meta.permissionMode = state.permissionMode = planMode ?? prePlanMode; void saveMeta().catch(() => {}); publish();
+        // The mode an approved plan continues in (by hand or by 자동 계획) is the one the user ends up working in: the project remembers it like a pick.
+        // A mode the AI changed by itself is not reported here.
+        try { onModePicked?.(state.permissionMode); } catch { /* remembering is never worth the approval */ }
+      }
       approvals.delete(requestId);
       emit({ kind: 'approval', phase: 'answer', requestId, tool: pending.tool, allow: answer.allow === true });
       setStatus();
