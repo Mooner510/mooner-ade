@@ -28,3 +28,14 @@ test('an agent can make, read, change and delete an inline plugin', () => {
   assert.equal(requestOf('sched_inline_starter', {}).action, 'sched/inline/starter');
   assert.match(TOOLS.find(tool => tool.name === 'sched_inline_upsert').description, /window\.ade/);
 });
+
+// Every tool reaches the server with all of its fields: the built-in scheduler plugin's allow-list (chat-worktree-routes.js BUILTIN.scheduler) must
+// name each tool's action and its input fields, or the call fails as "not supported" (sched_command_patch and sched_inbox once did, always).
+test('every scheduler tool is allowed through with all its fields', async () => {
+  const { builtinWorkspaceRequest } = await import('../apps/local-server/src/chat-worktree-routes.js');
+  for (const tool of TOOLS) {
+    const args = Object.fromEntries(Object.keys(tool.inputSchema.properties).map(key => [key, `v-${key}`]));
+    const { action, input } = requestOf(tool.name, args);
+    assert.deepEqual(builtinWorkspaceRequest('scheduler', action, input), input, tool.name);
+  }
+});
