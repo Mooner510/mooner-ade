@@ -18,11 +18,15 @@ export function unreadOf(ledger, seen) {
   return { reports, tasks };
 }
 
-// The seen map after the user opened `reports` and `tasks` (ids; `all` for everything unread), keeping only what the ledger still has. `unseen`: finished
-// tasks the user wants back among the new ones (a checked result opened again).
+// A result whose check the user has not answered (its review step is open, ledger.js reviewStep): only naming it marks it (확인함), never '모두 읽음'.
+export const awaitsReview = task => (task?.steps ?? []).some(step => step.kind === 'review' && step.state === 'todo');
+
+// The seen map after the user opened `reports` or checked `tasks` (ids; `all` for everything unread but the results still to check), keeping only what the
+// ledger still has. `unseen`: finished tasks the user wants back among the new ones (a checked result opened again).
 export function markSeen(ledger, seen, { reports = [], tasks = [], unseen = [], all = false } = {}) {
-  const open = unreadOf(ledger, seen);
-  const pickReports = new Set(all ? open.reports : reports), pickTasks = new Set(all ? open.tasks : tasks);
+  const open = unreadOf(ledger, seen), waiting = new Set((ledger.tasks ?? []).filter(awaitsReview).map(task => task.id));
+  // '모두 읽음' reads every report and every result that asks nothing of the user; a result to check stays until it is checked (opening it is not checking it).
+  const pickReports = new Set(all ? open.reports : reports), pickTasks = new Set(all ? open.tasks.filter(id => !waiting.has(id)) : tasks);
   const heads = new Map((ledger.reports ?? []).map(head => [head.id, head.updatedAt])), closed = new Map((ledger.tasks ?? []).map(task => [task.id, task.closedAt]));
   const keep = (map, live) => Object.fromEntries(Object.entries(map ?? {}).filter(([id]) => live.has(id)));
   const next = { since: seen.since, reports: keep(seen.reports, heads), tasks: keep(seen.tasks, closed) };

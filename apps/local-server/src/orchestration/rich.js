@@ -91,9 +91,18 @@ export function points(value, name) {
   if (!Array.isArray(value) || value.length > RICH.points) throw fault('INVALID_INPUT', `"${name}" must list up to ${RICH.points} short lines (or [] for none).`);
   return value.map(item => line(item, name, RICH.point, 'the report'));
 }
+// `outcome`: what is in place now that the work is done, one line ("로그인 화면이 새 폼을 씀 (PR #12)"), not what was done. It becomes a line of the
+// topic's "## Done" (topics.js), so the work screen says what the work has come to. Without it the summary's first sentence stands in (doneLine).
 export function outcome(args) {
-  const check = points(args.check, 'check'), unverified = points(args.unverified, 'unverified'), shown = evidence(args.evidence);
-  return { ...(check && { check }), ...(unverified?.length && { unverified }), ...(shown && { evidence: shown }) };
+  const check = points(args.check, 'check'), unverified = points(args.unverified, 'unverified'), shown = evidence(args.evidence), stands = optionalLine(args.outcome, 'outcome', RICH.result, 'the summary');
+  return { ...(check && { check }), ...(unverified?.length && { unverified }), ...(shown && { evidence: shown }), ...(stands && { outcome: stands }) };
+}
+// The line a finished result adds to its topic's "## Done": its outcome, else the first sentence of its summary.
+export function doneLine({ outcome: stands, summary }) {
+  if (stands) return stands;
+  const text = String(summary ?? '').replace(/\s+/g, ' ').trim(), end = text.search(/[.!?。](\s|$)/);
+  const first = end < 0 ? text : text.slice(0, end + 1);
+  return first.length > RICH.result ? `${first.slice(0, RICH.result - 1)}…` : first;
 }
 // What a closing result must hold: what to check (or [] for nothing), and when its summary sends the user to a report, the blocks that show it (cardGap).
 export function resultGap({ check, summary, evidence: shown, reports }) {
