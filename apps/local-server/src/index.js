@@ -808,7 +808,7 @@ const orchRunners = createRunners({ store: orchStore, host: {
   reach: async orchId => { const scope = await scopeOf({ settings: orchSettings, config: await orchStore.config(orchId) }); return [...scope.projects, ...scope.devFolders]; },
   headOf: root => taskHead(root),
   findTask: (orchId, token) => orchLedger.usable(orchId, token),
-  addSteps: (orchId, taskId, list) => orchLedger.addSteps(orchId, taskId, list),
+  addSteps: (orchId, taskId, list, owner) => orchLedger.addSteps(orchId, taskId, list, owner),
   linkTask: (orchId, taskId, runnerId, options) => orchLedger.link(orchId, taskId, runnerId, options),
   createTask: (orchId, args, options) => orchLedger.upsert(orchId, args, options),
   stepsText: (orchId, taskId) => orchLedger.stepsText(orchId, taskId),
@@ -825,6 +825,7 @@ const orchLedger = createLedger({ store: orchStore, host: { keepMs: async orchId
   mail: caller => orchRunners.mailAtStep(caller),
   // What a finished session adds to its topic (orchestration/topics.js).
   closeout: (caller, input, options) => orchRunners.closeout(caller, input, options),
+  topicOutcome: (orchId, topicId, line) => orchRunners.topics.outcome(orchId, topicId, line),
   // A task's reason to wait changed: its card for the user and its recheck follow (orchestration/blocked.js).
   blocked: (orchId, taskId, before, extra) => orchBlocked.sync(orchId, taskId, before, extra),
   // The commits a runner made for its task, from its own folder (its worktree, or the project folder); diffs are read from the project folder later.

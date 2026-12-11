@@ -188,7 +188,7 @@ export const OrchestrationView = memo(function OrchestrationView({ active, hub, 
     if (wrote) return { projectId: wrote.projectId, chatId: wrote.chatId };
     // The orchestrator names files of its runners' projects by their full path: the runner whose folder holds it.
     const holds = runners.filter(item => path.startsWith(`${item.root.replace(/\\/g, '/')}/`)).sort((a, b) => b.root.length - a.root.length)[0];
-    return holds ? { projectId: holds.projectId } : null;
+    return holds ? { projectId: holds.projectId } : target.chatId && target.chatId === front.current.chatId ? { projectId: front.current.homeId, chatId: target.chatId } : null;
   }, pick, report);
   const home = useMemo(() => ({ projectId: homeId, chatId: current?.chatId ?? '' }), [homeId, current?.chatId]);
   const setDiffLayout = useCallback((diffLayout: DiffLayoutChoice) => setSettings(all => ({ ...all, diffLayout })), [setSettings]);

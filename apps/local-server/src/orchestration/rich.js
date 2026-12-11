@@ -4,7 +4,7 @@
 // Pure checks: nothing here reads the ledger. A link to a report or a task is an id; the screen shows no chip for one that is gone.
 import { fault } from '../files.js';
 
-export const RICH = { title: 80, summary: 140, result: 200, label: 40, links: 6, facts: 6, evidence: 4, steps: 6, then: 6, note: 600, command: 200, points: 4, point: 160 };
+export const RICH = { title: 80, summary: 140, result: 200, label: 40, links: 6, facts: 6, evidence: 4, steps: 6, then: 6, note: 600, detail: 600, command: 200, points: 4, point: 160 };
 const TONES = ['ok', 'warn', 'err', 'info'], ID = /^[\w-]{4,64}$/;
 
 // A one-line text: refused when it is longer than `max`, with what to do about it.
@@ -63,7 +63,7 @@ export function evidence(value, name = 'evidence') {
 // stays a help, the blocks that decide go into `evidence`. Returns the reason to refuse, or '' when the card is enough.
 const POINTS = /보고서|리포트|\breport\b|아티팩트|artifact|스크린샷|screenshot|전·후 화면|before and after/i;
 export function cardGap({ decision, summary, detail, facts, evidence, prose, reports }) {
-  if (decision && !summary && !detail && !facts?.length && !evidence) return 'A question with choices must hold what decides it, or the user has to go and look: give "summary" (one line of what hangs on it) and "detail" (what changed, what was checked and what was not, what each choice costs), or "facts" or "evidence".';
+  if (decision && !summary && !detail && !facts?.length && !evidence) return 'A question with choices must hold what decides it, or the user has to go and look: give "summary" (one line of what hangs on it) and "detail" (up to 600 characters, shown with it: what changed, what was checked and what was not, what each choice costs), or "facts" or "evidence".';
   if (reports > 0 && !evidence && POINTS.test(prose ?? '')) return 'Your text sends the user to a report. Show it instead: put the blocks that decide this into "evidence" { report, blocks } (the report_block numbers of the pictures, the diff or the numbers) and say in a sentence what they show. A link alone does not stand in for the content.';
   return '';
 }
@@ -91,9 +91,18 @@ export function points(value, name) {
   if (!Array.isArray(value) || value.length > RICH.points) throw fault('INVALID_INPUT', `"${name}" must list up to ${RICH.points} short lines (or [] for none).`);
   return value.map(item => line(item, name, RICH.point, 'the report'));
 }
+// `outcome`: what is in place now that the work is done, one line ("로그인 화면이 새 폼을 씀 (PR #12)"), not what was done. It becomes a line of the
+// topic's "## Done" (topics.js), so the work screen says what the work has come to. Without it the summary's first sentence stands in (doneLine).
 export function outcome(args) {
-  const check = points(args.check, 'check'), unverified = points(args.unverified, 'unverified'), shown = evidence(args.evidence);
-  return { ...(check && { check }), ...(unverified?.length && { unverified }), ...(shown && { evidence: shown }) };
+  const check = points(args.check, 'check'), unverified = points(args.unverified, 'unverified'), shown = evidence(args.evidence), stands = optionalLine(args.outcome, 'outcome', RICH.result, 'the summary');
+  return { ...(check && { check }), ...(unverified?.length && { unverified }), ...(shown && { evidence: shown }), ...(stands && { outcome: stands }) };
+}
+// The line a finished result adds to its topic's "## Done": its outcome, else the first sentence of its summary.
+export function doneLine({ outcome: stands, summary }) {
+  if (stands) return stands;
+  const text = String(summary ?? '').replace(/\s+/g, ' ').trim(), end = text.search(/[.!?。](\s|$)/);
+  const first = end < 0 ? text : text.slice(0, end + 1);
+  return first.length > RICH.result ? `${first.slice(0, RICH.result - 1)}…` : first;
 }
 // What a closing result must hold: what to check (or [] for nothing), and when its summary sends the user to a report, the blocks that show it (cardGap).
 export function resultGap({ check, summary, evidence: shown, reports }) {
