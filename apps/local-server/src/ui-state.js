@@ -2,6 +2,7 @@ import { fault, serial } from './files.js';
 import { validMcpTrust } from './mcp-trust.js';
 import { validMinK } from './chat-idle-compact.js';
 import { validOrchestrationSettings, agentKnowledge } from './orchestration/settings.js';
+import { validQuiet } from './scheduler/quiet.js';
 
 // Typed into the agent's launch line, so a newline or other control character would run a second command.
 export const validAgentArgs = value => typeof value === 'string' && value.length <= 512 && !/[\x00-\x1f\x7f]/.test(value);
@@ -32,6 +33,7 @@ function validateSettings(settings, invalid) {
   // The orchestration mode's app-wide defaults (docs/ORCHESTRATOR.md); each orchestrator's own choices are not settings (orchestration/store.js).
   if (!validOrchestrationSettings(settings.orchestration)) invalid();
   if (settings.appMode !== undefined && !['ade', 'orchestration', 'scheduler'].includes(settings.appMode)) invalid();
+  if (settings.schedQuiet !== undefined && !validQuiet(settings.schedQuiet)) invalid();
   if (settings.orchestrationLayout !== undefined && !['board', 'columns'].includes(settings.orchestrationLayout)) invalid();
   if (settings.orchestrationChatWidth !== undefined && !(Number.isInteger(settings.orchestrationChatWidth) && (settings.orchestrationChatWidth === 0 || (settings.orchestrationChatWidth >= 280 && settings.orchestrationChatWidth <= 1400)))) invalid()
   if (settings.defaultMode !== undefined && !['chat', 'cli'].includes(settings.defaultMode)) invalid();

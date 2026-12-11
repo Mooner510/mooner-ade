@@ -7,6 +7,7 @@ import { STARTER } from './inline.js';
 import { josa } from './josa.js';
 import { briefRun, digestOutput } from './digest.js';
 import { previewArtifact } from './artifacts.js';
+import { mergePatch } from './model.js';
 
 const REMOTE = 'mooner-remote', AGENT = 'scheduler';
 // The longest one request waits for a run to end; a longer run is waited for again with sched/wait.
@@ -104,6 +105,16 @@ export function createSchedRoutes({ store, executor, engine = null, inline = nul
       case 'sched/get': { const found = await store.get(id(input.id)); if (!found) throw fault('NOT_FOUND', 'Command를 찾을 수 없습니다.', 404); return found; }
       case 'sched/command/upsert': {
         const saved = await store.upsert(object(input.command), { by: byOf(plugin) });
+        host.changed?.({ commandId: saved.id });
+        return { command: saved };
+      }
+      // Only what changes (model.js mergePatch), for an agent that would otherwise send a whole workflow again.
+      case 'sched/command/patch': {
+        const current = await store.get(id(input.id));
+        if (!current) throw fault('NOT_FOUND', 'Command를 찾을 수 없습니다.', 404);
+        if (!input.set || typeof input.set !== 'object' || Array.isArray(input.set)) throw fault('INVALID_INPUT', '바꿀 내용(set)이 필요합니다.');
+        const { children: _children, ...stored } = current;
+        const saved = await store.upsert({ ...mergePatch(stored, input.set), id: current.id }, { by: byOf(plugin) });
         host.changed?.({ commandId: saved.id });
         return { command: saved };
       }

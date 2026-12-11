@@ -33,13 +33,15 @@ export function parseTasks(text) {
 
 const DONE = /완료|끝|done|complete|finish|closed|resolved/i, DOING = /진행|착수|doing|progress|working|started/i;
 // What a card shows: new, progress, done or failed. A run of ours decides first; what the report says about its own task decides when no run did.
-export function jobStatus(task, runs) {
+// `rules`: the reporting Command's own words for done and in progress (model.js jobRules), besides the usual ones.
+const says = (status, pattern, words = []) => pattern.test(status) || words.some(word => status.toLowerCase().includes(word.toLowerCase()));
+export function jobStatus(task, runs, rules = null) {
   if (runs.some(run => run.status === 'running')) return 'progress';
-  const last = runs.at(-1);
+  const last = runs.at(-1), status = task.status ?? '';
   if (last?.status === 'done') return 'done';
-  if (DONE.test(task.status ?? '')) return 'done';
+  if (says(status, DONE, rules?.done)) return 'done';
   if (last && ['failed', 'timeout', 'interrupted'].includes(last.status)) return 'failed';
-  if (DOING.test(task.status ?? '')) return 'progress';
+  if (says(status, DOING, rules?.doing)) return 'progress';
   return 'new';
 }
 

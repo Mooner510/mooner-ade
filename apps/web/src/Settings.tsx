@@ -1140,6 +1140,14 @@ export function SettingsModal({ settings, onChange, onClose, initialSection, ini
           <Group title="제안">
             <Row title="반복 명령 등록 제안" hint="채팅에서 오래 걸리는 같은 명령을 세 번 이상 돌렸을 때 대화 끝에 Command로 등록할지 묻는 카드를 보입니다. 기본은 꺼짐입니다.">{toggle('schedRepeatSuggest')}</Row>
           </Group>
+          <Group title="알림">
+            <Row title="방해 금지" hint="이 시간에는 스케줄러 알림을 울리지 않고 모아 두었다가, 끝나는 시각에 몇 건이 왔는지 한 번 알립니다. 받은 보고에는 바로 쌓입니다.">
+              <input type="checkbox" role="switch" aria-label="방해 금지" checked={settings.schedQuiet.on} onChange={event => set('schedQuiet', { ...settings.schedQuiet, on: event.target.checked })} /></Row>
+            {settings.schedQuiet.on && <Row title="시간" hint="시작과 끝. 자정을 넘겨도 됩니다.">
+              <span className="settings-inline"><input type="time" aria-label="방해 금지 시작" value={settings.schedQuiet.from} onChange={event => { if (/^\d\d:\d\d$/.test(event.target.value)) set('schedQuiet', { ...settings.schedQuiet, from: event.target.value }); }} />
+              <span>~</span>
+              <input type="time" aria-label="방해 금지 끝" value={settings.schedQuiet.to} onChange={event => { if (/^\d\d:\d\d$/.test(event.target.value)) set('schedQuiet', { ...settings.schedQuiet, to: event.target.value }); }} /></span></Row>}
+          </Group>
           <Group title="실행 기록">
             <Row title="보관 개수" hint="Command마다 최근 실행을 이만큼 남깁니다. 넘는 기록은 출력과 함께 지웁니다. (20–5000)">{number('schedKeepRuns', 20, 5000, 10)}</Row>
             <Row title="실행당 출력" hint="한 실행의 출력을 이만큼 남깁니다. 넘으면 앞뒤 절반씩 남기고 가운데를 줄입니다. KB 단위 (64–16384)">{number('schedKeepOutputKB', 64, 16384, 64)}</Row>

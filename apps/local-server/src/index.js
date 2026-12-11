@@ -82,6 +82,7 @@ import { createSchedRoutes } from './scheduler/routes.js';
 import { schedulerHint } from './scheduler/hint.js';
 import { josa } from './scheduler/josa.js';
 import { createEngine } from './scheduler/engine.js';
+import { createQuiet } from './scheduler/quiet.js';
 import { createInlineStore } from './scheduler/inline.js';
 import { formatMessage as busMessage } from '../../desktop/builtin-plugins/agent-bus/bus.mjs';
 import { finishLine, sharedGitState } from './orchestrator.js';
@@ -350,6 +351,7 @@ function applyAppState(state) {
   wakatime.configure(state?.settings?.wakatime === true, { ai: state?.settings?.wakatimeAiSync === true });
   const keep = state?.settings ?? {};
   schedRetention.runs = Number.isInteger(keep.schedKeepRuns) ? keep.schedKeepRuns : RETENTION.runs;
+  schedQuiet.configure(keep.schedQuiet);
   schedRetention.outputBytes = Number.isInteger(keep.schedKeepOutputKB) ? keep.schedKeepOutputKB * 1024 : RETENTION.outputBytes;
 }
 async function readJson(file, fallback) {
@@ -942,10 +944,15 @@ function schedChanged(event = {}) {
 }
 // An OS notification on this PC (the app shows it), and the same news for a phone.
 const NOTICE_KIND = { done: 'done', attention: 'needs', on: 'on', off: 'off' };
-function schedNotify(notice) {
+function sendSchedNotice(notice) {
   const title = String(notice.title ?? '').slice(0, 120), body = String(notice.body ?? '').slice(0, 200);
   if (process.connected) process.send({ type: 'notify', title, body }, () => {});
   schedChanged({ commandId: notice.commandId, events: [{ kind: NOTICE_KIND[notice.status] ?? 'failed', title, body, ...(notice.runId && { runId: notice.runId }) }] });
+}
+// The quiet hours (scheduler/quiet.js, setting `schedQuiet`) hold a notice; the windows still hear that something changed.
+const schedQuiet = createQuiet({ send: sendSchedNotice });
+function schedNotify(notice) {
+  if (schedQuiet.notify(notice)) schedChanged({ commandId: notice.commandId });
 }
 // A terminal tab for a Command that runs "in a terminal": in its project's window, else the window's active project. The script is the terminal's own
 // program, so the tab ends when the script does.

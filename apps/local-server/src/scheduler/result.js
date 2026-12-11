@@ -8,6 +8,8 @@
 //           { label, prompt }      a prompt sent once to a new AI chat (not saved as a Command)
 // "확인 필요" always comes with something to decide: an `attention` block with no question, no option and no action reads as `done`.
 // Nothing an option or an action names runs until a person presses it.
+import { userRegex } from './conditions.js';
+
 
 export const OUTCOMES = ['done', 'failed', 'attention'];
 export const RESULT_LIMITS = { actions: 5, options: 4, label: 40, title: 200, summary: 400, ask: 160, reply: 4000, shell: 20_000, prompt: 20_000 };
@@ -89,4 +91,16 @@ export function parseResult(answer, commands = []) {
   // Nothing to decide is not a question: it reads as done.
   const outcome = asking && !ask && !options.length && !actions.length ? 'done' : raw.outcome;
   return { text: rest, result: { outcome, ...(title && { title }), ...(summary && { summary }), ...(ask && { ask }), ...(options.length && { options }), ...(actions.length && { actions }) } };
+}
+
+// A script Command's own result rules (Command `result.rules`, model.js resultRules): the first rule whose output pattern and exit codes both hold
+// decides how the run ends, so a script can say "check this" with a question as an AI chat does. Only a run that ended done or failed is judged.
+export function judgeRun(rules, text, exitCode) {
+  for (const rule of rules ?? []) {
+    if (rule.exit?.length && !rule.exit.includes(exitCode)) continue;
+    if (rule.match && !userRegex(rule.match, 'im')?.test(text)) continue;
+    const result = { outcome: rule.outcome, ...(rule.title && { title: rule.title }), ...(rule.ask && { ask: rule.ask }), ...(rule.actions?.length && { actions: rule.actions }), rule: rule.id };
+    return { status: rule.outcome === 'failed' ? 'failed' : 'done', result };
+  }
+  return null;
 }
