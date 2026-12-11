@@ -374,7 +374,7 @@ async function probeLatest(repo, beta) {
   } catch { return null; }
 }
 
-// ---- pre-beta build (settings: "pre-beta 받기"): one release tagged pre-<version>.pre.<run>, master built by hand; see update-policy.js ----
+// ---- pre-beta build (settings: "pre-beta 받기"): one release tagged pre-<version>.pre.<run>, master or a branch built by hand; see update-policy.js ----
 // The newest published one, whatever its version, or null.
 async function listPreRelease(repo, asset) {
   const response = await fetch(`${UPDATE_API}/repos/${repo}/releases?per_page=30`, { headers: { Accept: 'application/vnd.github+json', 'User-Agent': app.getName() }, signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) });

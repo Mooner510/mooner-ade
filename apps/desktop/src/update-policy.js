@@ -46,7 +46,7 @@ export function pickRelease(releases, { beta, asset }) {
   return best;
 }
 
-// A pre-beta build: master built by hand (.github/workflows/pre-build.yml) and published as the one release tagged `pre-<version>.pre.<run>`
+// A pre-beta build: master or a branch built by hand (.github/workflows/pre-build.yml) and published as the one release tagged `pre-<version>.pre.<run>`
 // (for example pre-0.7.0-beta24.pre.57). The tag does not start with a digit, so VERSION_PATTERN refuses it and every app without this code
 // (and the stable and beta channels of this one) never sees it. It sorts after the beta it was built from and before the next one:
 // 0.7.0-beta24 < 0.7.0-beta24.pre.57 < 0.7.0-beta25.

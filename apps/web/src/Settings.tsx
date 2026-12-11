@@ -110,7 +110,7 @@ function RemoteUpdates() {
   </>;
 }
 
-// One-time "pre-beta 받기" under the beta setting: master built by hand, installed like an update. Only on the PC itself; enabled when a build newer than this app exists.
+// One-time "pre-beta 받기" under the beta setting: master (or a chosen branch) built by hand, installed like an update. Only on the PC itself; enabled when a build newer than this app exists.
 const preReason = (pre: PreBuildStatus | null) => !pre ? '확인 중…' : pre.state === 'available' ? `v${pre.version} 빌드를 받을 수 있습니다.` : pre.state === 'none' ? '받을 pre-beta 빌드가 없습니다.' : pre.state === 'older' ? `받을 빌드(v${pre.version})가 이 앱보다 새롭지 않습니다.` : pre.state === 'unsupported' ? '설치된 앱에서만 쓸 수 있습니다.' : `확인하지 못했습니다${pre.message ? `: ${pre.message}` : ''}`;
 function PreBuildRow() {
   const bridge = updatesBridge();
@@ -122,7 +122,7 @@ function PreBuildRow() {
   // row does. The download row stays too: a newer pre build (a higher run number) is still offered, and it is disabled when there is none.
   const onPre = !!pre && /^\d+\.\d+\.\d+-[0-9A-Za-z]+\.pre\.\d+$/.test(pre.current) && !!bridge.installOfficialBuild;
   return <>
-    <Row title="pre-beta 받기" hint={`${preReason(pre)} 아직 확인하지 않은 빌드입니다. 서명이 없고, 데이터 형식이 앞서 바뀔 수 있으며, 되돌리려면 정식 버전을 다시 설치해야 합니다. 한 번만 적용하고 이후에는 원래 채널로 돌아갑니다.`}>
+    <Row title="pre-beta 받기" hint={`${preReason(pre)} 아직 확인하지 않은 빌드입니다(master 또는 지정한 브랜치). 서명이 없고, 데이터 형식이 앞서 바뀔 수 있으며, 되돌리려면 정식 버전을 다시 설치해야 합니다. 한 번만 적용하고 이후에는 원래 채널로 돌아갑니다.`}>
       <button type="button" disabled={busy || pre?.state !== 'available'} onClick={() => { setBusy(true); void bridge.installPreBuild!().finally(() => { setBusy(false); look(); }); }}><Icon name="download" />{busy ? '받는 중…' : '받기'}</button>
     </Row>
     {onPre && <Row title="정식 버전으로 되돌아가기" hint="지금 pre-beta 빌드를 쓰고 있습니다. 베타 업데이트 받기 설정에 맞는 최신 정식(또는 베타) 버전을 받아 설치하고 다시 시작합니다. 현재 빌드보다 낮은 버전일 수 있습니다.">
