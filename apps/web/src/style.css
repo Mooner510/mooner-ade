@@ -673,11 +673,12 @@ body.resizing .shell { transition: none; }
 .sidebar-update-track > div { height: 100%; border-radius: inherit; background: var(--accent); transition: width .15s; }
 .sidebar-update-track:not([aria-valuenow]) > div { width: 35%; animation: update-progress-slide 1.4s ease-in-out infinite; }
 @keyframes update-progress-slide { from { transform: translateX(-100%); } to { transform: translateX(286%); } }
-.sidebar-update.ready { justify-items: start; }
+.sidebar-update.ready, .sidebar-update.countdown { justify-items: start; }
+.sidebar-update-apply:disabled { opacity: .6; }
 .sidebar-update-apply { display: inline-flex; align-items: center; justify-content: center; gap: 5px; padding: 3px 8px; color: var(--accent); background: var(--accent-soft); }
 .shell.compact .sidebar-update { padding: 8px 7px; }
 .shell.compact .sidebar-update-label { flex-direction: column; text-align: center; }
-.shell.compact .sidebar-update.ready { justify-items: center; }
+.shell.compact .sidebar-update.ready, .shell.compact .sidebar-update.countdown { justify-items: center; }
 .shell.compact .sidebar-update-apply { padding: 5px; }
 .welcome > .sidebar-update { position: fixed; bottom: 12px; left: 12px; width: min(228px, calc(50vw - 90px)); border: 1px solid var(--border-strong); border-radius: 8px; background: var(--raised); }
 @media (max-width: 560px) { .welcome > .sidebar-update { bottom: 62px; width: min(228px, calc(100vw - 24px)); } }
@@ -693,11 +694,6 @@ body.resizing .shell { transition: none; }
 .update-countdown[data-horizontal="left"] { margin-left: 0; text-align: left; --countdown-origin: left; }
 .update-countdown[data-horizontal="right"] { margin-right: 0; text-align: right; --countdown-origin: right; }
 .update-countdown > [role="status"] { display: block; margin-top: 8px; font-weight: 500; }
-.update-countdown-now {
-  display: inline-flex; align-items: center; gap: 5px; margin-top: 12px; padding: 5px 12px; pointer-events: auto;
-  color: var(--accent); background: var(--accent-soft); border: 1px solid var(--accent); border-radius: 8px; text-shadow: none;
-}
-.update-countdown-now:disabled { opacity: .6; }
 .update-countdown-number {
   font-size: 52px; font-weight: 700; line-height: 1.15; font-variant-numeric: tabular-nums;
   color: color-mix(in srgb, var(--accent) 74%, transparent);

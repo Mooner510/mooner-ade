@@ -78,27 +78,43 @@ export function remoteUpdateReconnected() {
 }
 const useRemoteUpdate = () => useSyncExternalStore(listener => { remoteListeners.add(listener); return () => { remoteListeners.delete(listener); }; }, () => remoteStatus);
 
+// The seconds left until the restart, counted down on this screen (the same number on the floating countdown and the sidebar card).
+function useCountdownSeconds(restartAt: number) {
+  const readSeconds = () => Math.max(0, Math.ceil((restartAt - Date.now()) / 1000));
+  const [seconds, setSeconds] = useState(readSeconds);
+  useEffect(() => {
+    setSeconds(readSeconds());
+    const timer = window.setInterval(() => setSeconds(readSeconds()), 100);
+    return () => window.clearInterval(timer);
+  }, [restartAt]);
+  return seconds;
+}
+
 function RestartCountdown({ restartAt, position = 'middle-center', remote = false }: { restartAt: number; position?: CountdownPosition; remote?: boolean }) {
   const card = useRef<HTMLDivElement>(null);
   const [vertical, horizontal] = position.split('-');
-  const readSeconds = () => Math.max(0, Math.ceil((restartAt - Date.now()) / 1000));
-  const [seconds, setSeconds] = useState(readSeconds);
-  // Only the PC itself can end the wait (its bridge); a remote device just watches.
-  const skip = remote ? null : updatesBridge()?.skipCountdown ?? null;
-  const [skipping, setSkipping] = useState(false);
+  const seconds = useCountdownSeconds(restartAt);
   useEffect(() => {
     const element = card.current!;
     element.showPopover();
-    const timer = window.setInterval(() => setSeconds(readSeconds()), 100);
-    return () => { window.clearInterval(timer); element.hidePopover(); };
+    return () => element.hidePopover();
   }, [restartAt]);
   return <div ref={card} popover="manual" className="update-countdown" id="ade-update-countdown" data-vertical={vertical} data-horizontal={horizontal}>
     <div key={seconds} className="update-countdown-number" role="timer" aria-label={`${seconds}초`}>{seconds}</div>
     <span role="status">{remote ? '업데이트를 적용하기 위해 PC의 앱을 다시 시작합니다.' : '업데이트를 적용하기 위해 앱을 다시 시작합니다.'}</span>
-    {skip && <button type="button" className="update-countdown-now" id="ade-update-now" disabled={skipping} onClick={() => {
+  </div>;
+}
+
+// The PC's sidebar card while the countdown runs: the seconds left, and "즉시 업데이트" to end the wait now (the floating countdown takes no clicks).
+function RestartNow({ restartAt, compact, skip }: { restartAt: number; compact: boolean; skip: (() => Promise<boolean>) | null }) {
+  const seconds = useCountdownSeconds(restartAt), [skipping, setSkipping] = useState(false);
+  const label = `${seconds}초 뒤 다시 시작`;
+  return <div className="sidebar-update countdown" id="ade-update-restart-now" data-tip={compact ? label : undefined}>
+    {!compact && <span role="status">{label}</span>}
+    {skip && <button type="button" className="sidebar-update-apply" id="ade-update-now" aria-label="즉시 업데이트" data-tip={compact ? `${label}\n즉시 업데이트` : undefined} disabled={skipping} onClick={() => {
       setSkipping(true);
       void skip().catch(error => { setSkipping(false); pushError('shell', errorText(error)); });
-    }}><Icon name="update" size={16} />즉시 업데이트</button>}
+    }}><Icon name="update" size={16} />{!compact && '즉시 업데이트'}</button>}
   </div>;
 }
 
@@ -157,7 +173,10 @@ export function AppUpdate({ compact }: { compact: boolean }) {
   }
   if (!status || status.kind === 'error' || status.kind === 'restarting') return null;
   // A remote device draws the countdown at the root (RemoteUpdateLayer), over whatever screen it shows.
-  if (status.kind === 'countdown') return updates ? <RestartCountdown restartAt={status.restartAt} position={status.position} /> : null;
+  if (status.kind === 'countdown') return updates ? <>
+    <RestartCountdown restartAt={status.restartAt} position={status.position} />
+    <RestartNow restartAt={status.restartAt} compact={compact} skip={updates.skipCountdown ? () => updates.skipCountdown!() : null} />
+  </> : null;
   if (status.kind === 'ready') {
     const label = `v${status.version} 업데이트 준비 완료${status.onQuit ? ', 종료 시 적용' : ''}`;
     const apply = updates ? () => updates.apply() : can('app/update') ? () => call('app/update', { force: true }) : null;
