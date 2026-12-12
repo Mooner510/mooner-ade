@@ -335,12 +335,14 @@ const usage = createUsage({ version: appVersion, account: accounts, accountLogin
   return null;
 } });
 const ledger = createUsageLedger({ root: path.join(dataRoot, 'usage-ledger'), deviceId: installationUUID, keyOf: (provider, key) => apiSpend.idOf(provider, key) });
-let terminalShell = '', feedbackAgentTool = true, mcpTrust = {}, idleCompactSetting = { enabled: false, minK: DEFAULT_K };
+// The window's active project (app-state.json), for what runs with no project of its own (a global Command's terminal, its tool list and `ade` steps).
+let activeProjectId = '', terminalShell = '', feedbackAgentTool = true, mcpTrust = {}, idleCompactSetting = { enabled: false, minK: DEFAULT_K };
 // The orchestration mode's app-wide defaults (docs/ORCHESTRATOR.md), as saved in the app settings.
 let orchSettings = orchestrationSettings();
 // How much run history the scheduler keeps (docs/SCHEDULER.md "보관"): the store reads this object on each write, so a change applies at once.
 const schedRetention = { ...RETENTION };
 function applyAppState(state) {
+  activeProjectId = typeof state?.activeProjectId === 'string' ? state.activeProjectId : '';
   if (feedbackAgentTool !== (state?.settings?.feedbackAgentTool !== false)) { feedbackAgentTool = !feedbackAgentTool; applyMcpServers(); }
   terminalShell = typeof state?.settings?.terminalShell === 'string' ? state.settings.terminalShell : '';
   mcpTrust = state?.settings?.mcpTrust ?? {};
