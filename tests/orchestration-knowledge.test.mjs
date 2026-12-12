@@ -215,6 +215,7 @@ test('runner_start and new work in runner_send carry the search answer, and the 
 test('the orchestrator asks the store before picking an agent (knowledge_find) and is told to weigh other companies', async t => {
   assert.match(ORCHESTRATOR_PROMPT, /claude, codex and grok are candidates for every task/);
   assert.match(ORCHESTRATOR_PROMPT, /knowledge_find/);
+  assert.match(ORCHESTRATOR_PROMPT, /Before the runner_start of work that makes, edits or analyses art .*sprites.*always ask the knowledge store \(knowledge_find\)/);
   assert.match(ORCHESTRATOR_PROMPT, /ask the user once/);
   assert.match(ORCHESTRATOR_PROMPT, /low-confidence note is a hint/);
   const r = await orchRig(t);
