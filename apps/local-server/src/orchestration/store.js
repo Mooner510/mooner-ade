@@ -17,7 +17,9 @@ const ID = /^[A-Za-z0-9-]{8,64}$/;
 const title = value => String(value ?? '').replace(/[\r\n\t]+/g, ' ').trim().slice(0, 80);
 export const emptyLedger = () => ({ rev: 0, tasks: [], runners: [], asks: [], reports: [] });
 
-export function createOrchStore({ root, now = Date.now, newId = randomUUID }) {
+// `onTitle(entry)`: an orchestrator's name changed. The name here is the only one: whatever renamed it (the list, its settings, orchestrator_rename,
+// the chat's /rename or its tab, the automatic name), the chat that is its conversation then shows it too (index.js), so the agent bus and every screen read one value.
+export function createOrchStore({ root, now = Date.now, newId = randomUUID, onTitle = () => {} }) {
   const write = serial(), cache = { index: null, configs: new Map(), ledgers: new Map(), seen: new Map() };
   // Called inside the write queue only.
   const loadSeen = async id => {
@@ -91,6 +93,7 @@ export function createOrchStore({ root, now = Date.now, newId = randomUUID }) {
         }
       }
       await saveIndex((await index()).map(item => item.id === id ? next : item));
+      if (next.title !== found.title) { try { onTitle(next); } catch { /* the name is saved; showing it elsewhere is best effort */ } }
       return next;
     }),
     // The record and its ledger; the conversation itself is the caller's to remove (it is a chat of the home project).

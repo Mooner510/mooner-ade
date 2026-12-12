@@ -429,11 +429,14 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
     cursorStorePoll.unref?.();
   };
 
-  const refreshChatTitle = () => {
+  // A name kept elsewhere (an orchestrator's, in the orchestration store) wins over the chat's own titles while it is set: setName.
+  let fixedName = '';
+  const ownChatTitle = () => {
     const kept = retainedEvents();
     const since = kept.findLastIndex(event => event.kind === 'divider');
-    state.chatTitle = resolveChatTitle(state.segmentTitles, segmentUserEvents(kept, since));
+    return resolveChatTitle(state.segmentTitles, segmentUserEvents(kept, since));
   };
+  const refreshChatTitle = () => { state.chatTitle = fixedName || ownChatTitle(); };
   const snapshotMeta = () => ({ configValues: meta.configValues, agent, cwd, worktreePath: meta.worktreePath, configDir: meta.configDir, resumeAt: meta.resumeAt, fork: meta.fork || undefined, sessionId: state.sessionId ?? undefined, model: meta.model, lastModel: state.model ?? undefined, effort: meta.effort, worktree: meta.worktree, addDirs: meta.addDirs, permissionMode: meta.permissionMode, prePlanMode: meta.prePlanMode, sandbox: meta.sandbox ?? undefined, network: meta.network || undefined, runEverything: meta.runEverything || undefined, autoPlan: meta.autoPlan || undefined, planHandoff: meta.planHandoff || undefined, interactiveUi: meta.interactiveUi, fileLinks: meta.fileLinks || undefined, mediaBlocks: meta.mediaBlocks || undefined, colorChips: meta.colorChips || undefined, worktreeGuide: meta.worktreeGuide || undefined, leanContext: meta.leanContext || undefined, sessionAllow: meta.sessionAllow?.length ? meta.sessionAllow : undefined, allowTools: meta.allowTools?.length ? meta.allowTools : undefined, apiCostAdopted: meta.apiCostAdopted || undefined, artifact: meta.artifact || undefined, chrome: meta.chrome || undefined, costBase: typeof state.costUsd === 'number' ? state.costUsd : meta.costBase, auth: meta.auth, lastAuth: meta.lastAuth, account: meta.account, lastAccount: meta.lastAccount, apiCostUsd: meta.apiCostUsd || undefined, limit: meta.limit, idleCompact: typeof meta.idleCompact === 'boolean' ? meta.idleCompact : undefined, compactWindow: Number.isFinite(meta.compactWindow) ? meta.compactWindow : undefined, cliCompact: meta.cliCompact || undefined, writeGuard: Array.isArray(meta.writeGuard) && meta.writeGuard.length ? meta.writeGuard : undefined, worktreeBase: meta.worktreeBase || undefined, busTag: meta.busTag, role: meta.role, orch: meta.orch, adopted: meta.adopted || undefined, tagIn: meta.tagIn, tagSent: meta.tagSent || undefined, packPrompt: meta.packPrompt || undefined, primerDue: meta.primerDue || undefined, title: state.chatTitle }); // the file keeps the running total, so a crash or kill keeps the cost
   // Most calls (every send, every child close) find nothing changed: identical content is not written again. A failed write is forgotten so the next call retries.
   let lastMeta = null;
@@ -703,7 +706,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
         if (onLedger && ledgerKind) void Promise.resolve(onLedger({ file: logFile, projectId, chatId: id, agent, configDir: meta.configDir || '', auth: stamped.auth || (state.apiKey ? 'key' : 'login'), cwd: meta.worktreePath || cwd, sessionId: state.sessionId || meta.sessionId || '', apiKey: state.apiKey ? keyNow() : '', identity: accounts?.identity?.(meta.account) ?? null })).catch(() => {});
       }).catch(reportStorage);
       fold(stamped);
-      if ((stamped.kind === 'session' || stamped.kind === 'result') && state.segmentTitles.custom) void mirrorName(state.segmentTitles.custom);
+      if ((stamped.kind === 'session' || stamped.kind === 'result') && (fixedName || state.segmentTitles.custom)) void mirrorName(fixedName || state.segmentTitles.custom);
     }
     onEvent?.(stamped);
   }
@@ -1577,6 +1580,16 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
       void mirrorName(text);
       return { title: state.chatTitle };
     },
+    // The name kept for this chat outside it (an orchestrator's, orchestration/store.js): what state.chatTitle shows, the bus lists and the agent's own
+    // session is named, whatever the chat's own titles say. '' lets the chat's own title show again.
+    setName(name) {
+      const text = cleanChatTitle(name).slice(0, 80);
+      if (text === fixedName) return;
+      fixedName = text; refreshChatTitle(); publish();
+      if (text) void mirrorName(text);
+    },
+    // The chat's own title (custom, AI or agent title, else its first message), under any name set above.
+    ownTitle() { return ownChatTitle(); },
     // /autocompact: saved like the CLI's own command, so it works while a turn runs.
     async setAutoCompact(value) {
       if (agent !== 'claude') throw fault('CHAT_UNSUPPORTED', 'Auto Compact 창은 Claude 채팅에서만 바꿀 수 있습니다.', 409);

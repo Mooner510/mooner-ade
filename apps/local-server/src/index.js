@@ -616,7 +616,7 @@ async function openChat(project, id, { cwd, agent, defaults }) {
       const chat = project.chats.get(id), dir = chat?.usageDir?.();
       return verifyUsage?.(provider) ?? usage.status(provider, { ...options, project, account: chat?.accountId?.() ?? undefined, ...(dir && { dir }) });
     }, cursorModels: agent === 'cursor' || agent === 'grok' ? dir => { const cache = agent === 'grok' ? grokModels : cursorModels; return cache.bind(cache.key(dir, agentKeys.signature(agent))); } : null,
-    onEvent: event => { if (event.kind === 'tool_result' || event.kind === 'result') wakatime.markAiActivity(); chatEventOut(project, id, event); orchRunners.onChatEvent(project.id, id, event); schedExecutor.onChatEvent(project.id, id, event); orchInbox.onChatEvent(project.id, id, event); orchAutopost.onChatEvent(project.id, id, event); orchArtifacts.onChatEvent(project.id, id, event); if (!project.internal) orchClaims.onChatEvent(project.id, id, event); }, onState: (state, patch) => { broadcast(project, { type: 'chat/state', id, state }, patch && { type: 'chat/state', id, state: patch, patch: true }); if ((state.role === 'runner' || state.role === 'orchestrator') && state.orch) orchGroup.touch(state.orch); if (state.role === 'orchestrator' && state.orch) void orchAutoName.touch(state.orch, state); },
+    onEvent: event => { if (event.kind === 'tool_result' || event.kind === 'result') wakatime.markAiActivity(); chatEventOut(project, id, event); orchRunners.onChatEvent(project.id, id, event); schedExecutor.onChatEvent(project.id, id, event); orchInbox.onChatEvent(project.id, id, event); orchAutopost.onChatEvent(project.id, id, event); orchArtifacts.onChatEvent(project.id, id, event); if (!project.internal) orchClaims.onChatEvent(project.id, id, event); }, onState: (state, patch) => { broadcast(project, { type: 'chat/state', id, state }, patch && { type: 'chat/state', id, state: patch, patch: true }); if ((state.role === 'runner' || state.role === 'orchestrator') && state.orch) orchGroup.touch(state.orch); if (state.role === 'orchestrator' && state.orch) void orchAutoName.touch(state.orch, { chatTitle: project.chats.get(id)?.ownTitle?.() ?? state.chatTitle }); },
     // A runner takes no message while a spending rule of its orchestrator covers it (orchestration/limits.js).
     guard: () => { const chat = project.chats.get(id); return chat?.role?.() === 'runner' ? orchLimits.guard(chat.orch(), id) : undefined; },
     prepare: chatLaunchFiles(dataRoot, { schedHint: async folders => schedulerHint(await schedStore.list(), folders), schedRoot: path.join(dataRoot, 'scheduler') }), recover: () => checkAgents({ force: true }), defaults, chatText, onPlanHandoff: input => handOffPlan(project, id, input),
@@ -689,7 +689,9 @@ function tellSettings(changed) {
 // ---- the orchestration mode (docs/ORCHESTRATOR.md) ----
 // The orchestrators' own chats live in one internal project whose folder is ADE's (`<dataRoot>/orchestration/home`); each chat runs in its own
 // empty subfolder. Everything else about an orchestrator is in the store.
-const orchStore = createOrchStore({ root: path.join(dataRoot, 'orchestration') });
+// An orchestrator's name is the store's alone; its chat (if open) shows it as its title, so the agent bus and every screen read the same name.
+const orchStore = createOrchStore({ root: path.join(dataRoot, 'orchestration'),
+  onTitle: entry => { const home = [...projects.values()].find(project => project.internal); home?.chats.get(entry.chatId)?.setName?.(entry.title); } });
 async function orchHome() {
   await fs.mkdir(orchStore.homeRoot, { recursive: true, mode: 0o700 });
   return openProject(orchStore.homeRoot, { internal: true });
@@ -737,6 +739,7 @@ const orchHost = {
     const { model, effort } = orchSettings.model.agent === entry.agent ? orchSettings.model : { model: '', effort: 'high' };
     const chat = await openChat(home, entry.chatId, { cwd, agent: entry.agent, defaults: { ...defaults, ...(model && { model }), effort, auth: agentKeys.authOf(entry.agent, account), account } });
     await chat.setRole('orchestrator', entry.id);
+    chat.setName((await orchStore.get(entry.id))?.title ?? entry.title);
     await moveOffLegacyModel(entry, chat).catch(() => {});
     return chat;
   }),
@@ -2349,6 +2352,8 @@ async function route(action, input, project, plugin = null) {
     case 'chat/rename': {
       const chat = project.chats.get(input.id);
       if (!chat) throw fault('NOT_FOUND', '채팅을 찾을 수 없습니다.', 404);
+      // An orchestrator's chat (/rename, its tab's 이름 바꾸기) renames the orchestrator: one name, kept in the store (orchStore onTitle shows it here).
+      if (chat.role?.() === 'orchestrator' && chat.orch?.()) { await orchStore.update(chat.orch(), { title: text(input.title, '이름', 200) }); orchChanged(); return { title: chat.state().chatTitle }; }
       return chat.rename(text(input.title, '이름', 200));
     }
     case 'chat/autocompact': {
