@@ -8,7 +8,8 @@ import { can } from '../transport';
 import { ApprovalCard, CwdContext } from '../ChatPane';
 import type { Settings } from '../Editor';
 import { Icon, IconButton } from '../Icon';
-import { ChatUiContext } from '../UiFrame';
+import { ChatSurface } from '../ChatSurface';
+import { useOrchSource } from './sources';
 import { useFlip, usePresence, type Present } from './motion';
 import { PurgeButton } from './Closed';
 import { aboutTask, Command, Evidence, FactTiles, isTyping, LinkChips, Prose, Reply, speakAbout } from './Rich';
@@ -305,7 +306,6 @@ export const TurnCard = memo(function TurnCard(props: CardProps) {
   // A result has no runner of its own on the turn: its task's last runner wrote it (the orchestrator's home project may not read files: `ide/resolve` is refused there).
   const taskRunner = [...(turn.task?.runnerIds ?? [])].reverse().find(id => board.runners.some(item => item.id === id));
   const runnerId = turn.runnerId ?? (ask?.from.kind === 'runner' ? ask.from.id : undefined) ?? taskRunner, runner = runnerId ? board.runners.find(item => item.id === runnerId) : undefined;
-  const projectId = runner?.projectId ?? '', chatId = runner?.chatId ?? orch.chatId, label = settings.chatFileChipLabel;
-  const chat = useMemo(() => ({ projectId, chatId, enabled: settings.interactiveUi, fileChipLabel: label, sendTo: orch.chatId }), [projectId, chatId, settings.interactiveUi, label, orch.chatId]);
-  return <ChatUiContext.Provider value={chat}><Card {...props} /></ChatUiContext.Provider>;
+  const home = useOrchSource(orch), source = runner ? { projectId: runner.projectId, chatId: runner.chatId } : home;
+  return <ChatSurface source={source} settings={settings} sendTo={orch.chatId}><Card {...props} /></ChatSurface>;
 });

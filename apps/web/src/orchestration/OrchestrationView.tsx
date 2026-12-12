@@ -22,6 +22,8 @@ import { HudStream } from './HudStream';
 import { hudNext, type HudExchange } from './hud';
 import { useFileChips, useLinkChips } from './chips';
 import { useChatCtx } from './chat-ctx';
+import { ChatSurface } from '../ChatSurface';
+import { HomeProject } from './sources';
 import { can, isRemote } from '../transport';
 import { reportSeen } from '../seen';
 import { useInbox } from './Inbox';
@@ -302,7 +304,7 @@ export const OrchestrationView = memo(function OrchestrationView({ active, hub, 
   const shownSent = current ? sent[current.id] ?? null : null, shownHud = current ? hud[current.id] ?? null : null;
   // Where the message in the stream went: only for the message just sent from here (the receipt follows that one).
   const where = shownSent?.mine && !shownSent.past && shownHud ? receiptWords(receiptOf(shownSent, topics, orchStatus === 'working')) : '';
-  return <section className="orch" hidden={!active} aria-label="오케스트레이션" data-feedback-region="오케스트레이션" style={{ '--chat-font': `${settings.chatFontSize}px` } as React.CSSProperties}>
+  return <HomeProject.Provider value={homeId}><section className="orch" hidden={!active} aria-label="오케스트레이션" data-feedback-region="오케스트레이션" style={{ '--chat-font': `${settings.chatFontSize}px` } as React.CSSProperties}>
     {mobile ? <header className="orch-mhead">
       <IconButton icon="panelLeft" className="bar-icon mobile-menu" label="오케스트레이터 목록" tip="header" onClick={() => setDrawer(open => !open)} />
       <strong className="orch-mhead-title">{current?.title ?? '오케스트레이션'}</strong>
@@ -337,7 +339,8 @@ export const OrchestrationView = memo(function OrchestrationView({ active, hub, 
       {slots.top && current && !history && createPortal(<>
         {/* The piece of work open beside the canvas, named over the composer, with the way to say something about it (the composer's own "이 일에 대해 말하기"). */}
         {peekTopic && <p className="sp-talk"><span>「{peekTopic.title}」</span>{can('chat/send') && <button type="button" onClick={() => say(current, `「${peekTopic.title}」 `)}>이 일에 대해 말하기</button>}</p>}
-        <HudStream item={shownHud} where={where} active={active} onChange={changeHud} onOpen={openHistory} /></>, slots.top)}
+        {/* The orchestrator's answer, read in its chat as the conversation reads it (pictures, file chips, ui fences). */}
+        <ChatSurface source={home} settings={settings}><HudStream item={shownHud} where={where} active={active} onChange={changeHud} onOpen={openHistory} /></ChatSurface></>, slots.top)}
       {slots.lead && current && createPortal(<HistoryChip open={history} controls={talkId} onClick={history ? closeHistory : openHistory} />, slots.lead)}
       {/* A piece of work opened from the canvas: the topic's own screen in a drawer beside it (the runner's drawer's shape and ways to close). */}
       {peekTopic && board && current && <aside className="orch-drawer orch-panel sp-peek" role="complementary" aria-label={`작업 ${peekTitle}`} {...topicTint(peekTopic)}>
@@ -352,13 +355,13 @@ export const OrchestrationView = memo(function OrchestrationView({ active, hub, 
         <aside className="orch-drawer orch-panel" {...(showPanel.kind === 'task' ? taskTint(board.runners, showPanel.task.id) : {})} role="complementary" aria-label={showPanel.kind === 'task' ? '작업 상세' : showPanel.kind === 'reports' ? '보고서 모음' : '프로젝트 상세'} data-leaving={!panel || undefined} inert={!panel || undefined}>
           {showPanel.kind === 'reports' ? <ReportCenter board={board} onOpen={(taskId, reportId) => openTask(taskId, reportId || undefined)} onClose={closeDetail} />
             : showPanel.kind === 'task' ? <TaskDetail key={showPanel.task.id} board={board} task={showPanel.task} onRunner={readRunner} onClose={closeDetail} ask={ask}><TaskReports board={board} task={showPanel.task} focus={open?.kind === 'task' ? open.report : undefined} home={home} settings={settings} onDiffLayout={setDiffLayout} /></TaskDetail>
-            : <ProjectDetail key={showPanel.project.root} board={board} project={showPanel.project} onClose={closeDetail} report={report} />}
+            : <ProjectDetail key={showPanel.project.root} board={board} project={showPanel.project} settings={settings} onClose={closeDetail} report={report} />}
         </aside>
       </>}
     </div>}
     {state && current && <OrchStatusBar orch={current} board={board} active={active} colors={settings.usageColors} usageStyle={settings.usageStyle} usageShown={settings.usageShown} claudeSession={settings.claudeSession} />}
     {creating && state && list.length > 0 && <NewOrchestrator projects={projects} devFolders={devFolders} onDevFolders={saveDevFolders} onDone={id => { setCreating(false); if (id) onSelect(id); }} onCancel={() => setCreating(false)} report={report} />}
     {quick && createPortal(<QuickInput key={quick.key} request={quick.request} onClose={() => setQuick(now => now?.key === quick.key ? null : now)} />, document.body)}
-  </section>;
+  </section></HomeProject.Provider>;
 });
 

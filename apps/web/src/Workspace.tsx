@@ -33,10 +33,10 @@ import { FileBuffer, type FileLocation } from './file-buffer';
 import { loadSpec } from './git-graph';
 import { OPEN_DIFF_EVENT } from './TurnChanges';
 import { Dropdown, Modal, type Ask, type GitState } from './views';
-import { copyText } from './toast';
 import { refusePinnedClose, togglePin } from './tab-pin';
 import { useLinkChips } from './orchestration/chips';
-import { byLastUsed, FILE_EVENT, ideIcon, ideList, lastIde, rememberIde, type IdeInfo, type OpenTarget } from './ide-open';
+import { FILE_EVENT, type OpenTarget } from './ide-open';
+import { editorsHere, openFileTarget, type Resolved } from './file-open';
 import { errorLog } from './errors';
 import { FeedbackPanel } from './FeedbackPanel';
 import { FeedbackCapture } from './FeedbackCapture';
@@ -427,36 +427,18 @@ export const Workspace = memo(forwardRef<WorkspaceHandle, WorkspaceProps>(functi
 
   // Chat chips, the sidebar picker and the project tree share the same open menu.
   // Like a link, only the visible project answers a click.
+  // The menu is the orchestration screen's too (file-open.ts); a chat's chip always asks where (no `direct`).
   const askOpen = async (target: OpenTarget) => {
-    // A remote device cannot see this computer's screen: its editors, browser, default program and file manager would open out of sight, so only ADE (here) and the path are offered.
-    type Resolved = { path: string; missing?: boolean; open?: { browser: boolean; program: boolean }; editor?: { file: string; folder?: string } };
-    const [{ ides, fileManager }, { path, editor, open, missing }] = await Promise.all([
-      isRemote ? { ides: [] as IdeInfo[], fileManager: '' } : ideList().catch(() => ({ ides: [] as IdeInfo[], fileManager: '파일 관리자' })),
-      // A device paired for viewing may not ask the PC to find the file (`ide/resolve`): the menu then only offers the path.
-      can('ide/resolve') ? call<Resolved>('ide/resolve', { path: target.path, chatId: target.chatId, editor: !target.folder })
-        : Promise.resolve<Resolved>({ path: target.path })
-    ]);
-    const inAde = editor?.file && !readOnly && can('files/read') && (!editor.folder || !isRemote) ? editor : undefined;
-    const last = lastIde(), where = target.line ? `${path}:${target.line}` : path, kind = target.folder ? '폴더를' : '파일을';
-    if (missing) { if (await pick(`알 수 없는 ${target.folder ? '폴더' : '파일'}이에요. 이 경로에 없습니다.\n${path}`, [{ id: 'copy', label: '경로 복사', icon: 'copy' }, { id: 'cancel', label: '취소' }]) === 'copy') copyText(path); return; }
-    const choice = await pick(`${kind} 열까요?
-${where}`, [
-      ...(inAde ? [{ id: 'ade', label: 'ADE에서 열기', icon: 'fileOpen' as const, divider: true }] : []),
-      ...byLastUsed(ides).map(ide => ({ id: `ide:${ide.id}`, label: `${ide.label}에서 열기`, icon: ideIcon(ide), ...(ide.id === last && { detail: '마지막 사용' }) })),
-      ...(!isRemote && open?.browser ? [{ id: 'browser', label: '브라우저에서 열기', icon: 'globe' as const }] : []),
-      ...(!isRemote && open?.program ? [{ id: 'default', label: '기본 프로그램으로 열기', icon: 'externalLink' as const }] : []),
-      ...(!isRemote ? [{ id: 'files', label: `${fileManager}에서 ${target.folder ? '폴더' : '위치'} 열기`, icon: 'folderOpen' as const }] : []),
-      { id: 'copy', label: '경로 복사', icon: 'copy' }, { id: 'cancel', label: '취소' }]);
-    if (choice === 'ade' && inAde) {
-      const location = { line: target.line, column: target.column };
-      if (inAde.folder) await onOpenExternalFile(inAde.folder, inAde.file, location);
-      else openProjectFile(inAde.file, location, true);
-    } else if (choice === 'copy') copyText(path);
-    else if (choice === 'files' || choice === 'browser' || choice === 'default' || choice?.startsWith('ide:')) {
-      const ide = choice.startsWith('ide:') ? choice.slice(4) : choice;
-      if (choice.startsWith('ide:')) rememberIde(ide);
-      await call('ide/open', { ide, path, line: target.line, column: target.column, chatId: target.chatId });
-    }
+    const editors = editorsHere();
+    // A device paired for viewing may not ask the PC to find the file (`ide/resolve`): the menu then only offers the path.
+    const resolved = can('ide/resolve') ? await call<Resolved>('ide/resolve', { path: target.path, chatId: target.chatId, editor: !target.folder }) : { path: target.path };
+    const { editor } = resolved as Resolved, ade = editor?.file && !readOnly && can('files/read') && (!editor.folder || !isRemote) ? editor : undefined;
+    await openFileTarget({ target, resolved, pick, editors, openWith: ide => call('ide/open', { ide, path: resolved.path, line: target.line, column: target.column, chatId: target.chatId }),
+      inAde: ade && (async () => {
+        const location = { line: target.line, column: target.column };
+        if (ade.folder) await onOpenExternalFile(ade.folder, ade.file, location);
+        else openProjectFile(ade.file, location, true);
+      }) });
   };
   const askOpenRef = useRef(askOpen); askOpenRef.current = askOpen;
   useEffect(() => {

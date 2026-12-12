@@ -4,10 +4,11 @@
 import { useEffect, useRef } from 'react';
 import { api } from '../api';
 import { COLOR_COPY_EVENT, colorCopyFormats, type ColorCopyTarget } from '../color-chip';
-import { byLastUsed, FILE_EVENT, ideIcon, ideList, lastIde, rememberIde, type IdeInfo, type OpenTarget } from '../ide-open';
+import { FILE_EVENT, type OpenTarget } from '../ide-open';
+import { offerCopy, openFileTarget, type Resolved } from '../file-open';
 import type { QuickItem } from '../QuickInput';
 import { copyText } from '../toast';
-import { isRemote } from '../transport';
+import { LINK_EVENT } from '../ExternalLink';
 
 type Pick = (title: string, items: QuickItem[]) => Promise<string | null>;
 
@@ -35,8 +36,8 @@ export function useLinkChips(isActive: () => boolean, pick: Pick) {
         if (format) copyText(format.detail);
       });
     };
-    window.addEventListener('ade:link', onLink); window.addEventListener(COLOR_COPY_EVENT, onColor);
-    return () => { window.removeEventListener('ade:link', onLink); window.removeEventListener(COLOR_COPY_EVENT, onColor); };
+    window.addEventListener(LINK_EVENT, onLink); window.addEventListener(COLOR_COPY_EVENT, onColor);
+    return () => { window.removeEventListener(LINK_EVENT, onLink); window.removeEventListener(COLOR_COPY_EVENT, onColor); };
   }, []);
 }
 
@@ -49,28 +50,15 @@ export function useFileChips(isActive: () => boolean, projectOf: (target: OpenTa
   useEffect(() => {
     const open = async (target: OpenTarget) => {
       const { pick, projectOf } = live.current, where = projectOf(target), kind = target.folder ? '폴더를' : '파일을';
-      const ask = (here: NonNullable<typeof where>) => api<{ path: string; missing?: boolean; base?: string; editor?: { file: string; folder?: string }; open?: { browser: boolean; program: boolean } }>('ide/resolve', { projectId: here.projectId, path: target.path, chatId: here.chatId, editor: !target.folder });
+      const ask = (here: NonNullable<typeof where>) => api<Resolved>('ide/resolve', { projectId: here.projectId, path: target.path, chatId: here.chatId, editor: !target.folder });
       // The runner's project may not be open on this computer's server (after a restart): open it, then ask once more.
       const resolved = where ? await ask(where).catch(async () => where.root ? api('project/open', { path: where.root }).then(() => ask(where), () => null) : null) : null;
-      if (!where || !resolved) { if (await pick(`${kind} 열 수 없어요.\n${target.path}`, [{ id: 'copy', label: '경로 복사', icon: 'copy' }, { id: 'cancel', label: '취소' }]) === 'copy') copyText(target.path); return; }
-      if (resolved.missing) { if (await pick(`알 수 없는 ${target.folder ? '폴더' : '파일'}이에요. 이 경로에 없습니다.\n${resolved.path}`, [{ id: 'copy', label: '경로 복사', icon: 'copy' }, { id: 'cancel', label: '취소' }]) === 'copy') copyText(resolved.path); return; }
-      const adeFolder = resolved.editor ? resolved.editor.folder ?? resolved.base : undefined, openInAde = live.current.inAde && adeFolder && resolved.editor ? live.current.inAde : undefined;
-      // A click opens the file in ADE at once (Shift or Alt asks where, like the chat's chip): the menu stays for a folder, a file ADE cannot read and a remote device.
-      if (openInAde && resolved.editor && adeFolder && !target.menu && !target.folder && !isRemote) { await openInAde(adeFolder, resolved.editor.file, { line: target.line, column: target.column }); return; }
-      const { ides, fileManager } = isRemote ? { ides: [] as IdeInfo[], fileManager: '' } : await ideList().catch(() => ({ ides: [] as IdeInfo[], fileManager: '파일 관리자' })), last = lastIde();
-      const choice = await pick(`${kind} 열까요?\n${target.line ? `${resolved.path}:${target.line}` : resolved.path}`, [
-        ...(openInAde ? [{ id: 'ade', label: 'ADE에서 열기', icon: 'fileOpen' as const, divider: true }] : []),
-        ...byLastUsed(ides).map(ide => ({ id: `ide:${ide.id}`, label: `${ide.label}에서 열기`, icon: ideIcon(ide), ...(ide.id === last && { detail: '마지막 사용' }) })),
-        ...(!isRemote && resolved.open?.browser ? [{ id: 'browser', label: '브라우저에서 열기', icon: 'globe' as const }] : []),
-        ...(!isRemote && resolved.open?.program ? [{ id: 'default', label: '기본 프로그램으로 열기', icon: 'externalLink' as const }] : []),
-        ...(!isRemote ? [{ id: 'files', label: `${fileManager}에서 ${target.folder ? '폴더' : '위치'} 열기`, icon: 'folderOpen' as const }] : []), { id: 'copy', label: '경로 복사', icon: 'copy' }, { id: 'cancel', label: '취소' }]);
-      if (choice === 'copy') copyText(resolved.path);
-      else if (choice === 'ade' && openInAde && resolved.editor && adeFolder) await openInAde(adeFolder, resolved.editor.file, { line: target.line, column: target.column });
-      else if (choice === 'files' || choice === 'browser' || choice === 'default' || choice?.startsWith('ide:')) {
-        const ide = choice.startsWith('ide:') ? choice.slice(4) : choice;
-        if (choice.startsWith('ide:')) rememberIde(ide);
-        await api('ide/open', { projectId: where.projectId, ide, path: resolved.path, line: target.line, column: target.column, chatId: where.chatId });
-      }
+      if (!where || !resolved) return offerCopy(pick, `${kind} 열 수 없어요.\n${target.path}`, target.path);
+      const adeFolder = resolved.editor ? resolved.editor.folder ?? resolved.base : undefined, openInAde = live.current.inAde, file = resolved.editor?.file;
+      // A click opens the file in ADE at once (Shift or Alt asks where): the menu stays for a folder, a file ADE cannot read and a remote device (file-open.ts).
+      await openFileTarget({ target, resolved, pick, direct: true,
+        inAde: openInAde && adeFolder && file ? () => openInAde(adeFolder, file, { line: target.line, column: target.column }) : undefined,
+        openWith: ide => api('ide/open', { projectId: where.projectId, ide, path: resolved.path, line: target.line, column: target.column, chatId: where.chatId }) });
     };
     const onFile = (event: Event) => {
       const target = (event as CustomEvent<OpenTarget>).detail;

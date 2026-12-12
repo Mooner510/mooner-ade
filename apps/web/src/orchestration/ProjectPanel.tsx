@@ -6,6 +6,8 @@ import { api, basename } from '../api';
 import { can } from '../transport';
 import { Icon, IconButton } from '../Icon';
 import { Markdown } from '../Markdown';
+import { ChatSurface, type ChatSource } from '../ChatSurface';
+import type { Settings } from '../Editor';
 import { chipPaths } from './chip-paths';
 import type { Board, BoardClaim, BoardProject } from './store';
 import type { ContextMode } from './settings';
@@ -33,7 +35,14 @@ export const ProjectList = memo(function ProjectList({ board, selected, onSelect
 type ProjectMode = ContextMode | 'inherit';
 const MODES: { id: ProjectMode; label: string; tip: string }[] = [{ id: 'inherit', label: '전체 설정', tip: '설정 > 오케스트레이션의 맥락 묶음을 따릅니다' }, { id: 'off', label: '끔', tip: '예전 방식 그대로: 작업의 맥락 없이 시작하고, 일하는 러너에게 보낸 말은 바로 끼어듭니다' }, { id: 'auto', label: '자동', tip: '우편함, 작업의 맥락, 이어 쓸지 새로 띄울지 조언' }, { id: 'pack', label: '묶음', tip: '자동에 더해 새로 띄울 러너를 이유 없이 이어 보내지 못하게 하고 같은 폴더는 차례로 돌립니다' }];
 type Saved = { root: string; notes: string; worktree: Rule; contextMode?: ProjectMode };
-export const ProjectDetail = memo(function ProjectDetail({ board, project, onClose, report }: { board: Board; project: BoardProject; onClose(): void; report(cause: unknown): void }) {
+// The notes are the runners' words about this project: read in the chat of its latest runner, so a relative path opens and a picture shows (ChatSurface).
+const notesSource = (board: Board, root: string): ChatSource | null => {
+  const key = (path: string) => path.replace(/\\/g, '/').replace(/\/+$/, ''), here = key(root);
+  const runner = board.runners.filter(item => key(item.root) === here).sort((a, b) => (b.lastTurnAt ?? b.startedAt) - (a.lastTurnAt ?? a.startedAt))[0];
+  return runner ? { projectId: runner.projectId, chatId: runner.chatId } : null;
+};
+
+export const ProjectDetail = memo(function ProjectDetail({ board, project, settings, onClose, report }: { board: Board; project: BoardProject; settings: Settings; onClose(): void; report(cause: unknown): void }) {
   const [saved, setSaved] = useState<Saved | null>(null), [draft, setDraft] = useState<string | null>(null), [busy, setBusy] = useState(false), turn = useRef(0);
   // Read again when a runner or the orchestrator changed the notes (their length is on the board), unless the user is editing them.
   useEffect(() => {
@@ -72,7 +81,7 @@ export const ProjectDetail = memo(function ProjectDetail({ board, project, onClo
             : <span className="orch-actions"><button type="button" className="secondary" disabled={busy} onClick={() => setDraft(null)}>취소</button><button type="button" className="primary" disabled={busy || draft.length > NOTES_MAX} onClick={save}>저장</button></span>}
         </header>
         {draft !== null ? <textarea className="orch-notes-edit" aria-label="프로젝트 메모" value={draft} maxLength={NOTES_MAX} autoFocus spellCheck={false} onChange={event => setDraft(event.target.value)} onKeyDown={event => { if ((event.metaKey || event.ctrlKey) && event.key === 's') { event.preventDefault(); save(); } }} />
-          : saved?.notes.trim() ? <div className="orch-notes-text"><Markdown text={chipPaths(saved.notes)} assistantReply /></div> : <p className="orch-muted">{saved ? '아직 메모가 없어요. 러너가 일하며 알아낸 것을 여기에 남깁니다.' : ''}</p>}
+          : saved?.notes.trim() ? <div className="orch-notes-text"><ChatSurface source={notesSource(board, project.root)} settings={settings}><Markdown text={chipPaths(saved.notes)} assistantReply /></ChatSurface></div> : <p className="orch-muted">{saved ? '아직 메모가 없어요. 러너가 일하며 알아낸 것을 여기에 남깁니다.' : ''}</p>}
       </section>
       {claims.length > 0 && <section className="orch-claims" aria-label="선점"><header><h3 title="러너가 고치기 전에 알린 파일과 폴더예요. 다른 러너는 이곳을 피합니다. 일이 멈췄는데 남아 있으면 풀어 주세요">고치는 중인 파일</h3><small>{claims.length}</small></header>
         <ul>{claims.map(claim => <li key={claim.id} data-mine={claim.mine || undefined}>

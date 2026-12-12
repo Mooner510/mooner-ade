@@ -3,13 +3,16 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../api';
 import { speak } from './speak';
+import { copyText } from '../toast';
 import type { DiffLayoutChoice, Settings } from '../Editor';
 import { Icon } from '../Icon';
 import { Markdown } from '../Markdown';
 import { chipPaths } from './chip-paths';
 import { ReportBlocks } from './ReportBlocks';
+import { reportSource, useOrchSource } from './sources';
 import { useReport } from './ReportViewer';
 import { findReport, findTask, openItem, type Board, type Fact, type Link, type Orchestrator } from './store';
+import { ExternalLink } from '../ExternalLink';
 
 // A chip per link that leads somewhere: a page opens through the app's own "open external link?" dialog, a report or a task opens in place. A link to something
 // that is gone from the board shows no chip.
@@ -17,7 +20,7 @@ export function LinkChips({ links, board, orch }: { links?: readonly Link[]; boa
   const shown = (links ?? []).filter(link => link.url || (link.report && findReport(board, link.report)) || (link.task && findTask(board, link.task)));
   if (!shown.length) return null;
   return <div className="tp-chips-row" role="group" aria-label="바로 가기">{shown.map((link, index) => link.url
-    ? <a key={index} className="tp-lk" href={link.url} rel="noreferrer noopener" onClick={event => { event.preventDefault(); window.dispatchEvent(new CustomEvent('ade:link', { detail: link.url })); }}>{link.label}<Icon name="externalLink" size={12} /></a>
+    ? <ExternalLink key={index} className="tp-lk" href={link.url}>{link.label}<Icon name="externalLink" size={12} /></ExternalLink>
     : <button key={index} type="button" className="tp-lk" data-in="" onClick={() => openItem({ orchId: orch?.id, report: link.report, task: link.task })}>{link.label}<Icon name="chevronRight" size={12} /></button>)}</div>;
 }
 
@@ -26,10 +29,10 @@ export function FactTiles({ facts }: { facts?: readonly Fact[] }) {
   return <div className="tp-tiles">{facts.map((fact, index) => <div key={index} className="tp-tile" data-tone={fact.tone}><small>{fact.label}</small><b>{fact.value}</b>{fact.sub && <small>{fact.sub}</small>}</div>)}</div>;
 }
 
-// A command in a box with a button that copies it: never a command lost in a sentence.
+// A command in a box with a button that copies it: never a command lost in a sentence. Copied as the chat copies a code block (copyText: the desktop's
+// clipboard, a remote device's own, and a toast that says it worked or not); the browser's clipboard alone is missing on a phone over plain http.
 export function Command({ text }: { text: string }) {
-  const [copied, setCopied] = useState(false);
-  return <code className="tp-cmd"><span>{text}</span><button type="button" onClick={() => { void navigator.clipboard?.writeText(text).then(() => { setCopied(true); setTimeout(() => setCopied(false), 1200); }, () => {}); }}>{copied ? '복사됨' : '복사'}</button></code>;
+  return <code className="tp-cmd"><span>{text}</span><button type="button" onClick={() => copyText(text)}>복사</button></code>;
 }
 
 // Blocks of a report (pictures, numbers, a diff) drawn inside a card: what the asker put there to be seen, so the user need not look it up.
@@ -37,17 +40,19 @@ export function Command({ text }: { text: string }) {
 // first, not its process).
 // `noText`: only what shows (numbers, pictures, a diff, an app): a result's card says its conclusion in its own lines, so a report's prose named as
 // evidence (the conclusion again, the grounds at length: one real card ran to 6,600 pixels) stays in the report, a chip away.
-export function Evidence({ board, orch, evidence, settings, onDiffLayout, noText }: { board: Pick<Board, 'id' | 'reports'>; orch: Pick<Orchestrator, 'id' | 'chatId'>; evidence: { report: string; blocks: number[] | 'auto' }; settings: Settings; onDiffLayout?(layout: DiffLayoutChoice): void; noText?: boolean }) {
+export function Evidence({ board, orch, evidence, settings, onDiffLayout, noText }: { board: Pick<Board, 'id' | 'reports' | 'runners'>; orch: Pick<Orchestrator, 'id' | 'chatId'>; evidence: { report: string; blocks: number[] | 'auto' }; settings: Settings; onDiffLayout?(layout: DiffLayoutChoice): void; noText?: boolean }) {
   const head = findReport(board, evidence.report), { report } = useReport(orch.id, head ?? { id: '', taskId: '', title: '', by: { kind: 'orchestrator' }, createdAt: 0, updatedAt: 0, blocks: 0 }, Boolean(head));
   const picked = useMemo(() => {
     if (!report || !head) return null;
     const open = report.blocks.filter(block => !block.fold), blocks = evidence.blocks === 'auto' ? (['metrics', 'media'] as const).flatMap(type => open.filter(block => block.type === type).slice(0, 1)) : evidence.blocks.map(number => report.blocks[number - 1]);
     return { ...report, blocks: blocks.filter(block => block && !(noText && block.type === 'text')).map(block => ({ ...block, fold: undefined })) };
   }, [report, head, evidence.blocks, noText]);
+  // Read in the chat that wrote the report (a runner's text names files of its own project), as the task's reports are (ReportViewer).
+  const home = useOrchSource(orch), author = head ? reportSource(board, head.by, home) : home;
   if (!picked?.blocks.length) return null;
   // Several pictures to choose between sit side by side (each opens large on a click), not one under another in a box that scrolls.
   const pics = picked.blocks.filter(block => block.type === 'media').length;
-  return <div className="tp-evidence" data-pics={pics > 1 ? pics : undefined}><ReportBlocks orchId={orch.id} report={picked} author={{ projectId: '', chatId: orch.chatId }} sendTo={orch.chatId} settings={settings} onDiffLayout={onDiffLayout ?? (() => {})} /></div>;
+  return <div className="tp-evidence" data-pics={pics > 1 ? pics : undefined}><ReportBlocks orchId={orch.id} report={picked} author={author} sendTo={orch.chatId} settings={settings} onDiffLayout={onDiffLayout ?? (() => {})} /></div>;
 }
 
 // A line of text for the user's own words, the same on a question, a notice, a new result and one already checked: what is written goes with the thing it is about,

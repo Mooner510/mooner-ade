@@ -4,6 +4,7 @@ import { closeAll, PopupMenu, type MenuEntry } from './GitMenu';
 import { clampZoom, IMAGE_ZOOM_HOME, isZoomed, wheelFactor, zoomAt, zoomView, type ImageZoom } from './image-zoom';
 import { isMobile } from './mobile';
 import { copyText, toast, toastCopied, toastFailed } from './toast';
+import { openLink } from './ExternalLink';
 
 // Right-click menu of a picture or video in a chat (the inline media, a sent or attached picture, and their enlarged view): copy, save, save as.
 // The page may not fetch a remote https file (connect-src 'self'), so such a source can only be opened or have its address copied.
@@ -53,7 +54,7 @@ async function saveAs(target: Target) {
 }
 
 const items = (target: Target): MenuEntry[] => isRemoteUrl(target.source) ? [
-  { label: '원본 열기', icon: 'externalLink', run: () => window.dispatchEvent(new CustomEvent('ade:link', { detail: target.source })) },
+  { label: '원본 열기', icon: 'externalLink', run: () => openLink(target.source) },
   { label: '링크 복사', icon: 'link', run: () => copyText(target.source) }
 ] : [
   target.kind === 'image' && { label: '이미지 복사', icon: 'copy', run: () => void copyImage(target) },

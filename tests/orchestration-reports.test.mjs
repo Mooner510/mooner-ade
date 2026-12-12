@@ -224,6 +224,9 @@ test('a report is drawn with the chat\'s own parts, and its clicks are answered 
   assert.match(workspace, /useLinkChips\(\(\) => refs\.active\.current, pick\);/); assert.ok(!workspace.includes("addEventListener('ade:link'"));
   assert.match(view, /useLinkChips\(\(\) => front\.current\.active, pick\);/); assert.match(view, /useFileChips\(\(\) => front\.current\.active,/);
   assert.match(chips, /if \(!live\.current\.isActive\(\) \|\| typeof uri !== 'string'\) return;/);
+  // One menu for a file chip (file-open.ts); the click itself differs: the board opens in ADE at once, a chat asks.
+  assert.match(chips, /openFileTarget\(\{ target, resolved, pick, direct: true,/); assert.match(workspace, /await openFileTarget\(\{ target, resolved, pick, editors,/);
+  assert.ok(!/byLastUsed|ideIcon/.test(chips + workspace), 'the menu is not built twice');
 });
 
 test('the orchestrator can discover task reports and read their full text in bounded pages', async t => {

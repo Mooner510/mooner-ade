@@ -5,6 +5,7 @@ import { api } from '../api';
 import type { DiffLayoutChoice, Settings } from '../Editor';
 import { Icon, IconButton } from '../Icon';
 import { ReportBlocks } from './ReportBlocks';
+import { reportSource } from './sources';
 import { isUnread, markAllRead, markRead, reportRows, useReadMap } from './report-read';
 import { STATUS_LABEL } from './Board';
 import type { Board, OrchTask, Report, ReportHead } from './store';
@@ -51,8 +52,7 @@ export const TaskReports = memo(function TaskReports({ board, task, home, settin
   useEffect(() => { if (focus) setToggled(previous => ({ ...previous, [focus]: true })); }, [focus]);
   if (!heads.length) return null;
   return <section className="orch-reports" aria-label="보고서">{heads.map((head, index) => {
-    const by = head.by, runner = by.kind === 'runner' ? board.runners.find(item => item.id === by.id) : undefined;
-    return <ReportCard key={head.id} orchId={board.id} head={head} open={toggled[head.id] ?? index === 0} focus={focus === head.id} onToggle={toggle} author={runner ? { projectId: runner.projectId, chatId: runner.chatId } : home} sendTo={home.chatId} settings={settings} onDiffLayout={onDiffLayout} />;
+    return <ReportCard key={head.id} orchId={board.id} head={head} open={toggled[head.id] ?? index === 0} focus={focus === head.id} onToggle={toggle} author={reportSource(board, head.by, home)} sendTo={home.chatId} settings={settings} onDiffLayout={onDiffLayout} />;
   })}</section>;
 });
 
