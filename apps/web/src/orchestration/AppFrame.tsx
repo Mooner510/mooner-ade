@@ -7,12 +7,13 @@ import { memo, useState } from 'react';
 import { Icon, IconButton } from '../Icon';
 import { copyText } from '../toast';
 import { isRemote } from '../transport';
+import { openLink } from '../ExternalLink';
 
 const framed = () => !isRemote && 'credentialless' in HTMLIFrameElement.prototype;
 
 export const AppFrame = memo(function AppFrame({ url, title }: { url: string; title?: string }) {
   const [turn, setTurn] = useState(0), label = title || '실행 중인 앱', where = url.replace(/^http:\/\//, '').replace(/\/$/, '');
-  const open = () => window.dispatchEvent(new CustomEvent('ade:link', { detail: url }));
+  const open = () => openLink(url);
   return <figure className="orch-app">
     <figcaption><Icon name="globe" size={13} /><b>{label}</b><small data-tip-overflow="">{where}</small>
       {framed() && <IconButton icon="refresh" label="새로고침" onClick={() => setTurn(value => value + 1)} />}

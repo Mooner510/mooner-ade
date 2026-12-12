@@ -29,6 +29,7 @@ import { hintCandidates } from './tips';
 import { useTipNotice } from './use-notice';
 import { CodeBlock, inline, LiveMarkdown, Markdown } from './Markdown';
 import { ChatUiContext } from './UiFrame';
+import { useChatUi } from './ChatSurface';
 import { useReadMap } from './orchestration/report-read';
 import { OPEN_REPORT_EVENT, reportLink, useBoardTick } from './orchestration/store';
 import { beginUiSend, releaseUiSends, syncUiSends, UI_SEND_GRACE_MS } from './ui-sent';
@@ -70,6 +71,7 @@ import { composerPlaceholder, HINTS, idleCompactOffer, sendQueueLabel, steerLabe
 import { toast } from './toast';
 import type { MutableRefObject } from 'react';
 import type { ChatAgent } from './api';
+import { ArtifactLink, ExternalLink } from './ExternalLink';
 
 // What the workspace gives a chat pane. `subscribe` delivers this chat's websocket messages (`chat/event`, `chat/state`) and
 // `reconnect` after the socket came back, which makes the pane ask the server for what it missed.
@@ -375,8 +377,8 @@ function WebResults({ raw }: { raw: string }) {
   return <div className="chat-tool-result chat-web">
     <div className="chat-tool-result-head"><small>링크 {parsed.links.length}개</small></div>
     <ul ref={list} className="chat-web-links">{shown.map(item => <li key={item.url}>
-      <a href={item.url} rel="noreferrer noopener" title={item.url} onClick={event => { event.preventDefault(); window.dispatchEvent(new CustomEvent('ade:link', { detail: item.url })); }}>
-        <span className="chat-web-title">{item.title}</span><span className="chat-web-host">{item.host}</span></a></li>)}</ul>
+      <ExternalLink href={item.url} title={item.url}>
+        <span className="chat-web-title">{item.title}</span><span className="chat-web-host">{item.host}</span></ExternalLink></li>)}</ul>
     {extra > 0 && <button type="button" className="chat-command-more" onClick={() => { capture(); setAll(value => !value); }}>{all ? '접기' : `링크 ${extra}개 더 보기`}</button>}
     {parsed.notes && <ToolResult label="요약" isError={false} text={parsed.notes} prose />}
     <details className="chat-tool-raw"><summary>결과 원본</summary><pre>{clip(raw)}</pre></details>
@@ -805,18 +807,8 @@ function TurnTokens({ done }: { done: TurnDone }) {
 // A temporary, invalid, or expired address is only a note: nothing navigates.
 function ArtifactCard({ artifact }: { artifact: ReturnType<typeof artifactsOf>[number] }) {
   const broken = artifact.problem != null;
-  const body = <>
-    <span className="icon material-symbols-outlined" aria-hidden="true">article</span>
-    <span className="chat-artifact-text">
-      <small>Artifact 생성됨</small>
-      <strong>{artifact.title || (broken ? '아티팩트' : artifact.url)}</strong>
-      {artifact.preview ? <em>{artifact.preview}</em> : !broken && <em>{artifact.url.replace('https://', '')}</em>}
-      {broken && <p className="usage-note">이 아티팩트 링크는 만료되었거나 잘못된 주소입니다.</p>}
-    </span>
-    {!broken && <span className="chat-artifact-open">열기<Icon name="externalLink" size={13} /></span>}
-  </>;
-  if (broken) return <div className="chat-artifact">{body}</div>;
-  return <a className="chat-artifact" href={artifact.url} rel="noreferrer noopener" onClick={event => { event.preventDefault(); window.dispatchEvent(new CustomEvent('ade:link', { detail: artifact.url })); }}>{body}</a>;
+  return <ArtifactLink url={artifact.url} label="Artifact 생성됨" title={artifact.title || (broken ? '아티팩트' : artifact.url)} broken={broken}
+    detail={artifact.preview || (broken ? undefined : artifact.url.replace('https://', ''))} />;
 }
 
 const Turn = memo(function Turn({ items, agentIds, settled, working, results, settings, plainThinking, bare, onBranch, onRewind, onRecover, recovering }: TurnProps) {
@@ -1858,7 +1850,7 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
     window.addEventListener('ade:ui-send', send); window.addEventListener('ade:ui-prefill', prefill);
     return () => { window.removeEventListener('ade:ui-send', send); window.removeEventListener('ade:ui-prefill', prefill); };
   }, [id]);
-  const uiBlocks = useMemo(() => ({ projectId: ctx.projectId, chatId: id, enabled: ctx.settings.interactiveUi, fileChipLabel: ctx.settings.chatFileChipLabel }), [ctx.projectId, id, ctx.settings.interactiveUi, ctx.settings.chatFileChipLabel]);
+  const uiBlocks = useChatUi({ projectId: ctx.projectId, chatId: id }, ctx.settings);
 
   const available = useMemo(() => {
     const names = new Map<string, CommandInfo>();

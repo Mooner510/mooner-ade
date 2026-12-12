@@ -5,11 +5,14 @@ import { useMediaMenu } from './media-menu';
 import { RemoteChatMedia } from './RemoteChatMedia';
 import { can, isRemote } from './transport';
 import { ChatUiContext } from './UiFrame';
+import { ExternalLink } from './ExternalLink';
 
+let warned = false;
 export function ChatMedia({ media }: { media: ChatMediaSpec }) {
   const chat = useContext(ChatUiContext);
   const [failed, setFailed] = useState<string | null>(null), menu = useMediaMenu();
-  if (!chat) return null;
+  // Without the chat the picture's path cannot be read: the screen drawing this text forgot its ChatSurface. Said once while developing, not to the user.
+  if (!chat) { if (import.meta.env?.DEV && !warned) { warned = true; console.warn('ChatMedia outside a ChatSurface: the picture is not shown', media.src); } return null; }
   const { type, alt, remote } = media;
   const source = remote ? media.src : chat.mediaUrl?.(media.src) ?? `/chat-media?${new URLSearchParams({ projectId: chat.projectId, chatId: chat.chatId, path: media.src })}`;
   const label = alt || (type === 'image' ? '이미지' : '영상');
@@ -21,10 +24,7 @@ export function ChatMedia({ media }: { media: ChatMediaSpec }) {
       .then(async response => response.ok ? '파일이 손상됐거나 열 수 없는 형식이에요.' : (await response.json()).error?.message)
       .catch(() => '').then(reason => setFailed(typeof reason === 'string' ? reason : ''));
   };
-  const externalLink = remote && <a href={source} rel="noreferrer noopener" onClick={event => {
-    event.preventDefault();
-    window.dispatchEvent(new CustomEvent('ade:link', { detail: source }));
-  }}>원본 열기</a>;
+  const externalLink = remote && <ExternalLink href={source}>원본 열기</ExternalLink>;
   // A remote device has no network path to /chat-media: a file of the PC's folder comes through `chat/media` (an older PC has no such action), and
   // one kept with an orchestration report through `orch/media`.
   if (isRemote && !remote && can(chat.orchMedia ? 'orch/media' : 'chat/media')) return <RemoteChatMedia media={media} projectId={chat.projectId} chatId={chat.chatId} orch={chat.orchMedia} />;

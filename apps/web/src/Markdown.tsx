@@ -18,6 +18,7 @@ import { ImageGallery } from './ImageGallery';
 import { COMPARE_LANG, MEDIA_LANG, markdownMedia, parseChatCompare, parseChatMedia } from './chat-media';
 import { ChatCompare } from './ChatCompare';
 import { remoteClient } from './transport';
+import { ExternalLink } from './ExternalLink';
 
 // A small Markdown renderer for chat replies. It builds React elements (no HTML strings except Monaco's escaped syntax colouring), so model output cannot inject markup,
 // and links go through the app's own "open external link?" dialog (ade:link).
@@ -56,7 +57,7 @@ function link(href: string, label: ReactNode, key: number) {
   const file = /^https?:\/\//i.test(href) ? null : fileHref(href);
   if (file) return <FileChip key={key} file={file} />;
   if (!/^https?:\/\//i.test(href)) return <Fragment key={key}>{label}</Fragment>;
-  return <a key={key} href={href} rel="noreferrer noopener" onClick={event => { event.preventDefault(); window.dispatchEvent(new CustomEvent('ade:link', { detail: href })); }}>{label}</a>;
+  return <ExternalLink key={key} href={href}>{label}</ExternalLink>;
 }
 export function inline(source: string, tableCell = false, assistantReply = false): ReactNode[] {
   const out: ReactNode[] = []; let last = 0, key = 0;

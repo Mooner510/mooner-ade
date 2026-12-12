@@ -45,6 +45,7 @@ import type { Agent } from './terminal-agent';
 import { claudeComposerText, claudeDraftPaste, createClaudeFollowUp, hasEmptyClaudeComposer, claudeFollowUpVersion } from './claude-follow-up';
 import { cacheSendWarning, cacheSendWarningText, isClaudeMessageText, type CacheSendWarning } from './claude-cache-warning';
 import { createPrefixGuide, guideActive, guideGroups, isModifierOnly, isPrefixKey, looksLikeTmux, normalizePrefix, type ScreenRow } from './tmux-guide';
+import { openLink } from './ExternalLink';
 export type { Agent } from './terminal-agent';
 
 // The tmux key table, shown over the pane from the prefix key until the next key. It never takes pointer input and sits on the half of the
@@ -213,7 +214,7 @@ function TerminalPane({ id, send, followUpInput, confirmSend, bus, visible, live
     const terminal = new Terminal({ ...xtermOptions(settings), allowProposedApi: true,
       // xterm's default OSC 8 link handler asks via confirm() and then opens a blank window it navigates afterwards, which the desktop
       // shell denies. Ask through the workspace's own dialog instead (open in the system browser, copy, or cancel).
-      linkHandler: { allowNonHttpProtocols: false, activate: (_event, uri) => { if (/^https?:\/\//i.test(uri)) window.dispatchEvent(new CustomEvent('ade:link', { detail: uri })); } },
+      linkHandler: { allowNonHttpProtocols: false, activate: (_event, uri) => { if (/^https?:\/\//i.test(uri)) openLink(uri); } },
       // The server runs ConPTY (bundled conpty.dll, which reflows on its own). Telling xterm keeps its wrapped-line handling in step with
       // ConPTY's; without it, old output is mangled when the pane resizes or a long answer scrolls past the top.
       ...(/Windows/.test(navigator.userAgent) ? { windowsPty: { backend: 'conpty' as const, buildNumber: 26100 } } : {}), theme: terminalTheme(host.current!) });

@@ -6,7 +6,7 @@ import { api } from '../api';
 import { ChatMedia } from '../ChatMedia';
 import { lineChanges } from '../chat-model';
 import { DiffView, type DiffLayoutChoice, type Settings } from '../Editor';
-import { ImageGallery } from '../ImageGallery';
+import { ChatSurface } from '../ChatSurface';
 import { Markdown } from '../Markdown';
 import { chipPaths } from './chip-paths';
 import { parseUi, type Spec } from '../ui-spec';
@@ -14,6 +14,7 @@ import { UiSpecView } from '../UiBlocks';
 import { ChatUiContext, UiFrame } from '../UiFrame';
 import { AppFrame } from './AppFrame';
 import { openItem, type Report, type ReportBlock } from './store';
+import { ExternalLink } from '../ExternalLink';
 
 type Shared = { orchId: string; reportId: string; sendTo: string; settings: Settings; onDiffLayout(layout: DiffLayoutChoice): void };
 
@@ -50,7 +51,7 @@ const Block = memo(function Block({ block, shared }: { block: ReportBlock; share
     case 'app': return <AppFrame url={block.url} title={block.title} />;
     case 'diff': return <ReportDiff block={block} shared={shared} />;
     case 'link': return <p className="orch-report-link">{block.url
-      ? <a className="tp-lk" href={block.url} rel="noreferrer noopener" onClick={event => { event.preventDefault(); window.dispatchEvent(new CustomEvent('ade:link', { detail: block.url })); }}>{block.label}</a>
+      ? <ExternalLink className="tp-lk" href={block.url}>{block.label}</ExternalLink>
       : <button type="button" className="tp-lk" data-in="" onClick={() => openItem({ orchId: shared.orchId, report: block.report, task: block.task })}>{block.label}</button>}{block.note && <small>{block.note}</small>}</p>;
     default: return null;
   }
@@ -65,7 +66,6 @@ function Fold({ title, count, children }: { title: string; count: number; childr
 // `author`: the chat that wrote the report (file chips and pictures named in its text are resolved there); `sendTo`: the orchestrator's chat,
 // which gets what the user sends from a form in the report.
 export const ReportBlocks = memo(function ReportBlocks({ orchId, report, author, sendTo, settings, onDiffLayout }: { orchId: string; report: Report; author: { projectId: string; chatId: string }; sendTo: string; settings: Settings; onDiffLayout(layout: DiffLayoutChoice): void }) {
-  const chat = useMemo(() => ({ projectId: author.projectId, chatId: author.chatId, enabled: settings.interactiveUi, fileChipLabel: settings.chatFileChipLabel, sendTo }), [author.projectId, author.chatId, settings.interactiveUi, settings.chatFileChipLabel, sendTo]);
   const shared = useMemo(() => ({ orchId, reportId: report.id, sendTo, settings, onDiffLayout }), [orchId, report.id, sendTo, settings, onDiffLayout]);
   // Blocks that follow one another with the same `fold` sit behind one line the user opens; what is not folded stays on top.
   const groups = useMemo(() => {
@@ -73,8 +73,8 @@ export const ReportBlocks = memo(function ReportBlocks({ orchId, report, author,
     report.blocks.forEach((block, index) => { const last = out.at(-1); if (last && block.fold && last.fold === block.fold) last.items.push({ block, index }); else out.push({ fold: block.fold, items: [{ block, index }] }); });
     return out;
   }, [report.blocks]);
-  // A picture opens in the enlarged view only inside an ImageGallery (the chat has one); without it the click had nothing to open.
-  return <ChatUiContext.Provider value={chat}><ImageGallery><div className="orch-report-blocks">{groups.map((group, at) => group.fold
+  // Read in the chat that wrote it, with one picture viewer for the whole report (previous and next go through its pictures).
+  return <ChatSurface source={author} settings={settings} sendTo={sendTo}><div className="orch-report-blocks">{groups.map((group, at) => group.fold
     ? <Fold key={at} title={group.fold} count={group.items.length}>{group.items.map(({ block, index }) => <Block key={index} block={block} shared={shared} />)}</Fold>
-    : group.items.map(({ block, index }) => <Block key={index} block={block} shared={shared} />))}</div></ImageGallery></ChatUiContext.Provider>;
+    : group.items.map(({ block, index }) => <Block key={index} block={block} shared={shared} />))}</div></ChatSurface>;
 });

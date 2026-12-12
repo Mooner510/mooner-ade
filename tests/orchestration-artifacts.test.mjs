@@ -82,3 +82,16 @@ test('a turn that published a page is not also put on the board as a words-only 
   assert.equal(turn.page, true);
   assert.equal(lastTurn([{ kind: 'user', text: '목록' }, use('y', 'Artifact', { action: 'list' })]).page, false);
 });
+
+// The chat's thread (web chat-model.ts) and the board (this module) decide alike which calls publish a page. They cannot share code (the web and the
+// server have no common package), and moving the thread's detection to the server would only add risk to the chat, so the two are held equal here.
+test('the thread and the board use the same rules for which calls publish a page', async () => {
+  const fs = await import('node:fs/promises');
+  const read = file => fs.readFile(new URL(file, import.meta.url), 'utf8');
+  const web = await read('../apps/web/src/chat-model.ts'), server = await read('../apps/local-server/src/orchestration/artifacts.js');
+  const literal = (source, name) => { const found = new RegExp(`const ${name} = (/.+/[a-z]*);`).exec(source); assert.ok(found, name); return found[1]; };
+  assert.equal(literal(web, 'ARTIFACT_READ_ACTION'), literal(server, 'READ_ACTION'));
+  assert.equal(literal(web, 'ARTIFACT_WRITE_TOOL'), literal(server, 'WRITE_TOOL'));
+  assert.match(web, /if \(name === 'Artifact'\) return !\(typeof input\?\.action === 'string' && ARTIFACT_READ_ACTION\.test\(input\.action\)\);/);
+  assert.match(server, /name === 'Artifact' \? !\(typeof input\?\.action === 'string' && READ_ACTION\.test\(input\.action\)\)/);
+});
