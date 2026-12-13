@@ -204,3 +204,27 @@ test('what an older version left: runners resting after their task closed end on
   r.tick(3_600_000); await r.runners.sweep({ wait: true });
   assert.equal((await r.route('orch/board', { id: r.entry.id })).runners.find(item => item.id === old.runner).worktreeKept, undefined);
 });
+
+// Seen on a real ledger: a runner's three task_done calls all fell in a server restart, so its turn ended with no report. Its orchestrator closed the task
+// itself, and the runner stayed live for two days, holding a place; once the closed task was removed, the board showed it as a card of its own, waiting.
+test('a runner whose turn ended with no task_done ends too once its task is closed or gone; one whose task is still open stays', async t => {
+  const r = await orchRig(t);
+  const lost = await r.call('runner_start', { project: r.allowed, task: '보고 못 함', new_task: { title: '보고 못 함' } });
+  const open = await r.call('runner_start', { project: r.allowed, task: '아직 열림', new_task: { title: '아직 열림' } });
+  const gone = await r.call('runner_start', { project: r.allowed, task: '지워질 일', new_task: { title: '지워질 일' } });
+  const project = r.projects.get('p-allowed');
+  for (const id of [lost.runner, open.runner, gone.runner]) r.runners.onChatEvent('p-allowed', id, project.chats.get(id).answer('끝냈지만 task_done이 거절됐다'));
+  await r.settled();
+  await r.call('task_upsert', { task: lost.task, status: 'done', summary: '러너 대신 닫음', outcome: '끝남', check: [] });
+  await r.call('task_upsert', { task: gone.task, status: 'done', summary: '끝', outcome: '끝남', check: [] });
+  await r.ledger.remove(r.entry.id, { tasks: [gone.task] }); // the user's 끝난 작업 모두 지우기
+  await r.runners.sweep({ wait: true });
+  assert.deepEqual([await stateOf(r, lost.runner), await stateOf(r, open.runner), await stateOf(r, gone.runner)], ['live', 'live', 'live'], 'it only just ended its turn');
+  r.tick(IDLE_DONE_MS + 1000);
+  await r.runners.sweep({ wait: true });
+  assert.equal(await stateOf(r, lost.runner), 'archived', 'its task was closed for it');
+  assert.equal(await stateOf(r, gone.runner), 'archived', 'its closed task was removed since');
+  assert.equal(await stateOf(r, open.runner), 'live', 'its task is still open: the orchestrator is reminded of it, the runner is not ended');
+  const closed = (await r.store.readJournal(r.entry.id)).filter(line => line.kind === 'runner_close' && line.by === 'idle').map(line => line.runner).sort();
+  assert.deepEqual(closed, [lost.runner, gone.runner].sort());
+});
