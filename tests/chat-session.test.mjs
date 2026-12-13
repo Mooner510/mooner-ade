@@ -1986,3 +1986,22 @@ test('Claude: a running handoff_wait marks the chat as waiting for the user unti
   await until(() => session.state().status === 'idle' && !session.state().handoff, 'the result did not clear the mark', 3000);
   assert.deepEqual(flags.filter((flag, index) => index === 0 || flag !== flags[index - 1]).slice(-2), [true, false]);
 });
+
+test('Claude in the pty-host: an agent left running by an older server is replaced before its next turn when its instructions or tools changed, and kept when nothing did', { timeout: 30_000 }, async t => {
+  let stamp = 'v1';
+  const ctx = await hostedChat(t, { ...claudeFake, launchStamp: () => stamp });
+  const starts = () => ctx.events.filter(event => event.kind === 'session').length;
+  await ctx.session.send('one'); await until(() => ctx.session.state().status === 'idle');
+  assert.equal(starts(), 1);
+  let next = await ctx.restart(); // same app, same tools: the agent goes on
+  await next.send('two'); await until(() => next.state().turns === 2 && next.state().status === 'idle');
+  assert.equal(starts(), 1, 'an unchanged agent is not started again');
+  stamp = 'v2'; // an update brought other tool definitions
+  next = await ctx.restart();
+  await next.send('three'); await until(() => next.state().turns === 3 && next.state().status === 'idle');
+  assert.equal(starts(), 2, 'the stale agent was replaced before the turn');
+  assert.equal(ctx.events.filter(event => event.kind === 'result').length, 3, 'the turn was answered');
+  stamp = 'v3'; // a change while the same server runs (a rule, a setting) applies from the next turn too
+  await next.send('four'); await until(() => next.state().turns === 4 && next.state().status === 'idle');
+  assert.equal(starts(), 3);
+});
