@@ -21,6 +21,7 @@ import { say } from './Decisions';
 import { HudStream } from './HudStream';
 import { hudNext, type HudExchange } from './hud';
 import { useFileChips, useLinkChips } from './chips';
+import { chipProject } from './chip-paths';
 import { useChatCtx } from './chat-ctx';
 import { ChatSurface } from '../ChatSurface';
 import { HomeProject } from './sources';
@@ -208,14 +209,7 @@ export const OrchestrationView = memo(function OrchestrationView({ active, hub, 
   // The chips in the conversation and in reports: this screen answers them while it is in front (a project's workspace does for its tabs).
   const front = useRef({ active, board, homeId, chatId: current?.chatId ?? '' }); front.current = { active, board, homeId, chatId: current?.chatId ?? '' };
   useLinkChips(() => front.current.active, pick);
-  useFileChips(() => front.current.active, (target: OpenTarget) => {
-    const runners = front.current.board?.runners ?? [], path = target.path.replace(/\\/g, '/');
-    const wrote = runners.find(item => item.chatId === target.chatId);
-    if (wrote) return { projectId: wrote.projectId, chatId: wrote.chatId, root: wrote.root };
-    // The orchestrator names files of its runners' projects by their full path: the runner whose folder holds it.
-    const holds = runners.filter(item => path.startsWith(`${item.root.replace(/\\/g, '/')}/`)).sort((a, b) => b.root.length - a.root.length)[0];
-    return holds ? { projectId: holds.projectId, root: holds.root } : target.chatId && target.chatId === front.current.chatId ? { projectId: front.current.homeId, chatId: target.chatId } : null;
-  }, pick, report, onOpenFile);
+  useFileChips(() => front.current.active, (target: OpenTarget) => chipProject(target, front.current.board?.runners ?? [], { projectId: front.current.homeId, chatId: front.current.chatId }), pick, report, onOpenFile);
   const home = useMemo(() => ({ projectId: homeId, chatId: current?.chatId ?? '' }), [homeId, current?.chatId]);
   const setDiffLayout = useCallback((diffLayout: DiffLayoutChoice) => setSettings(all => ({ ...all, diffLayout })), [setSettings]);
   const hasBoard = Boolean(board && (board.tasks.length || board.runners.some(item => item.state !== 'archived') || board.queue.length || board.stops.length));

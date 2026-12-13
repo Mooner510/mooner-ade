@@ -1,9 +1,9 @@
 // What happens once a clicked file chip's path is found (ide-open.ts `requestOpen`): one menu of where to open it, the same in a project's chat
-// (Workspace.tsx) and on the orchestration screen (orchestration/chips.ts). What differs between them stays theirs and is passed in:
-//   how the path is found (a project's own chat; the runner's project, opened again when the server closed it),
-//   whether ADE can open it here (a remote device, a read-only view, the project's tab or another folder's), and
-//   `direct`: a click opens the file in ADE at once, Shift or Alt asks where. The board wants that (its chips name a runner's files, read there and then);
-//   a chat keeps asking, its users pick an editor each time.
+// (Workspace.tsx) and on the orchestration screen (orchestration/chips.ts): ADE, this computer's editors, the browser (an HTML page, a picture,
+// a PDF), the default program, the file manager, or the path. A click asks on every screen and there is no option to skip it: the board once
+// opened a file in ADE's editor at once (2026-12-11 to 12-14), and an HTML report then opened as its code with no way to the browser.
+// What differs between the screens stays theirs and is passed in: how the path is found (a project's own chat; the runner's project, opened
+// again when the server closed it) and whether ADE can open it here (a remote device, a read-only view, the project's tab or another folder's).
 import { byLastUsed, ideIcon, ideList, lastIde, rememberIde, type IdeInfo, type IdeList, type OpenTarget } from './ide-open';
 import type { QuickItem } from './QuickInput';
 import { copyText } from './toast';
@@ -20,7 +20,7 @@ export async function offerCopy(pick: Pick, title: string, path: string) {
 // A remote device cannot see this computer's screen: its editors, browser, default program and file manager would open out of sight, so only ADE and the path are offered.
 export const editorsHere = (): Promise<IdeList> => isRemote ? Promise.resolve({ ides: [] as IdeInfo[], fileManager: '' }) : ideList().catch(() => ({ ides: [] as IdeInfo[], fileManager: '파일 관리자' }));
 
-export async function openFileTarget({ target, resolved, pick, editors, inAde, openWith, direct = false }: {
+export async function openFileTarget({ target, resolved, pick, editors, inAde, openWith }: {
   target: OpenTarget; resolved: Resolved; pick: Pick;
   // The editors of this computer, when the caller already asked for them (in parallel with finding the path).
   editors?: Promise<IdeList>;
@@ -28,12 +28,9 @@ export async function openFileTarget({ target, resolved, pick, editors, inAde, o
   inAde?: () => Promise<void> | void;
   // Opens it with an editor of this computer, the browser ('browser'), the default program ('default') or the file manager ('files').
   openWith(ide: string): Promise<unknown>;
-  direct?: boolean;
 }) {
   const { path } = resolved, kind = target.folder ? '폴더를' : '파일을';
   if (resolved.missing) return offerCopy(pick, `알 수 없는 ${target.folder ? '폴더' : '파일'}이에요. 이 경로에 없습니다.\n${path}`, path);
-  // The menu stays for a folder, a remote device and a Shift or Alt click.
-  if (direct && inAde && !target.menu && !target.folder && !isRemote) { await inAde(); return; }
   const { ides, fileManager } = await (editors ?? editorsHere()), last = lastIde();
   const choice = await pick(`${kind} 열까요?\n${target.line ? `${path}:${target.line}` : path}`, [
     ...(inAde ? [{ id: 'ade', label: 'ADE에서 열기', icon: 'fileOpen' as const, divider: true }] : []),
