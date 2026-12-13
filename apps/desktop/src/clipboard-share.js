@@ -27,38 +27,58 @@ export function validClip(value) {
   return { kind: 'image', mime, data: value.data };
 }
 
-// What is on `clipboard` now: an image when there is one (as PNG, the picture itself), otherwise the text.
-// `{ error: 'too-big' }` when it is there but over the limit, null when it is empty. Never throws.
-export function readSystemClipboard(clipboard) {
+// Electron 44's main-process clipboard is the web's: `read()` answers with ClipboardItems (MIME types, each read as a Blob), `readText()`
+// and `has()` with a Promise, and `readImage`, `readBuffer` and `availableFormats` are gone. Reading is therefore always async.
+// What is on `clipboard`, as a Map from MIME type to a function that reads those bytes. Never throws.
+export async function clipboardTypes(clipboard) {
+  const have = new Map();
   try {
-    const image = clipboard.readImage?.();
-    if (image && !image.isEmpty?.()) {
-      const png = image.toPNG();
-      if (png?.length > CLIP_IMAGE_MAX) return { error: 'too-big' };
-      if (png?.length) {
-        const data = Buffer.from(png).toString('base64');
-        const clip = validClip({ kind: 'image', mime: 'image/png', data });
-        if (clip) return clip;
+    for (const item of (await clipboard.read?.()) ?? []) {
+      for (const type of item.types ?? []) {
+        if (!have.has(type)) have.set(type, async () => Buffer.from(await (await item.getType(type)).arrayBuffer()));
       }
     }
-  } catch { /* this platform has no image clipboard */ }
+  } catch { /* nothing readable */ }
+  return have;
+}
+
+const IMAGE_TYPES = ['image/png', 'image/jpeg'];
+
+// What is on `clipboard` now: an image when there is one (as it was copied, PNG or JPEG), otherwise the text.
+// `{ error: 'too-big' }` when it is there but over the limit, null when it is empty. Never throws.
+export async function readSystemClipboard(clipboard) {
+  try {
+    const have = await clipboardTypes(clipboard);
+    for (const mime of IMAGE_TYPES) {
+      const load = have.get(mime);
+      if (!load) continue;
+      const bytes = await load();
+      if (bytes.length > CLIP_IMAGE_MAX) return { error: 'too-big' };
+      if (!bytes.length) continue;
+      const clip = validClip({ kind: 'image', mime, data: bytes.toString('base64') });
+      if (clip) return clip;
+    }
+  } catch { /* the picture could not be read: fall back to the text */ }
   let text = '';
-  try { text = clipboard.readText?.() ?? ''; } catch { return { error: 'read' }; }
+  try { text = (await clipboard.readText?.()) ?? ''; } catch { return { error: 'read' }; }
   if (typeof text !== 'string' || text.length === 0) return null;
   if (text.includes('\0') || Buffer.byteLength(text) > CLIP_TEXT_MAX) return { error: 'too-big' };
   return { kind: 'text', text };
 }
 
-// Puts `clip` on `clipboard` as text or as an image. False when it is not a clip or the image cannot be drawn.
-export function writeSystemClipboard(clipboard, nativeImage, clip) {
+// Puts `clip` on `clipboard` as text or as an image (always PNG on the clipboard). False when it is not a clip or the image cannot be drawn.
+// `ClipboardItem` is Electron's (the main process has no global one).
+export async function writeSystemClipboard(clipboard, nativeImage, clip, ClipboardItem) {
   const clean = validClip(clip);
   if (!clean) return false;
-  if (clean.kind === 'text') { clipboard.writeText(clean.text); return true; }
-  let image;
-  try { image = nativeImage.createFromBuffer(Buffer.from(clean.data, 'base64')); } catch { return false; }
-  if (!image || image.isEmpty?.()) return false;
-  clipboard.writeImage(image);
-  return true;
+  try {
+    if (clean.kind === 'text') { await clipboard.writeText(clean.text); return true; }
+    const image = nativeImage.createFromBuffer(Buffer.from(clean.data, 'base64'));
+    if (!image || image.isEmpty?.()) return false;
+    const png = clean.mime === 'image/png' ? Buffer.from(clean.data, 'base64') : image.toPNG();
+    await clipboard.write([new ClipboardItem({ 'image/png': new Blob([png], { type: 'image/png' }) })]);
+    return true;
+  } catch { return false; }
 }
 
 // ---- the one-line preview ------------------------------------------------------------------------------------------

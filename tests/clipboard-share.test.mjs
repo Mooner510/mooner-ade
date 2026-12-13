@@ -15,6 +15,29 @@ const checks = [validClip, validWeb, ...(validPlugin ? [validPlugin] : [])];
 const text = value => checks.map(check => check(value));
 const same = values => values.every(value => JSON.stringify(value) === JSON.stringify(values[0]));
 
+// A clipboard shaped like Electron 44's main process one (probed on macOS): readText and read answer with a Promise, read gives ClipboardItems
+// whose types are MIME types, each read as a Blob. `board` is changed by the test: text, image (PNG bytes), uris (a text/uri-list), fileNameW (Windows).
+function webClipboard(board = {}) {
+  const clipboard = {
+    board, wrote: null,
+    readText: async () => board.text ?? '',
+    read: async () => {
+      const data = new Map();
+      if (board.text) data.set('text/plain', Buffer.from(board.text));
+      if (board.image) data.set('image/png', board.image);
+      if (board.jpeg) data.set('image/jpeg', board.jpeg);
+      if (board.uris) data.set('text/uri-list', Buffer.from(board.uris));
+      if (board.fileNameW) data.set('electron application/osclipboard;format="FileNameW"', Buffer.from(`${board.fileNameW}\0`, 'utf16le'));
+      if (!data.size) return [];
+      return [{ types: [...data.keys()], getType: async type => { if (!data.has(type)) throw new Error('no such type'); return new Blob([data.get(type)], { type }); } }];
+    },
+    writeText: async text => { clipboard.wrote = { text }; },
+    write: async items => { clipboard.wrote = { items }; },
+  };
+  return clipboard;
+}
+class FakeItem { constructor(parts) { this.parts = parts; } }
+
 test('text and a png or jpeg image pass on every copy of the check', () => {
   const hello = { kind: 'text', text: '안녕' };
   const image = { kind: 'image', mime: 'image/png', data: png.toString('base64') };
@@ -57,21 +80,30 @@ test('the menu shortens the preview and lists the phones that are connected', ()
   assert.deepEqual(clipTargets({ id: 'other', badge: { text: '접속 중' } }), []);
 });
 
-test('reading prefers an image and writing puts that clip back', () => {
-  const pngImage = { isEmpty: () => false, toPNG: () => png };
-  const board = { readImage: () => pngImage, readText: () => '옆에 있는 글' };
-  assert.deepEqual(readSystemClipboard(board), { kind: 'image', mime: 'image/png', data: png.toString('base64') });
-  const empty = { isEmpty: () => true, toPNG: () => Buffer.alloc(0) };
-  assert.deepEqual(readSystemClipboard({ readImage: () => empty, readText: () => '글' }), { kind: 'text', text: '글' });
-  assert.equal(readSystemClipboard({ readImage: () => empty, readText: () => '' }), null);
-  assert.deepEqual(readSystemClipboard({ readImage: () => ({ isEmpty: () => false, toPNG: () => Buffer.alloc(CLIP_IMAGE_MAX + 1) }), readText: () => '글' }), { error: 'too-big' });
-  const nativeImage = { createFromBuffer: buffer => ({ isEmpty: () => buffer.length < 4, buffer }) };
-  const target = { writeText(text) { this.wrote = { text }; }, writeImage(image) { this.wrote = { image }; } };
-  assert.equal(writeSystemClipboard(target, nativeImage, { kind: 'text', text: '그대로' }), true);
+test('reading prefers an image and writing puts that clip back', async () => {
+  assert.deepEqual(await readSystemClipboard(webClipboard({ image: png, text: '옆에 있는 글' })), { kind: 'image', mime: 'image/png', data: png.toString('base64') });
+  assert.deepEqual(await readSystemClipboard(webClipboard({ jpeg })), { kind: 'image', mime: 'image/jpeg', data: jpeg.toString('base64') });
+  assert.deepEqual(await readSystemClipboard(webClipboard({ text: '글' })), { kind: 'text', text: '글' });
+  assert.deepEqual(await readSystemClipboard(webClipboard({ text: '한글 😀 text\nline 2' })), { kind: 'text', text: '한글 😀 text\nline 2' });
+  assert.equal(await readSystemClipboard(webClipboard({})), null);
+  assert.equal(await readSystemClipboard(webClipboard({ text: '' })), null);
+  assert.deepEqual(await readSystemClipboard(webClipboard({ image: Buffer.concat([png, Buffer.alloc(CLIP_IMAGE_MAX)]), text: '글' })), { error: 'too-big' });
+  assert.deepEqual(await readSystemClipboard(webClipboard({ text: 'a'.repeat(CLIP_TEXT_MAX + 1) })), { error: 'too-big' });
+  assert.deepEqual(await readSystemClipboard({ readText: async () => { throw new Error('denied'); }, read: async () => { throw new Error('denied'); } }), { error: 'read' });
+  // a clipboard that is the old synchronous shape still reads as text
+  assert.deepEqual(await readSystemClipboard({ readText: () => '옛 글' }), { kind: 'text', text: '옛 글' });
+
+  const nativeImage = { createFromBuffer: buffer => ({ isEmpty: () => buffer.length < 4, toPNG: () => png }) };
+  const target = webClipboard();
+  assert.equal(await writeSystemClipboard(target, nativeImage, { kind: 'text', text: '그대로' }, FakeItem), true);
   assert.deepEqual(target.wrote, { text: '그대로' });
-  assert.equal(writeSystemClipboard(target, nativeImage, { kind: 'image', mime: 'image/png', data: png.toString('base64') }), true);
-  assert.ok(target.wrote.image.buffer.equals(png));
-  assert.equal(writeSystemClipboard(target, nativeImage, { kind: 'text', text: '' }), false);
+  assert.equal(await writeSystemClipboard(target, nativeImage, { kind: 'image', mime: 'image/png', data: png.toString('base64') }, FakeItem), true);
+  const blob = target.wrote.items[0].parts['image/png'];
+  assert.equal(blob.type, 'image/png');
+  assert.ok(Buffer.from(await blob.arrayBuffer()).equals(png));
+  assert.equal(await writeSystemClipboard(target, nativeImage, { kind: 'image', mime: 'image/jpeg', data: jpeg.toString('base64') }, FakeItem), true, 'a jpeg goes on the clipboard as png');
+  assert.equal(await writeSystemClipboard(target, nativeImage, { kind: 'text', text: '' }, FakeItem), false);
+  assert.equal(await writeSystemClipboard({ writeText: async () => { throw new Error('denied'); } }, nativeImage, { kind: 'text', text: 'x' }, FakeItem), false);
 });
 
 test('the preview shows short text whole, cuts long text at 16 characters, and names a picture or file', () => {
@@ -92,32 +124,27 @@ test('the preview shows short text whole, cuts long text at 16 characters, and n
   assert.equal(briefFiles([{ name: `${'긴'.repeat(50)}.txt`, size: 5 }]), `${'긴'.repeat(37)}… · 5 B`);
 });
 
-test('copied files are read from each platform clipboard', () => {
-  const win = { readBuffer: format => format === 'FileNameW' ? Buffer.from('C:\\Users\\me\\보고서.pdf\0', 'utf16le') : Buffer.alloc(0) };
-  assert.deepEqual(readFilePaths(win, 'win32'), ['C:\\Users\\me\\보고서.pdf']);
-  assert.deepEqual(readFilePaths({ readBuffer: () => Buffer.from('relative.txt\0', 'utf16le') }, 'win32'), []);
-  assert.deepEqual(readFilePaths({ readBuffer: () => { throw new Error('no format'); } }, 'win32'), []);
-  // The URLs are built from paths of the machine running the test, so the same check passes on every OS.
+test('copied files are read from each platform clipboard', async () => {
+  assert.deepEqual(await readFilePaths(webClipboard({ fileNameW: 'C:\\Users\\me\\보고서.pdf' }), 'win32'), ['C:\\Users\\me\\보고서.pdf']);
+  assert.deepEqual(await readFilePaths(webClipboard({ fileNameW: 'relative.txt' }), 'win32'), []);
+  assert.deepEqual(await readFilePaths({ read: async () => { throw new Error('no format'); } }, 'win32'), []);
+  // The URLs are built from paths of the machine running the test, so the same check passes on every OS. macOS and Linux both give a text/uri-list.
   const [one, two] = [path.resolve('/tmp/a b.txt'), path.resolve('/tmp/b.txt')];
-  const mac = { read: format => format === 'public.file-url' ? pathToFileURL(one).href : '' };
-  assert.deepEqual(readFilePaths(mac, 'darwin'), [one]);
-  const linux = { read: format => format === 'text/uri-list' ? `${pathToFileURL(one).href}\r\n# comment\r\nhttps://example.com/x\r\n${pathToFileURL(two).href}\r\n` : '' };
-  assert.deepEqual(readFilePaths(linux, 'linux'), [one, two]);
-  assert.deepEqual(readFilePaths({ read: () => '' }, 'linux'), []);
+  assert.deepEqual(await readFilePaths(webClipboard({ uris: pathToFileURL(one).href }), 'darwin'), [one]);
+  const list = `${pathToFileURL(one).href}\r\n# comment\r\nhttps://example.com/x\r\n${pathToFileURL(two).href}\r\n`;
+  assert.deepEqual(await readFilePaths(webClipboard({ uris: list }), 'linux'), [one, two]);
+  assert.deepEqual(await readFilePaths(webClipboard({}), 'linux'), []);
 });
 
-// A clipboard the test can change, a timer it can fire, and the places the sync reports to.
-function syncRig({ settings, running = true } = {}) {
-  const board = { text: '', image: null, files: [], formats: () => (board.image ? ['image/png'] : board.text ? ['text/plain'] : []) };
-  const clipboard = {
-    availableFormats: () => board.formats(), readText: () => board.text,
-    readImage: () => board.image ?? { isEmpty: () => true },
-    readBuffer: () => (board.files.length ? Buffer.from(`${board.files[0]}\0`, 'utf16le') : Buffer.alloc(0)),
-  };
+// A clipboard the test can change, a timer it can fire, and the places the sync reports to. Reads are async, so a test awaits `rig.settle()`
+// (or the tick it fired) before it looks at what was staged.
+function syncRig({ settings, running = true, platform = 'win32' } = {}) {
+  const board = {};
+  const clipboard = webClipboard(board);
   const files = new Map(settings ? [['/settings.json', JSON.stringify(settings)]] : []);
-  const rig = { board, staged: [], sent: [], states: [], running, ticks: null, files };
+  const rig = { board, clipboard, staged: [], sent: [], states: [], running, ticks: null, files, settle: () => rig.sync.idle() };
   rig.sync = createClipboardSync({
-    clipboard, platform: 'win32', file: '/settings.json',
+    clipboard, platform, file: '/settings.json',
     fsApi: {
       readFileSync: file => { if (!files.has(file)) throw new Error('ENOENT'); return files.get(file); },
       writeFileSync: (file, data) => files.set(file, data), mkdirSync: () => {},
@@ -143,29 +170,30 @@ test('auto-detect is off until switched on, and sending at once needs auto-detec
   assert.deepEqual(syncRig({ settings: { auto: true, instant: true } }).sync.state(), { auto: true, instant: true, active: false, staged: null, sent: 0 });
 });
 
-test('with auto-detect on a copy is made ready, and with send-at-once it is also sent', () => {
+test('with auto-detect on a copy is made ready, and with send-at-once it is also sent', async () => {
   const rig = syncRig();
   rig.board.text = '이미 복사해 둔 글';
   rig.sync.setSettings({ auto: true });
   assert.ok(rig.ticks);
+  await rig.settle();
   assert.deepEqual(lastStaged(rig), { summary: '이미 복사해 둔 글', clip: { kind: 'text', text: '이미 복사해 둔 글' } });
   assert.deepEqual(rig.sent, [], 'what was already copied is ready, never sent only because the switch turned on');
   const long = '새로 복사한 아주 긴 문장입니다';
   rig.board.text = long;
-  rig.ticks();
+  await rig.ticks();
   assert.equal(lastStaged(rig).summary, `${Array.from(long).slice(0, 16).join('')}…`);
   assert.equal(lastStaged(rig).clip.text, long, 'the clip keeps the whole text');
   assert.deepEqual(rig.sent, []);
   const before = rig.staged.length;
-  rig.ticks();
+  await rig.ticks();
   assert.equal(rig.staged.length, before, 'an unchanged clipboard is not staged again');
   rig.sync.setSettings({ instant: true });
   rig.board.text = '바로 보낼 글';
-  rig.ticks();
+  await rig.ticks();
   assert.deepEqual(rig.sent, [{ kind: 'text', text: '바로 보낼 글' }]);
   assert.equal(rig.sync.state().sent, 1);
   rig.board.text = '';
-  rig.ticks();
+  await rig.ticks();
   assert.equal(rig.sent.length, 1, 'an emptied clipboard sends nothing');
   rig.sync.setSettings({ auto: false });
   assert.equal(rig.ticks, null);
@@ -173,32 +201,34 @@ test('with auto-detect on a copy is made ready, and with send-at-once it is also
   assert.deepEqual(rig.sync.state(), { auto: false, instant: false, active: false, staged: null, sent: 1 });
 });
 
-test('a copied file or picture shows by name and size, and a file is never sent', () => {
+test('a copied file or picture shows by name and size, and a file is never sent', async () => {
   const rig = syncRig({ settings: { auto: true, instant: true } });
   rig.sync.refresh();
-  rig.board.files = ['C:\\data\\big.zip'];
-  rig.ticks();
+  await rig.settle();
+  rig.board.fileNameW = 'C:\\data\\big.zip';
+  await rig.ticks();
   assert.deepEqual(lastStaged(rig), { summary: 'big.zip · 3.0 MB', clip: null });
   assert.deepEqual(rig.sync.state().staged, { summary: 'big.zip · 3.0 MB', sendable: false });
   assert.deepEqual(rig.sent, []);
-  rig.board.files = [];
-  rig.board.image = { isEmpty: () => false, toPNG: () => png, toBitmap: () => Buffer.from([1, 2, 3, 4, 5, 6, 7, 8]), getSize: () => ({ width: 2, height: 1 }) };
-  rig.ticks();
+  rig.board.fileNameW = '';
+  rig.board.image = png;
+  await rig.ticks();
   assert.equal(lastStaged(rig).summary, 'PNG 이미지 · 8 B');
   assert.equal(rig.sent.length, 1);
   assert.equal(rig.sent[0].kind, 'image');
 });
 
-test('auto-detect follows the remote plugin, and what the ADE wrote itself is not sent back', () => {
+test('auto-detect follows the remote plugin, and what the ADE wrote itself is not sent back', async () => {
   const rig = syncRig({ settings: { auto: true, instant: true }, running: false });
   rig.sync.refresh();
   assert.equal(rig.ticks, null, 'no plugin, no reading');
   rig.running = true;
   rig.sync.refresh();
   assert.ok(rig.ticks);
+  await rig.settle();
   rig.board.text = '폰에서 받은 글';
-  rig.sync.wrote();
-  rig.ticks();
+  await rig.sync.wrote();
+  await rig.ticks();
   assert.deepEqual(rig.sent, [], 'a clip that came from a device is not echoed back');
   assert.equal(lastStaged(rig).summary, '폰에서 받은 글');
   rig.running = false;
@@ -208,44 +238,58 @@ test('auto-detect follows the remote plugin, and what the ADE wrote itself is no
   rig.sync.close();
 });
 
-test('a copied picture is told apart by its encoded bytes, never decoded into pixels on every look', () => {
-  let raw = Buffer.alloc(200_000, 1), decoded = 0, staged = [];
-  const image = { isEmpty: () => false, toPNG: () => png, toBitmap: () => { decoded++; return Buffer.alloc(8); }, getSize: () => ({ width: 2, height: 1 }) };
-  const clipboard = { availableFormats: () => ['image/png'], readText: () => '', readImage: () => image, read: () => '', readBuffer: format => format === 'public.png' ? raw : Buffer.alloc(0) };
-  let tick = null;
-  const sync = createClipboardSync({
-    clipboard, platform: 'darwin', file: '/s.json', fsApi: { readFileSync: () => JSON.stringify({ auto: true }), writeFileSync() {}, mkdirSync() {}, statSync() { throw new Error('none'); } },
-    send() {}, stage: item => staged.push(item), hostRunning: () => true, timers: { set: fn => { tick = fn; return {}; }, clear() {} }
-  });
-  sync.refresh();
-  const before = staged.length;
-  for (let i = 0; i < 5; i++) tick();
-  assert.equal(staged.length, before, 'the same picture is not staged again');
-  raw = Buffer.alloc(200_000, 2);
-  tick();
-  assert.equal(staged.length, before + 1, 'a new picture is');
-  assert.equal(decoded, 0, 'no picture was decoded to compare it');
+test('a copied picture is told apart by its encoded bytes', async () => {
+  const rig = syncRig({ settings: { auto: true }, platform: 'darwin' });
+  rig.board.image = Buffer.concat([png, Buffer.alloc(200_000, 1)]);
+  rig.sync.refresh();
+  await rig.settle();
+  const before = rig.staged.length;
+  for (let i = 0; i < 5; i++) await rig.ticks();
+  assert.equal(rig.staged.length, before, 'the same picture is not staged again');
+  rig.board.image = Buffer.concat([png, Buffer.alloc(200_000, 2)]);
+  await rig.ticks();
+  assert.equal(rig.staged.length, before + 1, 'a new picture is');
+});
+
+test('on macOS a copied file shows by name (it also carries its name as text, which is not what is shown)', async () => {
+  const file = path.resolve('/tmp/보고서.pdf');
+  const rig = syncRig({ settings: { auto: true }, platform: 'darwin' });
+  rig.board.uris = pathToFileURL(file).href;
+  rig.board.text = '보고서.pdf';
+  rig.sync.refresh();
+  await rig.settle();
+  assert.deepEqual(lastStaged(rig), { summary: '보고서.pdf · 100 B', clip: null });
 });
 
 // Electron 44's main-process clipboard is the web's: readText, read and has answer with a Promise, and readBuffer, readImage and availableFormats
-// are gone. Its Promise once reached the hash ('The "data" argument must be … Received an instance of Promise'), and since refresh runs from the
-// plugin manager's change notice, every plugin update and check failed while a device was connected. Now it reads as an empty clipboard.
-test('an Electron 44 clipboard (Promises, no readBuffer) never throws out of auto-detect', async () => {
-  const clipboard = { readText: async () => '복사한 글', read: async () => [], has: async () => false, writeText: async () => {}, write: async () => {}, clear: async () => {} };
+// are gone. Reading it as if it were synchronous made every clipboard look empty ("클립보드가 비어 있습니다" with text copied, and nothing
+// ever staged), and a Promise that reached the hash once failed every plugin update while a device was connected.
+test('an Electron 44 clipboard with text on it reads as that text, and one that fails never throws out of auto-detect', async () => {
+  const board = webClipboard({ text: '복사한 글' });
+  assert.deepEqual(await readSystemClipboard(board), { kind: 'text', text: '복사한 글' });
   const staged = [], sent = [];
   let tick = null;
   const sync = createClipboardSync({
-    clipboard, platform: 'win32', file: '/settings.json',
+    clipboard: board, platform: 'win32', file: '/settings.json',
     fsApi: { readFileSync: () => JSON.stringify({ auto: true, instant: true }), writeFileSync: () => {}, mkdirSync: () => {}, statSync: () => ({ size: 1, isDirectory: () => false }) },
     send: clip => sent.push(clip), stage: item => staged.push(item), hostRunning: () => true,
     timers: { set: fn => { tick = fn; return { unref() {} }; }, clear: () => { tick = null; } },
   });
-  assert.doesNotThrow(() => sync.refresh());
-  assert.ok(tick, 'the watch is on');
-  assert.doesNotThrow(() => tick());
-  assert.equal(sync.state().staged, null);
+  sync.refresh();
+  await sync.idle();
+  assert.deepEqual(sync.state().staged, { summary: '복사한 글', sendable: true });
   assert.deepEqual(sent, []);
-  for (const platform of ['win32', 'darwin', 'linux']) assert.deepEqual(readFilePaths(clipboard, platform), []);
-  assert.equal(readSystemClipboard(clipboard), null);
-  await new Promise(resolve => setImmediate(resolve));
+  board.board.text = '다음에 복사한 글';
+  await tick();
+  assert.deepEqual(sent, [{ kind: 'text', text: '다음에 복사한 글' }]);
+  const broken = { readText: async () => { throw new Error('denied'); }, read: async () => { throw new Error('denied'); } };
+  for (const platform of ['win32', 'darwin', 'linux']) assert.deepEqual(await readFilePaths(broken, platform), []);
+  const dead = createClipboardSync({
+    clipboard: broken, platform: 'darwin', file: '/s.json', fsApi: { readFileSync: () => JSON.stringify({ auto: true }), writeFileSync() {}, mkdirSync() {}, statSync() { throw new Error('none'); } },
+    send() {}, stage() {}, hostRunning: () => true, timers: { set: fn => { tick = fn; return {}; }, clear() {} },
+  });
+  assert.doesNotThrow(() => dead.refresh());
+  await dead.idle();
+  await tick();
+  assert.equal(dead.state().staged, null);
 });

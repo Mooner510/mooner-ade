@@ -987,7 +987,7 @@ body:has(dialog.settings-modal.bar-live) .app > .statusbar { color: var(--fg); b
 .clip-preview img { display: block; max-width: 100%; max-height: 140px; margin: 0 auto 6px; object-fit: contain; border-radius: 4px; }
 .clip-send { padding: 6px 8px; border-radius: 6px; background: var(--accent); color: var(--accent-fg); }
 .clip-send:disabled { opacity: .6; }
-.clip-toggle { display: flex; align-items: center; gap: 10px; cursor: pointer; }
+.clip-toggle { flex-direction: row; align-items: center; gap: 10px; cursor: pointer; } /* the global `label` is a column: without this the switch fell under its text */
 .clip-toggle > span { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
 .clip-toggle small { color: var(--muted); font-size: 11px; line-height: 1.35; }
 .clip-toggle.sub { padding-left: 12px; }
