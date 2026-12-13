@@ -71,3 +71,11 @@ test('a runner whose part of a shared open task is done is settled while another
   const both = buildRacks(board([shared], [runner('a', { state: 'parked', taskId: '수집', report: done }), runner('b', { state: 'parked', taskId: '수집', report: done, startedAt: 2 })]), []).racks;
   assert.deepEqual(both.map(rack => settledRack(rack)), [false, false]);
 });
+
+test('러너 없는 끝난 작업은 확인 전에도 대기열이 아니라 끝난 작업에 선다, 확인할 것이 먼저', () => {
+  const tasks = [task('옛 끝', { status: 'done', closedAt: 30 }), task('새 결과', { status: 'done', closedAt: 10 }), task('남은 일')];
+  const topics = [{ id: 't', title: 't', subs: tasks.map(item => ({ key: item.id, task: item, state: item.status === 'done' ? 'done' : 'wait', runners: [] })), turns: [{ key: 'r:새 결과', t: 'review', task: tasks[1] }], fresh: [tasks[1]] }];
+  const flow = buildRacks(board(tasks, []), topics);
+  assert.deepEqual(flow.waiting.map(cell => cell.task.id), ['남은 일']);
+  assert.deepEqual(flow.ended.map(cell => [cell.task.id, cell.state]), [['새 결과', 'fresh'], ['옛 끝', 'done']]);
+});

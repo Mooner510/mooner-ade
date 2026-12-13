@@ -220,7 +220,7 @@ function build(orch: Orchestrator, board: Board, topics: Topic[], turns: Turn[],
       return { id: QUEUE_ID, view: { kind: 'queue', lines: queue.lines, more: Math.max(0, queued.length - QUEUE_ROWS), open: open.includes(QUEUE_ID), count: queued.length }, state: 'wait', ...(tone && { mark: tone }), title: '대기열', wired: true, h: slot.h,
         items: queue.lines.map(line => ({ ...(line.topicId && { topicId: line.topicId }), ...(line.taskId && { taskId: line.taskId }), ...(line.tone && { state: line.tone }), owner: true })) };
     }
-    if (slot.id === DONE_ID) return { id: DONE_ID, view: { kind: 'rack', name: '끝난 작업', label: '', tip: '', lines: done.lines, more: Math.max(0, ended.length - DONE_ROWS), open: open.includes(DONE_ID), crowded, count: ended.length }, state: 'done', title: '끝난 작업', h: slot.h, items: itemsOf(done.lines) };
+    if (slot.id === DONE_ID) return { id: DONE_ID, view: { kind: 'rack', name: '끝난 작업', label: '', tip: '', lines: done.lines, more: Math.max(0, ended.length - DONE_ROWS), open: open.includes(DONE_ID), crowded, count: ended.length }, state: 'done', ...(ended.some(cell => cell.state === 'fresh') && { mark: 'fresh' as const }), title: '끝난 작업', h: slot.h, items: itemsOf(done.lines) };
     if (slot.id === RETIRED_ID) return { id: RETIRED_ID, view: { kind: 'retired', open: open.includes(RETIRED_ID), runners: retired.map(runner => ({ id: runner.id, number: tag(runner), name: nameOf(runner), chat: runner.title, label: runnerMark(runner).label, ...(runner.worktreeKept && { kept: runner.worktreeKept.why }) })) }, state: 'done', title: '종료된 러너', h: slot.h,
       items: open.includes(RETIRED_ID) ? retired.map(runner => ({ runnerId: runner.id })) : [] };
     const item = byId.get(slot.id)!;
@@ -240,7 +240,7 @@ function build(orch: Orchestrator, board: Board, topics: Topic[], turns: Turn[],
     push({ key: `w:${task.id}`, kind: task.blockedOn.kind === 'user_decision' ? 'need' : 'action', text: `${task.blockedOn.kind === 'user_decision' ? '결정' : '직접 할 일'}: ${task.blockedOn.what}`, tip: task.title, taskId: task.id, ...(topic && { topicId: topic.id, tab: 'turn' }) }, topic?.id);
   }
   for (const rack of racks) if (rack.runner.loginRequired) chips.push({ key: `l:${rack.id}`, kind: 'action', text: `직접 할 일: ${tag(rack.runner)} ${nameOf(rack.runner)} 계정 로그인`, runnerId: rack.id });
-  const cells = [...racks.flatMap(rack => [...(rack.current ? [rack.current] : []), ...rack.items.flatMap(item => item.kind === 'cell' ? [item.cell] : [])]), ...waiting];
+  const cells = [...racks.flatMap(rack => [...(rack.current ? [rack.current] : []), ...rack.items.flatMap(item => item.kind === 'cell' ? [item.cell] : [])]), ...waiting, ...ended];
   for (const cell of cells) if (cell.owner && cell.state === 'fresh' && cell.topic) push({ key: `f:${cell.task.id}`, kind: 'fresh', text: `새 결과: ${cell.task.title}`, topicId: cell.topic.id, taskId: cell.task.id, tab: 'turn' }, cell.topic.id);
   for (const rack of racks) if (runnerMark(rack.runner, rack.current?.task).tone === 'fail') chips.push({ key: `s:${rack.id}`, kind: 'stop', text: `멈춤: ${tag(rack.runner)} ${nameOf(rack.runner)}${rack.runner.report ? ` (${until(rack.runner.report.at + STUCK_MIN * 60_000 - now)} 결정으로)` : ''}`, tip: rack.runner.report?.summary, runnerId: rack.id });
   for (const task of board.tasks) if (open_(task) && task.blockedOn?.kind === 'error') {

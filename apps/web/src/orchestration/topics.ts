@@ -24,6 +24,8 @@ export const SUB_LABEL: Record<SubState, string> = { ask: '결정', work: '진�
 export const SUB_ORDER: SubState[] = ['ask', 'work', 'wait', 'done'];
 // One line of a topic's work: a task of the ledger, or a runner that has no task.
 export type Sub = { key: string; task?: OrchTask; title: string; state: SubState; runners: BoardRunner[]; cost: number; line?: string; at: number;
+  // The condition that gave `state` (subStand).
+  why: string;
   // What each runner that worked on it spent (archived ones too), so a piece of work counts a runner once however many of its tasks it did.
   spent?: [string, number][] };
 export type Topic = {
@@ -52,22 +54,31 @@ export const plainWait = (task: OrchTask | undefined) => task?.status === 'waiti
 // Where one line of work stands, what waits on the user first: a question, work in progress, waiting, done. There is no state for trouble: a task that failed is
 // closed (a result, which says it failed); a runner that reported a failure or a stop is still in progress until the orchestrator deals with it, and when nobody
 // does ADE puts a decision before the user (blocked.js, the stuck check).
-export function subState(task: OrchTask | undefined, runners: BoardRunner[], asks = 0): SubState {
+// The state and the condition that decided it, from the same branch: what the server's `board_cards` tool tells an agent is what the screen drew.
+export type Stand = { state: SubState; why: string };
+export function subStand(task: OrchTask | undefined, runners: BoardRunner[], asks = 0): Stand {
+  const is = (state: SubState, why: string): Stand => ({ state, why }), id = (runner: BoardRunner) => runner.id.slice(0, 8);
   // A closed task stays as it closed, whatever its runner does next: a runner put on another task can stay listed on the old one (the ledger keeps who
   // worked on it), and its new work or question showed the finished line as 진행 중 or 내 결정 again.
   // A finished task the orchestrator is still taking up a word about (the user answered its question or wrote about the result) is in progress, not finished.
-  if (task && !OPEN.includes(task.status) && !task.following) return 'done';
-  if (asks > 0 || runners.some(asking) || waitsOnUser(task)) return 'ask';
-  if (task?.following) return 'work';
+  if (task && !OPEN.includes(task.status) && !task.following) return is('done', `작업이 닫힘(${task.status})`);
+  if (asks > 0) return is('ask', `러너의 물음·승인 ${asks}건이 답을 기다림`);
+  const asker = runners.find(asking);
+  if (asker) return is('ask', `러너 ${id(asker)}가 물음·승인을 기다림`);
+  if (waitsOnUser(task)) return is('ask', `작업이 사용자를 기다림(blocked_on ${task!.blockedOn!.kind})`);
+  if (task?.following) return is('work', '사용자의 말을 오케스트레이터가 아직 처리 중(following)');
   // Nothing moves it and its orchestrator left it so (the server's word, store.ts `idle`): it stands still, whatever a runner reported earlier. Seen: a runner's
   // "blocked" report from an hour before, long since answered, kept the task 진행 중 while every step was still to do and both runners rested.
-  if (task?.idle) return 'wait';
-  if (runners.some(runner => runner.report?.status === 'failed' || (runner.report?.status === 'blocked' && !plainWait(task)))) return 'work';
-  if (runners.some(runner => runner.status === 'working')) return 'work';
-  if (runners.length && runners.every(settledReport)) return 'done';
-  if (!task) return runners.some(runner => runner.state === 'live') ? 'wait' : 'done';
-  return 'wait';
+  if (task?.idle) return is('wait', '아무것도 진행하지 않는 채 남음(idle)');
+  const stopped = runners.find(runner => runner.report?.status === 'failed' || (runner.report?.status === 'blocked' && !plainWait(task)));
+  if (stopped) return is('work', `러너 ${id(stopped)}의 마지막 보고가 ${stopped.report!.status}`);
+  const busy = runners.find(runner => runner.status === 'working');
+  if (busy) return is('work', `러너 ${id(busy)}가 턴 진행 중`);
+  if (runners.length && runners.every(settledReport)) return is('done', `붙은 러너 ${runners.length}개가 모두 done 보고`);
+  if (!task) return runners.some(runner => runner.state === 'live') ? is('wait', '작업 없는 러너의 세션이 살아 있음(live)') : is('done', '작업 없는 러너가 쉼');
+  return is('wait', task.blockedOn ? `작업이 대기 중(blocked_on ${task.blockedOn.kind})` : `열린 작업(${task.status})인데 일하는 러너가 없음`);
 }
+export const subState = (task: OrchTask | undefined, runners: BoardRunner[], asks = 0): SubState => subStand(task, runners, asks).state;
 
 // The topic a task belongs to: the one the ledger names, else the one whose record lists it, else its own.
 const topicOf = (task: OrchTask, records: TopicRecord[]) => (task as OrchTask & { topicId?: string }).topicId ?? records.find(record => record.taskIds?.includes(task.id))?.id ?? `t:${task.id}`;
@@ -100,15 +111,15 @@ export function buildTopics(board: Board | null, records: TopicRecord[] = [], op
     const id = topicOf(task, records), runners = task.runnerIds.map(runnerId => byRunner.get(runnerId)).filter((runner): runner is BoardRunner => Boolean(runner) && runner!.state !== 'archived');
     runners.forEach(runner => placed.add(runner.id));
     const live = task.runnerIds.map(runnerId => byRunner.get(runnerId)).filter((runner): runner is BoardRunner => Boolean(runner));
-    const state = subState(task, runners, live.reduce((sum, runner) => sum + (asks.get(runner.id) ?? 0), 0));
+    const stand = subStand(task, runners, live.reduce((sum, runner) => sum + (asks.get(runner.id) ?? 0), 0));
     const last = runners.map(runner => runner.asked ?? runner.report?.summary ?? runner.lastLine).find(Boolean) ?? task.summary;
-    group(id, recordOf.get(id)?.title ?? task.title).subs.push({ key: task.id, task, title: task.title, state, runners, cost: live.reduce((sum, runner) => sum + runner.costUsd, 0), spent: live.map(runner => [runner.id, runner.costUsd]), line: last, at: task.updatedAt });
+    group(id, recordOf.get(id)?.title ?? task.title).subs.push({ key: task.id, task, title: task.title, ...stand, runners, cost: live.reduce((sum, runner) => sum + runner.costUsd, 0), spent: live.map(runner => [runner.id, runner.costUsd]), line: last, at: task.updatedAt });
   }
   // A runner on no task that is still around, or still has something to say, is a piece of work of its own: a topic card like any other.
   const closedIds = new Set(board.tasks.filter(task => !OPEN.includes(task.status)).flatMap(task => task.runnerIds));
   for (const runner of board.runners) {
     if (runner.state === 'archived' || placed.has(runner.id) || (closedIds.has(runner.id) && runner.status !== 'working' && !asking(runner))) continue;
-    group(`r:${runner.id}`, runner.title).subs.push({ key: `r:${runner.id}`, title: runner.title, state: subState(undefined, [runner], asks.get(runner.id) ?? 0), runners: [runner], cost: runner.costUsd, spent: [[runner.id, runner.costUsd]], line: runner.asked ?? runner.report?.summary ?? runner.lastLine, at: runner.lastTurnAt ?? runner.startedAt });
+    group(`r:${runner.id}`, runner.title).subs.push({ key: `r:${runner.id}`, title: runner.title, ...subStand(undefined, [runner], asks.get(runner.id) ?? 0), runners: [runner], cost: runner.costUsd, spent: [[runner.id, runner.costUsd]], line: runner.asked ?? runner.report?.summary ?? runner.lastLine, at: runner.lastTurnAt ?? runner.startedAt });
   }
   for (const record of records) if (!groups.has(record.id)) group(record.id, record.title);
   const out = [...groups.values()].map<Topic>(raw => {
@@ -161,7 +172,15 @@ export function buildTurns(topics: readonly Topic[], asks: readonly TurnAsk[], a
 // A topic with nothing left for anyone (all its work done, nothing waits, nothing running, no result still unchecked): the lists fold it away under
 // "끝난 작업" instead of keeping it among the live ones. Nothing is deleted; it comes back by itself when work or a question appears in it.
 // A topic with no work at all folds too once it is not new (emptiedTopic): its finished tasks were removed.
-export const isTidy = (topic: Topic) => topic.rank === 5 && (topic.subs.length > 0 || Boolean(topic.emptied)) && !topic.fresh.length;
+// What keeps a topic among the live cards; null when it is folded away.
+export function untidyWhy(topic: Topic): string | null {
+  if (!topic.subs.length && !topic.emptied) return '작업이 아직 없는 새 주제';
+  if (topic.fresh.length) return `확인 안 한 결과 ${topic.fresh.length}건`;
+  if (topic.rank === 5) return null;
+  if (topic.turns?.some(turn => !turn.later)) return '내 차례 항목이 있음';
+  return topic.counts.work ? `진행 중인 일 ${topic.counts.work}건` : `대기·결정 중인 일 ${topic.counts.wait + topic.counts.ask}건`;
+}
+export const isTidy = (topic: Topic) => untidyWhy(topic) === null;
 // The topics with their turns: what a card counts and where it stands come from what waits in it, so the card, its chips and the line above the composer agree.
 export function withTurns(topics: readonly Topic[], turns: readonly Turn[]): Topic[] {
   const out = topics.map(topic => {
@@ -172,6 +191,24 @@ export function withTurns(topics: readonly Topic[], turns: readonly Turn[]): Top
   });
   return out.sort((a, b) => a.rank - b.rank || a.waited - b.waited || b.at - a.at).map(({ waited: _waited, ...topic }) => topic);
 }
+
+// ---- the screen's inputs from what the server answers (topics-data.ts in a window, board-cards.js on the server: one reading for both) ----
+// Until the records are read (or when reading them fails), the names and tasks the board carries stand in for them: a card is never titled by its first task.
+export const knownRecords = (board: Board | null, records: TopicRecord[]): TopicRecord[] => records.length || !board?.topics?.length ? records : board.topics.map(topic => ({ id: topic.id, title: topic.title, version: 0, understanding: '', taskIds: topic.taskIds }));
+type InboxAnswer = {
+  asks: readonly { id: string; kind?: string; from: { kind: string; id?: string }; taskId?: string; topicId?: string; at: number }[];
+  approvals: readonly { approval: { requestId: string }; runner: { id: string; taskId?: string; topicId?: string } }[];
+};
+// How many questions and approvals wait on each runner.
+export function askedOf(inbox: InboxAnswer): Map<string, number> {
+  const out = new Map<string, number>();
+  for (const ask of inbox.asks) if (ask.from.kind === 'runner') out.set(ask.from.id!, (out.get(ask.from.id!) ?? 0) + 1);
+  for (const item of inbox.approvals) out.set(item.runner.id, (out.get(item.runner.id) ?? 0) + 1);
+  return out;
+}
+export const turnsOf = (topics: readonly Topic[], inbox: InboxAnswer, later: ReadonlySet<string> = new Set()) => buildTurns(topics,
+  inbox.asks.map(ask => ({ id: ask.id, kind: ask.kind, runnerId: ask.from.kind === 'runner' ? ask.from.id! : null, taskId: ask.taskId, topicId: ask.topicId, at: ask.at })),
+  inbox.approvals.map(item => ({ id: item.approval.requestId, runnerId: item.runner.id, taskId: item.runner.taskId, topicId: item.runner.topicId })), later);
 
 // ---- the overview text: what the topic's understanding says, in the parts the overview shows ----
 export type Brief = {

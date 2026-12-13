@@ -3,7 +3,7 @@ import type { Topic, Turn } from './topics';
 import type { UnitState } from './space-layout';
 
 // 여러 랙에 나오는 작업의 버튼은 `owner` 랙에만 둔다: 같은 동작이 두 번 눌리지 않게.
-export type Cell = { task: OrchTask; topic?: Topic; state: UnitState; owner: boolean; shared: boolean; turn?: Turn };
+export type Cell = { task: OrchTask; topic?: Topic; state: UnitState; why: string; owner: boolean; shared: boolean; turn?: Turn };
 export type Item = { kind: 'cell'; cell: Cell } | { kind: 'next'; job: BoardJob; task?: OrchTask };
 // `after`: 지금 일이 끝나면 이 러너가 맡을 작업(task.nextRunner), 같은 작업의 runner_send 예약이 items에 있으면 뺀다. `line`: 러너의 마지막 출력 한 줄(일하는 중에는 지금 하는 일).
 // `handedOn`: the runner reported its part of the open task it is on done, and another runner is still on that task: the task is that runner's to show.
@@ -29,16 +29,16 @@ export function buildRacks(board: Board, topics: readonly Topic[]): Flow {
   for (const topic of topics) for (const sub of topic.subs) if (sub.task) { topicOf.set(sub.task.id, topic); subOf.set(sub.task.id, sub); }
   const holds = new Map(board.runners.map(runner => [runner.id, runner.taskId]));
   // 목록과 같은 기준: 결정·물음은 카드가 있거나 작업이 사용자를 기다릴 때, 새 결과는 아직 확인하지 않은 결과, 멈춤은 오류로 기다리는 작업.
-  const stateOf = (task: OrchTask): { state: UnitState; turn?: Turn } => {
+  const stateOf = (task: OrchTask): { state: UnitState; why: string; turn?: Turn } => {
     const topic = topicOf.get(task.id), open = OPEN.includes(task.status) || Boolean(task.following);
     const ask = topic?.turns.find(turn => turn.t === 'ask' && (turn.runnerId ? holds.get(turn.runnerId) === task.id : open));
-    if (ask) return { state: 'need', turn: ask };
-    if (open && task.blockedOn && USER_WAITS.includes(task.blockedOn.kind)) return { state: 'need' };
+    if (ask) return { state: 'need', why: '내 차례의 결정·승인이 이 작업에 있음', turn: ask };
+    if (open && task.blockedOn && USER_WAITS.includes(task.blockedOn.kind)) return { state: 'need', why: `작업이 사용자를 기다림(blocked_on ${task.blockedOn.kind})` };
     const review = topic?.turns.find(turn => turn.t === 'review' && turn.task?.id === task.id);
-    if (review || topic?.fresh.some(item => item.id === task.id)) return { state: 'fresh', ...(review && { turn: review }) };
-    if (open && task.blockedOn?.kind === 'error') return { state: 'stop' };
-    const sub = subOf.get(task.id)?.state;
-    return { state: sub === 'work' ? 'run' : sub === 'done' || (!sub && !open) ? 'done' : 'wait' };
+    if (review || topic?.fresh.some(item => item.id === task.id)) return { state: 'fresh', why: '결과를 아직 확인하지 않음', ...(review && { turn: review }) };
+    if (open && task.blockedOn?.kind === 'error') return { state: 'stop', why: '작업이 오류로 멈춤(blocked_on error)' };
+    const sub = subOf.get(task.id), why = sub?.why ?? `작업 ${task.status}`;
+    return { state: sub?.state === 'work' ? 'run' : sub?.state === 'done' || (!sub && !open) ? 'done' : 'wait', why };
   };
   const runners = board.runners.filter(runner => !retiredRunner(runner)).sort((a, b) => a.startedAt - b.startedAt || a.id.localeCompare(b.id, undefined, { numeric: true }));
   const tasks = new Map(board.tasks.map(task => [task.id, task]));
@@ -60,8 +60,8 @@ export function buildRacks(board: Board, topics: readonly Topic[]): Flow {
   const planned = board.tasks.filter(task => task.nextRunner && OPEN.includes(task.status) && plan.some(item => item.runner.id === task.nextRunner));
   for (const task of planned) if (!seen.has(task.id)) seen.set(task.id, task.nextRunner!);
   const cellOf = (task: OrchTask, rack: string, owner = seen.get(task.id) === rack): Cell => {
-    const { state, turn } = stateOf(task);
-    return { task, ...(topicOf.get(task.id) && { topic: topicOf.get(task.id) }), state, owner, shared: !owner && (holders.get(task.id)?.includes(rack) ?? false), ...(owner && turn && { turn }) };
+    const { state, why, turn } = stateOf(task);
+    return { task, ...(topicOf.get(task.id) && { topic: topicOf.get(task.id) }), state, why, owner, shared: !owner && (holders.get(task.id)?.includes(rack) ?? false), ...(owner && turn && { turn }) };
   };
   const markOf = (cells: Cell[]) => (['need', 'stop', 'fresh'] as const).find(state => cells.some(cell => cell.owner && cell.state === state));
   const live = new Set(runners.map(runner => runner.id));
@@ -79,22 +79,31 @@ export function buildRacks(board: Board, topics: readonly Topic[]): Flow {
   // 대기열: 러너를 새로 시작할 예약, 실패한 예약, 있는 러너에게 갈 수 없는 메시지. 러너 확인(task_recheck)은 작업 칸의 남은 시간으로 보인다.
   const jobs = board.queue.filter(job => job.tool === 'runner_start' || (job.tool === 'runner_send' && (job.status === 'failed' || !live.has(job.target))));
   const loose = board.tasks.filter(task => !seen.has(task.id)).map(task => cellOf(task, 'queue', true));
-  return { racks, jobs, waiting: loose.filter(cell => cell.state !== 'done').sort((a, b) => a.task.createdAt - b.task.createdAt),
-    ended: loose.filter(cell => cell.state === 'done').sort((a, b) => recent(b.task) - recent(a.task)), retired: board.runners.filter(retiredRunner) };
+  // A finished task is never work to come, checked or not: it stands in 끝난 작업, the ones still to check first (so the fold does not hide them).
+  const over = (cell: Cell) => !OPEN.includes(cell.task.status) && !cell.task.following, unchecked = (cell: Cell) => Number(cell.state === 'fresh');
+  return { racks, jobs, waiting: loose.filter(cell => !over(cell)).sort((a, b) => a.task.createdAt - b.task.createdAt),
+    ended: loose.filter(over).sort((a, b) => unchecked(b) - unchecked(a) || recent(b.task) - recent(a.task)), retired: board.runners.filter(retiredRunner) };
 }
 // 다 완료된 러너: 쉬는 중이고, 사용자가 확인할 것(새 결과·결정·직접 할 일·승인·질문·로그인·멈춤)도, 이어서 할 일(다음 베이)도, 열린 지금 작업도 없다.
 // 이런 러너만 흐리게 그리고 완료 칸으로 보낸다: 쉬기만 하고 새 결과가 남았으면 아직 볼 것이 있다.
 // A stop its task closed after is over (stopOver above), and so is the runner's part of an open task another runner goes on with (`handedOn`): seen, a
 // runner whose question the user said to drop, and four runners that had finished their parts of a shared task, all stood among the running ones for hours.
-export function settledRack(rack: Pick<RackModel, 'runner' | 'current' | 'items' | 'after' | 'mark' | 'handedOn'>): boolean {
+// What keeps a runner's rack among the running ones; null when it is settled (the 완료 side).
+export function unsettledWhy(rack: Pick<RackModel, 'runner' | 'current' | 'items' | 'after' | 'mark' | 'handedOn'>): string | null {
   const runner = rack.runner;
-  if (runner.state !== 'parked' || runner.status === 'working' || runner.status === 'attention' || runner.asked || runner.approvals || runner.loginRequired) return false;
-  if ((runner.report?.status === 'blocked' || runner.report?.status === 'failed') && !stopOver(runner, rack.current?.task)) return false;
-  if (rack.mark || rack.after.length || rack.items.some(item => item.kind === 'next')) return false;
-  if (rack.current && (OPEN.includes(rack.current.task.status) || rack.current.task.following) && !rack.handedOn) return false;
+  if (runner.state !== 'parked') return `러너가 쉬지 않음(state ${runner.state})`;
+  if (runner.status === 'working' || runner.status === 'attention') return `러너 status ${runner.status}`;
+  if (runner.asked || runner.approvals) return '러너가 물음·승인을 기다림';
+  if (runner.loginRequired) return '러너 계정 로그인이 필요함';
+  if ((runner.report?.status === 'blocked' || runner.report?.status === 'failed') && !stopOver(runner, rack.current?.task)) return `러너의 ${runner.report.status} 보고가 처리되지 않음`;
+  if (rack.mark) return `확인할 것이 있는 작업이 꽂혀 있음(${rack.mark})`;
+  if (rack.after.length || rack.items.some(item => item.kind === 'next')) return '이어서 할 일이 예약돼 있음';
+  if (rack.current && (OPEN.includes(rack.current.task.status) || rack.current.task.following) && !rack.handedOn) return `지금 작업이 열려 있음(${rack.current.task.status})`;
   const cells = [...(rack.current ? [rack.current] : []), ...rack.items.flatMap(item => item.kind === 'cell' ? [item.cell] : [])];
-  return !cells.some(cell => cell.owner && (cell.state === 'need' || cell.state === 'fresh' || cell.state === 'stop'));
+  const left = cells.find(cell => cell.owner && (cell.state === 'need' || cell.state === 'fresh' || cell.state === 'stop'));
+  return left ? `확인할 것이 있는 작업이 있음(${left.state})` : null;
 }
+export const settledRack = (rack: Parameters<typeof unsettledWhy>[0]) => unsettledWhy(rack) === null;
 // 러너 번호: 만든 순서(같으면 id)로 1부터. 종료된 러너도 세므로, 쉬거나 종료돼도 다른 러너의 번호가 당겨지지 않는다.
 export function runnerNumbers(runners: readonly Pick<BoardRunner, 'id' | 'startedAt'>[]): Map<string, number> {
   const sorted = [...runners].sort((a, b) => a.startedAt - b.startedAt || a.id.localeCompare(b.id, undefined, { numeric: true }));

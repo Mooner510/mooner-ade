@@ -10,6 +10,7 @@ import { brandBundle, brandExe, signBundle } from './brand.mjs';
 import { buildHaptic } from './haptic-build.mjs';
 import { buildKeychainGuard, buildKeychainHelper } from './keychain-build.mjs';
 import { stagePluginApi } from './plugin-api-package.mjs';
+import { SCREEN_FILES } from '../local-server/src/orchestration/board-cards.js';
 
 const [nodeMajor, nodeMinor] = process.versions.node.split('.').map(Number);
 assert.ok(nodeMajor > 24 || (nodeMajor === 24 && nodeMinor >= 21), 'Node.js 24.21.0 or newer is required');
@@ -85,6 +86,8 @@ try {
   cpSync(path.join(import.meta.dirname, 'builtin-plugins'), path.join(stage, 'apps/desktop/builtin-plugins'), sourceCopy);
   cpSync(path.join(root, 'apps/local-server/src'), path.join(stage, 'apps/local-server/src'), sourceCopy);
   cpSync(path.join(root, 'apps/web/dist'), path.join(stage, 'apps/web/dist'), sourceCopy);
+  // The server classifies the board with the screen's own files (local-server orchestration/board-cards.js): they ship as they are, beside it.
+  for (const file of SCREEN_FILES) cpSync(path.join(root, 'apps/web/src/orchestration', file), path.join(stage, 'apps/web/src/orchestration', file));
   cpSync(path.join(root, 'LICENSE'), path.join(stage, 'LICENSE'));
   cpSync(path.join(deployment, 'node_modules'), path.join(stage, 'apps/local-server/node_modules'), { recursive: true, verbatimSymlinks: true });
   prune(path.join(stage, 'apps/local-server/node_modules'));
