@@ -15,6 +15,8 @@ export type TopicRecord = {
   versions?: { version: number; at: number; by: string }[]; details?: { id: string; at: number; title: string; line: string }[];
   // What finished results put in place since the last fold, oldest first: the lines "## Done" of the understanding gets next (topic-view.js).
   done?: { at: number; text: string }[];
+  // When the topic was made (topic.json): a topic with no work that is older than NEW_TOPIC_MS is not new any more (emptiedTopic).
+  createdAt?: number;
 };
 
 export type SubState = 'ask' | 'work' | 'wait' | 'done';
@@ -31,6 +33,8 @@ export type Topic = {
   fresh: OrchTask[]; cost: number; rank: number; at: number;
   // What waits on the user in this topic, in the order it is shown (withTurns).
   turns: Turn[];
+  // It has no work left because its finished tasks were removed (emptiedTopic), not because it is new: it folds with the finished ones (isTidy).
+  emptied?: boolean;
 };
 
 const OPEN: OrchTask['status'][] = ['active', 'waiting'];
@@ -87,7 +91,14 @@ export type BuildOptions = {
   // The finished tasks the server counts as not looked at (the board's `unread`, one record for every window and the phone). When given, it decides what is new
   // and the four above are not used; they stay for a server that does not send it.
   unread?: ReadonlySet<string> | null;
+  // The time now (tests): a topic with no work is new only for NEW_TOPIC_MS after it was made.
+  now?: number;
 };
+// How long a topic with no work at all counts as new (made for work that has not started yet) and stays among the live cards.
+export const NEW_TOPIC_MS = 3_600_000;
+// A topic with no work left that is not new: its finished tasks were removed (the user's 끝난 작업 모두 지우기, or the keep time), not yet to come.
+// Seen on a real board: 29 of 36 cards were such topics, each a card saying only that it had no work, among the live ones.
+export const emptiedTopic = (record: TopicRecord | undefined, now: number) => Boolean(record) && (record!.version > 0 || (record!.pending ?? 0) > 0 || Boolean(record!.done?.length) || (record!.createdAt !== undefined && now - record!.createdAt >= NEW_TOPIC_MS));
 // What a piece of work cost: each runner once (one runner goes on through the tasks of the same work, so summing per task counted it again).
 const costOf = (subs: Sub[]) => [...new Map(subs.flatMap(sub => sub.spent ?? [])).values()].reduce((sum, cost) => sum + cost, 0);
 export function buildTopics(board: Board | null, records: TopicRecord[] = [], options: BuildOptions = {}): Topic[] {
@@ -117,7 +128,7 @@ export function buildTopics(board: Board | null, records: TopicRecord[] = [], op
     const since = seen[raw.id] ?? base, isNew = (task: OrchTask) => options.unread ? options.unread.has(task.id) : ((task.closedAt ?? task.updatedAt) > since || reopened.has(task.id)) && !acked.has(task.id);
     const fresh = subs.flatMap(sub => sub.task && (sub.task.status === 'done' || sub.task.status === 'failed') && !sub.task.following && isNew(sub.task) ? [sub.task] : []);
     const rank = counts.ask ? 0 : fresh.length ? 2 : counts.work ? 3 : counts.wait ? 4 : 5;
-    return { id: raw.id, title: raw.title, record, subs, counts, asks: counts.ask, fresh, cost: costOf(subs), rank, at: Math.max(0, ...subs.map(sub => sub.at), record?.updatedAt ?? 0), turns: [] };
+    return { id: raw.id, title: raw.title, record, subs, counts, asks: counts.ask, fresh, cost: costOf(subs), rank, at: Math.max(0, ...subs.map(sub => sub.at), record?.updatedAt ?? 0), turns: [], ...(!subs.length && emptiedTopic(record, options.now ?? Date.now()) && { emptied: true }) };
   });
   // What waits on the user first, then trouble, then what is new, then what is running; inside a rank, the latest first.
   return out.sort((a, b) => a.rank - b.rank || b.at - a.at);
@@ -160,9 +171,10 @@ export function buildTurns(topics: readonly Topic[], asks: readonly TurnAsk[], a
 }
 // A topic with nothing left for anyone (all its work done, nothing waits, nothing running, no result still unchecked): the lists fold it away under
 // "끝난 작업" instead of keeping it among the live ones. Nothing is deleted; it comes back by itself when work or a question appears in it.
+// A topic with no work at all folds too once it is not new (emptiedTopic): its finished tasks were removed.
 // What keeps a topic among the live cards; null when it is folded away.
 export function untidyWhy(topic: Topic): string | null {
-  if (!topic.subs.length) return '작업이 하나도 없는 주제(주제 기록만 남음)';
+  if (!topic.subs.length && !topic.emptied) return '작업이 아직 없는 새 주제';
   if (topic.fresh.length) return `확인 안 한 결과 ${topic.fresh.length}건`;
   if (topic.rank === 5) return null;
   if (topic.turns?.some(turn => !turn.later)) return '내 차례 항목이 있음';
