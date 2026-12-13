@@ -1,4 +1,5 @@
 import fs from 'node:fs/promises';
+import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { claudeAccountKey } from './usage-accounts.js';
 
@@ -11,7 +12,9 @@ import { claudeAccountKey } from './usage-accounts.js';
 //   macOS and Linux: every entry is a symbolic link.
 //   Windows: folders are junctions (no privilege needed). A file link needs a privilege (Developer Mode), so without it the file is a copy that is
 //   brought in line at every start: the newer of the two wins, in both directions.
-const ownName = name => name === '.credentials.json' || name.startsWith('.claude.json') || name === 'backups' || name === '.ade-account' || name.startsWith('policy-limits.json') || name.startsWith('remote-settings');
+// Which history folder an account folder belongs to (its absolute path). A folder is made for one (account, history folder) pair and never relinked to another.
+export const SOURCE_MARK = '.ade-source';
+const ownName = name => name === '.credentials.json' || name.startsWith('.claude.json') || name === 'backups' || name === '.ade-account' || name === SOURCE_MARK || name.startsWith('policy-limits.json') || name.startsWith('remote-settings');
 export const isOwnEntry = ownName;
 // Made in the shared folder first, so what Claude Code writes on its first run lands there and not in a folder of the account's own.
 const SHARED_FOLDERS = ['projects', 'sessions', 'session-env', 'shell-snapshots', 'plugins', 'todos', 'file-history'];
@@ -123,4 +126,60 @@ export async function readClaudeHomeIdentity(home) {
   if (!account || typeof account !== 'object') return null;
   const text = value => typeof value === 'string' ? value : '';
   return { accountKey: claudeAccountKey(text(account.accountUuid), text(account.organizationUuid)), email: text(account.emailAddress), plan: text(account.planDisplayName) || text(account.seatTier), ...(text(account.organizationName) && { org: text(account.organizationName).slice(0, 80) }) };
+}
+
+const sameFolder = (a, b) => sameTarget(path.resolve(a), path.resolve(b));
+// The account folder a chat on `source` (its history folder) runs in. One account folder serves one history folder: relinking it for another one would hide the
+// first one's sessions from a running chat. So the first history folder an account is used with keeps the account's own folder (`home`), and any other gets a
+// sibling folder (`<home>--<hash of the folder>`) with its own sign-in, linked to that history folder only. Legacy folders without a mark take the folder their
+// links point to now.
+export async function claudeHomeFor({ home, source }) {
+  const wanted = path.resolve(source), markFile = path.join(home, SOURCE_MARK);
+  let owner = null;
+  try { owner = (await fs.readFile(markFile, 'utf8')).trim() || null; } catch { /* no mark yet */ }
+  if (!owner) {
+    const linked = await linkTarget(path.join(home, 'projects'));
+    owner = linked ? path.dirname(linked) : wanted;
+    await fs.mkdir(home, { recursive: true, mode: 0o700 });
+    await fs.writeFile(markFile, owner, { mode: 0o600 });
+  }
+  if (sameFolder(owner, wanted)) return { home, derived: false };
+  const derived = `${home}--${createHash('sha256').update(wanted).digest('hex').slice(0, 8)}`;
+  await fs.mkdir(derived, { recursive: true, mode: 0o700 });
+  await fs.writeFile(path.join(derived, SOURCE_MARK), wanted, { mode: 0o600 });
+  return { home: derived, derived: true };
+}
+// The sibling folders `claudeHomeFor` made for an account (deleting the account removes them too).
+export async function derivedClaudeHomes(home) {
+  const base = path.basename(home), parent = path.dirname(home);
+  return (await fs.readdir(parent).catch(() => [])).filter(name => name.startsWith(`${base}--`)).map(name => path.join(parent, name));
+}
+// The history folders ADE knows of: each account folder's mark, plus the CLI's default one.
+export async function knownSources(homesRoot, extra = []) {
+  const found = new Set(extra.map(dir => path.resolve(dir)));
+  for (const name of await fs.readdir(homesRoot).catch(() => [])) {
+    const mark = await fs.readFile(path.join(homesRoot, name, SOURCE_MARK), 'utf8').catch(() => '');
+    if (mark.trim()) found.add(path.resolve(mark.trim()));
+  }
+  return [...found];
+}
+// A session that lives in another history folder (the chat ran there while the account folder pointed to it) is copied into `source`, so --resume finds it.
+// Copies only, never moves or overwrites; returns the file made, or null.
+export async function restoreSession({ source, sessionId, others }) {
+  if (!/^[a-f0-9-]{36}$/i.test(String(sessionId))) return null;
+  const projects = path.join(source, 'projects'), name = `${sessionId}.jsonl`;
+  const find = async root => { for (const dir of await fs.readdir(root).catch(() => [])) if (await lstat(path.join(root, dir, name))) return dir; return null; };
+  if (await find(projects)) return null;
+  for (const other of others) {
+    if (sameFolder(other, source)) continue;
+    const dir = await find(path.join(other, 'projects'));
+    if (dir === null) continue;
+    const to = path.join(projects, dir);
+    await fs.mkdir(to, { recursive: true });
+    await fs.copyFile(path.join(other, 'projects', dir, name), path.join(to, name), fs.constants.COPYFILE_EXCL).catch(error => { if (error.code !== 'EEXIST') throw error; });
+    const extra = path.join(other, 'projects', dir, String(sessionId));
+    if (await lstat(extra)) await fs.cp(extra, path.join(to, String(sessionId)), { recursive: true, force: false, errorOnExist: false }).catch(() => {});
+    return path.join(to, name);
+  }
+  return null;
 }

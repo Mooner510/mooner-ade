@@ -86,3 +86,21 @@ test('a chat answers the plan file in Plan mode and the memory in any mode, and 
   await normal.send(`planfile:${planFile}`);
   await until(() => normal.state().pending === 1, 'the plan file outside Plan mode asks');
 });
+
+test('a chat on a subscription account answers the memory file in the account\'s own folder even when its saved config dir is another one', { timeout: 30_000 }, async t => {
+  const { root, home } = await configDir(t);
+  const other = path.join(root, 'other-config');
+  await mkdir(other, { recursive: true });
+  const memoryFile = path.join(home, 'projects', '-Users-me-app', 'memory', 'MEMORY.md'), planFile = path.join(home, 'plans', 'mighty-eagle.md');
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'ade-own-files-account-'));
+  const accounts = { get: () => ({}), legacyId: () => 'l_test', authOf: () => 'login', keyId: () => null, identity: () => null, prepare: async () => ({ claudeHome: home }) };
+  const session = await openChatSession({ directory, id: 'own-account', cwd: directory, executable: process.execPath, executableArgs: [fake], env: { CLAUDE_CONFIG_DIR: other }, accounts, defaults: { permissionMode: 'plan' } });
+  t.after(async () => { await session.close(); await rm(directory, { recursive: true, force: true }); });
+  await session.send(`planfile:${memoryFile}`);
+  await until(() => said(session).includes('=allow'), 'the memory file of the account folder asked');
+  assert.equal(session.state().pending, 0);
+  await until(() => session.state().status === 'idle');
+  await session.send(`planfile:${planFile}`);
+  await until(() => said(session).split('=allow').length === 3, 'the plan file of the account folder asked');
+  assert.equal(session.state().pending, 0);
+});

@@ -3,7 +3,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { AUTH_VARIABLES } from './agent-accounts.js';
-import { readClaudeHomeIdentity, removeClaudeHome, unlinkClaudeHome } from './claude-home.js';
+import { derivedClaudeHomes, readClaudeHomeIdentity, removeClaudeHome, unlinkClaudeHome } from './claude-home.js';
 import { readCodexIdentity } from './codex-home.js';
 import { fault } from './files.js';
 
@@ -135,7 +135,9 @@ export function createAccountLogins({ terminal, resolve, baseEnv = () => ({}), d
       }
     },
     // Deleting a signed-in Claude account: its links first (the sign-out must not reach the shared folder), then the CLI's own sign-out, then the folder.
+    // The folders made for the account's other history folders (claude-home.js claudeHomeFor) each have a sign-in of their own and go the same way.
     async removeClaudeLogin(home) {
+      for (const other of await derivedClaudeHomes(home)) await this.removeClaudeLogin(other);
       await unlinkClaudeHome(home);
       try {
         const env = { ...cleanEnv('claude'), CLAUDE_CONFIG_DIR: home };

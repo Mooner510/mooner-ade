@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { ensureClaudeHome, removeClaudeHome, readClaudeHomeIdentity, isOwnEntry } from '../apps/local-server/src/claude-home.js';
+import { ensureClaudeHome, removeClaudeHome, readClaudeHomeIdentity, isOwnEntry, claudeHomeFor, derivedClaudeHomes, knownSources, restoreSession } from '../apps/local-server/src/claude-home.js';
 
 const tempDir = prefix => fs.mkdtemp(path.join(os.tmpdir(), prefix));
 const removeDir = dir => fs.rm(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 });
@@ -162,5 +162,69 @@ test('removing an account takes the links away and leaves the shared folder whol
     assert.ok(await exists(path.join(source, 'skills', 'one')));
     await removeClaudeHome(home); // already gone
     assert.ok(isOwnEntry('.claude.json.backup.1') && isOwnEntry('.credentials.json') && !isOwnEntry('settings.json'));
+  } finally { await removeDir(root); }
+});
+
+const SESSION = '8f520766-7f87-4ac6-91e6-59c35bd83929';
+
+test('an account folder serves one history folder; another history folder gets a folder of its own, and neither is relinked', async () => {
+  const { root, source, home } = await setup();
+  try {
+    const other = path.join(root, 'other');
+    await fs.mkdir(path.join(other, 'projects'), { recursive: true });
+    const first = await claudeHomeFor({ home, source });
+    assert.deepEqual(first, { home, derived: false });
+    await ensureClaudeHome({ home: first.home, source });
+    const second = await claudeHomeFor({ home, source: other });
+    assert.equal(second.derived, true);
+    assert.notEqual(second.home, home);
+    assert.equal(path.dirname(second.home), path.dirname(home));
+    await ensureClaudeHome({ home: second.home, source: other });
+    // Each keeps its own history folder, however the chats alternate.
+    assert.equal(await fs.readlink(path.join(home, 'projects')), path.join(source, 'projects'));
+    assert.equal(await fs.readlink(path.join(second.home, 'projects')), path.join(other, 'projects'));
+    assert.deepEqual(await claudeHomeFor({ home, source }), { home, derived: false });
+    assert.deepEqual(await claudeHomeFor({ home, source: other }), second);
+    assert.deepEqual(await derivedClaudeHomes(home), [second.home]);
+    assert.equal(isOwnEntry('.ade-source'), true);
+    assert.equal((await fs.readFile(path.join(second.home, '.ade-source'), 'utf8')), path.resolve(other));
+  } finally { await removeDir(root); }
+});
+
+test('a folder made before the mark keeps the history folder its links point to now', async () => {
+  const { root, source, home } = await setup();
+  try {
+    await ensureClaudeHome({ home, source });
+    await fs.rm(path.join(home, '.ade-source'), { force: true });
+    assert.deepEqual(await claudeHomeFor({ home, source }), { home, derived: false });
+    const other = path.join(root, 'other');
+    assert.equal((await claudeHomeFor({ home, source: other })).derived, true);
+  } finally { await removeDir(root); }
+});
+
+test('a session that lives in another history folder is copied in, never moved or overwritten', async () => {
+  const { root, source } = await setup();
+  try {
+    const other = path.join(root, 'other'), dir = path.join(other, 'projects', '-Users-me-app');
+    await fs.mkdir(path.join(dir, SESSION), { recursive: true });
+    await fs.writeFile(path.join(dir, `${SESSION}.jsonl`), 'talk\n');
+    await fs.writeFile(path.join(dir, SESSION, 'note.txt'), 'extra');
+    const made = await restoreSession({ source, sessionId: SESSION, others: [source, other] });
+    assert.equal(made, path.join(source, 'projects', '-Users-me-app', `${SESSION}.jsonl`));
+    assert.equal(await fs.readFile(made, 'utf8'), 'talk\n');
+    assert.equal(await fs.readFile(path.join(source, 'projects', '-Users-me-app', SESSION, 'note.txt'), 'utf8'), 'extra');
+    assert.equal(await exists(path.join(dir, `${SESSION}.jsonl`)), true);
+    assert.equal(await restoreSession({ source, sessionId: SESSION, others: [other] }), null, 'already there: nothing to do');
+    assert.equal(await restoreSession({ source, sessionId: '../x', others: [other] }), null);
+    assert.equal(await restoreSession({ source, sessionId: 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa', others: [other] }), null, 'nowhere: nothing to do');
+  } finally { await removeDir(root); }
+});
+
+test('the history folders ADE knows of are read from the folder marks', async () => {
+  const { root } = await setup();
+  try {
+    const homes = path.join(root, 'homes');
+    for (const [name, mark] of [['l_a', '/x/one'], ['l_a--1234abcd', '/x/two'], ['l_b', '']]) { await fs.mkdir(path.join(homes, name), { recursive: true }); if (mark) await fs.writeFile(path.join(homes, name, '.ade-source'), mark); }
+    assert.deepEqual((await knownSources(homes, ['/y/default'])).sort(), [path.resolve('/x/one'), path.resolve('/x/two'), path.resolve('/y/default')].sort());
   } finally { await removeDir(root); }
 });

@@ -166,3 +166,14 @@ test('a CLI the terminal cannot find is named in the error, and the folder made 
     await assert.rejects(logins.start('claude'), { code: 'LOGIN_FAILED' });
   } finally { await removeDir(dataRoot); }
 });
+
+test('removing an account also removes the folders made for its other history folders', async () => {
+  const { dataRoot, resolved, logins } = await setup();
+  try {
+    const home = path.join(dataRoot, 'claude-homes', 'l_x'), derived = `${home}--abcd1234`, other = path.join(dataRoot, 'claude-homes', 'l_y');
+    for (const dir of [home, derived, other]) await fs.mkdir(dir, { recursive: true });
+    await logins.removeClaudeLogin(home);
+    assert.deepEqual([await exists(home), await exists(derived), await exists(other)], [false, false, true]);
+    assert.deepEqual(resolved.map(call => call.env.CLAUDE_CONFIG_DIR).sort(), [derived, home].sort());
+  } finally { await removeDir(dataRoot); }
+});
