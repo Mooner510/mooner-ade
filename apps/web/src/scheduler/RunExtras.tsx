@@ -1,6 +1,6 @@
 // What the scheduler screen shows besides the plain log (docs/SCHEDULER.md): the answers a workflow waits for, the files a run made with a preview of each,
 // the Job cards (tasks an AI run reported) with their start button, and the chat a "same chat" Command continues.
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useState, type DragEvent } from 'react';
 import { api } from '../api';
 import { isRemote } from '../transport';
 import { errorText } from '../errors';
@@ -96,6 +96,16 @@ function ArtifactPreview({ command, run, index, artifact }: { command: Command; 
     {body}
   </div>;
 }
+// A file in the list can be dragged out of the window as a real file (into a browser's upload box, a mail window, the Finder). Only the desktop app can do
+// it (preload `startDrag`; main.js checks the path); a phone or a plain browser keeps a button that only opens the preview. A folder is not dragged.
+const startDrag = () => (window as unknown as { adeDesktop?: { startDrag?(file: string): void } }).adeDesktop?.startDrag;
+const canDragOut = (file: Artifact) => file.kind !== 'dir' && !isRemote && Boolean(startDrag());
+function dragOut(event: DragEvent<HTMLButtonElement>, file: Artifact) {
+  const drag = startDrag();
+  if (!drag) return;
+  event.preventDefault(); // the DOM drag would only carry text; the system's file drag starts from the app instead
+  drag(file.path);
+}
 // `openFirst`: the first file opens even when there are more (a report shows its draft at once).
 export function Artifacts({ command, run, openFirst = false }: { command: Command; run: Run; openFirst?: boolean }) {
   const list = run.artifacts ?? [], [open, setOpen] = useState(-1);
@@ -103,9 +113,14 @@ export function Artifacts({ command, run, openFirst = false }: { command: Comman
   if (!list.length) return null;
   return <div className="sched-artifacts">
     <b className="sched-artifacts-title">산출물 <small>{list.length}</small></b>
-    <ul>{list.map((file, index) => <li key={file.path}>
-      <button type="button" aria-current={open === index || undefined} title={file.path} onClick={() => setOpen(open === index ? -1 : index)}><Icon name={KIND_ICON_NAME[file.kind]} size={13} /><span>{file.name}</span><small>{file.kind === 'dir' ? '폴더' : size(file.size)}</small></button>
-    </li>)}</ul>
+    <ul>{list.map((file, index) => {
+      const drag = canDragOut(file);
+      return <li key={file.path}>
+        <button type="button" aria-current={open === index || undefined} title={drag ? `${file.path}\n끌어서 브라우저·메일·Finder에 파일로 놓을 수 있습니다` : file.path} draggable={drag || undefined} onDragStart={drag ? event => dragOut(event, file) : undefined} onClick={() => setOpen(open === index ? -1 : index)}>
+          <Icon name={KIND_ICON_NAME[file.kind]} size={13} /><span>{file.name}</span><small>{file.kind === 'dir' ? '폴더' : size(file.size)}</small>{drag && <Icon name="grip" size={11} />}
+        </button>
+      </li>;
+    })}</ul>
     {open >= 0 && list[open] && <ArtifactPreview command={command} run={run} index={open} artifact={list[open]} />}
   </div>;
 }
