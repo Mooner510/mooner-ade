@@ -1,7 +1,8 @@
 // A path in a result card (and a report) is a chip that opens the file: the real server, a seeded ledger, no AI.
 // Usage: VERIFY_OUT=<session> [CHIP_SHOTS=<folder>] [CHIP_LABEL=before|after] node scripts/verify/t-orchestration-file-chips.mjs
 // It seeds one orchestrator with one finished task whose texts name designs/lobby-board.html (bare, in backticks, absolute), counts the chips on the card, clicks the first
-// one, reads the menu it opens, and (when the menu offers "ADE에서 열기") takes it and reads what the editor shows.
+// one, reads the menu it opens, and (when the menu offers "ADE에서 열기") takes it and reads what the editor shows; then reads the menu of the same
+// file in a project chat (ADE mode) and of a full path outside every runner on the board: all three must be the same menu, with the browser for HTML.
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
@@ -32,6 +33,7 @@ await c.waitFor(`!!document.querySelector('.mode-switch')`, 60000);
 const name = `경로 칩 ${Date.now().toString(36)}`, id = () => randomUUID(), made = [];
 const [TA, TB, RA, PA] = [id(), id(), id(), id()];
 const FOLDER = join(dirname(e.repo), `chips-${Date.now().toString(36)}`);
+const OUTSIDE = join(dirname(e.repo), `outside-${Date.now().toString(36)}`);
 let orchId = '', project = null;
 try {
   mkdirSync(join(FOLDER, 'designs'), { recursive: true });
@@ -94,7 +96,21 @@ try {
       await shot('4-tree');
     } else await clickIn('.quick [role=option]', '취소');
   }
+  // The same file named in a project's chat (ADE mode answers the chip, Workspace.tsx): the menu must be the board's.
+  const menuOf = async (detail, name) => {
+    await c.ev(`window.dispatchEvent(new CustomEvent('ade:file', { detail: ${JSON.stringify(detail)} })); return 1`); await sleep(1500);
+    const items = await c.ev(`return [...document.querySelectorAll('.quick [role=option]')].map(el => el.textContent.trim())`);
+    await shot(name); if (items.length) await clickIn('.quick [role=option]', '취소');
+    return items;
+  };
+  for (let i = 0; i < 5 && await has('.orch:not([hidden])'); i++) { await c.clickSel('.mode-switch [role=tab]', 'ADE').catch(() => {}); await sleep(1500); }
+  console.log('chat chip menu (ADE mode):', JSON.stringify(await menuOf({ path: 'designs/lobby-board.html', chatId: RA }, '5-chat-menu')));
+  // A full path that no runner holds (a report a runner wrote to Documents, its runner since gone): still offers the browser on the board.
+  mkdirSync(OUTSIDE, { recursive: true }); writeFileSync(join(OUTSIDE, 'initial-context.html'), '<!doctype html>\n<h1>outside</h1>\n');
+  for (let i = 0; i < 5 && !await has('.orch:not([hidden])'); i++) { await c.clickSel('.mode-switch [role=tab]', '오케스트레이션').catch(() => {}); await sleep(1500); }
+  console.log('board menu, full path outside every runner:', JSON.stringify(await menuOf({ path: join(OUTSIDE, 'initial-context.html'), chatId: 'gone' }, '6-outside-menu')));
 } finally {
+  rmSync(OUTSIDE, { recursive: true, force: true, maxRetries: 5 });
   if (project?.id) await call('chat/close', { projectId: project.id, id: RA, forget: true }).catch(() => {});
   if (project?.id) await call('project/close', { projectId: project.id, force: true }).catch(() => {});
   if (orchId) await c.ev(`localStorage.removeItem('ade.orch.seen.${orchId}'); return 1`).catch(() => {});

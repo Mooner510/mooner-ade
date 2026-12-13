@@ -43,7 +43,8 @@ export function useLinkChips(isActive: () => boolean, pick: Pick) {
 
 // File chips of the orchestration screen. A file belongs to a runner's project, which is not on screen here, so the menu offers the editors
 // of this computer and the file manager (the project's own editor tab is one "ADE 모드에서 열기" away). `projectOf` names the project a chip's
-// path is resolved in: the chat that wrote it, or the runner whose folder holds it; with none, the path can still be copied.
+// path is resolved in (chip-paths.ts `chipProject`): the chat that wrote it, the runner whose folder holds it, or for a full path no runner
+// holds (a report written to Documents) any runner's project; with none, the path can still be copied.
 // `inAde`: opens the file in ADE's own editor (the project's workspace, in ADE mode) with the folder it belongs to; without it the menu offers only this computer's editors.
 export function useFileChips(isActive: () => boolean, projectOf: (target: OpenTarget) => { projectId: string; chatId?: string; root?: string } | null, pick: Pick, report: (cause: unknown) => void, inAde?: (folder: string, file: string, location: { line?: number; column?: number }) => Promise<void>) {
   const live = useRef({ isActive, projectOf, pick, report, inAde }); live.current = { isActive, projectOf, pick, report, inAde };
@@ -55,8 +56,8 @@ export function useFileChips(isActive: () => boolean, projectOf: (target: OpenTa
       const resolved = where ? await ask(where).catch(async () => where.root ? api('project/open', { path: where.root }).then(() => ask(where), () => null) : null) : null;
       if (!where || !resolved) return offerCopy(pick, `${kind} 열 수 없어요.\n${target.path}`, target.path);
       const adeFolder = resolved.editor ? resolved.editor.folder ?? resolved.base : undefined, openInAde = live.current.inAde, file = resolved.editor?.file;
-      // A click opens the file in ADE at once (Shift or Alt asks where): the menu stays for a folder, a file ADE cannot read and a remote device (file-open.ts).
-      await openFileTarget({ target, resolved, pick, direct: true,
+      // The same menu as a chat's chip (file-open.ts): ADE, this computer's editors, the browser for an HTML page, the default program, the file manager.
+      await openFileTarget({ target, resolved, pick,
         inAde: openInAde && adeFolder && file ? () => openInAde(adeFolder, file, { line: target.line, column: target.column }) : undefined,
         openWith: ide => api('ide/open', { projectId: where.projectId, ide, path: resolved.path, line: target.line, column: target.column, chatId: where.chatId }) });
     };

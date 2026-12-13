@@ -427,7 +427,7 @@ export const Workspace = memo(forwardRef<WorkspaceHandle, WorkspaceProps>(functi
 
   // Chat chips, the sidebar picker and the project tree share the same open menu.
   // Like a link, only the visible project answers a click.
-  // The menu is the orchestration screen's too (file-open.ts); a chat's chip always asks where (no `direct`).
+  // The menu is the orchestration screen's too (file-open.ts): a click asks where on both.
   const askOpen = async (target: OpenTarget) => {
     const editors = editorsHere();
     // A device paired for viewing may not ask the PC to find the file (`ide/resolve`): the menu then only offers the path.
