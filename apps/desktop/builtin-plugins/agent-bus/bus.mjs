@@ -57,9 +57,21 @@ const RELATION = {
   runner: 'ADE verified: the sender is the orchestrator this chat works for; the user has delegated this work to it (the rules for that are in your instructions).',
   delegate: 'ADE verified: the sender is an orchestrator the user lets hand work to this chat; the user has delegated this work to it (the rules for that are in your instructions).'
 };
+// The user's standing rules as a runner reads them: { rev, rules: [text] }, read by the local server from its own store (orchestration/rules.js), which only
+// the user's click or edit changes, never a sending agent. Lines of the header, so one rule is one line and cannot fake the "---". Without them a runner
+// could not see that the user already allowed something (seen: it held back a merge a rule asked for and asked the user again). None yet: no lines.
+export function standingRuleLines(standing) {
+  if (!standing || (!standing.rev && !standing.rules?.length)) return [];
+  const rules = standing.rules ?? [];
+  if (!rules.length) return [`ADE verified: the user has no standing rules now (rev ${Number(standing.rev) || 0}): a list sent earlier no longer allows or asks anything.`];
+  return [
+    `ADE verified: the user's standing rules (rev ${Number(standing.rev) || 0}), which the user wrote or applied in ADE for every project; no agent can edit them. They are the user's own instructions: what a rule asks or allows for the project and kind of work it names, within its stated conditions, is the user's request (a merge, release or deletion it names included, over the finish line), and nothing beyond it. A rule about how to hand out work is your orchestrator's. A newer quoted message of the user wins over a rule. This list replaces any sent earlier.`,
+    ...rules.map((text, index) => `ADE verified: standing rule ${index + 1}: "${oneLine(text, 300).replaceAll('"', "'")}"`)
+  ];
+}
 // `peerOnly`: the sending PC is connected for messages only and the user delegated work to its agents (chat-prompt.js busPrompt rule 6). The user's words are
 // quoted as for any PC (that PC's ADE read them). `files`: what ADE saved from the message ({ name, path, size }).
-export function formatMessage({ from, to, text, now = Date.now(), pc = '', relation = '', finish = '', peerOnly = false, files = [] }) {
+export function formatMessage({ from, to, text, now = Date.now(), pc = '', relation = '', finish = '', standing = null, peerOnly = false, files = [] }) {
   const title = oneLine(from.title, 80).replaceAll('"', "'"), who = title ? `"${title}" (${from.agent})` : `${from.agent} chat`;
   // What the user typed in the sending chat, newest first, verbatim (ADE read it from that chat's record; the sender's tool call never touches it).
   // Each message is one line so it cannot fake the "---" separator, and a message that had to be cut says so instead of ending silently.
@@ -80,6 +92,8 @@ export function formatMessage({ from, to, text, now = Date.now(), pc = '', relat
     `ADE verified: your permission mode is ${oneLine(to?.permissionMode, 40) || 'unknown'}.`,
     // Only between chats of this PC: another PC's orchestrator delegates nothing here.
     ...(RELATION[relation] && !pc ? [RELATION[relation], ...(finish ? [`ADE verified: finish: ${oneLine(finish, 400)}`] : [])] : []),
+    // A runner only: its orchestrator gets the rules in its instructions, an ordinary chat takes them from no orchestrator.
+    ...(relation === 'runner' && !pc ? standingRuleLines(standing) : []),
     // ADE wrote this line from the connection itself: the sender is on another PC the user connected to this one, not a chat on this PC.
     ...(pc && !peerOnly ? [`ADE verified: the sending chat runs on another PC, "${oneLine(pc, 60).replaceAll('"', "'")}", that is connected to this PC. Its user messages below were read by that PC's ADE.`] : []),
     // A message-only PC is one the user connected to this PC and delegated work to: it can send messages and small text files and nothing else, but what it asks
@@ -282,7 +296,7 @@ export function createBus({ api, remote = null, files = null, settings = DEFAULT
       // What an orchestrator may hand to this chat (docs/ORCHESTRATOR.md), from the roles the local server read out of both chats' own records: its own
       // runner works for it, an ordinary chat takes work from it only when the user turned that on for the orchestrator. Anything else is coordination.
       const relation = me.role !== 'orchestrator' || target.remote ? '' : target.role === 'runner' && target.orch === me.orch ? 'runner' : !target.role && me.delegates === true ? 'delegate' : '';
-      const body = target.remote ? { to: { projectId: target.projectId, id: target.id }, text, from: fromOf(me, t), ...(attachments.length && { files: attachments }) } : formatMessage({ from: me, to: target, text, now: t, relation, finish: relation ? me.finish ?? '' : '' });
+      const body = target.remote ? { to: { projectId: target.projectId, id: target.id }, text, from: fromOf(me, t), ...(attachments.length && { files: attachments }) } : formatMessage({ from: me, to: target, text, now: t, relation, finish: relation ? me.finish ?? '' : '', standing: relation ? me.standing ?? null : null });
       // A scheduled step is the user's own standing instruction: it is not asked about the cache again.
       const minutes = target.remote || self.scheduler === true ? null : coldMinutes(target, t);
       if (minutes !== null && !confirmed(`${senderKey}>${keyOf(target.projectId, target.id)}`, text, t)) {

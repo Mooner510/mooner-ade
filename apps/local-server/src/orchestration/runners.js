@@ -13,7 +13,8 @@
 //     accounts() / allowedAccount(agent, id)       -> the accounts ADE knows by agent, and whether the user allowed runners on one (named in the sign-in notice)
 //     events(projectId, chatId)                    -> the stored events of a chat that is not open
 //     git(folder)                                  -> the folder's repository state (orchestrator.js sharedGitState)
-//     message({ from, to, text, relation, finish }) -> the text ADE sends (agent-bus formatMessage)
+//     message({ from, to, text, relation, finish, standing }) -> the text ADE sends (agent-bus formatMessage)
+//     standingRules()                              -> { rev, rules: [text] } the user's standing rules (rules.js), quoted to every runner
 //     changed(events?)                             tells the windows
 //     waiting(orchId)                              -> { own: [{ ask, question }], byRunner: Map(runner id -> question) }: what waits for the user's answer (inbox.js)
 //     retired(orchId, runnerId)                    a runner ended (archived): what waited for it goes
@@ -42,6 +43,7 @@ import { knowledgeLookup, knowledgeView, lookupLine, lookupQuery, lookupView } f
 export const SCRATCH = 'scratch';
 import { defineTool, toolsFor } from './tools.js';
 import { createWaker, wakeText } from './wake.js';
+import { rulesNotice } from './rules.js';
 import { IMPACT, MAIL, createMailbox, frame, impactOf } from './mailbox.js';
 import { TOPIC, createTopics, doneCount, lineOf } from './topics.js';
 import { adviceOf } from './advice.js';
@@ -473,7 +475,7 @@ export function createRunners({ store, host, now = Date.now, newId = randomUUID,
   async function letter(orchId, target, text) {
     const { entry, effective: rules } = await config(orchId), from = await host.orchestratorChat(orchId), state = from.state(), to = target.state();
     return host.message({ from: { id: entry.chatId, agent: entry.agent, title: entry.title, sessionId: state.sessionId || '', lastUsers: from.recentUserInstructions() },
-      to: { busTag: target.busTag(), permissionMode: acp(target.agent) && to.runEverything === true ? 'bypassPermissions' : to.permissionMode }, text, relation: 'runner', finish: await finish(rules.commit, to.worktreeInfo?.path || to.cwd || target.cwd) });
+      to: { busTag: target.busTag(), permissionMode: acp(target.agent) && to.runEverything === true ? 'bypassPermissions' : to.permissionMode }, text, relation: 'runner', finish: await finish(rules.commit, to.worktreeInfo?.path || to.cwd || target.cwd), standing: host.standingRules?.() ?? null });
   }
   // The finish line for a runner in `folder`: no remote means no push; a remote that turns the saved GitHub login away means the runner is told so now.
   async function finish(policy, folder) {
@@ -516,6 +518,22 @@ export function createRunners({ store, host, now = Date.now, newId = randomUUID,
     if (!chat || acp(chat.agent) || !['working', 'attention'].includes(chat.state().status)) return false;
     await chat.send(await letter(orchId, chat, text), [], { by: 'plugin', steer: true });
     return true;
+  }
+  // The user changed their standing rules: a working runner is told at once (a rule taken back must stop allowing now, not at its next message).
+  // A resting one reads the current list in the header of whatever reaches it next, and so does an agent that takes no message mid-turn.
+  async function rulesChanged() {
+    const standing = host.standingRules?.();
+    if (!standing) return;
+    for (const entry of await store.list()) {
+      for (const runner of (await store.ledger(entry.id).catch(() => null))?.runners ?? []) {
+        const chat = runner.state === 'live' && host.chat(runner.projectId, runner.chatId);
+        if (!chat || chat.orch() !== entry.id || acp(chat.agent) || !['working', 'attention'].includes(chat.state().status)) continue;
+        try {
+          await chat.send(rulesNotice(chat.busTag(), standing), [], { by: 'ade', steer: true });
+          await store.journal(entry.id, { kind: 'steer', runner: runner.id, why: 'rules' });
+        } catch { /* its next message carries the list */ }
+      }
+    }
   }
   // What was held for a runner goes out as its next turn when its turn ended well (or, from tick, when it has waited the delay and the runner rests).
   // Returns how many amendments it carried.
@@ -731,6 +749,7 @@ export function createRunners({ store, host, now = Date.now, newId = randomUUID,
 
   let sweepTimer = null; // api.soon
   const api = {
+    rulesChanged,
     topics, primer, thinSessions, swapForModel, efficiency,
     // task_done's closeout (topics.js): kept for the topic of the runner's task (a task moved to another topic takes its closeouts there; the runner's own
     // topic otherwise), folded into what is understood, its details put where topic_detail finds them. `outcome`: the line a finished result adds to "## Done".
