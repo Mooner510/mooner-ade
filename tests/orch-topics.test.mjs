@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { buildTopics, buildTurns, withTurns, isTidy, placeOf, parseBrief, subState, subSummary, ago, markOf, stepAt, stepWords, outcomeOf, resultCounts, currentReport, routineGap, proofCheck, checkOf, gapsOf, taskName, stepsOf, roundOf, workAt, resultsOf, seatOf, resultLine, doneLines } from '../apps/web/src/orchestration/topics.ts';
+import { buildTopics, buildTurns, withTurns, isTidy, NEW_TOPIC_MS, placeOf, parseBrief, subState, subSummary, ago, markOf, stepAt, stepWords, outcomeOf, resultCounts, currentReport, routineGap, proofCheck, checkOf, gapsOf, taskName, stepsOf, roundOf, workAt, resultsOf, seatOf, resultLine, doneLines } from '../apps/web/src/orchestration/topics.ts';
 
 const T = 1_000_000;
 const task = (id, status, more = {}) => ({ id, title: `일 ${id}`, status, steps: [], runnerIds: [], reportIds: [], createdAt: T, updatedAt: T, ...more });
@@ -187,6 +187,25 @@ test('모두 끝난 대주제는 목록에서 접힌 곳으로 가고, 새 결�
   assert.equal(isTidy(rows([task('a', 'done', { closedAt: T + 50 }), task('b', 'active')], []).at(0)), false);
   // a topic with no work at all is new, not finished
   assert.equal(isTidy({ rank: 5, subs: [], fresh: [] }), false);
+});
+
+// Seen on a real board: 29 of 36 cards were topics whose finished tasks had been removed (끝난 작업 모두 지우기, the keep time). Each stood among the
+// live cards saying only that it had no work, because a topic with no work was taken for a new one.
+test('일이 모두 지워진 대주제는 끝난 작업으로 접히고, 막 만든 빈 대주제만 남는다', () => {
+  const now = T + 10 * NEW_TOPIC_MS, record = (id, more = {}) => ({ id, title: `주제 ${id}`, version: 0, understanding: '', taskIds: [], ...more });
+  const records = [
+    record('folded', { version: 2, createdAt: now - 60_000 }),                 // its sessions were folded into the understanding
+    record('closed', { pending: 1, createdAt: now - 60_000 }),                 // a session ended and waits for a fold
+    record('old', { createdAt: now - NEW_TOPIC_MS }),                          // no session kept, made long ago
+    record('new', { createdAt: now - 60_000 }),                                // made a minute ago for work to come
+    record('unknown')                                                          // an older server that sends no createdAt: kept, as before
+  ];
+  const topics = withTurns(buildTopics(board([]), records, { now, unread: new Set() }), []);
+  const tidy = id => isTidy(topics.find(topic => topic.id === id));
+  assert.deepEqual(['folded', 'closed', 'old', 'new', 'unknown'].map(tidy), [true, true, true, false, false]);
+  // work that comes back to an emptied topic brings it back among the live cards
+  const again = withTurns(buildTopics(board([task('a', 'active', { topicId: 'old' })]), records, { now, unread: new Set() }), []);
+  assert.equal(isTidy(again.find(topic => topic.id === 'old')), false);
 });
 
 test('행이 열지 않고 말하는 것: 지금 단계, 결과 한 줄, 확인할 것과 못 한 것의 개수', () => {
