@@ -517,8 +517,8 @@ type AgentsValue = { agents: Map<string, SubAgent>; colors: Map<string, string>;
 // Exported for the orchestration mode's cards (orchestration/Inbox.tsx): a runner's approval reads its paths against that runner's folder.
 export const CwdContext = createContext('');
 // What the /usage and /btw cards in the thread need from the pane: where to read the plan limits, how to colour them, and what closing or retrying a question does.
-type LocalCards = { projectId: string; colors: boolean; showSession: boolean; closeBtw(key: string): void; retryBtw(key: string): void; mcpCall(input: Record<string, unknown>): Promise<any>; stopShell(runId: string): void; skipShell(runId: string, on: boolean): void; fetchOutput: LazyFetch; fill(messageIds: string[]): void; watchShell: ((runId: string, on: boolean) => void) | null; shellNote: { lastId: string; pending: number } };
-const LocalCardsContext = createContext<LocalCards>({ projectId: '', colors: true, showSession: true, closeBtw() {}, retryBtw() {}, mcpCall: async () => ({}), stopShell() {}, skipShell() {}, fetchOutput: async () => ({}), fill() {}, watchShell: null, shellNote: { lastId: '', pending: 0 } });
+type LocalCards = { projectId: string; chatId: string; account?: string; colors: boolean; showSession: boolean; closeBtw(key: string): void; retryBtw(key: string): void; mcpCall(input: Record<string, unknown>): Promise<any>; stopShell(runId: string): void; skipShell(runId: string, on: boolean): void; fetchOutput: LazyFetch; fill(messageIds: string[]): void; watchShell: ((runId: string, on: boolean) => void) | null; shellNote: { lastId: string; pending: number } };
+const LocalCardsContext = createContext<LocalCards>({ projectId: '', chatId: '', colors: true, showSession: true, closeBtw() {}, retryBtw() {}, mcpCall: async () => ({}), stopShell() {}, skipShell() {}, fetchOutput: async () => ({}), fill() {}, watchShell: null, shellNote: { lastId: '', pending: 0 } });
 // Tool calls waiting at an approval prompt (awaitingTools): their rows show "승인 대기", not a spinner.
 const AwaitingContext = createContext<ReadonlySet<string>>(new Set());
 // Tool calls the user refused: shown as "거부됨" (muted), not as a red error; an instruction sent with the refusal (다르게 하기) is shown as such.
@@ -984,8 +984,8 @@ function McpCardRow({ enter }: { enter?: true }) {
   return <div data-enter={enter}><McpCard call={mcpCall} /></div>;
 }
 function UsageCardRow({ item, enter }: { item: Extract<Item, { kind: 'usage' }>; enter?: true }) {
-  const { projectId, colors, showSession } = useContext(LocalCardsContext);
-  return <div data-enter={enter}><UsageCard snap={item.snap} projectId={projectId} colors={colors} showSession={showSession} /></div>;
+  const { projectId, chatId, account, colors, showSession } = useContext(LocalCardsContext);
+  return <div data-enter={enter}><UsageCard snap={item.snap} projectId={projectId} chatId={chatId} account={account} colors={colors} showSession={showSession} /></div>;
 }
 function ShellCardRow({ item, enter }: { item: Extract<Item, { kind: 'shell' }>; enter?: true }) {
   const { stopShell, skipShell, watchShell, fetchOutput, shellNote } = useContext(LocalCardsContext);
@@ -1983,9 +1983,9 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
         .catch(() => part.forEach(message => filling.current.delete(message)));
     }
   }, [id]);
-  const localCards = useMemo<LocalCards>(() => ({ projectId: ctx.projectId, colors: ctx.settings.usageColors, showSession: ctx.settings.claudeSession, closeBtw: key => btwApi.current.closeBtw(key), retryBtw: key => btwApi.current.retryBtw(key), shellNote, mcpCall: input => ctxRef.current.call('chat/mcp', { id, ...input }), stopShell: runId => { void ctxRef.current.call('chat/shell-stop', { id, runId }).catch(() => {}); }, skipShell: (runId, on) => { void ctxRef.current.call('chat/shell-skip', { id, runId, on }).catch(() => {}); },
+  const localCards = useMemo<LocalCards>(() => ({ projectId: ctx.projectId, chatId: id, account: view.state.account?.id, colors: ctx.settings.usageColors, showSession: ctx.settings.claudeSession, closeBtw: key => btwApi.current.closeBtw(key), retryBtw: key => btwApi.current.retryBtw(key), shellNote, mcpCall: input => ctxRef.current.call('chat/mcp', { id, ...input }), stopShell: runId => { void ctxRef.current.call('chat/shell-stop', { id, runId }).catch(() => {}); }, skipShell: (runId, on) => { void ctxRef.current.call('chat/shell-skip', { id, runId, on }).catch(() => {}); },
     fetchOutput: (ref, limit, withInput) => ctxRef.current.call('chat/tool-output', { id, ref, ...(limit !== undefined && { limit }), ...(withInput && { input: true }) }),
-    fill, watchShell }), [ctx.projectId, ctx.settings.usageColors, ctx.settings.claudeSession, shellNote, watchShell, fill]);
+    fill, watchShell }), [ctx.projectId, id, view.state.account?.id, ctx.settings.usageColors, ctx.settings.claudeSession, shellNote, watchShell, fill]);
   // The model, Effort and mode pickers (menus, models window, shortcuts) and the /model, /effort, /permissions commands all end here, so each leaves the same 변경 line in the chat.
   async function chooseModel(value: string) {
     if (await setChat({ id, model: value }, false, true) === false) return false;
