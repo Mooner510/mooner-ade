@@ -492,15 +492,19 @@ test('branch: the status looks at the typed branch only, and a lower build only 
   assert.throws(() => ctx.updater.setPreFollow('bad name'));
 });
 
-test('branch: with the automatic update, each new build is downloaded without asking and installed on quit; the releases are not looked at', { skip }, async t => {
+test('branch: with the automatic update, each new build is downloaded without asking and applied like a release once work ends; the releases are not looked at', { skip }, async t => {
   const releases = [release('v0.7.0-beta25'), release(PRE, { name: 'master' }), release(BRANCH, { name: 'feat/x' })];
-  const ctx = await setup(t, { current: '0.7.0-beta24', releases });
+  let looked = 0;
+  const ctx = await setup(t, { current: '0.7.0-beta24', releases, getBusy: async () => { looked++; return { busy: true, reasons: [{ project: 'p', terminal: 't', kind: 'turn', agent: 'claude' }] }; } });
   ctx.updater.setPreFollow('feat/x');
   assert.equal(await ctx.check({ auto: true }), 'staged');
   assert.equal(ctx.electron.messages.length, 0, 'no prompt');
   assert.deepEqual(zipRequests(ctx.github), [`/assets/${BRANCH}/${ASSET}`], 'the branch build, not the newer beta of the channel');
   assert.deepEqual(ctx.updater.updateStatus(), { kind: 'ready', version: '0.7.0-beta24.pre.60', onQuit: true });
-  assert.equal(ctx.electron.quits, 0, 'installed on quit, no countdown restart');
+  // The same wait as a release's automatic update: it looks whether running work would be cut off, and restarts once none would.
+  await new Promise(resolve => setTimeout(resolve, 1500));
+  assert.ok(looked >= 1, 'it waits for running work to end, then restarts (not only on quit)');
+  assert.equal(ctx.electron.quits, 0, 'work is running: no restart yet');
   assert.deepEqual(JSON.parse(fs.readFileSync(preFile(ctx), 'utf8')).builds, { '0.7.0-beta24.pre.60': 'feat/x' }, 'the branch of the build is remembered');
   assert.equal(await ctx.check({ auto: true }), 'staged', 'the same build is not fetched again');
   assert.equal(zipRequests(ctx.github).length, 1);
