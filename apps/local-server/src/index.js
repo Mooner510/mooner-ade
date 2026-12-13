@@ -809,6 +809,7 @@ const orchRunners = createRunners({ store: orchStore, host: {
   },
   git: sharedGitState,
   message: busMessage,
+  standingRules: () => orchRules.standing(),
   changed: orchChanged,
   waiting: orchId => orchInbox.waiting(orchId),
   retired: (orchId, runnerId) => orchInbox.dropRunner(orchId, runnerId),
@@ -881,7 +882,7 @@ const orchLedger = createLedger({ store: orchStore, host: { pictures: (orchId, t
   topicNames: orchId => orchRunners.topics.list(orchId) } });
 // The user's standing rules for every orchestrator (orchestration/rules.js): only the user changes them; an orchestrator proposes, the user applies from a card.
 // Every orchestrator's prompt starts with them (chat-prompt.js), as they are when its chat starts.
-const orchRules = createRules({ file: path.join(dataRoot, 'orchestration', 'rules.json'), changed: () => orchChanged() });
+const orchRules = createRules({ file: path.join(dataRoot, 'orchestration', 'rules.json'), changed: () => { orchChanged(); void orchRunners.rulesChanged().catch(() => {}); } });
 setStandingRules(() => orchRules.text());
 // What waits on the user (orchestration/inbox.js): the runners' approvals and the questions asked with ask_user.
 const orchInbox = createInbox({ store: orchStore, host: {
@@ -2975,7 +2976,7 @@ async function pluginApi(client, action, input, { confirmed = false } = {}) {
       const own = role === 'orchestrator' ? await orchStore.config(orch).catch(() => null) : null;
       // A Claude chat's prompt cache clock (its cache timer): the bus holds a message that would wake a chat whose cache ran out until the user says yes (bus.mjs coldMinutes).
       const cache = chat?.agent === 'claude' ? chat.state().cache : null;
-      return { ...peer, worktree: peerWorktree(chat), busTag: chat?.busTag?.() ?? '', role, orch, ...(own && { delegates: own.adeChats === 'delegate', finish: finishLine(effective(orchSettings, own).commit) }),
+      return { ...peer, worktree: peerWorktree(chat), busTag: chat?.busTag?.() ?? '', role, orch, ...(own && { delegates: own.adeChats === 'delegate', finish: finishLine(effective(orchSettings, own).commit), standing: orchRules.standing() }),
         ...(Number.isFinite(cache?.at) && Number.isFinite(cache?.ttl) && { cache: { at: cache.at, ttl: cache.ttl } }) };
     }));
   }

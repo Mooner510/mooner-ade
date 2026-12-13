@@ -7,12 +7,13 @@
 // Taking back works per entry and per rule. A rule has a revision, counted from its applied entries: each applied change moves it one on, taking a change
 // back moves it back. An entry can be taken back only while its rule is still at the revision that entry made (`afterRev`): a later change of the same
 // rule (by anyone) is a conflict and blocks it until that one is taken back first. An entry for another rule is never in the way.
-// Nothing here is a secret store: the rules go into every orchestrator's start prompt as they are.
+// Nothing here is a secret store: the rules go into every orchestrator's start prompt as they are, and into the header of every message to a runner.
 //   changed()   tells the windows
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
+import { standingRuleLines } from '../../../desktop/builtin-plugins/agent-bus/bus.mjs';
 import { fault, serial } from '../files.js';
 import { defineTool } from './tools.js';
 
@@ -34,6 +35,9 @@ function load(file) {
     return { rev: Number.isInteger(kept.rev) && kept.rev >= 0 ? kept.rev : 0, rules, history };
   } catch { return { rev: 0, rules: [], history: [] }; }
 }
+
+// ADE's notice to a runner that works while the rules change (runners.js rulesChanged), under the chat's secret tag like the other notices.
+export const rulesNotice = (tag, standing) => [`[ADE orchestration${tag ? ` #${tag}` : ''}] The user changed their standing rules. This is no new task and no amendment: go on with your work, under these from now on.`, ...standingRuleLines(standing)].join('\n');
 
 export function createRules({ file, changed = () => {}, now = Date.now, newId = shortId }) {
   const state = load(file), write = serial();
@@ -106,6 +110,8 @@ export function createRules({ file, changed = () => {}, now = Date.now, newId = 
     get: id => find(id),
     // What overview tells an orchestrator: whether the rules changed since its prompt was made.
     brief: () => ({ rev: state.rev, count: state.rules.length }),
+    // What goes into the header of every message to a runner (agent-bus standingRuleLines): the applied rules as they are now.
+    standing: () => ({ rev: state.rev, rules: state.rules.map(item => item.text) }),
     // What an orchestrator reads (rules_read).
     read: () => ({ rev: state.rev, rules: state.rules.map(({ id, text }) => ({ id, text })), limits: RULES }),
     // The start of an orchestrator's prompt: the rules as they are now, with the revision (overview "rules.rev" says when they changed since).
