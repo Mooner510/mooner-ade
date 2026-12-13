@@ -1284,6 +1284,8 @@ const claudeStateFile = configDir => {
 // launch, and a Codex ChatGPT account's own CODEX_HOME is brought in line with the chat's history folder (codex-home.js).
 const chatAccounts = agent => ({
   get: id => agentKeys.get(agent, id),
+  // The folder a signed-in Claude account runs in (no side effects), or null for the CLI login and keys.
+  homeOf: id => agent === 'claude' ? agentKeys.launch(agent, id).claudeHome ?? null : null,
   legacyId: auth => agentKeys.legacyId(agent, auth),
   authOf: id => agentKeys.authOf(agent, id),
   keyId: () => agentKeys.keyId(agent),

@@ -93,7 +93,8 @@ export async function readClaudeCache(configDir, pid, state = null, live) {
 // `onTranscript` shares the bounded read with chat features that also need newly completed lines.
 export async function readSessionCache(configDir, live, state = null, { idle = true, onTranscript } = {}) {
   if (!uuid.test(String(live?.sessionId))) return null;
-  const same = state?.sessionId === live.sessionId;
+  // The folder is part of the reading's identity: when the folder the transcript is read from changes, the old file is dropped and found again.
+  const same = state?.sessionId === live.sessionId && state.configDir === configDir;
   const file = same ? state.file : await transcriptOf(configDir, live);
   if (!file) return null;
   const size = (await fs.stat(file).catch(() => null))?.size;
@@ -114,5 +115,5 @@ export async function readSessionCache(configDir, live, state = null, { idle = t
     value = cacheFromText(text, requests, value);
   }
   if (idle && value && value !== before && !value.compacted) { const compactAt = await idleCompactAt(configDir, live.cwd, value); if (compactAt) value = { ...value, compactAt }; }
-  return { sessionId: live.sessionId, file, offset: start + Math.max(end, from), requests, value };
+  return { sessionId: live.sessionId, configDir, file, offset: start + Math.max(end, from), requests, value };
 }

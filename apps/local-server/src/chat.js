@@ -162,11 +162,22 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
   const projectCwd = cwd; // the project's own folder: where /clear brings the chat back to, whatever folder (a worktree) it moved to or lost
   cwd = meta.cwd ?? cwd;
   const configDirOf = () => meta.configDir || envNow()?.CLAUDE_CONFIG_DIR || process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude');
+  // Where Claude really writes this chat's history. A chat on a signed-in account runs in that account's folder, whose history is a link to the folder of whichever
+  // chat set the account up last, so `meta.configDir` can hold a copy that stopped growing (the cache timer then ran from an old request and showed "expired").
+  // Of the two folders the one with the newer transcript is read: the cache timer, the idle check, the title mirror and the usage recovery.
+  // The default reads `state`, which does not exist yet while the usage is recovered at the start: that call passes the id itself.
+  const historyDirOf = async (sessionId = state.sessionId ?? meta.sessionId) => {
+    const own = configDirOf(), home = agent === 'claude' ? accountHome ?? accounts?.homeOf?.(meta.account) ?? null : null;
+    if (!home || !sessionId || path.resolve(home) === path.resolve(own)) return own;
+    const live = { sessionId, cwd: meta.worktreePath ?? cwd };
+    const stamp = async dir => { const file = await transcriptOf(dir, live).catch(() => null); return file ? (await fs.stat(file).catch(() => null))?.mtimeMs ?? 0 : 0; };
+    return await stamp(home) > await stamp(own) ? home : own;
+  };
   // The folder a plan-limit header is stored under. The status bar asks for this chat by id so it reads the same folder.
   const usageDir = () => agent === 'claude' ? configDirOf() : agent === 'codex' ? (codexDirOf() || '') : agent === 'cursor' ? cursorDirOf() : (meta.configDir || { ...process.env, ...envNow() }.GROK_HOME || path.join(os.homedir(), '.grok'));
   const usageHistory = agent === 'claude' ? await readClaudeUsageEvents(logFile) : [];
   const recovery = agent === 'claude' && (usageHistory.length || meta.sessionId)
-    ? await recoverClaudeUsage(usageHistory, { configDir: configDirOf(), cwd: meta.worktreePath ?? cwd, sessionId: meta.sessionId })
+    ? await recoverClaudeUsage(usageHistory, { configDir: await historyDirOf(meta.sessionId ?? ''), cwd: meta.worktreePath ?? cwd, sessionId: meta.sessionId })
     : undefined;
   const claudeUsage = agent === 'claude' ? claudeChatUsage(recovery) : null;
   const liveCost = claudeUsage && claudeLiveCost();
@@ -320,7 +331,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
     cacheBusy = true;
     try {
       const sessionId = state.sessionId;
-      cacheReading = await readSessionCache(configDirOf(), { sessionId, cwd: meta.worktreePath ?? cwd }, cacheReading, { idle: false, onTranscript(text) {
+      cacheReading = await readSessionCache(await historyDirOf(sessionId), { sessionId, cwd: meta.worktreePath ?? cwd }, cacheReading, { idle: false, onTranscript(text) {
         if (closed || state.sessionId !== sessionId || meta.resumeAt) return;
         const boundary = events.findLast(event => event.kind === 'divider' || event.kind === 'rewind')?.at ?? 0;
         const earliest = events[0]?.at ?? 0;
@@ -558,7 +569,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
   async function dropStaleTasks(proc) {
     if (child !== proc || turnOpen || approvals.size || !state.liveTasks.length) return;
     const stale = Date.now() - lastTaskActivity >= STALE_TASK_MS;
-    const idle = !stale && agent === 'claude' && !protocol && proc.pid ? !(await claudeBusy(configDirOf(), proc.pid).catch(() => ({ busy: true }))).busy : false;
+    const idle = !stale && agent === 'claude' && !protocol && proc.pid ? !(await claudeBusy(await historyDirOf(), proc.pid).catch(() => ({ busy: true }))).busy : false;
     if (child !== proc || turnOpen || approvals.size) return;
     if (stale || idle) { state.liveTasks = []; foregroundTasks.clear(); taskIds.clear(); taskRuns.clear(); backgroundSnapshot.clear(); publishSoon(); }
     setStatus();
@@ -721,7 +732,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
     if (!text || !sessionId || text === mirroredName) return;
     try {
       if (agent === 'claude') {
-        const file = await transcriptOf(configDirOf(), { sessionId, cwd: meta.worktreePath || cwd });
+        const file = await transcriptOf(await historyDirOf(sessionId), { sessionId, cwd: meta.worktreePath || cwd });
         if (!file) return;
         // After a restart mirroredName is empty again: the transcript's newest name decides, so the same name is not appended once per restart.
         const last = (await readLastLines(file, 200).catch(() => [])).map(line => { try { return JSON.parse(line); } catch { return null; } }).findLast(raw => raw?.type === 'custom-title');
@@ -1132,7 +1143,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
     const since = Date.now() - 15_000;
     for (let attempt = 0; attempt < 10 && !closed && child; attempt += 1) {
       const sessionId = state.sessionId ?? meta.sessionId;
-      const found = await recentJobNotices({ configDir: configDirOf(), cwd: meta.worktreePath ?? cwd, sessionId, since, seen: seenNotices }).catch(() => []);
+      const found = await recentJobNotices({ configDir: await historyDirOf(sessionId), cwd: meta.worktreePath ?? cwd, sessionId, since, seen: seenNotices }).catch(() => []);
       if (found.length) { for (const notice of found) { seenNotices.add(notice.uuid); handleEvent(notice); } return; }
       await new Promise(resolve => setTimeout(resolve, 200));
     }
