@@ -127,7 +127,8 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
   // The chat runs on its own account or not at all: a removed account or a locked keychain stops here instead of falling back to another login.
   async function readyAccount() {
     if (!accounts) return;
-    const ready = await accounts.prepare(meta.account, { configDir: agent === 'claude' ? configDirOf() : codexDirOf() });
+    const ready = await accounts.prepare(meta.account, { configDir: agent === 'claude' ? configDirOf() : codexDirOf(), sessionId: meta.sessionId });
+    if (ready.loginNeeded) throw fault('ACCOUNT_LOGIN_NEEDED', `이 채팅의 기록 폴더(${ready.loginNeeded.source})에서 쓸 로그인이 필요합니다. 계정마다 기록 폴더가 다르면 로그인도 따로 있어야 합니다. 터미널에서 같은 계정으로 한 번 로그인한 뒤 다시 보내세요: CLAUDE_CONFIG_DIR='${ready.loginNeeded.home}' claude auth login`);
     if (ready.missing) throw fault('ACCOUNT_MISSING', ready.missing === 'locked' ? '키체인이 잠겨 있어 이 채팅의 계정을 읽지 못했습니다. 잠금을 푼 뒤 다시 보내세요.' : '이 채팅의 계정이 삭제되었습니다. 상태바에서 계정을 고른 뒤 다시 보내세요.', 409);
     accountHome = ready.codexHome ?? ready.claudeHome ?? null;
   }
@@ -930,8 +931,9 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
         if (event.phase === 'request' && agent === 'claude' && !event.questions && claudeMcp(event.tool)) event.mcp = claudeMcp(event.tool);
         // The CLI's own files (cli-own-files.js): Plan mode's plan file, and its memory in any mode. The CLI allows them itself, so asking the user is only noise.
         if (agent === 'claude' && !protocol && event.phase === 'request') {
-          const dir = configDirOf(), base = meta.worktreePath ?? cwd;
-          if ((state.permissionMode === 'plan' && isOwnPlanFile(event, base, plansFolders(dir))) || isOwnMemoryFile(event, base, projectsFolders(dir))) {
+          // The CLI runs in the account's own folder (accountHome) when the chat has a subscription account, and that folder may differ from meta.configDir.
+          const dirs = [...new Set([accountHome, configDirOf()].filter(Boolean))], base = meta.worktreePath ?? cwd;
+          if ((state.permissionMode === 'plan' && isOwnPlanFile(event, base, dirs.flatMap(plansFolders))) || isOwnMemoryFile(event, base, dirs.flatMap(projectsFolders))) {
             void write(approvalLine(event.requestId, { allow: true, input: event.input })).catch(() => {});
             return;
           }

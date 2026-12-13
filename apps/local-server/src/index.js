@@ -101,11 +101,11 @@ import { perfCounters } from './perf-counters.js';
 import { createAgentAccounts, CLI as CLI_ACCOUNT } from './agent-accounts.js';
 import { appSealer } from './secret-seal.js';
 import { ensureCodexHome, readCodexIdentity } from './codex-home.js';
-import { ensureClaudeHome, removeClaudeHome, readClaudeHomeIdentity } from './claude-home.js';
+import { ensureClaudeHome, removeClaudeHome, readClaudeHomeIdentity, claudeHomeFor, knownSources, restoreSession } from './claude-home.js';
 import { createAccountLogins } from './account-login.js';
 import { claudeProfile, discoverAccounts, resolveSource } from './account-discovery.js';
 import { createApiSpend } from './api-spend.js';
-import { createAccountResolver, createUsage } from './usage.js';
+import { createAccountResolver, createUsage, readClaudeLogin } from './usage.js';
 import { createUsageLedger } from './usage-ledger.js';
 import { buildSessionReport } from './usage-report.js';
 import { cursorAuthWithoutKeychain } from './cursor-usage.js';
@@ -1288,7 +1288,7 @@ const chatAccounts = agent => ({
   authOf: id => agentKeys.authOf(agent, id),
   keyId: () => agentKeys.keyId(agent),
   identity: id => agentKeys.identity(agent, id),
-  async prepare(id, { configDir }) {
+  async prepare(id, { configDir, sessionId }) {
     await agentKeys.unlock();
     const launch = agentKeys.launch(agent, id);
     if (launch.missing) return { missing: launch.missing };
@@ -1296,11 +1296,19 @@ const chatAccounts = agent => ({
       try { await ensureCodexHome({ home: launch.codexHome, source: configDir, link: launch.link }); }
       catch (error) { throw fault('ACCOUNT_MISSING', `Codex 계정 폴더를 준비하지 못했습니다: ${error.message}`, 409); }
     }
+    let claudeHome = launch.claudeHome ?? null;
     if (launch.claudeHome) {
-      try { await ensureClaudeHome({ home: launch.claudeHome, source: configDir, stateFile: claudeStateFile(configDir) }); }
+      try {
+        // One account folder per history folder (claude-home.js claudeHomeFor): a chat on another history folder gets a folder of its own, with its own sign-in.
+        const picked = await claudeHomeFor({ home: launch.claudeHome, source: configDir });
+        claudeHome = picked.home;
+        await ensureClaudeHome({ home: picked.home, source: configDir, stateFile: claudeStateFile(configDir) });
+        if (picked.derived && !(await readClaudeLogin({ env: { CLAUDE_CONFIG_DIR: picked.home }, strict: true }).catch(() => null)) && !(await readClaudeHomeIdentity(picked.home).catch(() => null))) return { loginNeeded: { home: picked.home, source: configDir } };
+        if (sessionId) await restoreSession({ source: configDir, sessionId, others: await knownSources(path.join(dataRoot, 'claude-homes'), [path.join(os.homedir(), '.claude')]) }).catch(() => null);
+      }
       catch (error) { throw fault('ACCOUNT_MISSING', `Claude 계정 폴더를 준비하지 못했습니다: ${error.message}`, 409); }
     }
-    return { codexHome: launch.codexHome ?? null, claudeHome: launch.claudeHome ?? null };
+    return { codexHome: launch.codexHome ?? null, claudeHome };
   }
 });
 // Settings changed the accounts: open chats only refresh what they show (a renamed or removed account); none restarts or changes account.
@@ -2094,8 +2102,9 @@ async function route(action, input, project, plugin = null) {
           }
           if (launch.claudeHome) {
             const source = typeof input.configDir === 'string' && path.isAbsolute(input.configDir) ? input.configDir : process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude');
-            await ensureClaudeHome({ home: launch.claudeHome, source, stateFile: claudeStateFile(source) });
-            accountEnv = { ...accountEnv, CLAUDE_CONFIG_DIR: launch.claudeHome };
+            const picked = await claudeHomeFor({ home: launch.claudeHome, source });
+            await ensureClaudeHome({ home: picked.home, source, stateFile: claudeStateFile(source) });
+            accountEnv = { ...accountEnv, CLAUDE_CONFIG_DIR: picked.home };
           }
         }
         // xterm handles ConEmu's OSC 9;4 progress; an inherited Windows Terminal identity suppresses Claude's reports.
