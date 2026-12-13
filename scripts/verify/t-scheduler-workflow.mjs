@@ -89,8 +89,7 @@ try {
   await sleep(300);
   await c.clickSel('.sched-tabs [role=tab]', '기록');
   await c.clickSel('.sched-detail-head .sched-run-btn');
-  await waitFor(`document.querySelector('.sched-runs button')`, 5000);
-  await c.clickSel('.sched-runs button');
+  await waitFor(`document.querySelector('.sched-runs button')`, 5000); // a run the person pressed opens by itself, so its states are on the graph already
   check('W1 while it waits, the wait node is the running one', await waitFor(`document.querySelector('.sched-detail .wf-graph .react-flow__node[data-id="w"] .wf-node[data-tone=work]')`, 8000));
   await c.shot('flow-3-running');
   check('W2 it ends well, the failure end never reached', await waitFor(`document.querySelectorAll('.sched-detail .wf-graph .wf-node[data-tone=done]').length === 6 && !document.querySelector('.sched-detail .wf-graph .react-flow__node[data-id="no"] .wf-node[data-tone]')`, 15000));

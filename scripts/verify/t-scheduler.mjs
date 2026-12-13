@@ -35,24 +35,47 @@ try {
   await waitFor(`document.querySelector('dialog.sched-editor textarea[aria-label="스크립트 내용"]')`);
   await typeInto('dialog.sched-editor input[aria-label="이름"]', `${tag} 인사`);
   await typeInto('dialog.sched-editor textarea[aria-label="스크립트 내용"]', 'echo hello from the scheduler; echo second line');
+  await c.clickSel('dialog.sched-editor .setting-advanced > summary'); // the rarely used settings are folded
+  await sleep(600); // the fold opens with a short animation
   await typeInto('dialog.sched-editor input[aria-label="쿨다운"]', '30');
   await c.shot('sched-3-editor');
   await c.clickSel('dialog.sched-editor .sched-editor-foot button.primary', '저장');
   check('E2 saved, the Command opens', await waitFor(`document.querySelector('.sched-detail-title h2')?.textContent === ${JSON.stringify(`${tag} 인사`)}`));
   await sleep(400); // the dialog's exit animation covers the page for a moment
+  check('E2b the cooldown typed under 고급 옵션 was saved', (await call('sched/list')).commands.find(item => item.name === `${tag} 인사`)?.once?.cooldownSec, 30);
   check('E3 it shows in the sidebar', await waitFor(`[...document.querySelectorAll('.sched-list-name')].some(e => e.textContent === ${JSON.stringify(`${tag} 인사`)})`));
+
+  // ---- an AI chat Command: what it must have is first, and a missing one says so under itself ----
+  await c.clickSel('.projects-head button[aria-label="새 Command"]');
+  await waitFor(`document.querySelectorAll('dialog.sched-editor .sched-kind').length === 5`);
+  check('K1 the kinds start with the AI chat', await c.ev(`return document.querySelector('dialog.sched-editor .sched-kind b').textContent`), 'AI 채팅');
+  await c.clickSel('dialog.sched-editor .sched-kind', 'AI 채팅');
+  await waitFor(`document.querySelector('dialog.sched-editor textarea[aria-label="프롬프트"]')`);
+  check('K2 the prompt is on the first screen of the editor, the rest is folded', await c.ev(`const d = document.querySelector('dialog.sched-editor'), p = d.querySelector('textarea[aria-label="프롬프트"]').getBoundingClientRect(), s = d.querySelector('.orch-config-scroll').getBoundingClientRect(); return [p.bottom <= s.bottom, !d.querySelector('.setting-advanced').open]`), [true, true]);
+  await c.clickSel('dialog.sched-editor .sched-editor-foot button.primary', '저장');
+  check('K3 no prompt: the message stands under the field and the field has the focus', await waitFor(`document.querySelector('dialog.sched-editor .sched-field-error')?.textContent.includes('프롬프트를 입력하세요') && document.activeElement?.getAttribute('aria-label') === '프롬프트'`, 4000));
+  await typeInto('dialog.sched-editor textarea[aria-label="프롬프트"]', '오늘 일을 요약해 줘');
+  await c.clickSel('dialog.sched-editor .sched-editor-foot button.primary', '저장');
+  check('K4 no folder: the message is in the folder row', await waitFor(`document.querySelector('dialog.sched-editor .setting-row .sched-field-error')?.textContent.includes('폴더') && document.activeElement?.getAttribute('aria-label') === '채팅 폴더'`, 4000));
+  await c.clickSel('dialog.sched-editor .sched-editor-foot button', '취소');
+  await sleep(500);
 
   // ---- running it ----
   await c.clickSel('.sched-detail-head .sched-run-btn');
   check('R1 a run is recorded and succeeds', await waitFor(`[...document.querySelectorAll('.sched-runs .sched-status')].some(e => e.textContent === '성공')`, 15000));
   check('R2 the cooldown counts down on the button', await waitFor(`/초/.test(document.querySelector('.sched-detail-head .sched-run-btn')?.textContent ?? '') && document.querySelector('.sched-detail-head .sched-run-btn').disabled`));
-  await c.clickSel('.sched-runs button');
+  // A run the person pressed opens at once: no click on the row.
   check('R3 its log shows what it printed', await waitFor(`/hello from the scheduler\\nsecond line/.test(document.querySelector('.sched-output')?.textContent ?? '')`));
-  check('R4 the run says who started it', await waitFor(`/버튼/.test(document.querySelector('.sched-log-head')?.textContent ?? '')`));
+  check('R4 the run says who started it', await waitFor(`/버튼/.test(document.querySelector('.sched-runs li')?.textContent ?? '')`));
   await c.shot('sched-4-run-log');
 
   // ---- a schedule with the cron preview ----
-  await c.clickSel('.sched-section h3 button[aria-label="스케줄 더하기"]');
+  await c.clickSel('.sched-tabs [role=tab]', '스케줄');
+  await c.clickSel('.sched-tab-panel:not([hidden]) .sched-tab-bar button', '스케줄 더하기');
+  await waitFor(`document.querySelector('dialog.sched-editor .sched-presets')`);
+  check('C0 a new schedule has no choice made for the person, and cannot be saved yet', await c.ev(`return [document.querySelectorAll('dialog.sched-editor .sched-presets:not(.sched-checks) [aria-pressed=true]').length, document.querySelector('dialog.sched-editor .sched-editor-foot button.primary').disabled]`), [0, true]);
+  await c.clickSel('dialog.sched-editor .setting-advanced > summary');
+  await sleep(600);
   await waitFor(`document.querySelector('dialog.sched-editor input[aria-label="Cron 식"]')`);
   await typeInto('dialog.sched-editor input[aria-label="Cron 식"]', '*/5 9-18 * * 1-5');
   check('C1 the preview says it in Korean', await waitFor(`document.querySelector('.sched-preview b')?.textContent === '평일 9시~18시 5분마다'`, 5000));

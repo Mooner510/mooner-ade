@@ -2293,6 +2293,10 @@ dialog.image-gallery { --image-gutter: clamp(54px, 9vw, 76px); }
 .md h3 { font-size: 1.22em; } .md h4 { font-size: 1.12em; } .md h5 { font-size: 1.06em; }
 .md ul, .md ol { padding-left: 22px; display: grid; gap: 2px; }
 .md li.nested { margin-left: 18px; }
+.md li.task { list-style: none; }
+.md-task { position: relative; display: inline-block; box-sizing: border-box; width: 14px; height: 14px; margin: 0 6px 0 -20px; vertical-align: -2px; border: 1.5px solid var(--border-strong); border-radius: 4px; }
+.md-task[data-done] { border-color: var(--accent); background: var(--accent); }
+.md-task[data-done]::after { content: ''; position: absolute; left: 3.5px; top: .5px; width: 4px; height: 8px; border: solid var(--accent-fg); border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); }
 .md a { color: var(--info); text-decoration: underline; text-underline-offset: 2px; }
 .md code { padding: 1px 5px; border-radius: 4px; background: var(--raised); border: 1px solid var(--border); font: 0.9em var(--mono); }
 .md-file { display: inline; padding: 0.5px 4px; border-radius: 4px; box-decoration-break: clone; -webkit-box-decoration-break: clone; background: color-mix(in srgb, var(--fg) 8%, transparent); color: color-mix(in srgb, var(--fg) 80%, var(--muted)); font: 0.86em/1.4 var(--mono); overflow-wrap: anywhere; cursor: pointer; }

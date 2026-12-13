@@ -52,15 +52,15 @@ try {
   await c.ev(`${row}[0].querySelector('.sched-inbox-open').click(); return true`);
   check('R1 the report: title, summary, the draft open, the answer folded', await waitFor(`document.querySelector('.sched-report-title h2')?.textContent === 'T-1 답장 초안 준비됨' && document.querySelector('.sched-report-summary') && /받는 사람: 오아람/.test(document.querySelector('.sched-art-preview .sched-answer')?.textContent ?? '') && document.querySelector('.sched-report-body[data-folded]')`));
   check('R2 the answer bar: the question, the recommended option first and marked, the other, a line to write; no 넘기기 when an option already closes',
-    await c.ev(`const bar = document.querySelector('.sched-report .sched-decide'); return [bar.querySelector('.sched-decide-ask').lastChild.textContent, [...bar.querySelectorAll('.sched-decide-options button')].map(b => b.className.includes('primary') + ':' + b.textContent), !!bar.querySelector('textarea[aria-label="다르게 하라고 하기"]')]`),
+    await c.ev(`const bar = document.querySelector('.sched-report-page .sched-decide'); return [bar.querySelector('.sched-decide-ask').lastChild.textContent, [...bar.querySelectorAll('.sched-decide-options button')].map(b => b.className.includes('primary') + ':' + b.textContent), !!bar.querySelector('textarea[aria-label="다르게 하라고 하기"]')]`),
     ['이 초안으로 회신할까요?', ['true:이대로 회신추천', 'false:보류'], true]);
-  check('R3 the bar stays in sight at the bottom while the report is read from its top', await c.ev(`const v = document.querySelector('.sched-view'); v.scrollTop = 0; const b = document.querySelector('.sched-report .sched-decide').getBoundingClientRect(), r = v.getBoundingClientRect(); return b.bottom <= r.bottom + 1 && b.top < r.bottom && b.top > r.top`));
+  check('R3 the bar stays in sight at the bottom while the report is read from its top', await c.ev(`const v = document.querySelector('.sched-view'); v.scrollTop = 0; const b = document.querySelector('.sched-report-page .sched-decide').getBoundingClientRect(), r = v.getBoundingClientRect(); return b.bottom <= r.bottom + 1 && b.top < r.bottom && b.top > r.top`));
   await c.shot('sched-inbox-report');
   await press('.sched-report-body-foot .sched-link', '전체 보기');
   check('R4 전체 보기 unfolds the answer', await waitFor(`!document.querySelector('.sched-report-body[data-folded]') && /확인한 출처 50/.test(document.querySelector('.sched-report-body').textContent)`));
   // An option that closes: nothing runs, the page says so, the counts go down.
-  await press('.sched-report .sched-decide-options button', '보류');
-  check('R5 보류 closes the question: the page says what was picked and the bar goes', await waitFor(`/"보류"를 골라 닫았습니다/.test(document.querySelector('.sched-report-end')?.textContent ?? '') && !document.querySelector('.sched-report .sched-decide')`));
+  await press('.sched-report-page .sched-decide-options button', '보류');
+  check('R5 보류 closes the question: the page says what was picked and the bar goes', await waitFor(`/"보류"를 골라 닫았습니다/.test(document.querySelector('.sched-report-end')?.textContent ?? '') && !document.querySelector('.sched-report-page .sched-decide')`));
   check('R6 the chip reads 답함 and the count is one', await waitFor(`document.querySelector('.sched-report-title .sched-status')?.textContent === '답함' && document.querySelector('.mode-switch [aria-label="스케줄러"] .mode-count')?.textContent === '1'`));
   const answered = (await call('sched/runs', { id })).runs.find(item => item.id === `${id}-r3`);
   check('R7 the answer is kept on the run, and nothing ran', [answered?.decided?.label, (await call('sched/runs', { id })).runs.length], ['보류', 3]);
@@ -69,8 +69,8 @@ try {
   await press('.sched-list-row', '받은 보고');
   check('P1 받은 보고 lists what still waits', await waitFor(`${row}.length === 1 && ${row}[0].textContent.includes('금요일 배포로 잡을까요?')`));
   await c.ev(`${row}[0].querySelector('.sched-inbox-open').click(); return true`);
-  check('P2 a question with no closing option gets 넘기기', await waitFor(`[...document.querySelectorAll('.sched-report .sched-decide-options button')].map(b => b.textContent).join('|') === '금요일로|넘기기'`));
-  await press('.sched-report .sched-decide-options button', '넘기기');
+  check('P2 a question with no closing option gets 넘기기', await waitFor(`[...document.querySelectorAll('.sched-report-page .sched-decide-options button')].map(b => b.textContent).join('|') === '금요일로|넘기기'`));
+  await press('.sched-report-page .sched-decide-options button', '넘기기');
   check('P3 넘기기 closes it', await waitFor(`/넘기기를 골라 닫았습니다/.test(document.querySelector('.sched-report-end')?.textContent ?? '')`));
   await press('.sched-list-row', '받은 보고');
   check('P4 nothing waits now, and the marks are gone', await waitFor(`/기다리는 결정이 없습니다/.test(document.querySelector('.sched-overview')?.textContent ?? '') && !document.querySelector('.mode-switch [aria-label="스케줄러"] .mode-count')`));

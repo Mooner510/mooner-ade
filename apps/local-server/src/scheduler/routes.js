@@ -203,6 +203,8 @@ export function createSchedRoutes({ store, executor, engine = null, inline = nul
         if (input.text !== undefined && (typeof input.text !== 'string' || input.text.length > 4000)) throw fault('INVALID_INPUT', '요청은 4000자까지 쓸 수 있습니다.');
         return executor.decide(id(input.id), id(input.runId, '실행'), { option, text: input.text, dismiss: input.dismiss === true }, { trigger: triggerOf(plugin) });
       }
+      // The prompt cache of the chat a run asked in (the answer bar's timer and its cold-cache question).
+      case 'sched/chat-cache': return executor.chatCache(id(input.id), id(input.runId, '실행'));
       // What waits for the person to decide, across every Command.
       case 'sched/inbox': return executor.inbox();
       case 'sched/seen': {

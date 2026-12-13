@@ -185,12 +185,12 @@ test('ade steps call the tools in order and stop at a failure unless told to go 
 });
 
 // A host whose chats answer `reply()` a moment after each prompt.
-function chatSetup(t, reply = () => 'all good') {
+function chatSetup(t, reply = () => 'all good', cache = null) {
   const chats = new Map(), closed = [], opened = [];
   let executor;
   const fakeChat = (projectId, id, agent) => {
     const chat = { agent, status: 'idle', sets: [], sent: [], events: [] };
-    chat.state = () => ({ status: chat.status });
+    chat.state = () => ({ status: chat.status, ...(cache && { cache }) });
     chat.set = async change => { chat.sets.push(change); };
     chat.rename = async () => {};
     chat.accountId = () => 'cli';
@@ -414,4 +414,25 @@ test('a result rule refuses a pattern that nests repeats', async () => {
   const { resultRules } = await import('../apps/local-server/src/scheduler/model.js');
   assert.throws(() => resultRules({ rules: [{ match: '(a+)+$', outcome: 'failed' }] }), /반복 안에 반복/);
   assert.equal(resultRules({ rules: [{ match: 'WARN', outcome: 'failed' }] })[0].match, 'WARN');
+});
+
+test('the answer bar reads the cache of the chat a run asked in: the chat is opened for it and closed again, and only a Claude question has one', async t => {
+  const cache = { at: 1, ttl: 3600, tokens: 182000, model: 'claude-opus-5-5' };
+  const FENCE = '```';
+  const asked = `ok\n\n${FENCE}ade-result\n{"outcome": "attention", "title": "t", "ask": "계속할까요?", "options": [{"label": "네", "reply": "네"}]}\n${FENCE}`;
+  const { store, executor, opened } = chatSetup(t, () => asked, cache);
+  const ends = async run => until(async () => { const item = await store.run(run.commandId, run.id); return item?.status !== 'running' && item; });
+  const command = await store.upsert({ kind: 'chat', name: 'ask', scope: { type: 'global' }, chat: { agent: 'claude', mode: 'auto', prompt: 'draft', folder: '/tmp' } }, { by: 'user' });
+  const source = await ends(await executor.start(command.id));
+  const before = opened.length;
+  assert.deepEqual(await executor.chatCache(command.id, source.id), { cache, working: false });
+  assert.equal(opened.length, before + 1, 'the finished run\'s chat was closed, so reading opens it');
+  await assert.rejects(executor.chatCache(command.id, 'nope'), error => error.code === 'NOT_FOUND');
+  // Answered: nothing to warn about any more.
+  await executor.decide(command.id, source.id, { dismiss: true });
+  assert.deepEqual(await executor.chatCache(command.id, source.id), { cache: null });
+  // Not Claude: no prompt cache to speak of.
+  const other = await store.upsert({ kind: 'chat', name: 'codex-ask', scope: { type: 'global' }, chat: { agent: 'codex', mode: 'auto', prompt: 'draft', folder: '/tmp' } }, { by: 'user' });
+  const run = await ends(await executor.start(other.id));
+  assert.deepEqual(await executor.chatCache(other.id, run.id), { cache: null });
 });

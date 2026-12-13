@@ -48,7 +48,7 @@ try {
   const labels = `[...document.querySelectorAll('.sched-log .sched-decide-options button')].map(b => b.querySelector('.icon') ? b.textContent.replace(b.querySelector('.icon').textContent, '') : b.textContent)`;
   check('A2 the answer bar says what it asks, with its action and 넘기기', await c.ev(`return [document.querySelector('.sched-log .sched-decide-ask')?.lastChild?.textContent, ${labels}]`), ['확인 필요 1건', ['목록 보기', '넘기기']]);
   check('H2 a finished answer opens at its top', await c.ev(`return document.querySelector('.sched-answer').scrollTop`), 0);
-  check('H1 the output fills the height under it instead of stopping at a fixed size', await c.ev(`const o = document.querySelector('.sched-output').getBoundingClientRect(), v = document.querySelector('.sched-view').getBoundingClientRect(); return v.bottom - o.bottom < 60 && o.height >= 360`));
+  check('H1 the output has no big fixed minimum height (a short one is not a big empty box)', await c.ev(`return parseFloat(getComputedStyle(document.querySelector('.sched-output')).minHeight) < 360`));
   await c.shot('sched-result-attention');
   // A script the AI wrote is shown first.
   await press('.sched-log .sched-decide-options button', '목록 보기');

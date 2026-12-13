@@ -18,6 +18,8 @@ try {
   await waitFor(`document.querySelector('.sched-view:not([hidden])')`);
   await sleep(1200);
   await c.ev(`dispatchEvent(new CustomEvent('ade:sched-edit', { detail: ${JSON.stringify(mover.id)} })); return true`);
+  await c.clickSel('dialog.sched-editor .setting-advanced > summary'); // the 위치 row is under 고급 옵션
+  await sleep(600);
   check('P1 the editor has a 위치 row', await waitFor(`document.querySelector('dialog.sched-editor details.dropdown summary[aria-label="위치"], dialog.sched-editor details.dropdown[aria-label="위치"] summary')`));
   await c.shot('sched-move-1-editor');
   await c.clickSel('details.dropdown summary[aria-label="위치"], details.dropdown[aria-label="위치"] summary');

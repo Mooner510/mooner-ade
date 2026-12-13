@@ -1,8 +1,13 @@
 // What the window knows about the scheduler (docs/SCHEDULER.md): the Commands, what runs now, the schedules. One copy for the whole window; the
 // server says `sched/changed` when it is stale (main.tsx useHub), and a burst of those is one reload.
-import { useCallback, useEffect, useRef, useSyncExternalStore } from 'react';
+import { createContext, useCallback, useEffect, useRef, useSyncExternalStore } from 'react';
 import { api } from '../api';
 import { can, isRemote } from '../transport';
+
+// The cache settings of the chat window, for the answer bar of a run (Inbox.tsx): its cache timer and the question before an answer reaches a cold cache.
+// main.tsx provides the real values; these are the app's defaults.
+export type CacheSettings = { timer: boolean; warn: number; coldWarn: boolean; sendWarn: boolean; sendWarnMinutes: number };
+export const SchedCacheSettings = createContext<CacheSettings>({ timer: true, warn: 20, coldWarn: true, sendWarn: false, sendWarnMinutes: 10 });
 
 export type SchedKind = 'shell' | 'service' | 'ade' | 'chat' | 'workflow';
 export type SchedAgent = 'claude' | 'codex' | 'cursor';

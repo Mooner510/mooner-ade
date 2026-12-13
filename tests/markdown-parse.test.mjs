@@ -189,3 +189,9 @@ test('a Markdown image alone on its line becomes a media node, anything else sta
   assert.equal(markdownMedia('data:image/png;base64,AAAA', 'x'), null);
   assert.equal(markdownMedia('javascript:alert(1)', 'x'), null);
 });
+
+test('GitHub task items lose their [ ] / [x] and say which they were', () => {
+  const [list] = parse('- [ ] 1. 출처 확인\n- [x] 2. 문서 작성\n- [X] 대문자도\n- [ ]없음\n- [] 비었음\n- 보통 항목');
+  assert.deepEqual(list.items.map(item => [item.text, item.task]), [['1. 출처 확인', 'open'], ['2. 문서 작성', 'done'], ['대문자도', 'done'], ['[ ]없음', undefined], ['[] 비었음', undefined], ['보통 항목', undefined]]);
+  assert.equal(parse('1. [ ] 번호 있는 할 일')[0].items[0].task, 'open');
+});
