@@ -72,7 +72,10 @@
       640,
       644
     ],
-    "hubNote": "mooner-ade-hub#54"
+    "hubNote": "mooner-ade-hub#54",
+    "leftOut": [
+      645
+    ]
   },
   {
     "version": "0.7.0-beta30",
