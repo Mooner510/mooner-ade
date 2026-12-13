@@ -30,10 +30,11 @@ test('board_cards: each card of both views with its column, state and the condit
   assert.equal(card(seen.list.cards, asks).lines[0].why, '작업이 사용자를 기다림(blocked_on user_decision)');
   assert.equal(card(seen.list.cards, open).state, '대기');
   assert.deepEqual(seen.list.folded, []);
-  // space: no runner holds them, so they stand in 대기열, the finished one too while its result is unchecked (the screen's own rule, space-racks.ts).
+  // space: no runner holds them, so the open ones stand in 대기열 and the finished one in 끝난 작업, checked or not (space-racks.ts).
   assert.deepEqual([card(seen.space.queue, open).column, card(seen.space.queue, asks).state], ['대기열', 'need']);
-  assert.deepEqual([card(seen.space.queue, done).status, card(seen.space.queue, done).state, card(seen.space.queue, done).why], ['done', 'fresh', '맡은 러너가 보드에 없음: 결과를 아직 확인하지 않음']);
-  assert.deepEqual([seen.space.ended, seen.space.racks], [[], []]);
+  assert.equal(card(seen.space.queue, done), undefined);
+  assert.deepEqual([card(seen.space.ended, done).column, card(seen.space.ended, done).state, card(seen.space.ended, done).why], ['끝난 작업', 'fresh', '맡은 러너가 보드에 없음: 결과를 아직 확인하지 않음']);
+  assert.deepEqual(seen.space.racks, []);
 
   // Checked, it is folded in the list view.
   await r.route('orch/seen', { id: r.entry.id, tasks: [done] });
@@ -42,7 +43,7 @@ test('board_cards: each card of both views with its column, state and the condit
   assert.deepEqual(after.list.folded.map(item => item.title), ['끝난 일']);
   const checked = (await r.call('board_cards', { view: 'space' }));
   assert.equal(checked.list, undefined);
-  assert.equal(card(checked.space.ended, done).column, '끝난 작업');
+  assert.equal(card(checked.space.ended, done).state, 'done');
 
   assert.ok(toolsFor('runner').some(tool => tool.name === 'board_cards'));
   assert.ok(toolsFor('orchestrator').some(tool => tool.name === 'board_cards'));

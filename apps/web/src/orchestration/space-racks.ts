@@ -79,8 +79,10 @@ export function buildRacks(board: Board, topics: readonly Topic[]): Flow {
   // 대기열: 러너를 새로 시작할 예약, 실패한 예약, 있는 러너에게 갈 수 없는 메시지. 러너 확인(task_recheck)은 작업 칸의 남은 시간으로 보인다.
   const jobs = board.queue.filter(job => job.tool === 'runner_start' || (job.tool === 'runner_send' && (job.status === 'failed' || !live.has(job.target))));
   const loose = board.tasks.filter(task => !seen.has(task.id)).map(task => cellOf(task, 'queue', true));
-  return { racks, jobs, waiting: loose.filter(cell => cell.state !== 'done').sort((a, b) => a.task.createdAt - b.task.createdAt),
-    ended: loose.filter(cell => cell.state === 'done').sort((a, b) => recent(b.task) - recent(a.task)), retired: board.runners.filter(retiredRunner) };
+  // A finished task is never work to come, checked or not: it stands in 끝난 작업, the ones still to check first (so the fold does not hide them).
+  const over = (cell: Cell) => !OPEN.includes(cell.task.status) && !cell.task.following, unchecked = (cell: Cell) => Number(cell.state === 'fresh');
+  return { racks, jobs, waiting: loose.filter(cell => !over(cell)).sort((a, b) => a.task.createdAt - b.task.createdAt),
+    ended: loose.filter(over).sort((a, b) => unchecked(b) - unchecked(a) || recent(b.task) - recent(a.task)), retired: board.runners.filter(retiredRunner) };
 }
 // 다 완료된 러너: 쉬는 중이고, 사용자가 확인할 것(새 결과·결정·직접 할 일·승인·질문·로그인·멈춤)도, 이어서 할 일(다음 베이)도, 열린 지금 작업도 없다.
 // 이런 러너만 흐리게 그리고 완료 칸으로 보낸다: 쉬기만 하고 새 결과가 남았으면 아직 볼 것이 있다.
