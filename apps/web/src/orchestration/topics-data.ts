@@ -6,7 +6,7 @@ import type { Board, OrchState, Report, ReportBlock, ReportHead } from './store'
 import type { InboxApi } from './Inbox';
 import { boardOf } from './store';
 import { keepsUnread, markTasksSeen, markTaskUnseen, useReadMap } from './report-read';
-import { buildTopics, buildTurns, withTurns, type Topic, type TopicRecord } from './topics';
+import { askedOf, buildTopics, knownRecords, turnsOf, withTurns, type Topic, type TopicRecord } from './topics';
 
 const RETRY_MS = 60_000;
 // The topics' records: `orch/topics` answers `{ topics: TopicRecord[] }` (docs/plan/ORCH_CONTEXT_PACK_20261208.md: the topics' context layers). A server
@@ -111,20 +111,12 @@ export type LaterApi = ReturnType<typeof useLater>;
 // ---- the topics of the screen with what waits on the user placed inside them ----
 export function useTopicScreen(board: Board | null, records: TopicRecord[], inbox: InboxApi, orchId: string | undefined) {
   const looked = useSeen(orchId), later = useLater(orchId);
-  const asked = useMemo(() => {
-    const out = new Map<string, number>();
-    for (const ask of inbox.asks) if (ask.from.kind === 'runner') out.set(ask.from.id, (out.get(ask.from.id) ?? 0) + 1);
-    for (const item of inbox.approvals) out.set(item.runner.id, (out.get(item.runner.id) ?? 0) + 1);
-    return out;
-  }, [inbox.asks, inbox.approvals]);
-  // Until the records are read (or when reading them fails), the names and tasks the board carries stand in for them: a card is never titled by its first task.
-  const known = useMemo(() => records.length || !board?.topics?.length ? records : board.topics.map(topic => ({ id: topic.id, title: topic.title, version: 0, understanding: '', taskIds: topic.taskIds })), [records, board?.topics]);
+  const asked = useMemo(() => askedOf(inbox), [inbox.asks, inbox.approvals]);
+  const known = useMemo(() => knownRecords(board, records), [records, board?.topics]);
   const base = useMemo(() => buildTopics(board, known, { asks: asked, seen: looked.seen, base: looked.base, acked: looked.acked, reopened: looked.reopened, unread: looked.unread }), [board, known, asked, looked.seen, looked.base, looked.acked, looked.reopened, looked.unread]);
   const keeps = Boolean(board?.unread);
   useEffect(() => { if (orchId && board && board.id === orchId && keeps) handOver(orchId, board, known); }, [orchId, board, keeps, known]);
-  const turns = useMemo(() => buildTurns(base,
-    inbox.asks.map(ask => ({ id: ask.id, kind: ask.kind, runnerId: ask.from.kind === 'runner' ? ask.from.id : null, taskId: ask.taskId, topicId: ask.topicId, at: ask.at })),
-    inbox.approvals.map(item => ({ id: item.approval.requestId, runnerId: item.runner.id, taskId: item.runner.taskId, topicId: item.runner.topicId })), later.set), [base, inbox.asks, inbox.approvals, later.set]);
+  const turns = useMemo(() => turnsOf(base, inbox, later.set), [base, inbox.asks, inbox.approvals, later.set]);
   const topics = useMemo(() => withTurns(base, turns), [base, turns]);
   return { topics, turns, looked, later };
 }
