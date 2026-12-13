@@ -47,17 +47,18 @@ test('tool inputs keep what the card header shows; a finished turn keeps only th
   assert.deepEqual(replay[1].blocks[0], { type: 'tool_use', id: 't1', name: 'Read', input: {}, lazyInput: 'stub' });
   assert.equal(replay[2].blocks[0].input.prompt, 'p', 'an Agent card is never folded away');
   assert.equal(replay[3].blocks[0].input.run_in_background, true, 'a background job keeps what tells it is one');
-  assert.deepEqual(replay[4].blocks, [{ type: 'thinking', text: '', lazy: 3 }, { type: 'text', text: 'answer' }]);
+  assert.deepEqual(replay[4].blocks, [{ type: 'thinking', text: 'hmm' }, { type: 'text', text: 'answer' }], 'a thought is never cut, a folded process or not');
   assert.equal(replay[7].blocks[0].input.file_path, '/b', 'the running turn keeps its summaries');
 });
 
-test('streamed text goes out in batches, thinking not at all, and a tool JSON only as its summary when it changes', async () => {
+test('streamed text and thinking go out in batches, and a tool JSON only as its summary when it changes', async () => {
   const { lazy, sent } = session();
   const delta = event => lazy.message({ type: 'chat/event', id: 'c1', event: { kind: 'delta', messageId: 'm1', index: 0, ...event } });
   delta({ phase: 'text', text: 'Hel' }); delta({ phase: 'text', text: 'lo' }); delta({ phase: 'thinking', text: 'secret' });
-  assert.equal(sent.length, 0);
+  assert.equal(sent.length, 1, 'text goes out before the thinking that follows it');
+  delta({ phase: 'thinking', text: ' more' });
   await new Promise(resolve => setTimeout(resolve, 150));
-  assert.deepEqual(sent.map(item => item.event.text), ['Hello']);
+  assert.deepEqual(sent.map(item => [item.event.phase, item.event.text]), [['text', 'Hello'], ['thinking', 'secret more']]);
   sent.length = 0;
   delta({ phase: 'text', text: 'a' });
   lazy.message(result('x', 'y'));

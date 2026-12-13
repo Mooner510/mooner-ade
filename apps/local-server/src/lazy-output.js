@@ -7,8 +7,9 @@
 // - tool results leave the event (`content: ''`, `lazy: {size, lines}`); the card fetches them with `chat/tool-output` when it is opened. The few
 //   results the page reads for what it always shows (artifact links, plan verdicts, answers, agent reports, errors) stay, cut short.
 // - tool inputs keep only what the card header shows (`summaryInput`, `lazyInput: true`). In a finished turn the tools under a folded "과정" keep
-//   only their name (`lazyInput: 'stub'`) and thinking only its size: the process header counts them, and opening it asks `chat/blocks`.
-// - streamed text goes out in 100 ms batches, thinking not at all, and a tool's streamed JSON only as its summary when that changes.
+//   only their name (`lazyInput: 'stub'`): the process header counts them, and opening it asks `chat/blocks`. Thinking is never cut: the PC shows it
+//   as it is written, and so does the device (a phone user had to open every "생각" by hand).
+// - streamed text and thinking go out in 100 ms batches, and a tool's streamed JSON only as its summary when that changes.
 // - a chat or terminal the device does not show sends only its status: `chat/state` with the status keys, `terminal/status` with title and
 //   whether its agent asks something. A chat is shown from `chat/open` until `chat/unwatch`; a terminal while `terminal/watch` is on.
 // - `chat/state` goes out as the keys that changed since the last one (`patch: true`).
@@ -68,12 +69,10 @@ function slimToolUse(block, stub) {
   const [summary, cut] = summaryInput(input);
   return cut ? { ...block, input: summary, lazyInput: true } : block;
 }
-// Thinking is never on screen until opened: only its size stays (an empty text with `lazy`).
-const slimBlock = (block, stub) => block?.type === 'tool_use' ? slimToolUse(block, stub)
-  : block?.type === 'thinking' && block.text ? { type: 'thinking', text: '', lazy: String(block.text).length } : block;
+const slimBlock = (block, stub) => block?.type === 'tool_use' ? slimToolUse(block, stub) : block;
 // A message event as the device gets it (stub: its turn is over, so its process is folded).
 export const slimMessage = (event, stub) => Array.isArray(event.blocks) ? { ...event, blocks: event.blocks.map(block => slimBlock(block, stub)) } : event;
-// A message of an opened process (`chat/blocks`): its tools with their summaries, its thinking whole.
+// A message of an opened process (`chat/blocks`): its tools with their summaries, its text and thinking whole.
 export const filledMessage = event => Array.isArray(event.blocks) ? { ...event, blocks: event.blocks.map(block => block?.type === 'tool_use' ? slimToolUse(block, false) : block) } : event;
 
 function slimResult(event, name) {
@@ -122,10 +121,9 @@ export function createLazyOutput({ out = () => {}, terminalInfo = () => ({}) } =
   };
   function delta(value) {
     const event = value.event, chatId = value.id;
-    if (event.phase === 'thinking') return;
-    if (event.phase === 'text') {
+    if (event.phase === 'text' || event.phase === 'thinking') {
       const batch = batches.get(chatId), prev = batch?.value.event;
-      if (prev && prev.messageId === event.messageId && prev.index === event.index && prev.parentToolUseId === event.parentToolUseId) { batch.value = { ...batch.value, event: { ...prev, text: prev.text + String(event.text ?? '') } }; return; }
+      if (prev && prev.phase === event.phase && prev.messageId === event.messageId && prev.index === event.index && prev.parentToolUseId === event.parentToolUseId) { batch.value = { ...batch.value, event: { ...prev, text: prev.text + String(event.text ?? '') } }; return; }
       flush(chatId);
       const timer = setTimeout(() => flush(chatId), BATCH_MS); timer.unref?.();
       batches.set(chatId, { value: { ...value, event: { ...event, text: String(event.text ?? '') } }, timer });
