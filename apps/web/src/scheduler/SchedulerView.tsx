@@ -5,7 +5,7 @@ import { api, basename } from '../api';
 import { errorText } from '../errors';
 import { Markdown } from '../Markdown';
 import { Icon, IconButton, type IconName } from '../Icon';
-import { useMobile } from '../mobile';
+import { setDrawer, useMobile } from '../mobile';
 import { ButtonBoard, Placements } from './QuickRun';
 import { InlineDetail, InlineEditor } from './Inline';
 import { askConfirm, RunControl, schedReport, serviceOff, useNow } from './RunControl';
@@ -337,7 +337,13 @@ export function SchedulerView({ active, state, error, selected, onSelect, projec
   const creatingParent = creating?.parentId ? flat.find(item => item.command.id === creating.parentId)?.command ?? null : null;
   const inline = selected.startsWith('inline:') ? state?.inline?.find(item => item.id === selected.slice(7)) ?? null : null;
   const report = parseReportId(selected);
+  const mobile = useMobile();
   return <section className="sched-view" hidden={!active} aria-label="스케줄러" data-feedback-region="스케줄러">
+    {/* On a phone the sidebar is a drawer, and the way back to ADE (and to the other screens) is in it: this bar is what opens it. */}
+    {mobile && <header className="sched-mhead">
+      <IconButton icon="panelLeft" className="bar-icon mobile-menu" label="Command 목록과 모드 전환" tip="header" onClick={() => setDrawer(open => !open)} />
+      <strong className="sched-mhead-title">{command?.name ?? '스케줄러'}</strong>
+    </header>}
     {!state ? <div className="sched-welcome">{error ? <p className="setting-note orch-set-error">{error}</p> : <p>불러오는 중…</p>}</div>
       : report ? <ReportView key={selected} state={state} commandId={report.commandId} runId={report.runId} onSelect={onSelect} />
       : selected === 'inbox' ? <InboxPage onSelect={onSelect} />

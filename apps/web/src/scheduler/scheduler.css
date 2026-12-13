@@ -1,6 +1,10 @@
 /* The scheduler (docs/SCHEDULER.md): its screen, its sidebar list, its editors, and the run control placed anywhere. */
 .sched-view { position: absolute; inset: 0; display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow-y: auto; background: var(--bg); container: sched / inline-size; }
 .sched-view[hidden] { display: none; }
+/* A phone's top bar: the button that opens the sidebar drawer (the mode switch back to ADE is in it). Sticky, so it stays while the page scrolls. */
+.sched-mhead { position: sticky; top: 0; z-index: 5; flex: none; height: calc(48px + env(safe-area-inset-top, 0px)); display: flex; align-items: center; gap: 6px; padding: env(safe-area-inset-top, 0px) max(6px, var(--win-edge, 0px)) 0 max(6px, var(--win-left, 0px)); border-bottom: 1px solid var(--border); background: var(--bg); }
+.sched-mhead .bar-icon { width: 34px; height: 34px; }
+.sched-mhead-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 15px; font-weight: 600; }
 .sched-view h2 { margin: 0; font-size: 16px; font-weight: 650; }
 .sched-view h3 { display: flex; align-items: center; gap: 6px; margin: 0 0 8px; font-size: 12px; font-weight: 650; letter-spacing: .4px; color: var(--muted); }
 .sched-view h3 small { color: var(--faint); font-weight: 500; }
