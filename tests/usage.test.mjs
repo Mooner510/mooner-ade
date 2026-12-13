@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import path from 'node:path';
 import os from 'node:os';
 import { promises as fsp } from 'node:fs';
-import { claudeKeychainServices, claudeSeat, createAccountResolver, envrcAbove, createUsage, envFromPs, parseClaudeCredit, parseClaudeRateHeaders, parseClaudeUnifiedWindows, parseClaudeUsage, claudeTierPlan, parseCodexCredits, parseCodexLogLine, parseCodexUsage, readClaudeLogin, readCodexLogin, TTL } from '../apps/local-server/src/usage.js';
+import { claudeKeychainServices, claudeSeat, createAccountResolver, envrcAbove, createUsage, envFromPs, parseClaudeCredit, parseClaudeRateHeaders, parseClaudeUnifiedWindows, parseClaudeUsage, withUnusedWindows, claudeTierPlan, parseCodexCredits, parseCodexLogLine, parseCodexUsage, readClaudeLogin, readCodexLogin, TTL } from '../apps/local-server/src/usage.js';
 
 const json = (body, status = 200) => ({ ok: status >= 200 && status < 300, status, json: async () => body });
 
@@ -26,6 +26,15 @@ test('Claude logins come from the keychain on macOS and the credentials file els
 test('Codex logins need ChatGPT tokens, not an API key', async () => {
   assert.deepEqual(await readCodexLogin({ env: {}, home: '/h', readFile: async () => JSON.stringify({ tokens: { access_token: 'a', account_id: 'acc' } }) }), { token: 'a', account: 'acc' });
   assert.equal(await readCodexLogin({ env: {}, home: '/h', readFile: async () => JSON.stringify({ OPENAI_API_KEY: 'sk' }) }), null);
+});
+
+test('an account that has not sent a message yet shows 0% windows instead of nothing', () => {
+  const unused = { five_hour: null, seven_day: null };
+  assert.deepEqual(withUnusedWindows(parseClaudeUsage(unused), unused).map(item => [item.key, item.percent, item.resetsAt]), [['session', 0, null], ['weekly', 0, null]]);
+  const half = { five_hour: null, seven_day: { utilization: 12, resets_at: null } };
+  assert.deepEqual(withUnusedWindows(parseClaudeUsage(half), half).map(item => [item.key, item.percent]), [['session', 0], ['weekly', 12]]);
+  assert.deepEqual(withUnusedWindows([], {}), [], 'a body without the usage keys is not a reading');
+  assert.deepEqual(withUnusedWindows([], null), []);
 });
 
 test('usage bodies become 5-hour and weekly windows', () => {

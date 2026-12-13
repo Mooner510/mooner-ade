@@ -74,6 +74,15 @@ export function parseClaudeUsage(body) {
   return windows;
 }
 
+// An account that has not sent a message yet has no open window: the API answers `five_hour` / `seven_day` as null, so parseClaudeUsage returns nothing and the
+// status bar hid the account until its first turn. A reading that has those keys (even null) is a real one, and a window with no use is 0%.
+const windowOrder = ['session', 'weekly', 'fable'];
+export function withUnusedWindows(windows, body) {
+  if (!body || typeof body !== 'object' || !('five_hour' in body || 'seven_day' in body)) return windows;
+  const missing = [['session', '5시간'], ['weekly', '주간']].filter(([key]) => !windows.some(item => item.key === key)).map(([key, label]) => ({ key, label, percent: 0, resetsAt: null }));
+  return missing.length ? [...missing, ...windows].sort((a, b) => windowOrder.indexOf(a.key) - windowOrder.indexOf(b.key)) : windows;
+}
+
 // The CLI's `rate_limit_event` carries every window it saw in the turn's response headers as
 // `unifiedWindows: { five_hour | seven_day | seven_day_overage_included: { utilization (a 0-1 fraction), resetsAt (epoch seconds), status } }`,
 // on every turn and not only past a warning line. A Fable turn adds the Fable window; a Haiku turn does not.
@@ -413,7 +422,7 @@ export function createUsage({ version = '0.0.0', fetch: fetchImpl = globalThis.f
       // What a plan's limits are, for the learned usage share: subscriptionType is 'team' or 'max' for every seat and size (Team Standard/Premium, Max 5x/20x).
       // Empty when the profile did not answer, so a reading without it never teaches the plan-wide key.
       const tier = org ? [plan, org.seat_tier, org.rate_limit_tier].filter(Boolean).join('|') : '';
-      return { windows: claudeWindowsForPlan(parseClaudeUsage(body), plan), credit: parseClaudeCredit(body), plan, tier, source: 'api', at: now(), identity: identityFromProfile('claude', profile, env?.CLAUDE_CONFIG_DIR || '') };
+      return { windows: claudeWindowsForPlan(withUnusedWindows(parseClaudeUsage(body), body), plan), credit: parseClaudeCredit(body), plan, tier, source: 'api', at: now(), identity: identityFromProfile('claude', profile, env?.CLAUDE_CONFIG_DIR || '') };
     },
     async codex(env) {
       const login = await codexLogin({ env });
@@ -484,7 +493,6 @@ export function createUsage({ version = '0.0.0', fetch: fetchImpl = globalThis.f
     ...before.filter(item => !next.some(window => window.key === item.key)),
     ...next.map(item => ({ ...before.find(window => window.key === item.key && window.resetsAt === item.resetsAt), ...item }))
   ];
-  const windowOrder = ['session', 'weekly', 'fable'];
   const observed = new Map();
   return {
     observe(provider, accountId, report, dir = '') {
