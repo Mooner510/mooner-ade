@@ -2,7 +2,7 @@
 // plugins add to new terminals (sent to the server child as `plugins/terminal`). The page can only read the state and start
 // steps; turning plugins on, approving one and installing a zip are confirmed in native dialogs (see plugin-core.js and
 // docs/PLUGINS.md). A .zip dropped directly into the plugin folder starts the install dialog.
-import { app, BrowserWindow, clipboard, dialog, ipcMain, nativeImage, Notification, powerMonitor, shell } from 'electron';
+import { app, BrowserWindow, clipboard, ClipboardItem, dialog, ipcMain, nativeImage, Notification, powerMonitor, shell } from 'electron';
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -146,9 +146,9 @@ export function setupPlugins({ userData, nodeBinary, terminalNode = nodeBinary, 
     onConsole: event => { const window = getWindow(); if (window && !window.isDestroyed()) window.webContents.send('ade:plugins-console', event); },
     onChange: publish, onTerminal: config => { terminal = config; push(); }, onFeedback: status => { feedback = status; pushFeedback(); },
     // A paired device sent its clipboard. It is written here and the window is told only who sent it, never the contents.
-    onClipboard: message => {
-      if (!writeSystemClipboard(clipboard, nativeImage, message?.clip)) return;
-      sync?.wrote();
+    onClipboard: async message => {
+      if (!await writeSystemClipboard(clipboard, nativeImage, message?.clip, ClipboardItem)) return;
+      void sync?.wrote();
       const from = typeof message?.from?.name === 'string' ? message.from.name.slice(0, 80) : '';
       const window = getWindow();
       if (window && !window.isDestroyed()) window.webContents.send('ade:clipboard-received', { from, kind: message.clip.kind === 'image' ? 'image' : 'text' });
@@ -186,7 +186,7 @@ export function setupPlugins({ userData, nodeBinary, terminalNode = nodeBinary, 
     console: (id, request) => { manager.consoleRequest(String(id), request); return {}; },
     action: (id, action, values, item) => manager.action(String(id), String(action), values, typeof item === 'string' ? item : undefined),
     // The status-bar clipboard menu: what is copied now, and sending it to a connected device (or all of them).
-    readClipboard: () => ({ clip: readSystemClipboard(clipboard) }),
+    readClipboard: async () => ({ clip: await readSystemClipboard(clipboard) }),
     sendClipboard: (clip, deviceId) => manager.sendClipboard(clip, deviceId),
     // Auto-detect and send-at-once: the two switches, and what is ready for a device (a preview only, never the clip).
     clipboardSync: () => sync.state(),

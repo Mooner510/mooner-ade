@@ -429,7 +429,7 @@ ipcMain.handle('ade:pick-folder', async (event, options) => {
   const result = await dialog.showOpenDialog(owner, { title, defaultPath, properties: ['openDirectory', 'createDirectory'] });
   return result.canceled ? null : result.filePaths[0];
 });
-ipcMain.on('ade:write-clipboard', (_event, text) => { if (typeof text === 'string' && text.length <= 8 * 1024 * 1024) clipboard.writeText(text); });
+ipcMain.on('ade:write-clipboard', (_event, text) => { if (typeof text === 'string' && text.length <= 8 * 1024 * 1024) void Promise.resolve(clipboard.writeText(text)).catch(() => {}); });
 // Feedback capture: a PNG of the app's own window, or of a rectangle of it (DIP, window coordinates). Only the app's page in the
 // main window may ask, and only for that window: nothing outside MoonerADE is ever captured.
 ipcMain.handle('ade:capture', async (event, rect) => {

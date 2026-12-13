@@ -2,7 +2,7 @@
 // page → app: {k:'call', id, action, input} · {k:'connect'} · {k:'send', message} · {k:'copy', text} · {k:'clip-read', id} · {k:'haptic', kind?} · {k:'vibrate', event} · {k:'close'} · {k:'back', handled}
 // app → page: {k:'result', id, ok, value | error} · {k:'message', text} · {k:'state', open} · {k:'clip', id, clip | error}
 // Free of Electron: `link` is remote-link.js's link, `post(value)` sends to the page, `copy(text)`, `read()` and `close()` act on this PC.
-// `read()` is this PC's clipboard for the status-bar menu ({kind,text} | {kind,mime,data} | {error} | null).
+// `read()` (sync or async) is this PC's clipboard for the status-bar menu ({kind,text} | {kind,mime,data} | {error} | null).
 const MAX_CLIPBOARD = 8 * 1024 * 1024;
 
 export function createBridge({ link, post, copy, read, close }) {
@@ -32,9 +32,8 @@ export function createBridge({ link, post, copy, read, close }) {
         case 'clip-read': {
           const id = message.id;
           if (typeof id !== 'string' || id.length === 0 || id.length > 40) return;
-          let clip = null;
-          try { clip = read ? read() : null; } catch { clip = { error: 'read' }; }
-          post({ k: 'clip', id, clip });
+          // The reader may answer at once or later (Electron 44's clipboard is async).
+          void Promise.resolve().then(() => (read ? read() : null)).catch(() => ({ error: 'read' })).then(clip => post({ k: 'clip', id, clip }));
           return;
         }
         case 'close': close(); return;
