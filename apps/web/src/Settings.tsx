@@ -112,7 +112,8 @@ function RemoteUpdates() {
 
 // "따라갈 브랜치" under the update switches: empty, the update check takes the releases (beta ones with the beta setting), and on a pre-beta build
 // it takes the newest release even if older, which is the way back; a branch of this repository, it takes that branch's newest build instead,
-// under the same switches (with the automatic update, downloaded without asking and installed when the app quits). Only on the PC itself.
+// under the same switches (with the automatic update, downloaded without asking and applied with the countdown restart once no running work
+// would be cut off). Only on the PC itself.
 const preReason = (pre: PreBuildStatus | null) => !pre ? '확인 중…'
   : pre.state === 'available' ? `지금 받을 빌드: v${pre.version}.`
   : pre.state === 'switch' ? `지금 받을 빌드: v${pre.version}(지금보다 낮은 버전, 브랜치를 옮김).`
@@ -142,7 +143,7 @@ function BranchRow({ prefs }: { prefs: { detect: boolean; auto: boolean } | null
     return () => clearTimeout(timer);
   }, [wanted]); // eslint-disable-line react-hooks/exhaustive-deps
   if (!bridge?.preBuildStatus || !bridge.setPreFollow) return null;
-  const how = !prefs?.detect ? '새 업데이트 감지가 꺼져 있어 확인하지 않습니다.' : prefs.auto ? '새 빌드는 묻지 않고 받아 두었다가 앱을 종료할 때 설치합니다.' : '새 빌드가 나오면 받을지 묻습니다.';
+  const how = !prefs?.detect ? '새 업데이트 감지가 꺼져 있어 확인하지 않습니다.' : prefs.auto ? '새 빌드는 묻지 않고 받아서, 진행 중인 작업이 없을 때 다시 시작해 적용합니다.' : '새 빌드가 나오면 받을지 묻습니다.';
   const hint = !valid ? '브랜치 이름은 영문, 숫자와 . _ / - 만 씁니다.'
     : failed ? `저장하지 못했습니다: ${failed}`
     : !wanted ? `비워 두면 정식 배포된 버전만 받습니다.${pre && PRE_VERSION.test(pre.current) ? ` 지금은 pre-beta 빌드(v${pre.current})라서 다음 확인 때 최신 정식 버전으로 돌아갑니다(지금보다 낮을 수 있음).` : ''}`
