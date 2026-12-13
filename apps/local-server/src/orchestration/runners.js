@@ -51,7 +51,7 @@ import { THIN, changesSince, primerText, sessionBase, swapDue } from './thin.js'
 import { efficiencyOf, firstRequest, prefixOf } from './stats.js';
 import { fitOverview } from './overview-fit.js';
 import { createStartGate, gateKeyOf } from './start-gate.js';
-import { IDLE_DONE_MS, RECHECK_KEPT_MS, keepReason } from './lifecycle.js';
+import { IDLE_DONE_MS, OPEN_TASK, RECHECK_KEPT_MS, keepReason } from './lifecycle.js';
 import { createLiveLines } from './live-line.js';
 
 // The runner tools ADE serves, as the CLI receives them: an app update that changes one changes every runner's prefix (stats.js prefixOf).
@@ -1173,7 +1173,7 @@ export function createRunners({ store, host, now = Date.now, newId = randomUUID,
     // Runners whose work is over end (lifecycle.js), checked at the start of the server, every hour and soon after the board changes (a task closed):
     //   a parked runner nothing comes back to any more (its task closed since, the plan for it went), and every parked runner after the keep time
     //   (`runners.keepDays`): its conversation stays to be read, searched and continued, it only leaves the board;
-    //   a live runner that reported done and sat idle (its turn's end could not park it): it ends or is parked the same way;
+    //   a live runner that reported done, or ended a turn with no open task, and sat idle (its turn's end could not park it): it ends or is parked the same way;
     //   an ended runner's worktree that was not tidied yet, or was kept for work that would be lost (looked at again: it may be pushed by now).
     // What an older version left (runners parked for days after their task closed) is settled by the first sweep of this one.
     // `wait`: return only when the worktrees it found are tidied too (tests); the server's start does not wait for them.
@@ -1194,8 +1194,13 @@ export function createRunners({ store, host, now = Date.now, newId = randomUUID,
             changed = true;
           } else if (runner.state === 'live') {
             const chat = host.chat(runner.projectId, runner.chatId);
-            if (runner.adopted || runner.report?.status !== 'done' || !chat || working(chat) || chat.busy?.() || chat.replay?.().approvals?.length) continue;
-            if (now() - (runner.lastTurnAt ?? runner.report.at ?? runner.startedAt ?? now()) < IDLE_DONE_MS) continue;
+            // Over: it reported done, or it ended a turn and has no open task (its task_done never arrived, seen when all three of a runner's tries fell
+            // in a server restart, and the orchestrator closed the task instead; or the task was closed or removed since). Such a runner stayed live
+            // for days: it held a place, and once its closed task was removed the board showed it as a card of its own, waiting (topics.ts subState).
+            const task = runner.taskId ? ledger.tasks.find(item => item.id === runner.taskId) : null;
+            const over = runner.report?.status === 'done' || (Boolean(runner.lastTurnAt) && !(task && OPEN_TASK.includes(task.status)));
+            if (runner.adopted || !over || !chat || working(chat) || chat.busy?.() || chat.replay?.().approvals?.length) continue;
+            if (now() - (runner.lastTurnAt ?? runner.report?.at ?? runner.startedAt ?? now()) < IDLE_DONE_MS) continue;
             if ((await host.waiting?.(entry.id))?.byRunner.get(runner.id)) continue;
             await rest(entry.id, runner, keepReason(runner, { tasks: ledger.tasks, queued }) ? 'parked' : 'archived', 'idle');
           } else if (runner.state === 'archived' && !runner.adopted && !runner.detached && (!runner.tidiedAt || (runner.worktreeKept && now() - runner.tidiedAt >= RECHECK_KEPT_MS))) void tidy(entry.id, runner.id);
