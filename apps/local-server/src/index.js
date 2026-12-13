@@ -606,6 +606,9 @@ async function openChat(project, id, { cwd, agent, defaults }) {
     accounts: chatAccounts(agent), trusted: () => mcpTrust[agent] ?? [], idleCompact: () => idleCompactSetting, spend: apiSpend,
     // A runner's tag goes into its messages, not its instructions, unless the context rules are off (orchestration/settings.js contextMode, chat-prompt.js busPrompt).
     tagInMessage: () => orchSettings.contextMode !== 'off',
+    // What else a running agent keeps from its start (chat.js launchKey): the app it was started by (the built-in plugins' tools come with it) and the
+    // orchestration tools of its role. A process an update or a restart left running is replaced before its next turn when these differ.
+    launchStamp: role => `${appVersion}:${role ? createHash('sha256').update(JSON.stringify(toolsFor(role))).digest('hex').slice(0, 16) : ''}`,
     onModePicked: permissionMode => { const chat = project.chats.get(id); if (chat) void rememberPick(project, chat, { permissionMode }); },
     // An orchestrator whose session ADE swapped starts the new one from what ADE's records say (orchestration/thin.js).
     primer: (orchId, options) => orchRunners.primer(orchId, options),

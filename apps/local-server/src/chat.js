@@ -1,7 +1,7 @@
 import { activeTaskEvents, pageOf, slimEvents } from './chat-replay.js';
 import { spawn } from 'node:child_process';
 import { existsSync, promises as fs } from 'node:fs';
-import { randomBytes, randomUUID } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import os from 'node:os';
 import path from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
@@ -97,7 +97,7 @@ export function withUtf8Ctype(env, platform = process.platform) {
 
 // `procHost` (the pty-host's piped processes, pty-client.js) runs the agent outside this server: `detach()` then leaves it running for the
 // next server, which takes it over from `live.json` exactly where this one stopped reading. Without it the agent is a child of this server.
-export async function openChatSession({ directory, id, projectId, cwd, agent = 'claude', env = {}, spawnProcess = spawnAgent, procHost = null, keyAvailable = () => true, spend = null, executable = agent === 'cursor' ? 'cursor-agent' : agent === 'grok' ? 'grok' : agent, executableArgs = [], onEvent, onState, prepare, recover, defaults, onModePicked, account, quietMs = BACKGROUND_QUIET_MS, shell = null, shellEnv = null, shellTimeoutMs = SHELL_TIMEOUT_MS, cursorModels = null, trusted = () => [], readUsage = null, limitPollMs = POLL_MS, idleCompact = () => null, tagInMessage = () => false, primer = null, modelSwap = null, idleLead = IDLE_LEAD, idleMs = null, chatText = createChatTextStore(directory), onLedger = null, onWindows = null, onTurnUsage = null, accounts = null, guard = null, onPlanHandoff = null }) {
+export async function openChatSession({ directory, id, projectId, cwd, agent = 'claude', env = {}, spawnProcess = spawnAgent, procHost = null, keyAvailable = () => true, spend = null, executable = agent === 'cursor' ? 'cursor-agent' : agent === 'grok' ? 'grok' : agent, executableArgs = [], onEvent, onState, prepare, recover, defaults, onModePicked, account, quietMs = BACKGROUND_QUIET_MS, shell = null, shellEnv = null, shellTimeoutMs = SHELL_TIMEOUT_MS, cursorModels = null, trusted = () => [], readUsage = null, limitPollMs = POLL_MS, idleCompact = () => null, tagInMessage = () => false, primer = null, modelSwap = null, idleLead = IDLE_LEAD, idleMs = null, chatText = createChatTextStore(directory), onLedger = null, onWindows = null, onTurnUsage = null, accounts = null, guard = null, onPlanHandoff = null, launchStamp = null }) {
   if (!chatAgents.includes(agent)) throw fault('INVALID_INPUT', '지원하지 않는 에이전트입니다.');
   const root = chatFolder(directory, id);
   // Captures the agent makes for the user (ADE_MEDIA_DIR): the one place outside the work folder that /chat-media may read, so it must not be /tmp or any shared folder.
@@ -1294,6 +1294,35 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
   // old child left behind) and can end it with an empty `result` while our line is lost: that is no answer, so the message is sent once more.
   let inflight = null, eventCount = 0;
   function start() { if (starting) return starting; if (child) return Promise.resolve(); return starting = startNow().finally(() => { starting = null; }); }
+  // What the agent process read when it started and keeps until it ends (docs/ORCHESTRATOR.md "변경 반영"): the instructions, the settings file, the MCP
+  // servers and, from the server (launchStamp), the app version and the tool definitions of the chat's role. A process that outlives a server in the
+  // pty-host (an update, a restart) or one started before the user's rules or a setting changed keeps the old ones: before the next turn, send() compares
+  // this key with what a start would use now and replaces a quiet process that differs (same session: the conversation goes on, and the new prefix is
+  // written to the prompt cache once).
+  let launchKey = null;
+  const launchContext = () => ({ chatId: id, projectId, agent, cwd: meta.worktreePath ?? cwd, folders: [meta.worktreePath ?? cwd, cwd], tagIn: meta.tagIn, packPrompt: meta.packPrompt, interactiveUi: meta.interactiveUi === true, fileLinks: meta.fileLinks === true, mediaBlocks: meta.mediaBlocks === true, colorChips: meta.colorChips === true, leanContext: meta.leanContext === true, worktreeGuide: meta.worktreeGuide === true, busTag: meta.busTag, role: meta.role, adopted: meta.adopted === true, compactSettings: chatCompactSettings(meta.compactWindow),
+    // A runner's write guard: the folders its orchestrator may use, and always the chat's own (its folder or worktree, the folders it was given).
+    guardRoots: Array.isArray(meta.writeGuard) && meta.writeGuard.length ? [...meta.writeGuard, meta.worktreePath ?? cwd, ...(meta.addDirs ?? [])] : undefined });
+  async function launchKeyOf(extra) {
+    const stamp = launchStamp ? String(launchStamp(meta.role) ?? '') : '';
+    let parts;
+    if (agent === 'claude') {
+      const mcp = extra?.mcpFile ? await fs.readFile(extra.mcpFile, 'utf8').catch(() => '') : '';
+      parts = { prompt: extra?.promptFile ?? null, settings: extra?.settingsFile ?? null, strict: extra?.strictMcp === true, mcp, stamp };
+    } else {
+      const servers = chatMcpServers({ chatId: id, projectId, agent, cwd: meta.worktreePath ?? cwd });
+      // Cursor and Grok Build read the instructions with every message (cursorInstructions): only their servers are fixed at the start.
+      const instructions = agent === 'codex' ? chatPrompt(meta.interactiveUi === true, meta.fileLinks === true, agent, meta.mediaBlocks === true, meta.colorChips === true, meta.worktreeGuide === true, servers.some(server => server.name === 'agent_bus') ? meta.busTag : undefined, meta.role, meta.adopted === true) : null;
+      parts = { instructions, servers: servers.map(server => ({ name: server.name, command: server.command, args: server.args, http: server.http?.url, disabled: [...(server.disabledTools ?? [])] })), stamp };
+    }
+    return createHash('sha256').update(JSON.stringify(parts)).digest('hex').slice(0, 16);
+  }
+  // Whether the running process started from other inputs than a start now would use. One taken over from a server older than this check has no key: stale.
+  async function launchStale() {
+    if (!child) return false;
+    const now = await launchKeyOf(agent === 'claude' && prepare ? await prepare(root, launchContext()) : {});
+    return now !== launchKey;
+  }
   async function startNow() {
     if (closed) throw fault('NOT_FOUND', '닫힌 채팅입니다.', 404);
     // The chat runs on its own account or not at all: a removed account or a locked keychain stops here instead of falling back to another login.
@@ -1307,9 +1336,8 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
     // Without a pick the CLI would follow ~/.claude/settings.json at every (re)start, so a change made in another project (or a terminal `/model`) would silently
     // switch this conversation on its next resume. The model and Effort it is running with are pinned to the chat instead.
     if (agent === 'claude') { let pinned = false; if (!meta.model && state.model) { meta.model = state.model; pinned = true; } if (meta.effort === undefined && state.effort && state.capabilities.efforts.includes(state.effort)) { meta.effort = state.effort; pinned = true; } if (pinned) await saveMeta(); }
-    const extra = agent === 'claude' && prepare ? await prepare(root, { chatId: id, projectId, agent, cwd: meta.worktreePath ?? cwd, folders: [meta.worktreePath ?? cwd, cwd], tagIn: meta.tagIn, packPrompt: meta.packPrompt, interactiveUi: meta.interactiveUi === true, fileLinks: meta.fileLinks === true, mediaBlocks: meta.mediaBlocks === true, colorChips: meta.colorChips === true, leanContext: meta.leanContext === true, worktreeGuide: meta.worktreeGuide === true, busTag: meta.busTag, role: meta.role, adopted: meta.adopted === true, compactSettings: chatCompactSettings(meta.compactWindow),
-      // A runner's write guard: the folders its orchestrator may use, and always the chat's own (its folder or worktree, the folders it was given).
-      guardRoots: Array.isArray(meta.writeGuard) && meta.writeGuard.length ? [...meta.writeGuard, meta.worktreePath ?? cwd, ...(meta.addDirs ?? [])] : undefined }) : {};
+    const extra = agent === 'claude' && prepare ? await prepare(root, launchContext()) : {};
+    launchKey = await launchKeyOf(extra);
     // A lean chat (claude-lean.js) on Windows with Git Bash starts without the PowerShell tool, unless the user set that choice themselves.
     const lean = agent === 'claude' && meta.leanContext ? await leanClaudeEnv({ env: { ...process.env, ...envNow() }, shells: shellsNow(), configDir: meta.configDir, cwd: meta.worktreePath ?? cwd }) : {};
     const args = [...argsOf(executableArgs, accountArg()), ...(agent === 'claude' ? buildClaudeArgs({ sessionId: meta.sessionId, model: meta.model, effort: meta.effort, worktree: meta.worktree, addDirs: meta.addDirs, permissionMode: meta.permissionMode, resumeAt: meta.resumeAt, fork: meta.fork, chrome: meta.chrome === true, ...extra }) : agent === 'codex' ? ['app-server'] : agent === 'grok' ? ['agent', 'stdio'] : [...(meta.sandbox ? ['--sandbox', meta.sandbox] : []), 'acp'])];
@@ -1528,6 +1556,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
     if (agent !== 'claude') { protocol = createChatProtocol(agent, { write, emit: handleEvent, trusted }); protocol.restore(saved.protocol ?? {}); }
     liveCost?.attach(Boolean(listPrices), saved.liveCost);
     attach(proc, saved.procCost);
+    launchKey = typeof saved.launchKey === 'string' ? saved.launchKey : null;
     if (claudeUsage) {
       for (const [stream, id] of saved.streamIds ?? []) streamIds.set(stream, id);
       for (const [id, usage] of saved.subLive ?? []) subLive.set(id, usage);
@@ -1569,7 +1598,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
       await endShells();
       const proc = child;
       if (!proc?.detach || !proc.pid) return this.close();
-      const saved = { v: 1, procKey: proc.key, ack: proc.lastLine, turnOpen, turnStartedAt: state.turnStartedAt, reopened, turnSeq, inflight, restartAfterTurn, lastCommandOutput,
+      const saved = { v: 1, procKey: proc.key, ack: proc.lastLine, turnOpen, turnStartedAt: state.turnStartedAt, reopened, turnSeq, inflight, restartAfterTurn, lastCommandOutput, launchKey,
         ...(claudeUsage && { procCost, streamIds: [...streamIds], subLive: [...subLive], turnUsage, turnDone, liveId, outputFinal, liveCost: liveCost.snapshot() }),
         approvals: [...approvals.values()], steers: [...steers], taskIds: [...taskIds], taskRuns: [...taskRuns], backgroundSnapshot: [...backgroundSnapshot],
         liveTasks: state.liveTasks, foregroundTasks: [...foregroundTasks], protocol: protocol?.snapshot() };
@@ -1889,6 +1918,9 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
         if (agent === 'cursor') { await new Promise(resolve => setImmediate(resolve)); await cursorSnapshot; }
         if (configuring) await configChain;
         if (agent === 'claude' && !meta.artifact && (artifact || (meta.role !== 'runner' && wantsArtifact(input)))) await enableArtifact(); // a runner turns it on only when its orchestrator asked (runner_start artifact): the words of a task must not move the tool list
+        // A process that started from other instructions, tools or settings than a start would use now (an update, a changed rule) is replaced before
+        // this turn when nothing of it still runs (no background task, no open question), so the turn reads what holds now (launchStale).
+        if (child && !approvals.size && !state.liveTasks.length && await launchStale().catch(() => false)) restart();
         await start(); await saveMeta();
         if (meta.limit?.stop && !limitBypass) throw fault('CHAT_LIMIT', `제한 규칙(${meta.limit.stop.rule})에 도달해 보내지 못했습니다.`, 409); // a limit was reached while the agent was starting
         if (agent === 'cursor') startCursorStorePoll(Date.now() + 600_000);
