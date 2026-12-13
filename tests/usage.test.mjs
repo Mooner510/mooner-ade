@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import path from 'node:path';
 import os from 'node:os';
 import { promises as fsp } from 'node:fs';
-import { claudeKeychainServices, claudeSeat, createAccountResolver, envrcAbove, createUsage, envFromPs, parseClaudeCredit, parseClaudeRateHeaders, parseClaudeUnifiedWindows, parseClaudeUsage, claudeTierPlan, parseCodexCredits, parseCodexLogLine, parseCodexUsage, readClaudeLogin, readCodexLogin, TTL } from '../apps/local-server/src/usage.js';
+import { claudeKeychainServices, claudeSeat, createAccountResolver, envrcAbove, createUsage, envFromPs, parseClaudeCredit, parseClaudeRateHeaders, parseClaudeUnifiedWindows, parseClaudeUsage, withUnusedWindows, claudeTierPlan, parseCodexCredits, parseCodexLogLine, parseCodexUsage, readClaudeLogin, readCodexLogin, TTL } from '../apps/local-server/src/usage.js';
 
 const json = (body, status = 200) => ({ ok: status >= 200 && status < 300, status, json: async () => body });
 
@@ -26,6 +26,15 @@ test('Claude logins come from the keychain on macOS and the credentials file els
 test('Codex logins need ChatGPT tokens, not an API key', async () => {
   assert.deepEqual(await readCodexLogin({ env: {}, home: '/h', readFile: async () => JSON.stringify({ tokens: { access_token: 'a', account_id: 'acc' } }) }), { token: 'a', account: 'acc' });
   assert.equal(await readCodexLogin({ env: {}, home: '/h', readFile: async () => JSON.stringify({ OPENAI_API_KEY: 'sk' }) }), null);
+});
+
+test('an account that has not sent a message yet shows 0% windows instead of nothing', () => {
+  const unused = { five_hour: null, seven_day: null };
+  assert.deepEqual(withUnusedWindows(parseClaudeUsage(unused), unused).map(item => [item.key, item.percent, item.resetsAt]), [['session', 0, null], ['weekly', 0, null]]);
+  const half = { five_hour: null, seven_day: { utilization: 12, resets_at: null } };
+  assert.deepEqual(withUnusedWindows(parseClaudeUsage(half), half).map(item => [item.key, item.percent]), [['session', 0], ['weekly', 12]]);
+  assert.deepEqual(withUnusedWindows([], {}), [], 'a body without the usage keys is not a reading');
+  assert.deepEqual(withUnusedWindows([], null), []);
 });
 
 test('usage bodies become 5-hour and weekly windows', () => {
@@ -51,6 +60,9 @@ test('usage bodies become 5-hour and weekly windows', () => {
   assert.equal(parseClaudeUsage(live)[2].resetsAt, Date.parse('2026-10-23T10:00:00Z'));
   assert.deepEqual(parseClaudeUsage({ ...live, limits: [limit('weekly_scoped', { model: { id: null, display_name: 'Opus' }, surface: null }, 9)] }).map(item => item.key), ['session', 'weekly']);
   assert.deepEqual(parseClaudeUsage({ seven_day_fable: null }), []);
+  // A Fable account that has not used Fable: the entry is there without a percent (or names the model by id only) and still shows as 0%.
+  assert.deepEqual(parseClaudeUsage({ five_hour: null, seven_day: null, limits: [limit('weekly_scoped', { model: { id: null, display_name: 'Fable' }, surface: null }, null)] }).map(item => [item.key, item.percent]), [['fable', 0]]);
+  assert.deepEqual(parseClaudeUsage({ limits: [limit('weekly_scoped', { model: { id: 'claude-fable-5-2', display_name: null }, surface: null }, 5)] }).map(item => [item.key, item.percent]), [['fable', 5]]);
   assert.deepEqual(parseCodexUsage({ rate_limit: { primary_window: { used_percent: 12, limit_window_seconds: 18000, reset_after_seconds: 60 }, secondary_window: { used_percent: 130, limit_window_seconds: 604800, reset_at: 1000 } } }, 0), [
     { key: 'session', label: '5시간', percent: 12, resetsAt: 60_000 },
     { key: 'weekly', label: '주간', percent: 100, resetsAt: 1_000_000 }

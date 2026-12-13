@@ -116,3 +116,10 @@ test('a console leaf names its plugin, and only a console leaf may', () => {
   assert.throws(() => validateLayout(tabs({ id: 'c1', kind: 'console', plugin: '../x' })));
   assert.throws(() => validateLayout(tabs({ id: 'c1', kind: 'terminal', plugin: 'admin-shell' })));
 });
+
+test('업데이트 직후 변경 내역은 투어와 스플래시가 끝난 뒤 전체 화면으로 저절로 열린다 (원격 화면 제외)', async () => {
+  const main = await read('main.tsx');
+  assert.match(main, /if \(unread && \(updated \|\| changelogDue\(\)\) && !isRemote\) \{ setChangelogDue\(true\); setChangelogPending\(true\); \}/);
+  assert.match(main, /if \(!changelogPending \|\| !booted \|\| touring \|\| splash\) return;\s*setChangelogPending\(false\); setChangelogDue\(false\);\s*setChangelogOpen\(true\);/);
+  assert.match(main, /useNotice\('changelog', changelogPending \|\| changelogOpen\)/);
+});
