@@ -152,6 +152,11 @@ test('ADE searches the store itself: the answer as given, nothing as a fact, and
   assert.equal(lookupQuery('설정 재설계', '설정 화면을 다시 설계하라\n둘째 줄'), '설정 재설계: 설정 화면을 다시 설계하라');
   assert.equal(lookupQuery('설정 화면', '설정 화면을 다시 설계하라'), '설정 화면을 다시 설계하라', 'a title the line starts with is not said twice');
   assert.equal(lookupQuery(undefined, '\n  첫 줄만\n둘째'), '첫 줄만');
+  // How the task is handed over and where it points are not its subject.
+  assert.equal(lookupQuery('빌드 조사', '사용자가 pre 빌드를 넓히고 싶어 합니다. 사용자의 말은 위 머리말에 그대로 있습니다. 코드는 고치지 않습니다(제안으로).'), '빌드 조사: 사용자가 pre 빌드를 넓히고 싶어 합니다.');
+  assert.equal(lookupQuery('사슬', '로비 페이지(https://claude.ai/artifact/Nir5kzXem2h7, 보고서 7c3b4f13-5dd0-4dc0-8481-0c4a1db42954)를 다시 만든다.'), '사슬: 로비 페이지(보고서)를 다시 만든다.');
+  assert.equal(lookupQuery('병합', '커밋 3acb62f2를 master에 병합한다. 코드는 아직 바꾸지 말고 설계안으로 보고하라.'), '병합: 커밋 를 master에 병합한다. 코드는 아직 바꾸지 말고 설계안으로 보고하라.', 'a sentence with more than the limit stays');
+  assert.equal(lookupQuery('제목만', '사용자의 말은 위 머리말에 있습니다.'), '제목만');
 
   // The task is one argument in the place of <task sentence>, shell characters and all.
   const found = await knowledgeLookup(store, '설정 화면 "다시" $(rm) & 설계');
@@ -206,6 +211,10 @@ test('runner_start and new work in runner_send carry the search answer, and the 
   assert.equal(next.knowledge.status, 'none');
   const more = await r.call('runner_send', { runner: made.runner, message: '한 줄 더', task_id: next.task });
   assert.equal(more.knowledge, undefined, 'a follow-up on the same task is not searched again');
+  const round = await r.call('runner_send', { runner: made.runner, message: '없는 결과를 다시 만들어라', task_id: next.task, steps: ['다시'] });
+  assert.equal(round.knowledge?.status, 'none', 'a new round on a task (task_id with new steps) is searched like new work');
+  assert.equal(round.knowledge.query, '정리: 없는 결과를 다시 만들어라', 'with the task\'s title');
+  assert.match(chat.sent.at(-1).text, /has nothing that fits/);
 
   const failing = await r.call('runner_start', { project: r.allowed, task: '실패하는 일' });
   assert.match(r.projects.get('p-allowed').chats.get(failing.runner).sent[0].text, /Search it with the user's command/, 'a failed search: the runner searches itself');
@@ -215,6 +224,7 @@ test('runner_start and new work in runner_send carry the search answer, and the 
 test('the orchestrator asks the store before picking an agent (knowledge_find) and is told to weigh other companies', async t => {
   assert.match(ORCHESTRATOR_PROMPT, /claude, codex and grok are candidates for every task/);
   assert.match(ORCHESTRATOR_PROMPT, /knowledge_find/);
+  assert.match(ORCHESTRATOR_PROMPT, /Before the runner_start of work that makes, edits or analyses art .*sprites.*always ask the knowledge store \(knowledge_find\)/);
   assert.match(ORCHESTRATOR_PROMPT, /ask the user once/);
   assert.match(ORCHESTRATOR_PROMPT, /low-confidence note is a hint/);
   const r = await orchRig(t);

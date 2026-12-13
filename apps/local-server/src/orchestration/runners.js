@@ -917,9 +917,12 @@ export function createRunners({ store, host, now = Date.now, newId = randomUUID,
       const linked = taskId ? await host.linkTask(orchId, taskId, runner.id) : undefined;
       // What changed since the runner last read it: the topic (note, above: the understanding and the sessions that ended meanwhile) and the project's notes (here, only when they differ from what it was handed).
       const notes = await host.excerpt?.(runner.root).catch(() => '') ?? '', fresh = seen(notes) !== runner.notesSeen;
-      // New work on a new task: the knowledge store is searched for it as at a start.
-      const knowledge = args.new_task !== undefined ? (await config(orchId)).effective.knowledge : undefined;
-      const lookup = knowledge ? await knowledgeLookup(knowledge, lookupQuery(args.new_task?.title, text), { root: runner.root }).catch(() => null) : null;
+      // New work is searched for in the knowledge store as at a start: a new task, or a new round on a task (task_id with the steps it adds; measured 2026-12-13:
+      // most later work came this way and none of it was searched). A message without new steps (an answer, a correction) is not.
+      const newRound = args.new_task !== undefined || (args.task_id !== undefined && args.steps?.length > 0);
+      const knowledge = newRound ? (await config(orchId)).effective.knowledge : undefined;
+      const lookupTitle = args.new_task !== undefined ? args.new_task?.title : taskId ? (await store.ledger(orchId)).tasks.find(item => item.id === taskId)?.title : undefined;
+      const lookup = knowledge ? await knowledgeLookup(knowledge, lookupQuery(lookupTitle, text), { root: runner.root }).catch(() => null) : null;
       const how = await deliver(orchId, runner, [note, text, steps, knowledge ? lookupLine(knowledge, lookup) : '', fresh && notes ? `${NOTES_CHANGED}\n${notes}` : ''].filter(Boolean).join('\n\n'), { impact: args.impact });
       if (fresh) await patch(orchId, runner.id, { notesSeen: seen(notes) });
       // New work: what it reported about the last one is no longer its word on this one. A message held for a working runner is not new work yet.
