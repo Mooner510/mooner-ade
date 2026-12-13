@@ -67,10 +67,11 @@ export function parseClaudeUsage(body) {
   // Per-model weekly windows come in `limits`: { kind: 'weekly_scoped', percent, percent_precise, resets_at, scope: { model: { display_name: 'Fable' } } } (percent is on the same 0-100 scale as utilization).
   // Only accounts that have a Fable window get that entry; a top-level seven_day_fable or bare `fable` object is still accepted (a string, i.e. a model name, is ignored).
   const limits = Array.isArray(body?.limits) ? body.limits : [];
-  const at = limits.findIndex(item => item?.kind === 'weekly_scoped' && /fable/i.test(item.scope?.model?.display_name ?? '')), scoped = at >= 0 ? limits[at] : null;
+  // The entry names the model by display name or by id; a Fable account that has not used Fable yet has the entry with no percent, which is 0% and not "no Fable window".
+  const at = limits.findIndex(item => /weekly/.test(item?.kind ?? '') && /fable/i.test(`${item.scope?.model?.display_name ?? ''} ${item.scope?.model?.id ?? ''}`)), scoped = at >= 0 ? limits[at] : null;
   // `weekly_scoped_shares[{ limit_index, allowance_percent_of_weekly }]`: how much of the weekly limit that model window may use (index into `limits`).
   const share = Number(Array.isArray(body?.weekly_scoped_shares) ? body.weekly_scoped_shares.find(item => item?.limit_index === at)?.allowance_percent_of_weekly : NaN);
-  add('fable', 'Fable', scoped ? { utilization: scoped.percent_precise ?? scoped.percent, resets_at: scoped.resets_at } : body?.seven_day_fable ?? (body?.fable && typeof body.fable === 'object' ? body.fable : null), scoped && Number.isFinite(share) ? { share } : undefined);
+  add('fable', 'Fable', scoped ? { utilization: scoped.percent_precise ?? scoped.percent ?? 0, resets_at: scoped.resets_at } : body?.seven_day_fable ?? body?.seven_day_overage_included ?? (body?.fable && typeof body.fable === 'object' ? body.fable : null), scoped && Number.isFinite(share) ? { share } : undefined);
   return windows;
 }
 
