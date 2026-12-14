@@ -103,7 +103,7 @@ import { perfCounters } from './perf-counters.js';
 import { createAgentAccounts, CLI as CLI_ACCOUNT } from './agent-accounts.js';
 import { appSealer } from './secret-seal.js';
 import { ensureCodexHome, readCodexIdentity } from './codex-home.js';
-import { ensureClaudeHome, removeClaudeHome, readClaudeHomeIdentity, claudeHomeFor, knownSources, restoreSession } from './claude-home.js';
+import { ensureClaudeHome, removeClaudeHome, readClaudeHomeIdentity, claudeHomeFor, createClaudeHomeHolds, knownSources, restoreSession } from './claude-home.js';
 import { createAccountLogins } from './account-login.js';
 import { claudeProfile, discoverAccounts, resolveSource } from './account-discovery.js';
 import { createApiSpend } from './api-spend.js';
@@ -1301,10 +1301,22 @@ const claudeStateFile = configDir => {
   const inside = path.join(configDir, '.claude.json');
   return configDir === path.join(os.homedir(), '.claude') && !fsSync.existsSync(inside) ? path.join(os.homedir(), '.claude.json') : inside;
 };
+// The running CLIs that use a signed-in Claude account folder (claude-home.js createClaudeHomeHolds). Chats register their process, terminals their pty.
+const claudeHomeHolds = createClaudeHomeHolds(), holdClaudeHome = claudeHomeHolds.hold, claudeHomeBusy = claudeHomeHolds.busy;
+// Chats and runners that start together must not relink an account folder under each other: choosing the folder and reserving it is one step at a time.
+// The reservation covers the time until the chat's process exists and holds the folder itself (it expires on its own if the start fails).
+const RESERVE_MS = 30_000;
+let claudeHomeQueue = Promise.resolve();
+const claudeHomeSerial = work => { const run = claudeHomeQueue.then(work, work); claudeHomeQueue = run.catch(() => {}); return run; };
 // What a chat needs to know about the accounts (chat.js `accounts`). `prepare` runs before every start: the keychain may have been locked at
 // launch, and a Codex ChatGPT account's own CODEX_HOME is brought in line with the chat's history folder (codex-home.js).
 const chatAccounts = agent => ({
   get: id => agentKeys.get(agent, id),
+  // A chat's running CLI uses `home` for `source`; ends when the process does.
+  hold(home, source, proc, stopIdle) {
+    const release = holdClaudeHome(home, source, () => proc.exitCode === null && !proc.signalCode, stopIdle);
+    proc.once('close', release);
+  },
   // The folder a signed-in Claude account runs in (no side effects), or null for the CLI login and keys.
   homeOf: id => agent === 'claude' ? agentKeys.launch(agent, id).claudeHome ?? null : null,
   legacyId: auth => agentKeys.legacyId(agent, auth),
@@ -1319,19 +1331,24 @@ const chatAccounts = agent => ({
       try { await ensureCodexHome({ home: launch.codexHome, source: configDir, link: launch.link }); }
       catch (error) { throw fault('ACCOUNT_MISSING', `Codex 계정 폴더를 준비하지 못했습니다: ${error.message}`, 409); }
     }
-    let claudeHome = launch.claudeHome ?? null;
+    let claudeHome = launch.claudeHome ?? null, reserved = null;
     if (launch.claudeHome) {
       try {
-        // One account folder per history folder (claude-home.js claudeHomeFor): a chat on another history folder gets a folder of its own, with its own sign-in.
-        const picked = await claudeHomeFor({ home: launch.claudeHome, source: configDir });
-        claudeHome = picked.home;
-        await ensureClaudeHome({ home: picked.home, source: configDir, stateFile: claudeStateFile(configDir) });
-        if (picked.derived && !(await readClaudeLogin({ env: { CLAUDE_CONFIG_DIR: picked.home }, strict: true }).catch(() => null)) && !(await readClaudeHomeIdentity(picked.home).catch(() => null))) return { loginNeeded: { home: picked.home, source: configDir } };
+        const result = await claudeHomeSerial(async () => {
+          // The account folder follows the chat's history folder; only while a running CLI still uses it for another one, this chat gets a folder of its own, with its own sign-in.
+          const picked = await claudeHomeFor({ home: launch.claudeHome, source: configDir, busy: claudeHomeBusy });
+          await ensureClaudeHome({ home: picked.home, source: configDir, stateFile: claudeStateFile(configDir) });
+          if (picked.derived && !(await readClaudeLogin({ env: { CLAUDE_CONFIG_DIR: picked.home }, strict: true }).catch(() => null)) && !(await readClaudeHomeIdentity(picked.home).catch(() => null))) return { picked, loginNeeded: { home: picked.home, source: configDir } };
+          const until = Date.now() + RESERVE_MS;
+          return { picked, release: claudeHomeHolds.hold(picked.home, configDir, () => Date.now() < until) };
+        });
+        if (result.loginNeeded) return { loginNeeded: result.loginNeeded };
+        claudeHome = result.picked.home; reserved = result.release;
         if (sessionId) await restoreSession({ source: configDir, sessionId, others: await knownSources(path.join(dataRoot, 'claude-homes'), [path.join(os.homedir(), '.claude')]) }).catch(() => null);
       }
       catch (error) { throw fault('ACCOUNT_MISSING', `Claude 계정 폴더를 준비하지 못했습니다: ${error.message}`, 409); }
     }
-    return { codexHome: launch.codexHome ?? null, claudeHome };
+    return { codexHome: launch.codexHome ?? null, claudeHome, reserved };
   }
 });
 // Settings changed the accounts: open chats only refresh what they show (a renamed or removed account); none restarts or changes account.
@@ -2135,7 +2152,7 @@ async function route(action, input, project, plugin = null) {
         const command = input.agent === undefined ? undefined : [await terminalAgentCommand(project.directory, id, input.agent, input.restoreId, sessionShell.tracked), input.args?.trim()].filter(Boolean).join(' ');
         // A chat handed to the terminal keeps its account: its key or token goes into the terminal's environment, a ChatGPT account its own CODEX_HOME.
         // (A Codex API key needs -c switches the terminal command does not carry; that terminal runs on the CLI login.)
-        let accountEnv = {};
+        let accountEnv = {}, claudeTerminalHold = null;
         if (input.agent !== undefined && typeof input.account === 'string' && input.account !== CLI_ACCOUNT) {
           const launch = agentKeys.launch(input.agent, input.account);
           if (launch.missing) throw fault('ACCOUNT_MISSING', '이 채팅의 계정을 찾지 못했습니다.', 409);
@@ -2146,8 +2163,13 @@ async function route(action, input, project, plugin = null) {
           }
           if (launch.claudeHome) {
             const source = typeof input.configDir === 'string' && path.isAbsolute(input.configDir) ? input.configDir : process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude');
-            const picked = await claudeHomeFor({ home: launch.claudeHome, source });
-            await ensureClaudeHome({ home: picked.home, source, stateFile: claudeStateFile(source) });
+            const until = Date.now() + RESERVE_MS;
+            const picked = await claudeHomeSerial(async () => {
+              const found = await claudeHomeFor({ home: launch.claudeHome, source, busy: claudeHomeBusy });
+              await ensureClaudeHome({ home: found.home, source, stateFile: claudeStateFile(source) });
+              claudeTerminalHold = { home: found.home, source, reserved: claudeHomeHolds.hold(found.home, source, () => Date.now() < until) };
+              return found;
+            });
             accountEnv = { ...accountEnv, CLAUDE_CONFIG_DIR: picked.home };
           }
         }
@@ -2156,6 +2178,7 @@ async function route(action, input, project, plugin = null) {
         const native = await runtime.terminal.open({ shell, cwd, args: sessionShell.args, env: { ConEmuANSI: 'ON', WT_SESSION: '', TERM: 'xterm-256color', COLORTERM: 'truecolor', TERM_PROGRAM: 'MoonerADE', ...pluginEnv(), ADE_PANE_ID: id, ADE_PROJECT_ID: project.id, // which pane and project a CLI agent runs in: a plugin's notice names them so its click opens this pane
            ...(typeof input.configDir === 'string' && path.isAbsolute(input.configDir) && input.configDir.length <= 1024 && !input.configDir.includes('\0') && { [input.agent === 'codex' ? 'CODEX_HOME' : input.agent === 'cursor' ? 'CURSOR_CONFIG_DIR' : input.agent === 'grok' ? 'GROK_HOME' : 'CLAUDE_CONFIG_DIR']: input.configDir }), ...accountEnv, ...sessionShell.env }, meta: { projectId: project.id, id, cwd, startedAt: Date.now() } });
         registerTerminal(project, id, native, cwd);
+        if (claudeTerminalHold) { native.onExit(holdClaudeHome(claudeTerminalHold.home, claudeTerminalHold.source)); claudeTerminalHold.reserved(); }
         return { id, ...(command && { command }) };
       } finally { project.openingTerminals--; }
     }

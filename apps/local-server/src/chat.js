@@ -123,14 +123,15 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
   const codexDirOf = () => agent === 'codex' ? meta.configDir || { ...process.env, ...envNow() }.CODEX_HOME || path.join(os.homedir(), '.codex') : null;
   // A Codex ChatGPT account runs in its own CODEX_HOME (codex-home.js), a Claude subscription login in its own CLAUDE_CONFIG_DIR (claude-home.js); the
   // history entries of both point at this chat's folder (meta.configDir, where every read looks). Set by readyAccount().
-  let accountHome = null;
+  let accountHome = null, reservedHome = null;
   // The chat runs on its own account or not at all: a removed account or a locked keychain stops here instead of falling back to another login.
   async function readyAccount() {
     if (!accounts) return;
     const ready = await accounts.prepare(meta.account, { configDir: agent === 'claude' ? configDirOf() : codexDirOf(), sessionId: meta.sessionId });
-    if (ready.loginNeeded) throw fault('ACCOUNT_LOGIN_NEEDED', `이 채팅의 기록 폴더(${ready.loginNeeded.source})에서 쓸 로그인이 필요합니다. 계정마다 기록 폴더가 다르면 로그인도 따로 있어야 합니다. 터미널에서 같은 계정으로 한 번 로그인한 뒤 다시 보내세요: CLAUDE_CONFIG_DIR='${ready.loginNeeded.home}' claude auth login`);
+    if (ready.loginNeeded) throw fault('ACCOUNT_LOGIN_NEEDED', `이 계정은 다른 기록 폴더의 채팅이나 터미널이 지금 쓰는 중이라, 이 채팅의 기록 폴더(${ready.loginNeeded.source})에서는 따로 로그인해야 합니다. 그 채팅의 응답이 끝나고 잠시 지난 뒤(또는 닫은 뒤) 다시 보내면 로그인 없이 계정이 옮겨 옵니다. 바로 쓰려면 터미널에서 한 번 로그인하세요: CLAUDE_CONFIG_DIR='${ready.loginNeeded.home}' claude auth login`);
     if (ready.missing) throw fault('ACCOUNT_MISSING', ready.missing === 'locked' ? '키체인이 잠겨 있어 이 채팅의 계정을 읽지 못했습니다. 잠금을 푼 뒤 다시 보내세요.' : '이 채팅의 계정이 삭제되었습니다. 상태바에서 계정을 고른 뒤 다시 보내세요.', 409);
     accountHome = ready.codexHome ?? ready.claudeHome ?? null;
+    reservedHome?.(); reservedHome = ready.reserved ?? null; // the account's reservation of its folder, until this chat's process holds it (attach)
   }
   // Last catalog and per-model options, so the bar is filled before cursor-agent answers. `null` in tests and for other agents.
   const cursorModelCache = (agent === 'cursor' || agent === 'grok') && typeof cursorModels === 'function' ? cursorModels(agent === 'grok' ? grokDirOf() : cursorDirOf()) : null;
@@ -1415,9 +1416,21 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
     } catch (error) { turnOpen = false; if (protocol) restart(); setStatus(); throw error; }
     setStatus();
   }
+  // Lets the account code stop this CLI to move its account folder to another history folder, but only when nothing runs in it (the idle stop, on demand).
+  const stopWhenIdle = proc => async () => {
+    if (child !== proc || closed || !quiet() || proc.exitCode !== null || proc.signalCode) return false;
+    const gone = new Promise(resolve => { const timer = setTimeout(resolve, 3000); timer.unref?.(); proc.once('close', () => { clearTimeout(timer); resolve(); }); });
+    idleStopped = proc; killAgentTree(proc);
+    await gone;
+    return proc.exitCode !== null || Boolean(proc.signalCode);
+  };
   function attach(proc, savedCost) {
     if (agent === 'claude') { procCost = savedCost ?? { last: null, fresh: !meta.sessionId || meta.fork === true || costMoved }; costMoved = false; }
-    child = proc; state.liveTasks = []; taskIds.clear(); taskRuns.clear(); backgroundSnapshot.clear(); foregroundTasks.clear(); subTools.clear(); // a replaced child took its subagents with it
+    child = proc;
+    // The account folder this CLI reads its sessions through must not be relinked to another history folder while it runs (claude-home.js claudeHomeFor).
+    if (agent === 'claude' && accounts?.hold) { const home = accountHome ?? accounts.homeOf?.(meta.account) ?? null; if (home) accounts.hold(home, configDirOf(), proc, stopWhenIdle(proc)); }
+    reservedHome?.(); reservedHome = null;
+    state.liveTasks = []; taskIds.clear(); taskRuns.clear(); backgroundSnapshot.clear(); foregroundTasks.clear(); subTools.clear(); // a replaced child took its subagents with it
     let buffer = '', stderr = '';
     const decoder = new StringDecoder('utf8');
     proc.stdout.on('data', chunk => {
