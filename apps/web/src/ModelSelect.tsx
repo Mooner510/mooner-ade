@@ -55,7 +55,7 @@ export function modelSelectOptions(agent: PickerAgent, list: AgentModels | null,
   return [...(defaultLabel === undefined ? [] : [{ value: '', label: defaultLabel }]), ...extra, ...base];
 }
 
-const ORDER = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra'];
+const ORDER = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra', 'persistent'];
 const rank = (level: string) => { const at = ORDER.indexOf(effortLevel(level)); return at < 0 ? ORDER.length : at; };
 /** The Effort levels a model takes: its own list when the Provider reports one, else the Claude set (Codex before its list arrives: the same). Cursor has none. `only` narrows to what the caller can save. */
 export function effortChoices(agent: PickerAgent, list: AgentModels | null, model: string, only?: readonly string[]): string[] {

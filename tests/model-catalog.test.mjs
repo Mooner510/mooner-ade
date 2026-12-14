@@ -4,7 +4,7 @@ import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { EventEmitter } from 'node:events';
-import { readAliasTargets, readModelCatalog, refreshModelCatalog } from '../apps/local-server/src/chat.js';
+import { readAliasTargets, readClaudeOrgScope, readModelCatalog, refreshModelCatalog } from '../apps/local-server/src/chat.js';
 
 test('the model catalog is read from the newest file and read again when a file changes', async t => {
   const home = await mkdtemp(path.join(tmpdir(), 'ade-catalog-')), dir = path.join(home, '.claude', 'cache', 'model-catalog');
@@ -39,4 +39,23 @@ test('a stale catalog is refreshed by one short CLI start; a fresh or missing on
   await write(1000, 4000, ['claude-opus-5-5']);
   assert.deepEqual(await run({ spawnProcess: cli(false) }), { status: 'unchanged' }, 'a CLI that leaves the file alone until the wait is up');
   assert.deepEqual(await run({ spawnProcess: () => { throw new Error('no claude'); } }), { status: 'failed' });
+});
+
+test('each account reads the catalog of its own organization, never the newest file of another one', async t => {
+  const home = await mkdtemp(path.join(tmpdir(), 'ade-catalog-')), dir = path.join(home, '.claude', 'cache', 'model-catalog'), other = path.join(home, '.claude-other');
+  t.after(() => rm(home, { recursive: true, force: true }));
+  await mkdir(dir, { recursive: true }); await mkdir(other, { recursive: true });
+  const plain = '07b8492a-1ba9-4652-94b9-f5317af9e02e', cvp = '73694f8a-394b-4992-b060-8d60e8452716';
+  const write = (org, at, ids) => writeFile(path.join(dir, `${org}-aaaaaaaaaaaa-cc.json`), JSON.stringify({ fetchedAt: at, staleAt: 9e15, catalog: { config: { models: ids.map(id => ({ id, name: id, section: 'main' })) } } }));
+  await write(cvp, 1, ['claude-opus-5-5', 'claude-mythos-5-2']);
+  await write(plain, 2, ['claude-opus-5-5']); // newer, but another account's
+  await writeFile(path.join(home, '.claude.json'), JSON.stringify({ oauthAccount: { organizationUuid: plain } }));
+  await writeFile(path.join(other, '.claude.json'), JSON.stringify({ oauthAccount: { organizationUuid: cvp } }));
+  const ids = async configDir => (await readModelCatalog(home, await readClaudeOrgScope(configDir, home))).map(item => item.id);
+  assert.deepEqual(await ids(undefined), ['claude-opus-5-5'], 'the default folder has no Mythos');
+  assert.deepEqual(await ids(other), ['claude-opus-5-5', 'claude-mythos-5-2'], 'the account of the other organization does');
+  assert.deepEqual((await readModelCatalog(home)).map(item => item.id), ['claude-opus-5-5'], 'no organization known: the newest file, as before');
+  await writeFile(path.join(other, '.claude.json'), JSON.stringify({ oauthAccount: { organizationUuid: '11111111-2222-3333-4444-555555555555' } }));
+  assert.deepEqual(await ids(other), [], 'an organization with no file yet gets no list, not another one');
+  assert.deepEqual(await readClaudeOrgScope(path.join(home, 'missing'), home), { configDir: path.join(home, 'missing'), org: null });
 });

@@ -1,6 +1,6 @@
 // The scheduler mode's screen (docs/SCHEDULER.md): with no Command picked, every Command as a card to run from; with one picked, what runs of it
 // now (each instance can be stopped), its schedules, and its runs with what each printed.
-import { lazy, Suspense, useCallback, useContext, createContext, useEffect, useRef, useState, type KeyboardEvent } from 'react';
+import { lazy, Suspense, useCallback, useContext, createContext, useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { api, basename } from '../api';
 import { errorText } from '../errors';
@@ -13,7 +13,7 @@ import { ButtonBoard, Placements } from './QuickRun';
 import { InlineDetail, InlineEditor } from './Inline';
 import { askConfirm, RunControl, schedReport, serviceOff, useNow } from './RunControl';
 import { ScheduleEditor } from './ScheduleEditor';
-import { Artifacts, ConfirmCards, Jobs, SessionRow } from './RunExtras';
+import { Artifacts, ConfirmCards, Jobs, SessionRow, useJobs } from './RunExtras';
 import { chipSource, DecisionBar, Inbox, parseReportId, ReportView, reportId, RunChip, RunSurface, useInbox, type ReportSettings } from './Inbox';
 import { useFileChips, useLinkChips } from '../orchestration/chips';
 import { QuickInput, type QuickItem, type QuickRequest } from '../QuickInput';
@@ -119,7 +119,7 @@ function ResultCard({ command, run, commands, onSelect }: { command: Command; ru
 }
 
 // `listed`: the run as the list has it, read again on every change (a pressed action marks it), while the log is read only as the run goes on.
-function RunLog({ command, commands, listed, running, onNodes, onSelect }: { command: Command; commands: Command[]; listed: Run; running: boolean; onNodes(nodes?: Record<string, NodeRun>): void; onSelect(id: string): void }) {
+function RunLog({ command, commands, listed, running, onNodes, onSelect, onBack }: { command: Command; commands: Command[]; listed: Run; running: boolean; onNodes(nodes?: Record<string, NodeRun>): void; onSelect(id: string): void; onBack(): void }) {
   const settings = useContext(SettingsContext);
   const runId = listed.id;
   const [log, setLog] = useState<{ run: Run; output: string } | null>(null), [error, setError] = useState('');
@@ -141,6 +141,7 @@ function RunLog({ command, commands, listed, running, onNodes, onSelect }: { com
   const scrolled = (event: { currentTarget: HTMLElement }) => { const element = event.currentTarget; stick.current = element.scrollHeight - element.scrollTop - element.clientHeight < 24; };
   return <div className="sched-log">
     <div className="sched-log-head">
+      <button type="button" className="set-btn sched-log-back" onClick={onBack}><Icon name="arrowLeft" size={13} />기록 목록</button>
       <RunChip run={{ ...run, ...listed }} />
       <span>{TRIGGER_LABEL[run.trigger] ?? run.trigger}, {when(run.startedAt)}{run.endedAt ? `, ${took(run.endedAt - run.startedAt)}` : ''}</span>
       {run.exitCode !== undefined && run.exitCode !== null && <span>종료 코드 {run.exitCode}</span>}
@@ -180,7 +181,6 @@ function Runs({ command, commands, onNodes, onSelect }: { command: Command; comm
   }, [command.id, load]));
   const picked = runs?.find(run => run.id === open);
   return <section className="sched-section sched-runs-wrap">
-    <h3>기록 {runs && <small>{runs.length}</small>}</h3>
     {runs && !runs.length && <p className="sched-empty">아직 실행한 적이 없습니다.</p>}
     {runs && <ConfirmCards command={command} runs={runs} />}
     <div className="sched-runs-split" data-open={Boolean(picked) || undefined}>
@@ -191,12 +191,14 @@ function Runs({ command, commands, onNodes, onSelect }: { command: Command; comm
         <span className="sched-run-line">{(isUnseen(run) && askOf(run)) || run.result?.title || run.error || run.reason || (run.parent && run.note ? `${run.note}에서` : run.note) || run.lastLine || ''}</span>
         <span className="sched-run-took">{run.endedAt ? took(run.endedAt - run.startedAt) : ''}</span>
       </button></li>)}</ul>
-      {picked && <RunLog key={picked.id} command={command} commands={commands} listed={picked} running={picked.status === 'running'} onNodes={onNodes} onSelect={onSelect} />}
+      {picked && <RunLog key={picked.id} command={command} commands={commands} listed={picked} running={picked.status === 'running'} onNodes={onNodes} onSelect={onSelect} onBack={() => setOpen('')} />}
     </div>
   </section>;
 }
 
-const WF_TABS = [{ id: 'graph', label: '그래프' }, { id: 'schedule', label: '스케줄' }, { id: 'buttons', label: '버튼' }, { id: 'runs', label: '기록' }] as const;
+// A Command's page is tabs under a fixed head, so nothing needs the page itself to scroll: the open tab fills the height left and scrolls (or lays out) on its own.
+type TabId = 'graph' | 'runs' | 'schedule' | 'children' | 'jobs' | 'buttons';
+const TAB_LABEL: Record<TabId, string> = { graph: '그래프', runs: '기록', schedule: '스케줄', children: '하위 Command', jobs: 'Job', buttons: '버튼' };
 // Commands stored inside this one: the same cards as the overview, and only this Command keeps them.
 function Children({ command, state, onSelect }: { command: Command; state: SchedState; onSelect(id: string): void }) {
   const kids = command.children ?? [];
@@ -222,9 +224,11 @@ function Detail({ command, ancestors, state, projects, onSelect }: { command: Co
   const summary = state.summary[command.id], [instances, setInstances] = useState<Instance[]>([]);
   const [editing, setEditing] = useState(false), [scheduling, setScheduling] = useState<Schedule | null | undefined>(undefined);
   const [runNodes, setRunNodes] = useState<Record<string, NodeRun> | undefined>(undefined);
-  const [tab, setTab] = useState<(typeof WF_TABS)[number]['id']>('graph');
+  const workflow = command.workflow, jobs = useJobs(command);
+  // A workflow opens on its graph, any other Command on what it ran; a run waiting for a look always opens the runs.
+  const [tab, setTab] = useState<TabId>(workflow && !(summary?.unseen ?? 0) ? 'graph' : 'runs');
   // The run list marks an open run as seen. It stays unmounted until 기록 is opened, so looking at the graph does not clear that mark.
-  const [runsOn, setRunsOn] = useState(false);
+  const [runsOn, setRunsOn] = useState(tab === 'runs');
   const loadInstances = useCallback(() => api<{ instances: Instance[] }>('sched/instances', { id: command.id }).then(value => setInstances(value.instances), () => setInstances([])), [command.id]);
   useEffect(() => { void loadInstances(); }, [loadInstances, summary?.running]);
   useEffect(() => { if (!summary?.running) return; const timer = setInterval(() => void loadInstances(), 2000); return () => clearInterval(timer); }, [summary?.running, loadInstances]);
@@ -233,16 +237,19 @@ function Detail({ command, ancestors, state, projects, onSelect }: { command: Co
     if (!await askConfirm('Command 지우기', `${command.name}${josa(command.name, '을/를')} 지울까요? 실행 중인 것은 멈추고, 스케줄과 기록도 함께 지웁니다.${nested}`, '지우기')) return;
     await schedCall('sched/command/delete', { id: command.id }); onSelect(ancestors.at(-1)?.id ?? '');
   };
-  const workflow = command.workflow, known = flattenCommands(state.commands).map(item => item.command);
-  const tabs = WF_TABS.filter(item => item.id !== 'buttons' || schedEditable);
-  const pickTab = (id: (typeof WF_TABS)[number]['id']) => { setTab(id); if (id === 'runs') setRunsOn(true); };
+  const known = flattenCommands(state.commands).map(item => item.command);
+  const kids = command.children?.length ?? 0, schedules = state.schedules.filter(item => item.commandId === command.id);
+  const counts: Partial<Record<TabId, number>> = { schedule: schedules.length, children: kids, jobs: jobs.count, runs: summary?.unseen ?? 0 };
+  const ids: TabId[] = [...(workflow ? ['graph' as const] : []), 'runs', 'schedule', ...(kids > 0 || schedEditable ? ['children' as const] : []), ...(jobs.count > 0 ? ['jobs' as const] : []), ...(schedEditable ? ['buttons' as const] : [])];
+  const shown: TabId = ids.includes(tab) ? tab : ids[0];
+  const pickTab = (id: TabId) => { setTab(id); if (id === 'runs') setRunsOn(true); };
   const onTabKey = (event: KeyboardEvent) => {
     if (event.key !== 'ArrowRight' && event.key !== 'ArrowLeft') return;
     event.preventDefault();
-    const index = tabs.findIndex(item => item.id === tab);
-    pickTab(tabs[(index + (event.key === 'ArrowRight' ? 1 : tabs.length - 1)) % tabs.length].id);
+    pickTab(ids[(ids.indexOf(shown) + (event.key === 'ArrowRight' ? 1 : ids.length - 1)) % ids.length]);
   };
-  return <div className="sched-detail" data-tabs={workflow ? '' : undefined}>
+  const panel = (id: TabId, body: ReactNode, fill = false) => <div className="sched-tab-panel" role="tabpanel" aria-label={TAB_LABEL[id]} hidden={shown !== id} data-fill={fill || undefined}>{body}</div>;
+  return <div className="sched-detail" data-tabs="">
     {ancestors.length > 0 && <nav className="sched-crumb" aria-label="상위 Command">
       <button type="button" onClick={() => onSelect('')}>모든 Command</button>
       {ancestors.map(item => <span key={item.id}><span aria-hidden="true">/</span><button type="button" onClick={() => onSelect(item.id)}>{item.name}</button></span>)}
@@ -255,23 +262,20 @@ function Detail({ command, ancestors, state, projects, onSelect }: { command: Co
       <RunControl command={command} summary={summary} />
       {schedEditable && <><IconButton icon="edit" label="편집" onClick={() => setEditing(true)} /><IconButton icon="trash" label="지우기" onClick={() => void remove().catch(schedReport)} /></>}
     </header>
-    <Instances command={command} instances={instances} />
-    <SessionRow command={command} running={(summary?.running ?? 0) > 0} />
-    <Jobs command={command} onSelect={onSelect} />
-    <Children command={command} state={state} onSelect={onSelect} />
-    {workflow && <div className="sched-tabs" role="tablist" aria-label="Command 내용" onKeyDown={onTabKey}>
-      {tabs.map(item => <button key={item.id} type="button" role="tab" aria-selected={tab === item.id} tabIndex={tab === item.id ? 0 : -1} onClick={() => pickTab(item.id)}>{item.label}{item.id === 'runs' && (summary?.unseen ?? 0) > 0 && <small>{summary!.unseen}</small>}</button>)}
-    </div>}
-    {workflow && <div className="sched-tab-panel" role="tabpanel" hidden={tab !== 'graph'} data-fill>
+    {/* What is running now stays above the tabs, whichever is open; it takes at most a third of the height and scrolls inside past that. */}
+    <div className="sched-live"><Instances command={command} instances={instances} /><SessionRow command={command} running={(summary?.running ?? 0) > 0} /></div>
+    <div className="sched-tabs" role="tablist" aria-label="Command 내용" onKeyDown={onTabKey}>
+      {ids.map(id => <button key={id} type="button" role="tab" aria-selected={shown === id} tabIndex={shown === id ? 0 : -1} onClick={() => pickTab(id)}>{TAB_LABEL[id]}{(counts[id] ?? 0) > 0 && <small data-warn={id === 'runs' || undefined}>{counts[id]}</small>}</button>)}
+    </div>
+    {workflow && panel('graph', <>
       {runNodes && <p className="sched-tab-note">열린 기록의 상태를 표시합니다.</p>}
       <Suspense fallback={loadingEditor}><WorkflowGraph workflow={workflow} run={runNodes} commands={known} fill /></Suspense>
-    </div>}
-    {workflow ? <div className="sched-tab-panel" role="tabpanel" hidden={tab !== 'schedule'}><Schedules command={command} state={state} onEdit={setScheduling} /></div>
-      : <Schedules command={command} state={state} onEdit={setScheduling} />}
-    {workflow ? (schedEditable && <div className="sched-tab-panel" role="tabpanel" hidden={tab !== 'buttons'}><Placements target={command.id} project={command.scope.type === 'project'} state={state} /></div>)
-      : <Placements target={command.id} project={command.scope.type === 'project'} state={state} />}
-    {workflow ? <div className="sched-tab-panel" role="tabpanel" hidden={tab !== 'runs'}>{runsOn && <Runs command={command} commands={known} onNodes={setRunNodes} onSelect={onSelect} />}</div>
-      : <Runs command={command} commands={known} onNodes={setRunNodes} onSelect={onSelect} />}
+    </>, true)}
+    {panel('runs', runsOn && <Runs command={command} commands={known} onNodes={setRunNodes} onSelect={onSelect} />, true)}
+    {panel('schedule', <Schedules command={command} state={state} onEdit={setScheduling} />)}
+    {panel('children', <Children command={command} state={state} onSelect={onSelect} />)}
+    {panel('jobs', <Jobs command={command} data={jobs} onSelect={onSelect} />)}
+    {schedEditable && panel('buttons', <Placements target={command.id} project={command.scope.type === 'project'} state={state} />)}
     {editing && <Suspense fallback={loadingEditor}><CommandEditor command={command} projects={projects} onClose={() => setEditing(false)} /></Suspense>}
     {scheduling !== undefined && <ScheduleEditor command={command} schedule={scheduling} localZone={state.zone} onClose={() => setScheduling(undefined)} />}
   </div>;

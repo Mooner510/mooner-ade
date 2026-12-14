@@ -44,7 +44,7 @@ import { cursorConfigDir, forkCursorSession, listCursorSessions } from './cursor
 import { createCursorModelCache } from './cursor-model-cache.js';
 import { pickGrokModelList, readGrokInstalledCatalog } from './grok-models.js';
 import { readSessionStats, sessionFiles, withSubagents } from './chat-stats.js';
-import { chatFolder, openChatSession, listChatSessions, listCommands, collectCommandMetadata, seedChat, seedFromTranscript, resolveModels, probeInit, probeAgentModels, readModelCatalog, refreshModelCatalog, fetchApiModelCatalog } from './chat.js';
+import { chatFolder, openChatSession, listChatSessions, listCommands, collectCommandMetadata, seedChat, seedFromTranscript, resolveModels, probeInit, probeAgentModels, readModelCatalog, readClaudeOrgScope, refreshModelCatalog, fetchApiModelCatalog } from './chat.js';
 import { DEFAULT_K, validMinK } from './chat-idle-compact.js';
 import { resolveTerminalCommand, spawnAgent } from './agent-spawn.js';
 import { readClaudeCache, transcriptOf } from './claude-cache.js';
@@ -103,7 +103,7 @@ import { perfCounters } from './perf-counters.js';
 import { createAgentAccounts, CLI as CLI_ACCOUNT } from './agent-accounts.js';
 import { appSealer } from './secret-seal.js';
 import { ensureCodexHome, readCodexIdentity } from './codex-home.js';
-import { ensureClaudeHome, removeClaudeHome, readClaudeHomeIdentity, claudeHomeFor, knownSources, restoreSession } from './claude-home.js';
+import { ensureClaudeHome, removeClaudeHome, readClaudeHomeIdentity, claudeHomeFor, createClaudeHomeHolds, knownSources, restoreSession } from './claude-home.js';
 import { createAccountLogins } from './account-login.js';
 import { claudeProfile, discoverAccounts, resolveSource } from './account-discovery.js';
 import { createApiSpend } from './api-spend.js';
@@ -1255,6 +1255,18 @@ function applyMcpServers() {
   mcpGateway.sync(agentMcpServerList());
 }
 const agentModelProbes = new Map();
+// Which CLI build a probe would start: the real file behind the first `name` on PATH and its mtime. An update swaps the file (or the symlink target),
+// so the stamp changes and the cached model list is dropped at once instead of waiting out the TTL.
+const MODEL_PROBE_TTL = 5 * 60_000;
+function cliStamp(agent, env) {
+  try {
+    for (const dir of String(env?.PATH ?? process.env.PATH ?? '').split(path.delimiter)) for (const name of process.platform === 'win32' ? [`${agent}.exe`, `${agent}.cmd`] : [agent]) {
+      const file = path.join(dir, name);
+      if (dir && fsSync.existsSync(file)) { const real = fsSync.realpathSync(file); return `${real}:${fsSync.statSync(real).mtimeMs}`; }
+    }
+  } catch {}
+  return '';
+}
 const cursorModels = createCursorModelCache({ file: path.join(dataRoot, 'cursor-models.json') });
 await cursorModels.load();
 const grokModels = createCursorModelCache({ file: path.join(dataRoot, 'grok-models.json') });
@@ -1289,10 +1301,22 @@ const claudeStateFile = configDir => {
   const inside = path.join(configDir, '.claude.json');
   return configDir === path.join(os.homedir(), '.claude') && !fsSync.existsSync(inside) ? path.join(os.homedir(), '.claude.json') : inside;
 };
+// The running CLIs that use a signed-in Claude account folder (claude-home.js createClaudeHomeHolds). Chats register their process, terminals their pty.
+const claudeHomeHolds = createClaudeHomeHolds(), holdClaudeHome = claudeHomeHolds.hold, claudeHomeBusy = claudeHomeHolds.busy;
+// Chats and runners that start together must not relink an account folder under each other: choosing the folder and reserving it is one step at a time.
+// The reservation covers the time until the chat's process exists and holds the folder itself (it expires on its own if the start fails).
+const RESERVE_MS = 30_000;
+let claudeHomeQueue = Promise.resolve();
+const claudeHomeSerial = work => { const run = claudeHomeQueue.then(work, work); claudeHomeQueue = run.catch(() => {}); return run; };
 // What a chat needs to know about the accounts (chat.js `accounts`). `prepare` runs before every start: the keychain may have been locked at
 // launch, and a Codex ChatGPT account's own CODEX_HOME is brought in line with the chat's history folder (codex-home.js).
 const chatAccounts = agent => ({
   get: id => agentKeys.get(agent, id),
+  // A chat's running CLI uses `home` for `source`; ends when the process does.
+  hold(home, source, proc, stopIdle) {
+    const release = holdClaudeHome(home, source, () => proc.exitCode === null && !proc.signalCode, stopIdle);
+    proc.once('close', release);
+  },
   // The folder a signed-in Claude account runs in (no side effects), or null for the CLI login and keys.
   homeOf: id => agent === 'claude' ? agentKeys.launch(agent, id).claudeHome ?? null : null,
   legacyId: auth => agentKeys.legacyId(agent, auth),
@@ -1307,19 +1331,24 @@ const chatAccounts = agent => ({
       try { await ensureCodexHome({ home: launch.codexHome, source: configDir, link: launch.link }); }
       catch (error) { throw fault('ACCOUNT_MISSING', `Codex 계정 폴더를 준비하지 못했습니다: ${error.message}`, 409); }
     }
-    let claudeHome = launch.claudeHome ?? null;
+    let claudeHome = launch.claudeHome ?? null, reserved = null;
     if (launch.claudeHome) {
       try {
-        // One account folder per history folder (claude-home.js claudeHomeFor): a chat on another history folder gets a folder of its own, with its own sign-in.
-        const picked = await claudeHomeFor({ home: launch.claudeHome, source: configDir });
-        claudeHome = picked.home;
-        await ensureClaudeHome({ home: picked.home, source: configDir, stateFile: claudeStateFile(configDir) });
-        if (picked.derived && !(await readClaudeLogin({ env: { CLAUDE_CONFIG_DIR: picked.home }, strict: true }).catch(() => null)) && !(await readClaudeHomeIdentity(picked.home).catch(() => null))) return { loginNeeded: { home: picked.home, source: configDir } };
+        const result = await claudeHomeSerial(async () => {
+          // The account folder follows the chat's history folder; only while a running CLI still uses it for another one, this chat gets a folder of its own, with its own sign-in.
+          const picked = await claudeHomeFor({ home: launch.claudeHome, source: configDir, busy: claudeHomeBusy });
+          await ensureClaudeHome({ home: picked.home, source: configDir, stateFile: claudeStateFile(configDir) });
+          if (picked.derived && !(await readClaudeLogin({ env: { CLAUDE_CONFIG_DIR: picked.home }, strict: true }).catch(() => null)) && !(await readClaudeHomeIdentity(picked.home).catch(() => null))) return { picked, loginNeeded: { home: picked.home, source: configDir } };
+          const until = Date.now() + RESERVE_MS;
+          return { picked, release: claudeHomeHolds.hold(picked.home, configDir, () => Date.now() < until) };
+        });
+        if (result.loginNeeded) return { loginNeeded: result.loginNeeded };
+        claudeHome = result.picked.home; reserved = result.release;
         if (sessionId) await restoreSession({ source: configDir, sessionId, others: await knownSources(path.join(dataRoot, 'claude-homes'), [path.join(os.homedir(), '.claude')]) }).catch(() => null);
       }
       catch (error) { throw fault('ACCOUNT_MISSING', `Claude 계정 폴더를 준비하지 못했습니다: ${error.message}`, 409); }
     }
-    return { codexHome: launch.codexHome ?? null, claudeHome };
+    return { codexHome: launch.codexHome ?? null, claudeHome, reserved };
   }
 });
 // Settings changed the accounts: open chats only refresh what they show (a renamed or removed account); none restarts or changes account.
@@ -1402,17 +1431,35 @@ async function agentAccountAction(action, input = {}) {
   throw fault('NOT_FOUND', '알 수 없는 요청입니다.', 404);
 }
 // Claude's model list: with an API key the CLI keeps no catalog of its own, so ask the Models API (cached an hour per key); otherwise the CLI's catalog.
+// The list depends on the account: the CLI keeps one catalog file per organization, so it is read for the chat's own account (else the one Settings starts new chats on).
+// Claude's launch environment for one account: the plugin environment plus the account's own config folder (a chat sets that one itself at its start).
+const claudeEnvOf = account => { const launch = launchOf('claude', account); return { ...chatEnv('claude')(account), ...(launch.claudeHome && { CLAUDE_CONFIG_DIR: launch.claudeHome }) }; };
 let apiCatalog = null; // { key, at, promise }
-async function claudeCatalog(refresh = false) {
-  const env = chatEnv('claude')(), apiKey = env.ANTHROPIC_API_KEY ?? process.env.ANTHROPIC_API_KEY;
-  if (!apiKey) return readModelCatalog();
+async function claudeCatalog(refresh = false, account) {
+  const env = claudeEnvOf(account), apiKey = env.ANTHROPIC_API_KEY ?? process.env.ANTHROPIC_API_KEY;
+  const fromCli = async () => readModelCatalog(undefined, await readClaudeOrgScope(env.CLAUDE_CONFIG_DIR ?? process.env.CLAUDE_CONFIG_DIR));
+  if (!apiKey) return fromCli();
   if (!apiCatalog || apiCatalog.key !== apiKey || refresh || Date.now() - apiCatalog.at > 3_600_000) {
     const entry = { key: apiKey, at: Date.now(), promise: fetchApiModelCatalog({ apiKey, baseURL: env.ANTHROPIC_BASE_URL ?? process.env.ANTHROPIC_BASE_URL }) };
     apiCatalog = entry;
     entry.promise.then(list => { if (!list.length && apiCatalog === entry) apiCatalog = null; }); // a failed request is retried next time
   }
   const list = await apiCatalog.promise;
-  return list.length ? list : readModelCatalog();
+  return list.length ? list : fromCli();
+}
+// The CLI only rewrites its catalog while it runs. Asked for an account (a model list is opened), a stale catalog is refreshed by one short CLI start, at most once a minute per config folder.
+const catalogRefreshes = new Map(); // config folder -> { at, promise }
+function refreshClaudeCatalog(account) {
+  const env = claudeEnvOf(account);
+  if (env.ANTHROPIC_API_KEY ?? process.env.ANTHROPIC_API_KEY) return Promise.resolve(null);
+  const key = env.CLAUDE_CONFIG_DIR ?? process.env.CLAUDE_CONFIG_DIR ?? '';
+  let entry = catalogRefreshes.get(key);
+  if (!entry || Date.now() - entry.at > 60_000) {
+    entry = { at: Date.now(), promise: refreshModelCatalog({ env: () => claudeEnvOf(account), waitMs: 20_000 }).then(result => { if (result.status === 'refreshed') modelsProbe = null; return result; }, () => null) };
+    catalogRefreshes.set(key, entry);
+    if (catalogRefreshes.size > 16) catalogRefreshes.delete(catalogRefreshes.keys().next().value);
+  }
+  return entry.promise;
 }
 const cursorModelKeyNow = () => cursorModels.key(pluginEnv().CURSOR_CONFIG_DIR || cursorConfigDir(), agentKeys.signature('cursor'));
 const cursorChatOpen = () => [...projects.values()].some(project => [...project.chats.values()].some(chat => chat.agent === 'cursor'));
@@ -2105,7 +2152,7 @@ async function route(action, input, project, plugin = null) {
         const command = input.agent === undefined ? undefined : [await terminalAgentCommand(project.directory, id, input.agent, input.restoreId, sessionShell.tracked), input.args?.trim()].filter(Boolean).join(' ');
         // A chat handed to the terminal keeps its account: its key or token goes into the terminal's environment, a ChatGPT account its own CODEX_HOME.
         // (A Codex API key needs -c switches the terminal command does not carry; that terminal runs on the CLI login.)
-        let accountEnv = {};
+        let accountEnv = {}, claudeTerminalHold = null;
         if (input.agent !== undefined && typeof input.account === 'string' && input.account !== CLI_ACCOUNT) {
           const launch = agentKeys.launch(input.agent, input.account);
           if (launch.missing) throw fault('ACCOUNT_MISSING', '이 채팅의 계정을 찾지 못했습니다.', 409);
@@ -2116,8 +2163,13 @@ async function route(action, input, project, plugin = null) {
           }
           if (launch.claudeHome) {
             const source = typeof input.configDir === 'string' && path.isAbsolute(input.configDir) ? input.configDir : process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude');
-            const picked = await claudeHomeFor({ home: launch.claudeHome, source });
-            await ensureClaudeHome({ home: picked.home, source, stateFile: claudeStateFile(source) });
+            const until = Date.now() + RESERVE_MS;
+            const picked = await claudeHomeSerial(async () => {
+              const found = await claudeHomeFor({ home: launch.claudeHome, source, busy: claudeHomeBusy });
+              await ensureClaudeHome({ home: found.home, source, stateFile: claudeStateFile(source) });
+              claudeTerminalHold = { home: found.home, source, reserved: claudeHomeHolds.hold(found.home, source, () => Date.now() < until) };
+              return found;
+            });
             accountEnv = { ...accountEnv, CLAUDE_CONFIG_DIR: picked.home };
           }
         }
@@ -2126,6 +2178,7 @@ async function route(action, input, project, plugin = null) {
         const native = await runtime.terminal.open({ shell, cwd, args: sessionShell.args, env: { ConEmuANSI: 'ON', WT_SESSION: '', TERM: 'xterm-256color', COLORTERM: 'truecolor', TERM_PROGRAM: 'MoonerADE', ...pluginEnv(), ADE_PANE_ID: id, ADE_PROJECT_ID: project.id, // which pane and project a CLI agent runs in: a plugin's notice names them so its click opens this pane
            ...(typeof input.configDir === 'string' && path.isAbsolute(input.configDir) && input.configDir.length <= 1024 && !input.configDir.includes('\0') && { [input.agent === 'codex' ? 'CODEX_HOME' : input.agent === 'cursor' ? 'CURSOR_CONFIG_DIR' : input.agent === 'grok' ? 'GROK_HOME' : 'CLAUDE_CONFIG_DIR']: input.configDir }), ...accountEnv, ...sessionShell.env }, meta: { projectId: project.id, id, cwd, startedAt: Date.now() } });
         registerTerminal(project, id, native, cwd);
+        if (claudeTerminalHold) { native.onExit(holdClaudeHome(claudeTerminalHold.home, claudeTerminalHold.source)); claudeTerminalHold.reserved(); }
         return { id, ...(command && { command }) };
       } finally { project.openingTerminals--; }
     }
@@ -2427,9 +2480,9 @@ async function route(action, input, project, plugin = null) {
           const listed = await grokModelsAnswer(project, input);
           if (listed) return listed;
         }
-        const key = JSON.stringify([agent, workspace.root, pluginEnv().CODEX_HOME ?? '', pluginEnv().CURSOR_CONFIG_DIR ?? '', agentKeys.signature(agent)]);
+        const key = JSON.stringify([agent, workspace.root, pluginEnv().CODEX_HOME ?? '', pluginEnv().CURSOR_CONFIG_DIR ?? '', agentKeys.signature(agent), cliStamp(agent, chatEnv(agent)())]);
         let cached = agentModelProbes.get(key);
-        if (!cached || input.refresh === true || Date.now() - cached.at > 3_600_000) {
+        if (!cached || input.refresh === true || Date.now() - cached.at > MODEL_PROBE_TTL) {
           cached = { at: Date.now(), promise: probeAgentModels({ agent, cwd: workspace.root, env: chatEnv(agent), executableArgs: chatArgs(agent) }) };
           agentModelProbes.set(key, cached);
           cached.promise.catch(() => { if (agentModelProbes.get(key) === cached) agentModelProbes.delete(key); });
@@ -2439,12 +2492,13 @@ async function route(action, input, project, plugin = null) {
         const chat = project.chats.get(input.id); if (chat?.agent === agent) chat.loadCatalog(result.catalog, result.models[''], result.configOptions);
         return result;
       }
-      if (!modelsProbe || modelsProbe.root !== workspace.root || input.refresh === true || Date.now() - modelsProbe.at > 3_600_000) {
-        const entry = { at: Date.now(), root: workspace.root, promise: resolveModels({ env: chatEnv('claude'), cwd: workspace.root, init: () => claudeInit(workspace.root, chatEnv('claude'), input.refresh === true) }).catch(() => ({})) };
+      const account = project.chats.get(input.id)?.accountId?.() ?? undefined, accountKey = String(account ?? '');
+      if (!modelsProbe || modelsProbe.root !== workspace.root || modelsProbe.account !== accountKey || input.refresh === true || Date.now() - modelsProbe.at > 3_600_000) {
+        const entry = { at: Date.now(), root: workspace.root, account: accountKey, promise: resolveModels({ env: () => claudeEnvOf(account), cwd: workspace.root, init: () => claudeInit(workspace.root, () => claudeEnvOf(account), input.refresh === true) }).catch(() => ({})) };
         modelsProbe = entry;
         entry.promise.then(models => { if (!Object.keys(models).length && modelsProbe === entry) modelsProbe = null; }); // a failed probe is retried next time
       }
-      const [probed, catalog] = await Promise.all([modelsProbe.promise, claudeCatalog(input.refresh === true)]);
+      const [probed, catalog] = await Promise.all([modelsProbe.promise, claudeCatalog(input.refresh === true, account)]);
       // An alias the settings don't pin (always the case with an API key in a fresh HOME) is the newest model of its family, so the picker
       // shows "haiku" as that model's row instead of a second, unversioned "Haiku".
       const models = { ...probed };
@@ -2455,7 +2509,9 @@ async function route(action, input, project, plugin = null) {
     // Just the model list (claudeCatalog: the CLI's own, or the Models API with an API key); cheap or cached, so the "more models" window reads it fresh each time it opens.
     case 'chat/model-catalog': {
       if (input.agent && input.agent !== 'claude') return route('chat/models', input, project);
-      return { catalog: await claudeCatalog() };
+      const account = project.chats.get(input.id)?.accountId?.() ?? undefined;
+      await Promise.race([refreshClaudeCatalog(account), new Promise(resolve => setTimeout(resolve, 8000).unref())]); // a stale list is renewed first, but never held up for long
+      return { catalog: await claudeCatalog(false, account) };
     }
     // The agent session ID of a terminal (Claude via its SessionStart hook, Codex via its log); null while unknown (Cursor never reports one).
     case 'terminal/session': return { sessionId: (['claude', 'codex', 'cursor'].includes(input.agent) && await readTerminalSession(project.directory, text(input.id, '터미널 ID', 128), input.agent)) || null };
@@ -3212,8 +3268,7 @@ if (!process.env.NODE_TEST_CONTEXT && process.env.ADE_NO_AGENT_PROBE !== '1') re
 // out of the picker until a chat happens to start the CLI. At start (a little later, so the window opens first) and then hourly, a stale catalog is refreshed by one short CLI start.
 if (!process.env.NODE_TEST_CONTEXT && process.env.ADE_NO_AGENT_PROBE !== '1') {
   const syncClaudeCatalog = async () => {
-    if (chatEnv('claude')().ANTHROPIC_API_KEY ?? process.env.ANTHROPIC_API_KEY) return; // with an API key the list comes from the Models API (claudeCatalog)
-    if ((await refreshModelCatalog({ env: chatEnv('claude') })).status === 'refreshed') modelsProbe = null; // the next chat/models answer reads the new list
+    await refreshClaudeCatalog(undefined); // with an API key nothing is done (the list comes from the Models API); a refreshed catalog drops the cached probe
   };
   setTimeout(() => void syncClaudeCatalog(), 5000).unref();
   setInterval(() => void syncClaudeCatalog(), 3_600_000).unref();
