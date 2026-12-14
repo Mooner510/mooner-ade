@@ -69,7 +69,7 @@ function Link({ link }: { link: ConsoleLink | null }) {
   const [now, setNow] = useState(Date.now());
   useEffect(() => { if (!link?.until) return; const timer = setInterval(() => setNow(Date.now()), 15_000); return () => clearInterval(timer); }, [link?.until]);
   if (!link) return null;
-  const locked = link.state === 'ready' && !(link.until && link.until > now);
+  const locked = link.state === 'ready' && link.until != null && link.until <= now;
   const text = link.state === 'ready' ? `${link.who ?? '연결됨'}${locked ? ', 잠김' : ''}` : link.state === 'connecting' ? '연결 중' : link.state === 'off' ? '설정 필요' : '연결 안 됨';
   return <span className="console-link" data-state={link.state} data-locked={locked || undefined} data-tip={link.text}><span className="console-dot" aria-hidden="true" />{text}</span>;
 }

@@ -6,7 +6,7 @@ import { Unicode11Addon } from '@xterm/addon-unicode11';
 import { Terminal } from '@xterm/xterm';
 import '@xterm/xterm/css/xterm.css';
 import { useEffect, useRef, useState } from 'react';
-import { listenConsole, sendConsole } from './console-events';
+import { listenConsole, sendConsole, useScreenPresent } from './console-events';
 import type { Settings } from './Editor';
 import { terminalTheme, xtermOptions } from './Panes';
 import type { ConsoleEvent, ConsoleLink, ConsoleRequest } from './PluginSettings';
@@ -22,7 +22,10 @@ const ended = (event: ConsoleEvent & { op: 'exit' }) => event.timedOut ? '시간
 export function ConsoleTerminal({ plugin, link, running, focused, settings }: { plugin: string; link: ConsoleLink | null; running: boolean; focused: boolean; settings: Settings }) {
   const host = useRef<HTMLDivElement>(null), term = useRef<Terminal | null>(null), fit = useRef<FitAddon | null>(null);
   const run = useRef<string | null>(null), statusRef = useRef<Status['state']>('opening'), settingsRef = useRef(settings);
+  const screenId = useRef(crypto.randomUUID()), idleStopped = useRef(false), reopen = useRef<() => void>(() => {});
+  const present = useScreenPresent(focused), presentRef = useRef(present);
   settingsRef.current = settings;
+  presentRef.current = present;
   const [status, setStatus] = useState<Status>({ state: 'opening' }), [now, setNow] = useState(Date.now());
   const change = (next: Status) => { statusRef.current = next.state; setStatus(next); };
   const send = (request: ConsoleRequest) => sendConsole(plugin, request);
@@ -63,12 +66,21 @@ export function ConsoleTerminal({ plugin, link, running, focused, settings }: { 
       if (event.op === 'started') change({ state: 'running' });
       else if (event.op === 'phase') { if (statusRef.current === 'opening') change({ state: 'opening', phase: event.phase }); }
       else if (event.op === 'out') terminal.write(event.data);
+      else if (event.op === 'exit' && event.signal === 'IDLE') {
+        if (run.current !== event.run) return;
+        run.current = null;
+        idleStopped.current = true;
+        change({ state: 'ended' });
+        if (presentRef.current) queueMicrotask(() => { if (idleStopped.current) { idleStopped.current = false; reopen.current(); } });
+        else terminal.write('\r\n\x1b[2m[사용하지 않아 멈췄습니다. 이 화면으로 돌아오면 다시 연결됩니다]\x1b[0m\r\n');
+      }
       else if (event.op === 'exit') finish(event.run, ended(event));
       else if (event.op === 'error') finish(event.run, event.message);
     });
     const observer = new ResizeObserver(() => { if (host.current?.clientWidth && host.current.clientHeight) addon.fit(); });
     observer.observe(host.current!);
     open();
+    reopen.current = open;
     return () => {
       off(); observer.disconnect();
       // Closing the tab ends its shell.
@@ -92,9 +104,17 @@ export function ConsoleTerminal({ plugin, link, running, focused, settings }: { 
   }, [settings.theme, settings.terminalFontSize, settings.terminalFont, settings.terminalFontWeight, settings.lineHeight, settings.letterSpacing, settings.cursorBlink, settings.cursorStyle, settings.scrollback,
     settings.scrollSensitivity, settings.minimumContrast, settings.wordSeparator, settings.boldBright, settings.optionAsMeta]);
   useEffect(() => { if (focused) term.current?.focus(); }, [focused]);
+  // The plugin hangs a quiet terminal up when this screen is not in front. Tell it, and open a new one the moment it is.
+  useEffect(() => {
+    const tell = (on: boolean) => { void send({ op: 'focus', id: screenId.current, on })?.catch(() => {}); };
+    tell(present);
+    if (present && idleStopped.current) { idleStopped.current = false; reopen.current(); }
+    const timer = present ? window.setInterval(() => tell(true), 20_000) : 0;
+    return () => { window.clearInterval(timer); tell(false); };
+  }, [present, plugin]);
   useEffect(() => { if (!link?.until) return; const timer = setInterval(() => setNow(Date.now()), 5_000); return () => clearInterval(timer); }, [link?.until]);
 
-  const locked = status.state === 'running' && link?.state === 'ready' && !(link.until && link.until > now);
+  const locked = status.state === 'running' && link?.state === 'ready' && link.until != null && link.until <= now;
   const note = status.state === 'opening' ? status.phase === 'confirm' ? isRemote ? '아래 확인에서 열기를 누르면 시작됩니다' : 'MoonerADE 확인 창에서 열기를 누르면 시작됩니다' : status.phase === 'connect' ? '서버에 연결하는 중' : '시작하는 중'
     : locked ? isRemote ? '잠겨 있습니다. 키를 누르면 확인을 묻습니다' : '잠겨 있습니다. 키를 누르면 MoonerADE 확인 창이 열립니다' : null;
   return <>

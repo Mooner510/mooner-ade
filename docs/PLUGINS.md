@@ -414,7 +414,7 @@ lists: [{ id: 'phones', title: '페어링한 폰', empty: '아직 없습니다.'
     보이도록 `run` 요청마다 `{op:'command', run, command}`를 받습니다.
   - 요청: `console/request { plugin, request }`(제어 권한만)를 플러그인이 `{type:'console/request', id, plugin, request}`로 넘기면 MoonerADE가 위 표의
     계약으로 검사해 그 플러그인에 보내고 `{type:'console/result', id, ok, error?}`로 답합니다. 보기 권한 기기는 출력만 봅니다.
-  - 확인 창: 마지막 콘솔 요청이 원격 기기에서 왔으면 플러그인의 `confirm`(예: 관리자 셸 잠금 해제)을 PC 대화 상자 대신 기기에
+  - 확인 창: 마지막 콘솔 요청이 원격 기기에서 왔으면 플러그인의 `confirm`(예: 새 서버를 신뢰하고 저장)을 PC 대화 상자 대신 기기에
     `{op:'confirm', id, message, detail, confirmLabel}`로 보냅니다(제어 권한 기기만). 기기가 `request: {op:'confirm', id, ok}`로 답하면 `confirm-result`가 갑니다.
     2분 안에 답이 없거나 보는 기기가 모두 떠나면 거절로 답합니다. 플러그인 설정의 버튼(`action`)이나 PC 창의 요청 뒤에는 PC에서 묻습니다.
 - 탭은 화면 배치에 `{ kind: 'console', plugin: '<id>' }`로 저장되어 다시 열면 돌아옵니다. 지난 출력은 저장하지 않습니다.
@@ -429,7 +429,8 @@ MoonerADE → 플러그인
 | `{type:'console', op:'run', run, command}` | 명령 실행. `run`은 탭이 정하는 `[A-Za-z0-9_-]{1,64}`, `command`는 64 KiB 이하 |
 | `{type:'console', op:'signal', run, signal}` | `INT`(중지 버튼, 실행 중 Ctrl+C), `TERM`(탭 닫기), `KILL` |
 | `{type:'console', op:'password', run, value?, save?}` | `prompt`에 대한 답. `value`가 없으면 플러그인이 저장한 값을 씁니다. `save`는 `value`가 있을 때만 옵니다(1024자, 줄바꿈 없음) |
-| `{type:'console', op:'warm'}` | 탭이 열릴 때 보냅니다. 첫 명령 전에 서버와 연결해 두라는 뜻이며, 명령도 잠금 해제도 아닙니다. 플러그인은 `link`로 답합니다. `run`이 없습니다 |
+| `{type:'console', op:'warm'}` | 탭이 열릴 때 보냅니다. 첫 명령 전에 서버와 연결해 두라는 뜻이며, 명령을 실행하지는 않습니다. 플러그인은 `link`로 답합니다. `run`이 없습니다 |
+| `{type:'console', op:'focus', id, on}` | 이 화면을 보고 있는지. `id`는 탭이 정하는 `[A-Za-z0-9_-]{1,64}`이고 `on`은 포커스 여부입니다. 플러그인이 조용한 터미널을 멈추고, 다시 보면 잇는 데 씁니다 |
 
 플러그인 → MoonerADE
 
@@ -459,7 +460,7 @@ xterm 터미널을 그립니다. 글꼴, 색, 커서 같은 설정은 앱의 터
 | | `signal`(`TERM`)은 탭을 닫을 때 쏩니다 |
 | 플러그인 → MoonerADE | 명령 모드와 같은 `phase`, `started`, `out`(`fd`는 항상 1, 서버가 stderr를 합칩니다), `exit`, `error`, `link` |
 
-플러그인은 `pty` 안에서 자기 잠금(예: 15분 유휴)을 지켜야 합니다. 잠겨 있을 때 온 `input`은 쌓아 두지 말고 버립니다.
+플러그인이 터미널을 잠그면, 잠긴 동안 온 `input`은 쌓아 두지 말고 버립니다. 잠그지 않고, 화면이 포커스가 아니고 출력도 없을 때 세션을 끊을 수도 있습니다. 그때 `exit`의 `signal`을 `IDLE`로 보내면 탭은 그 화면이 다시 포커스될 때 새 터미널을 엽니다.
 
 ### 채팅 명령 (`slashCommands`, API v3)
 

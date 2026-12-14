@@ -27,6 +27,24 @@ export function remoteConsoleEvent(event: unknown) {
 export function remoteConsoleReconnected() { if (remote() && listeners.size) watch(true); }
 
 // Whether this screen hears a console's events, and whether it may send to one (a viewer only watches).
+// The pane is the one in front, and the window itself is focused. A plugin uses this to stop a quiet terminal nobody is looking at.
+export function useScreenPresent(focused: boolean) {
+  const [awake, setAwake] = useState(() => document.hasFocus() && !document.hidden);
+  useEffect(() => {
+    const sync = () => setAwake(document.hasFocus() && !document.hidden);
+    window.addEventListener('focus', sync);
+    window.addEventListener('blur', sync);
+    document.addEventListener('visibilitychange', sync);
+    sync();
+    return () => {
+      window.removeEventListener('focus', sync);
+      window.removeEventListener('blur', sync);
+      document.removeEventListener('visibilitychange', sync);
+    };
+  }, []);
+  return focused && awake;
+}
+
 export const consoleReadable = () => remote() || Boolean(pluginsBridge()?.consoleEvents);
 export const consoleSendable = () => remote() ? can('console/request') : Boolean(pluginsBridge()?.console);
 export function sendConsole(plugin: string, request: ConsoleRequest): Promise<unknown> | undefined {

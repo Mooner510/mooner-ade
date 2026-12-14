@@ -56,6 +56,11 @@ const termSize = ({ cols, rows }) => {
 export function consoleRequest(request) {
   // Opens the connection ahead of the first command (no command, nothing is unlocked).
   if (request?.op === 'warm') return { type: 'console', op: 'warm' };
+  // The tab says whether someone is looking at its screen, so a plugin can stop a quiet terminal and open it again on focus.
+  if (request?.op === 'focus') {
+    if (!RUN_ID.test(request.id ?? '') || typeof request.on !== 'boolean') throw fail('화면 상태가 올바르지 않습니다.');
+    return { type: 'console', op: 'focus', id: request.id, on: request.on };
+  }
   if (!RUN_ID.test(request?.run ?? '')) throw fail('잘못된 실행 id입니다.');
   const run = request.run;
   if (request.op === 'run') {

@@ -129,6 +129,9 @@ test('v2 adds the console tab: manifest, init features, events to the window and
   assert.deepEqual(consoleEvent({ run: 'r1', op: 'prompt', saved: true, retry: 'saved-wrong' }), { run: 'r1', op: 'prompt', saved: true, retry: 'saved-wrong' });
   assert.deepEqual(consoleEvent({ run: 'r1', op: 'prompt', retry: 'rm -rf' }), { run: 'r1', op: 'prompt' });
   assert.deepEqual(consoleRequest({ op: 'warm' }), { type: 'console', op: 'warm' });
+  assert.deepEqual(consoleRequest({ op: 'focus', id: 'pane-1', on: false, extra: 1 }), { type: 'console', op: 'focus', id: 'pane-1', on: false });
+  assert.throws(() => consoleRequest({ op: 'focus', id: 'bad id', on: true }));
+  assert.throws(() => consoleRequest({ op: 'focus', id: 'pane-1', on: 'yes' }));
   // The terminal mode: a run on a pseudo terminal. Typed keys and the size are all the tab sends; sizes and input are bounded.
   assert.deepEqual(consoleEvent({ op: 'link', state: 'ready', pty: true, extra: 1 }), { op: 'link', state: 'ready', pty: true });
   assert.deepEqual(consoleEvent({ op: 'link', state: 'ready', pty: 'yes' }), { op: 'link', state: 'ready' });
