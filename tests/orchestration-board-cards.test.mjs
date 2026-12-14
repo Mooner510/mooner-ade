@@ -62,7 +62,7 @@ test('board_cards: a live runner left on finished work shows where it stands and
   assert.deepEqual(mine.space, seen.space);
 });
 
-test('boardCards: a new topic with no task is a card of its own in the list, an emptied one is folded; long lists are cut with their count', async () => {
+test('boardCards: a new topic with no task is a card of its own in the list, an emptied one is not listed; long lists are cut with their count', async () => {
   const tasks = Array.from({ length: 300 }, (_, index) => ({ id: `task-${String(index).padStart(4, '0')}`, title: `아주 긴 작업 제목 ${'가'.repeat(80)} ${index}`, status: 'active', steps: [], runnerIds: [], reportIds: [], createdAt: index, updatedAt: index }));
   const board = { rev: 3, tasks, runners: [], reports: [], queue: [], stops: [], claims: [] };
   const records = [{ id: 'new-topic', title: '새 주제', version: 0, createdAt: Date.now(), understanding: '', taskIds: [] }, { id: 'old-topic', title: '비워진 주제', version: 1, understanding: '', taskIds: [] }];
@@ -71,7 +71,7 @@ test('boardCards: a new topic with no task is a card of its own in the list, an 
   assert.ok(out.list.cards.at(-1).more > 0 && out.space.queue.at(-1).more > 0);
   const alone = await boardCards({ board: { ...board, tasks: [] }, records, inbox: { asks: [], approvals: [] } }, 'list');
   assert.deepEqual(alone.list.cards.map(item => [item.title, item.why]), [['새 주제', '작업이 아직 없는 새 주제']]);
-  assert.deepEqual(alone.list.folded.map(item => item.title), ['비워진 주제']);
+  assert.deepEqual(alone.list.folded, []);
 });
 
 test('the screen files the server imports need nothing at run time: the packaged app ships only them', async () => {

@@ -181,6 +181,11 @@ export function untidyWhy(topic: Topic): string | null {
   return topic.counts.work ? `진행 중인 일 ${topic.counts.work}건` : `대기·결정 중인 일 ${topic.counts.wait + topic.counts.ask}건`;
 }
 export const isTidy = (topic: Topic) => untidyWhy(topic) === null;
+// A topic whose finished work has been removed (the keep time, or the user) and where nothing waits has nothing left to show as 끝난 작업: it leaves that list
+// too, or the setting "remove after N days" leaves its name there for ever (seen: 28 of 34 rows). Its record (the overview and decisions) stays, the
+// project screen still lists it, and it comes back when work or a question appears in it.
+export const isCleared = (topic: Topic) => Boolean(topic.emptied) && !topic.turns.length;
+export const finishedTopics = (topics: readonly Topic[]) => topics.filter(topic => isTidy(topic) && !isCleared(topic));
 // The topics with their turns: what a card counts and where it stands come from what waits in it, so the card, its chips and the line above the composer agree.
 export function withTurns(topics: readonly Topic[], turns: readonly Turn[]): Topic[] {
   const out = topics.map(topic => {

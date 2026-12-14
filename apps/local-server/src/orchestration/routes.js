@@ -171,6 +171,7 @@ export function createOrchRoutes({ store, host, inbox, ledger: board, runners, r
     if (action === 'orch/config/set') {
       const config = await store.setConfig(id, input.config);
       host.changed();
+      if (input.config?.tasks !== undefined) void board.sweep().catch(() => {}); // a shorter keep time applies now, not at the next hourly look
       placesMayBeFree(id);
       return { config, effective: effective(host.settings(), config) };
     }

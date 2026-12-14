@@ -351,7 +351,10 @@ function applyAppState(state) {
   claudeAiConnectors = state?.settings?.claudeAiConnectors !== false; // read when a Claude child starts (chatEnv): a running chat takes it at its next start
   terminalShell = typeof state?.settings?.terminalShell === 'string' ? state.settings.terminalShell : '';
   mcpTrust = state?.settings?.mcpTrust ?? {};
+  const keptDays = orchSettings.tasks.keepDays;
   orchSettings = orchestrationSettings(state?.settings?.orchestration);
+  // A changed keep time applies to what is already closed now, not at the next hourly look (the startup sweep covers the first read).
+  if (orchSettings.tasks.keepDays !== keptDays) void orchLedger.sweep().catch(() => {});
   const idle = { enabled: state?.settings?.idleCompact === true, minK: validMinK(state?.settings?.idleCompactMinK) ? state.settings.idleCompactMinK : DEFAULT_K };
   if (idle.enabled !== idleCompactSetting.enabled || idle.minK !== idleCompactSetting.minK) {
     idleCompactSetting = idle;

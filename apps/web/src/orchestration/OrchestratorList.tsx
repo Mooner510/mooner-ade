@@ -9,7 +9,7 @@ import { menuKeys, useFitMenu } from '../use-fit-menu';
 import { OrchConfigDialog } from './OrchSettings';
 import { TopicMark } from './TopicParts';
 import { go, useNavFacts, useScreen } from './topic-nav';
-import { isTidy, type Topic } from './topics';
+import { finishedTopics, isCleared, isTidy, type Topic } from './topics';
 import { orchCall, type Orchestrator, type OrchState } from './store';
 import { markEverythingRead } from './report-read';
 import { createPortal } from 'react-dom';
@@ -44,15 +44,15 @@ function TopicNav({ orchId }: { orchId: string }) {
   // A topic's count is its share of 확인 필요 (topic-nav.ts needOf): decisions, results not checked yet.
   const tier = (topic: Topic) => topic.asks ? 'ask' : topic.fresh.length ? 'fresh' : undefined, count = (topic: Topic) => topic.asks + topic.fresh.length;
   // The finished topics fold under one line; the one open on the screen stays in the list so it never vanishes from under the user.
-  const here = (topic: Topic) => screen.kind === 'topic' && screen.id === topic.id, live = topics.filter(topic => !isTidy(topic) || here(topic)), tidy = topics.filter(topic => isTidy(topic) && !here(topic));
+  const here = (topic: Topic) => screen.kind === 'topic' && screen.id === topic.id, live = topics.filter(topic => !isTidy(topic) || here(topic)), tidy = finishedTopics(topics).filter(topic => !here(topic));
   const row = (topic: Topic) => <button key={topic.id} type="button" className="orch-nav topic" data-tier={tier(topic)} aria-current={here(topic) || undefined} data-tip-overflow="" onClick={() => go(orchId, { kind: 'topic', id: topic.id })}>
       <TopicMark topic={topic} size="sm" /><span className="orch-nav-t">{topic.title}</span>{count(topic) > 0 && <em className="orch-nav-n" data-tier={tier(topic)} aria-label={`확인 필요 ${count(topic)}개`}>{count(topic)}</em>}</button>;
   // Two kinds of place, told apart by their shape: the topics (a named group on its own line, each a topic with its state), the orchestrator's other
   // screens under a rule. The whole view is the orchestrator's own row above them.
   return <div className="orch-nav-list" role="group" aria-label="화면">
     <div className="orch-nav-sec" role="group" aria-labelledby={`orch-nav-h-${orchId}`}>
-      <p className="orch-nav-h" id={`orch-nav-h-${orchId}`}>작업{topics.length > 0 && <small>{topics.length}</small>}</p>
-      {topics.length ? <div className="orch-nav-items">{live.map(row)}
+      <p className="orch-nav-h" id={`orch-nav-h-${orchId}`}>작업{live.length + tidy.length > 0 && <small>{live.length + tidy.length}</small>}</p>
+      {live.length + tidy.length ? <div className="orch-nav-items">{live.map(row)}
         {tidy.length > 0 && <details className="orch-nav-tidy"><summary><Icon name="chevronRight" size={12} />끝난 작업<small className="group-count">{tidy.length}</small></summary>{tidy.map(row)}</details>}</div>
         : <p className="orch-side-empty">아직 작업이 없어요</p>}
     </div>

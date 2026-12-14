@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { buildTopics, buildTurns, withTurns, isTidy, NEW_TOPIC_MS, placeOf, parseBrief, subState, subSummary, ago, markOf, stepAt, stepWords, outcomeOf, resultCounts, currentReport, routineGap, proofCheck, checkOf, gapsOf, taskName, stepsOf, roundOf, workAt, resultsOf, seatOf, resultLine, doneLines } from '../apps/web/src/orchestration/topics.ts';
+import { buildTopics, buildTurns, withTurns, isTidy, finishedTopics, NEW_TOPIC_MS, placeOf, parseBrief, subState, subSummary, ago, markOf, stepAt, stepWords, outcomeOf, resultCounts, currentReport, routineGap, proofCheck, checkOf, gapsOf, taskName, stepsOf, roundOf, workAt, resultsOf, seatOf, resultLine, doneLines } from '../apps/web/src/orchestration/topics.ts';
 
 const T = 1_000_000;
 const task = (id, status, more = {}) => ({ id, title: `일 ${id}`, status, steps: [], runnerIds: [], reportIds: [], createdAt: T, updatedAt: T, ...more });
@@ -203,6 +203,11 @@ test('일이 모두 지워진 대주제는 끝난 작업으로 접히고, 막 �
   const topics = withTurns(buildTopics(board([]), records, { now, unread: new Set() }), []);
   const tidy = id => isTidy(topics.find(topic => topic.id === id));
   assert.deepEqual(['folded', 'closed', 'old', 'new', 'unknown'].map(tidy), [true, true, true, false, false]);
+  // nothing is left of them: they are not rows of 끝난 작업 either (the keep time would otherwise leave their names there for ever)
+  assert.deepEqual(finishedTopics(topics).map(topic => topic.id), []);
+  // while a finished task is still kept its topic is a row there; once it is removed the row goes
+  const kept = withTurns(buildTopics(board([task('a', 'done', { topicId: 'old', closedAt: T })]), records, { now, unread: new Set() }), []);
+  assert.deepEqual(finishedTopics(kept).map(topic => topic.id), ['old']);
   // work that comes back to an emptied topic brings it back among the live cards
   const again = withTurns(buildTopics(board([task('a', 'active', { topicId: 'old' })]), records, { now, unread: new Set() }), []);
   assert.equal(isTidy(again.find(topic => topic.id === 'old')), false);
