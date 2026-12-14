@@ -109,3 +109,9 @@
 .sp-notes .orch-stops[data-flash] { outline: 2px solid var(--sp-stop); outline-offset: 3px; }
 .sp-notes .orch-stops:focus { outline: none; }
 .sp-notes .orch-stops[data-flash]:focus { outline: 2px solid var(--sp-stop); }
+
+/* A plugin's view of the board (PluginStage.tsx): its frame fills the canvas's place; it draws its own background. */
+.orch-stage { position: relative; flex: 1; min-height: 0; min-width: 0; display: flex; }
+.orch-stage > iframe { flex: 1; width: 100%; height: 100%; border: 0; background: transparent; color-scheme: normal; opacity: 0; transition: opacity .2s; }
+.orch-stage[data-ready] > iframe { opacity: 1; }
+@media (prefers-reduced-motion: reduce) { .orch-stage > iframe { transition: none; } }

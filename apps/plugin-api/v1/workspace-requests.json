@@ -154,6 +154,8 @@
     "orch/usage": "id fresh",
     "picker/parent": "",
     "plugins/list": "",
+    "plugins/ui": "",
+    "plugins/ui-files": "id",
     "plugins/update": "id expected",
     "plugins/update-status": "",
     "project/clone": "url parent name",

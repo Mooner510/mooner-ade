@@ -12,7 +12,7 @@ import { fault } from './files.js';
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.json': 'application/json', '.ttf': 'font/ttf', '.woff': 'font/woff', '.woff2': 'font/woff2', '.png': 'image/png', '.jpg': 'image/jpeg', '.ico': 'image/x-icon', '.txt': 'text/plain; charset=utf-8', '.wasm': 'application/wasm' };
 // The page has no server of its own on the phone: no fetch or socket may leave it (connect-src 'none'); the app answers every request.
 export const REMOTE_PAGE_CSP = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self' data:; connect-src 'none'; img-src 'self' data: blob:; media-src 'self' blob:; worker-src 'self' blob:; frame-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
-const FRAME = '/ade-ui-frame.html', FEEDBACK = '/feedback-file/';
+const FRAME = '/ade-ui-frame.html', STAGE_FRAME = '/orch-stage-frame.html', FEEDBACK = '/feedback-file/';
 const MAX_FILE = 24 * 1024 * 1024; // a remote message holds at most 32 MiB, base64 adds a third
 const sha = data => createHash('sha256').update(data).digest('hex');
 // The link to a phone is slow (a relay, often mobile data): a phone that asks for `encoding: 'gzip'` gets text files and the manifest
@@ -62,7 +62,7 @@ export async function firstScreen(webRoot) {
 }
 
 // `frame`: { csp, html } of the interactive UI iframe page; `feedbackFile(id, name)`: path of a feedback screenshot.
-export function createRemoteUi({ webRoot, frame, feedbackFile }) {
+export function createRemoteUi({ webRoot, frame, stageFrame = null, feedbackFile }) {
   // Hashing the whole bundle costs a moment; it is kept until a file under it changes size or time.
   let cached = null, listingJob = null;
   const list = () => listingJob ??= listing().finally(() => { listingJob = null; });
@@ -93,6 +93,7 @@ export function createRemoteUi({ webRoot, frame, feedbackFile }) {
       path: '/' + path.relative(webRoot, file).split(path.sep).join('/'), size: stat.size, hash: sha(await fs.readFile(file)), type: TYPES[path.extname(file)] || 'application/octet-stream'
     })));
     list.push({ path: FRAME, size: Buffer.byteLength(frame.html), hash: sha(frame.html), type: TYPES['.html'] });
+    if (stageFrame) list.push({ path: STAGE_FRAME, size: Buffer.byteLength(stageFrame.html), hash: sha(stageFrame.html), type: TYPES['.html'] });
     list.sort((a, b) => a.path.localeCompare(b.path));
     const known = new Set(list.map(item => item.path));
     const preload = (await firstScreen(webRoot)).filter(item => known.has(item));
@@ -105,6 +106,7 @@ export function createRemoteUi({ webRoot, frame, feedbackFile }) {
     if (!wanted.startsWith('/') || wanted.length > 1024 || wanted.includes('\0')) throw fault('INVALID_PATH', '잘못된 경로입니다.', 403);
     // The interactive UI frame has its own CSP; `%ORIGIN%` is where the app serves the page, so the frame can load the app's fonts.
     if (wanted === FRAME) return { path: wanted, type: TYPES['.html'], csp: frame.csp.replace('font-src data:', 'font-src data: %ORIGIN%'), cache: 'immutable', hash: sha(frame.html), ...await encode(Buffer.from(frame.html), TYPES['.html'], input) };
+    if (wanted === STAGE_FRAME && stageFrame) return { path: wanted, type: TYPES['.html'], csp: stageFrame.csp.replace('font-src data:', 'font-src data: %ORIGIN%'), cache: 'immutable', hash: sha(stageFrame.html), ...await encode(Buffer.from(stageFrame.html), TYPES['.html'], input) };
     if (wanted.startsWith(FEEDBACK)) {
       const [id, name] = wanted.slice(FEEDBACK.length).split('?')[0].split('/').map(part => decodeURIComponent(part ?? ''));
       const content = await fs.readFile(feedbackFile(id ?? '', name ?? ''));

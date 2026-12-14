@@ -74,13 +74,16 @@ export type PluginInfo = {
   // plugin.json `icon`: the SVG text (PluginIcon), null without one.
   icon?: string | null;
   apiVersion?: number | null; apiStatus?: PluginApiStatus | null;
-  state: 'invalid' | 'incompatible' | 'new' | 'changed' | 'off' | 'starting' | 'running' | 'error' | 'stopped';
+  // `ready`: a screen-only plugin (API v5 without a process), approved and on.
+  state: 'invalid' | 'incompatible' | 'new' | 'changed' | 'off' | 'starting' | 'running' | 'ready' | 'error' | 'stopped';
   error: string | null; terminal: boolean; mcp: string | null; mcpChatOnly?: boolean; workspace?: boolean; view: PluginView | null; badge?: PluginBadge | null;
   // A plugin that ships with the app: no approval, no "plugins on" switch, only its own on/off (`builtinEnabled`).
   builtin?: boolean; builtinEnabled?: boolean;
   header?: boolean;
   // Declared `console` and running: it can be opened as a tab (ConsolePane).
   console?: boolean;
+  // The view it adds to the orchestration screen (API v5 `ui.orchestration`), while it is approved and on.
+  orchestration?: { name: string } | null;
   commands?: string[]; slash?: string[]; envPrefix?: string | null; env?: string[]; tools?: PluginTools | null;
   setup?: ManifestStep[]; update?: PluginUpdate | null;
   // The plugin's own patch notes (changelog.json in its package), newest first.
@@ -230,9 +233,9 @@ export function QrCode({ text, label, size = 200 }: { text: string; label: strin
 type State = PluginInfo['state'];
 const stateLabel: Record<State, string> = {
   invalid: '읽을 수 없음', incompatible: '호환되지 않음', new: '승인 필요', changed: '다시 승인 필요', off: '꺼짐',
-  starting: '시작하는 중', running: '실행 중', error: '오류', stopped: '멈춤'
+  starting: '시작하는 중', running: '실행 중', ready: '켜짐', error: '오류', stopped: '멈춤'
 };
-const stateTone = (state: State): Tone => state === 'running' ? 'ok' : ['invalid', 'incompatible', 'error', 'changed'].includes(state) ? 'error' : state === 'new' ? 'warn' : 'info';
+const stateTone = (state: State): Tone => state === 'running' || state === 'ready' ? 'ok' : ['invalid', 'incompatible', 'error', 'changed'].includes(state) ? 'error' : state === 'new' ? 'warn' : 'info';
 const toneIcon: Record<Tone, IconName> = { ok: 'check', warn: 'alert', error: 'alert', info: 'info' };
 // Installed plugins with a newer version waiting, by the plugin's own update or the Hub's list (flagged with a red dot in the settings button,
 // the settings 플러그인 section, the tabs and the row).
@@ -563,7 +566,7 @@ function StatePill({ state, label }: { state: State; label?: string }) {
 // The on/off switch of a plugin (list row and detail header): a built-in plugin's own on/off; an installed one is on while approved
 // (and plugins run), off revokes the approval.
 function pluginOn(plugin: PluginInfo) {
-  return plugin.builtin ? plugin.builtinEnabled !== false : ['starting', 'running', 'error', 'stopped'].includes(plugin.state);
+  return plugin.builtin ? plugin.builtinEnabled !== false : ['starting', 'running', 'ready', 'error', 'stopped'].includes(plugin.state);
 }
 // Approving needs the plugin feature on; when it is off, turn it on first (two native dialogs, either can be cancelled).
 function approvePlugin(plugin: PluginInfo, enabled: boolean, bridge: PluginsBridge) {

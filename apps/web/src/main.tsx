@@ -66,6 +66,7 @@ import { OrchestratorList, newOrchestrator } from './orchestration/OrchestratorL
 import { needsCount, onOrchEvent, refreshOrchestration, tellOrchEvents, useOrchestration } from './orchestration/store';
 import { useNeeds } from './orchestration/topic-nav';
 import { orchNotice } from './orchestration/notify';
+import { readScreens } from './orchestration/stage-screens';
 import { goResult } from './orchestration/topic-nav';
 import { saveSettingsHere, settingsToSave, sharedSettings } from './remote-settings';
 import { deviceView, keepDeviceView, orchBack, orchHere, orchSettingsHere, orchSettingsOf, sameOrchSettings } from './orchestration/remote';
@@ -161,6 +162,8 @@ function useHub(enabled: boolean, onSettings: (changed: Partial<Settings>) => vo
       if (message.type === 'orch/changed') { void refreshOrchestration(); tellOrchEvents(message.events); return; }
       // …and the scheduler's (its Commands, what runs, the schedules): any window may have a run button somewhere.
       if (message.type === 'sched/changed') { onSchedChanged(message); return; }
+      // …and the orchestration screens plugins offer (the stage): the view switch asks again.
+      if (message.type === 'plugins/ui-changed') { readScreens(); return; }
       // The PC's own update (a remote device draws its countdown and restart from this; the PC's window has its own bridge).
       if (message.type === 'app/update') { if (isRemote) setRemoteUpdate(message.state); return; }
       // A console tab's events on a remote device (the remote-access plugin sends them while a tab is open; the PC's window has its bridge).
@@ -1174,7 +1177,7 @@ function Shell() {
         requestedFile={requestedFile?.root === entry.root ? requestedFile : undefined} onOpenExternalFile={openExternalFile}
         onFileOpened={clearFileRequest} requestedChat={requestedChat?.root === entry.root ? requestedChat : undefined} onChatOpened={clearChatRequest}
         onLegacySettings={onLegacySettings} onStatus={onStatus} onFailed={onFailed} onOpenSettings={onOpenSettings} onOpenUsage={openUsage} onOpenRemotePc={canRemotePc ? openRemotePc : undefined} onOpenPlugins={onOpenPlugins} onAgentAlert={onAgentAlert} paletteHost={paletteHost} />)}
-      {orchHere && (orchestrating || orchSeen.current) && <Suspense fallback={orchestrating ? <p role="status" className="remote-boot">오케스트레이션 화면을 불러오는 중…</p> : null}><OrchestrationView active={orchestrating} hub={hub} state={orch.state} error={orch.error} selected={orchSelected} onSelect={selectOrch} settings={settings} setSettings={setSettings} onOpenSettings={onOpenSettings} report={orchReport} projects={orchProjects} onOpenRunner={onOpenRunner} onOpenFile={openFileFromOrch} headerTools={orchestrating && <div className="bar-tools" role="group" aria-label="패널과 설정">
+      {orchHere && (orchestrating || orchSeen.current) && <Suspense fallback={orchestrating ? <>{mobile && <button type="button" className="icon-btn bar-icon m-project m-project-loading" aria-label="오케스트레이터 목록과 모드 전환" onClick={() => setDrawer(true)}><Icon name="panelLeft" /></button>}<p role="status" className="remote-boot">오케스트레이션 화면을 불러오는 중…</p></> : null}><OrchestrationView active={orchestrating} hub={hub} state={orch.state} error={orch.error} selected={orchSelected} onSelect={selectOrch} settings={settings} setSettings={setSettings} onOpenSettings={onOpenSettings} report={orchReport} projects={orchProjects} onOpenRunner={onOpenRunner} onOpenFile={openFileFromOrch} headerTools={orchestrating && <div className="bar-tools" role="group" aria-label="패널과 설정">
           <WelcomeFeedback settings={settings} setSettings={setSettings} open={orchFeedback} setOpen={setOrchFeedback} inHeader />
           {canRemotePc && <IconButton icon="laptop" tip="header" label="다른 PC에 접속" className="bar-icon" onClick={openRemotePc} />}
           <ErrorCorner scope="orchestration" inHeader />
