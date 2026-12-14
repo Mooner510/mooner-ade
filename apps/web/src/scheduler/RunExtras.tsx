@@ -9,7 +9,7 @@ import { Icon, type IconName } from '../Icon';
 import { Markdown } from '../Markdown';
 import { copyText } from '../toast';
 import { askConfirm, schedReport, useNow } from './RunControl';
-import { schedCall, schedConfirmable, schedJobEditable, schedJobStartable, schedSessionResettable, schedRunnable, STATUS_LABEL, useCoalesced, useRunChanges, movesLists, when, type Artifact, type Command, type Job, type JobStatus, type Preview, type Run } from './store';
+import { openReport, schedCall, schedConfirmable, schedJobEditable, schedJobStartable, schedSessionResettable, schedRunnable, STATUS_LABEL, useCoalesced, useRunChanges, movesLists, when, type Artifact, type Command, type Job, type JobStatus, type Preview, type Run } from './store';
 
 // ---- a workflow waits for a person (its confirm node) ----
 export function ConfirmCards({ command, runs }: { command: Command; runs: Run[] }) {
@@ -181,6 +181,7 @@ export function Jobs({ command, data, onSelect }: { command: Command; data: Retu
           ? <button type="button" className="set-btn" disabled={busy === job.id || job.status === 'progress'} onClick={() => void start(job)}><Icon name="play" size={12} />{job.status === 'done' ? '다시 착수' : '착수'}<small>{job.handler.name}</small></button>
           : <small className="sched-job-note">{job.task.jobType ? `"${job.task.jobType}" 이름의 Command가 없습니다` : 'jobType이 없어 착수할 수 없습니다'}</small>)}
         {job.runs.length > 0 && <small className="sched-job-runs">{job.runs.slice(-3).map(run => `${when(run.startedAt)} ${STATUS_LABEL[run.status]}${run.artifacts ? `, 산출물 ${run.artifacts}개` : ''}`).join(' / ')}</small>}
+        {job.runs.length > 0 && <button type="button" className="set-btn primary sched-job-report" title="이 건의 마지막 실행을 보고서로 엽니다. 답하거나 이어서 요청하는 곳입니다" onClick={() => openReport(onSelect, job.runs.at(-1)!.commandId, job.runs.at(-1)!.runId, command.id)}><Icon name="chat" size={12} />보고서</button>}
         {job.handler && job.runs.length > 0 && <button type="button" className="sched-link" onClick={() => onSelect(job.handler!.id)}>{job.handler.name} 기록 보기</button>}
         {schedJobEditable && <span className="sched-job-tools">
           {job.mark === 'done'

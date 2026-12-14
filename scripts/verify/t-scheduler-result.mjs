@@ -39,37 +39,45 @@ try {
   check('U1 the scheduler tab counts the runs waiting for an answer', await waitFor(`document.querySelector('.mode-switch [aria-label="스케줄러"] .mode-count')?.textContent === '2'`));
   check('U2 the Command has a red dot', await waitFor(`[...document.querySelectorAll('.sched-list-row')].find(e => e.title.startsWith(${JSON.stringify(`검증 결과 ${stamp}`)}))?.querySelector('.sched-unseen')`));
   await c.ev(`[...document.querySelectorAll('.sched-list-row')].find(e => e.title.startsWith(${JSON.stringify(`검증 결과 ${stamp}`)})).click(); return true`);
-  check('U3 opening the Command opens the run that asks; opening is not an answer, so the marks stay', await waitFor(`document.querySelector('.sched-log .sched-decide') && document.querySelector('.mode-switch [aria-label="스케줄러"] .mode-count')?.textContent === '2' && document.querySelector('.sched-unseen')`));
+  check('U3 opening the Command opens the run that asks, with the way to answer it in the report (nothing here takes an answer); opening is not an answer, so the marks stay', await waitFor(`document.querySelector('.sched-log .sched-result .sched-link')?.textContent.includes('보고서에서 답하기') && !document.querySelector('.sched-log .sched-decide') && document.querySelector('.mode-switch [aria-label="스케줄러"] .mode-count')?.textContent === '2' && document.querySelector('.sched-unseen')`));
   check('L1 the list marks the last run as needing a look', await waitFor(`[...document.querySelectorAll('.sched-list-row')].find(e => e.textContent.includes(${JSON.stringify(stamp)}) && e.title.includes('확인 필요'))?.querySelector('.sched-list-mark[data-tone=warn]')`));
   check('L2 the runs read 확인 필요 / 실패 / 성공 with their titles', await waitFor(`document.querySelectorAll('.sched-runs li').length === 4`) && await c.ev(`return [...document.querySelectorAll('.sched-runs li')].map(e => e.querySelector('.sched-status').textContent + ':' + e.querySelector('.sched-run-line').textContent)`), ['확인 필요:확인 필요 1건', '확인 필요:확인 필요 2건', '실패:메일 조회 실패', '성공:신규 없음']);
   await c.ev(`const b = document.querySelector('.sched-runs li button'); if (!b.getAttribute('aria-current')) b.click(); return true`);
   check('A1 the answer is drawn as Markdown (strong, list, table)', await waitFor(`document.querySelector('.sched-answer strong') && document.querySelector('.sched-answer ol, .sched-answer ul') && document.querySelector('.sched-answer table')`));
   check('A8 the answer is drawn in the chat font, not the log\'s', await c.ev(`return getComputedStyle(document.querySelector('.sched-answer')).fontFamily === getComputedStyle(document.querySelector('.sched-log')).fontFamily`));
-  const labels = `[...document.querySelectorAll('.sched-log .sched-decide-options button')].map(b => b.querySelector('.icon') ? b.textContent.replace(b.querySelector('.icon').textContent, '') : b.textContent)`;
-  check('A2 the answer bar says what it asks, with its action and 넘기기', await c.ev(`return [document.querySelector('.sched-log .sched-decide-ask')?.lastChild?.textContent, ${labels}]`), ['확인 필요 1건', ['목록 보기', '넘기기']]);
   check('H2 a finished answer opens at its top', await c.ev(`return document.querySelector('.sched-answer').scrollTop`), 0);
   check('H1 the output has no big fixed minimum height (a short one is not a big empty box)', await c.ev(`return parseFloat(getComputedStyle(document.querySelector('.sched-output')).minHeight) < 360`));
   await c.shot('sched-result-attention');
+  // The answer is given in the report: the question, its action and 넘기기.
+  await press('.sched-log .sched-result .sched-link', '보고서에서 답하기');
+  const labels = `[...document.querySelectorAll('.sched-report .sched-decide-options button')].map(b => b.querySelector('.icon') ? b.textContent.replace(b.querySelector('.icon').textContent, '') : b.textContent)`;
+  check('A2 the answer bar says what it asks, with its action and 넘기기', await waitFor(`document.querySelector('.sched-report .sched-decide-ask')`) && await c.ev(`return [document.querySelector('.sched-report .sched-decide-ask')?.lastChild?.textContent, ${labels}]`), ['확인 필요 1건', ['목록 보기', '넘기기']]);
   // A script the AI wrote is shown first.
-  await press('.sched-log .sched-decide-options button', '목록 보기');
+  await press('.sched-report .sched-decide-options button', '목록 보기');
   check('A5 the script is shown before it runs', await waitFor(`/echo listed-by-action/.test(document.querySelector('dialog.sched-confirm')?.textContent ?? '')`));
   await c.shot('sched-result-confirm');
   await press('dialog.sched-confirm button.primary');
+  await sleep(500);
+  await press('.sched-report-head .icon-btn'); // back to the Command it was opened from
   check('A6 it runs once as this Command and is kept with its runs', await waitFor(`[...document.querySelectorAll('.sched-runs .sched-run-line')].some(e => e.textContent === '조치: 목록 보기')`, 15000));
   check('A7 pressing an action answered that run: one left to answer', await waitFor(`document.querySelector('.mode-switch [aria-label="스케줄러"] .mode-count')?.textContent === '1'`));
-  // A Command runs at a press.
+  // A Command runs at a press (in the report of that run).
   await sleep(300);
   await c.ev(`[...document.querySelectorAll('.sched-runs li')].find(e => e.textContent.includes('확인 필요 2건')).querySelector('button').click(); return true`);
   await waitFor(`${labels}.includes('도우미 실행')`);
-  await press('.sched-log .sched-decide-options button', '도우미 실행');
-  check('A3 the Command action ran the helper and the run reads answered', await waitFor(`document.querySelector('.sched-result[data-tone=rest] b')?.textContent === '확인 필요 2건' && !document.querySelector('.mode-switch [aria-label="스케줄러"] .mode-count')`));
+  await press('.sched-report .sched-decide-options button', '도우미 실행');
+  await sleep(800);
+  await press('.sched-report-head .icon-btn');
+  check('A3 the Command action ran the helper and nothing waits for an answer any more', await waitFor(`!document.querySelector('.sched-report') && !document.querySelector('.mode-switch [aria-label="스케줄러"] .mode-count')`));
   const helperRuns = (await call('sched/runs', { id: helperId })).runs;
   check('A4 the helper run is noted as the action', helperRuns[0]?.note, '조치: 도우미 실행');
   // The failed run
   await sleep(500);
   await c.ev(`[...document.querySelectorAll('.sched-runs li')].find(e => e.textContent.includes('메일 조회 실패')).querySelector('button').click(); return true`);
-  check('F1 a failed result reads red, once', await waitFor(`document.querySelector('.sched-result[data-tone=fail] b')?.textContent === '메일 조회 실패' && !document.querySelector('.sched-log-note')`));
+  check('F1 a failed AI chat run opens as a report that says how it ended, once', await waitFor(`document.querySelector('.sched-report-title h2')?.textContent === '메일 조회 실패' && document.querySelectorAll('.sched-report-title .sched-status').length === 1`));
   await c.shot('sched-result-failed');
+  await press('.sched-report-head .icon-btn');
+  await waitFor(`!document.querySelector('.sched-report')`);
   // The editor: the notes and the attention notice
   await press('.sched-detail-head button[aria-label="편집"]');
   check('E1 the editor shows the notes', await waitFor(`document.querySelector('dialog.sched-editor textarea[aria-label="AI 참고 사항"]')?.value === '2026-12-07 결과 화면 검증용.'`));

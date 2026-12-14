@@ -14,7 +14,7 @@ import { InlineDetail, InlineEditor } from './Inline';
 import { askConfirm, RunControl, schedReport, serviceOff, useNow } from './RunControl';
 import { ScheduleEditor } from './ScheduleEditor';
 import { Artifacts, ConfirmCards, Jobs, SessionRow, useJobs } from './RunExtras';
-import { chipSource, DecisionBar, Inbox, parseReportId, ReportView, reportId, RunChip, RunSurface, useInbox, type ReportSettings } from './Inbox';
+import { chipSource, Inbox, openReport, parseReportId, ReportList, ReportSettingsContext, ReportView, reportId, RunChip, RunSurface, useInbox, useReports, type ReportSettings } from './Inbox';
 import { useFileChips, useLinkChips } from '../orchestration/chips';
 import { QuickInput, type QuickItem, type QuickRequest } from '../QuickInput';
 import { josa } from './josa';
@@ -30,7 +30,7 @@ const loadingEditor = <p className="sched-empty" role="status">편집기를 불�
 
 // A log as text: stderr (marked red by the server) is drawn red; a terminal's other escapes are dropped, not shown as codes.
 // The app's settings a run's words are drawn with (the chat's text size and width, its chips), for the screens deep inside.
-const SettingsContext = createContext<ReportSettings>({ interactiveUi: true, chatFileChipLabel: 'path', chatFontSize: 13, chatWidth: 'default' });
+const SettingsContext = ReportSettingsContext;
 
 function LogText({ text }: { text: string }) {
   const parts: { text: string; err: boolean }[] = [];
@@ -98,29 +98,24 @@ function Schedules({ command, state, onEdit }: { command: Command; state: SchedS
   </section>;
 }
 
-// What an AI chat run reported (result.js), on top of its log: a run that asks shows the question with its options (the same bar as the report page)
-// and a way to read it as a report; one that answered or ended shows how in a line.
-function ResultCard({ command, run, commands, onSelect }: { command: Command; run: Run; commands: Command[]; onSelect(id: string): void }) {
+// What an AI chat run reported (result.js), on top of its log, in a line: how it ended, and the way to the report, the one place a run is answered (nothing here takes an
+// answer or a request). A run that asks shows its question with the report opened by one press.
+function ResultCard({ command, run, onSelect }: { command: Command; run: Run; onSelect(id: string): void }) {
   const result = run.result;
   if (!result) return null;
   const outcome = outcomeOf(run), waiting = isUnseen(run);
   const tone = needsLook(run.status, outcome) ? waiting ? 'warn' : 'rest' : run.status === 'done' ? 'done' : 'fail';
-  const report = <button type="button" className="sched-link" onClick={() => onSelect(reportId(command.id, run.id))}>보고서로 보기</button>;
-  if (waiting) return <div className="sched-result-wrap">
-    {result.title && result.ask && <p className="sched-result-title"><b>{result.title}</b>{report}</p>}
-    {result.summary && <p className="sched-report-summary">{result.summary}</p>}
-    <DecisionBar command={command} run={run} commands={commands} />
-    {!(result.title && result.ask) && report}
-  </div>;
+  const report = <button type="button" className="sched-link" onClick={() => openReport(onSelect, command.id, run.id, command.id)}>보고서에서 {waiting ? '답하기' : '보기'}</button>;
   return <div className="sched-result" data-tone={tone}>
     <span className="sched-result-head"><Icon name={tone === 'warn' || tone === 'rest' ? 'alert' : tone === 'done' ? 'check' : 'error'} size={14} /><b>{result.title || askOf(run) || runLabel(run.status, outcome)}</b></span>
+    {waiting && result.ask && <small className="sched-result-note">{result.ask}</small>}
     {run.decided && <small className="sched-result-note">{run.decided.label ? `"${run.decided.label}"을(를) 골랐습니다` : run.decided.text ? '요청을 보냈습니다' : '넘겼습니다'}</small>}
-    {(run.decided || result.summary) && report}
+    {(waiting || run.decided || result.summary) && report}
   </div>;
 }
 
 // `listed`: the run as the list has it, read again on every change (a pressed action marks it), while the log is read only as the run goes on.
-function RunLog({ command, commands, listed, running, onNodes, onSelect, onBack }: { command: Command; commands: Command[]; listed: Run; running: boolean; onNodes(nodes?: Record<string, NodeRun>): void; onSelect(id: string): void; onBack(): void }) {
+function RunLog({ command, listed, running, onNodes, onSelect, onBack }: { command: Command; listed: Run; running: boolean; onNodes(nodes?: Record<string, NodeRun>): void; onSelect(id: string): void; onBack(): void }) {
   const settings = useContext(SettingsContext);
   const runId = listed.id;
   const [log, setLog] = useState<{ run: Run; output: string } | null>(null), [error, setError] = useState('');
@@ -151,7 +146,7 @@ function RunLog({ command, commands, listed, running, onNodes, onSelect, onBack 
       {run.from && run.note && <span>{run.note}</span>}
       {run.chat && <button type="button" className="set-btn" onClick={() => dispatchEvent(new CustomEvent('ade:sched-open-chat', { detail: { ...run.chat, agent: command.chat?.agent, cwd: command.chat?.folder || run.chat!.root } }))}><Icon name="chat" size={13} />대화 열기</button>}
     </div>
-    <ResultCard command={command} run={{ ...run, ...listed }} commands={commands} onSelect={onSelect} />
+    <ResultCard command={command} run={{ ...run, ...listed }} onSelect={onSelect} />
     <Artifacts command={command} run={{ ...run, ...listed }} />
     {((run.error && run.error !== run.result?.title) || run.reason || (run.note && !run.parent && !run.from)) && <p className="sched-log-note" data-tone={run.error ? 'fail' : undefined}>{run.error || run.reason || run.note}</p>}
     {run.steps && <ol className="sched-log-steps">{run.steps.map((step, index) => <li key={index} data-tone={step.status === 'failed' ? 'fail' : 'done'}><code>{step.server}.{step.tool}</code> {step.text}</li>)}</ol>}
@@ -192,14 +187,14 @@ function Runs({ command, commands, onNodes, onSelect }: { command: Command; comm
     {runs && !runs.length && <p className="sched-empty">아직 실행한 적이 없습니다. 위의 실행을 누르면 결과가 여기에 쌓입니다.</p>}
     {runs && <ConfirmCards command={command} runs={runs} />}
     <div className="sched-runs-split" data-open={Boolean(picked) || undefined}>
-      <ul className="sched-runs">{(runs ?? []).map(run => <li key={run.id}><button type="button" aria-current={run.id === open || undefined} onClick={() => setOpen(run.id === open ? '' : run.id)}>
+      <ul className="sched-runs">{(runs ?? []).map(run => <li key={run.id}><button type="button" aria-current={run.id === open || undefined} onClick={() => command.kind === 'chat' ? openReport(onSelect, command.id, run.id, command.id) : setOpen(run.id === open ? '' : run.id)}>
         <span className="sched-icon-dot"><RunChip run={run} />{isUnseen(run) && <i className="sched-unseen" aria-label="답하지 않음" />}</span>
         <span className="sched-run-when">{when(run.startedAt)}</span>
         <span className="sched-run-by">{run.action === 'off' ? '끄기' : TRIGGER_LABEL[run.trigger] ?? run.trigger}</span>
         <span className="sched-run-line">{(isUnseen(run) && askOf(run)) || run.result?.title || run.error || run.reason || (run.parent && run.note ? `${run.note}에서` : run.note) || run.lastLine || ''}</span>
         <span className="sched-run-took">{run.endedAt ? took(run.endedAt - run.startedAt) : ''}</span>
       </button></li>)}</ul>
-      {picked && <RunLog key={picked.id} command={command} commands={commands} listed={picked} running={picked.status === 'running'} onNodes={onNodes} onSelect={onSelect} onBack={() => setOpen('')} />}
+      {picked && <RunLog key={picked.id} command={command} listed={picked} running={picked.status === 'running'} onNodes={onNodes} onSelect={onSelect} onBack={() => setOpen('')} />}
     </div>
   </section>;
 }
@@ -336,12 +331,17 @@ function Overview({ state, onSelect, projects, onNewInline }: { state: SchedStat
   </div>;
 }
 
-// Everything that waits for an answer, on its own (the sidebar's 받은 보고).
+// The sidebar's 받은 보고: what waits for an answer first, then every report (answered ones too), newest conversation first.
 function InboxPage({ onSelect }: { onSelect(id: string): void }) {
-  const items = useInbox();
+  const items = useInbox(), reports = useReports();
+  // Back from a report goes to this page.
+  const open = (id: string) => { const report = parseReportId(id); if (report) openReport(onSelect, report.commandId, report.runId, 'inbox'); else onSelect(id); };
   return <div className="sched-overview">
-    {items === null ? <p className="sched-empty">불러오는 중…</p> : items.length ? <Inbox items={items} onOpen={onSelect} />
-      : <div className="sched-welcome"><Icon name="check" size={28} /><h2>기다리는 결정이 없습니다</h2><p>AI 실행이 물을 것이 생기면 여기에 보고서로 모입니다.</p></div>}
+    {items === null || reports === null ? <p className="sched-empty">불러오는 중…</p> : <>
+      {items.length > 0 && <Inbox items={items} onOpen={open} />}
+      <ReportList items={reports} onOpen={open} />
+      {!items.length && !reports.length && <div className="sched-welcome"><Icon name="check" size={28} /><h2>보고서가 없습니다</h2><p>AI 실행이 끝나면 보고서가 여기에 모입니다. 물을 것이 있으면 맨 위에 따로 보입니다.</p></div>}
+    </>}
   </div>;
 }
 

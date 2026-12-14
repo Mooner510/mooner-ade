@@ -298,6 +298,32 @@ export function createExecutor({ store, host, now = Date.now, newId = randomUUID
     } finally { callers.delete(caller); }
   }
 
+  // ---- the chat a run leaves open until its idle compact (chat.js idleCompact) was sent ----
+  // The compact is a timer of the open chat, sent a little before the 1-hour prompt cache ends, so a chat closed at the end of its run never gets one. This keeps the chat
+  // open, without its process (the chat starts one for the compact), and lets it go when: nothing is left to compact (the cache is known and holds no compact due: it was
+  // sent, the context is small, or the window passed), a later run took the chat over (it closes it itself), the person wrote in it (it is theirs now), or `COMPACT_WATCH_MS` is over.
+  const COMPACT_WATCH_MS = 75 * 60_000, watchEvery = pollMs * 6; // looked at every 30 s; the first look waits that long for the chat to read its cache
+  const watching = new Set();
+  const writtenBy = chat => (chat.storedEvents?.() ?? []).filter(event => event.kind === 'message' && event.role === 'user' && !event.by && !/^\/compact/.test(String(event.text ?? event.blocks?.find(block => block.type === 'text')?.text ?? ''))).length;
+  function watchCompact(project, chatId) {
+    const key = `${project.id}\0${chatId}`;
+    if (watching.has(key)) return;
+    watching.add(key);
+    const began = now(), live = host.chat(project.id, chatId), mine = live ? writtenBy(live) : 0;
+    const stop = () => watching.delete(key);
+    const tick = async () => {
+      const chat = host.chat(project.id, chatId);
+      if (!chat || chatWaits.has(key)) { stop(); return; }
+      if (writtenBy(chat) > mine) { stop(); return; }
+      const state = chat.state(), age = now() - began;
+      const due = Boolean(state.cache?.compactAt) || (!state.cache && age < watchEvery) || ['working', 'attention'].includes(state.status);
+      if (due && age < COMPACT_WATCH_MS) { setTimer(tick, watchEvery).unref?.(); return; }
+      stop();
+      await host.closeChat(project, chatId).catch(() => {});
+    };
+    setTimer(tick, watchEvery).unref?.();
+  }
+
   // ---- chat: a fixed prompt in an AI chat, opened without a tab ----
   const permissionOf = ({ agent, mode }) => mode === 'plan' ? { permissionMode: 'plan' } : mode === 'ask' ? { permissionMode: 'ask' }
     : agent === 'cursor' ? { permissionMode: 'default', runEverything: mode === 'bypass' } : { permissionMode: mode === 'bypass' ? 'bypassPermissions' : 'auto' };
@@ -320,10 +346,19 @@ export function createExecutor({ store, host, now = Date.now, newId = randomUUID
     const set = async change => { try { await chat.set(change); } catch (error) { if (error?.code !== 'CHAT_UNSUPPORTED') throw error; } };
     if (!fresh && chat.accountId?.() !== account) await set({ account });
     if (spec.model || spec.effort) await set({ ...(spec.model && { model: spec.model }), ...(spec.effort && { effort: spec.effort }) });
+    // Idle compact (chat-idle-compact.js) is forced on for a scheduler chat, whatever the global setting: what it leaves behind is answered hours later from the report, past the
+    // prompt cache, and the summary it is compacted to just before the cache ends is what that answer then reads.
+    if (spec.agent === 'claude') { try { await chat.setIdleCompact?.(true); } catch { /* a chat that cannot (an old one): left as it is */ } }
     const { runEverything, ...permission } = permissionOf(spec);
     await set(permission);
     if (spec.agent === 'codex') await set({ sandbox: 'danger-full-access' });
     if (spec.agent === 'cursor') { await set({ sandbox: 'disabled' }); await set({ runEverything: runEverything === true }); }
+    // The Effort and mode the person picked in the report's composer (sched/decide `effort`, `permissionMode`) win over the Command's for this request. The model is never theirs
+    // to change there. One this chat does not offer is left as it was: the request still goes.
+    for (const change of [follow?.settings?.effort && { effort: follow.settings.effort }, follow?.settings?.permissionMode && { permissionMode: follow.settings.permissionMode }]) {
+      if (!change) continue;
+      try { await chat.set(change); } catch (error) { if (!['CHAT_UNSUPPORTED', 'INVALID_INPUT'].includes(error?.code)) throw error; }
+    }
     if (fresh && spec.worktree) await set({ worktree: true });
 
     // The Commands an action of the result may name: the ones of this project and the global ones, not this one.
@@ -345,7 +380,9 @@ export function createExecutor({ store, host, now = Date.now, newId = randomUUID
           if (status === 'done' && result.outcome === 'failed') { status = 'failed'; extra.error = clip(result.title || 'AI 에이전트가 실패로 보고했습니다.', 300); }
         }
         if (live && ['working', 'attention'].includes(live.state().status)) await live.interrupt().catch(() => {});
-        if (live) await host.closeChat(project, chatId).catch(() => {});
+        // A Claude chat that ended well stays open until its idle compact has been sent (watchCompact); anything else is closed now.
+        if (live && spec.agent === 'claude' && status === 'done') watchCompact(project, chatId);
+        else if (live) await host.closeChat(project, chatId).catch(() => {});
         // The run keeps a short one-line answer; a workflow step that waits for this run takes the whole text (takeAnswer).
         if (answer && held.context?.parent) { fullAnswers.set(held.run.id, answer); setTimer(() => fullAnswers.delete(held.run.id), 60_000).unref?.(); }
         resolve(finish(command, held.run.id, status, { ...extra, ...(answer && { answer: clip(answer, 4000) }) }));
@@ -496,10 +533,11 @@ export function createExecutor({ store, host, now = Date.now, newId = randomUUID
     // The person's answer to what a run asked (result.js): an option (`option`: its index), or what they wrote (`text`), goes on in the run's own chat
     // as a new run of the same Command (`from`: the run asked). A `dismiss` option, or `dismiss`, closes the question without running anything.
     // A run is answered once; its `decided` takes it out of the inbox.
+    // `effort` and `permissionMode`: what the composer picked for what the person wrote (the chat's own picker, without the model).
     // What the person wrote (with `images`: [{ mime, data }], `previews`: their thumbnails for the chat's thread) also goes on from a run that asked
     // nothing, or whose question was closed without a run: the report page keeps the conversation going. Only the last run of a conversation
     // takes it (one that already led to a run does not).
-    async decide(commandId, runId, { option, text, dismiss = false, images = [], previews = [] } = {}, { trigger = 'button' } = {}) {
+    async decide(commandId, runId, { option, text, dismiss = false, images = [], previews = [], effort, permissionMode } = {}, { trigger = 'button' } = {}) {
       const command = await store.get(commandId), source = command && await store.run(commandId, runId);
       if (!source) throw fault('NOT_FOUND', '실행 기록을 찾을 수 없습니다.', 404);
       const wrote = typeof text === 'string' ? text.trim().slice(0, 4000) : '';
@@ -515,7 +553,7 @@ export function createExecutor({ store, host, now = Date.now, newId = randomUUID
         const at = now(), choice = picked ? { option, label: picked.label } : said ? { text: clip(wrote, 300), ...(images.length && { images: images.length }) } : { dismissed: true };
         if (dismiss || picked?.dismiss) { await record(command, { id: runId, decided: { at, ...choice } }); return { run: null }; }
         if (command.kind !== 'chat' || !source.chat) throw fault('NO_CHAT', '이 실행에는 이어 갈 AI 대화가 없습니다.', 409);
-        const run = await begin(command, { trigger, note: `결정: ${picked ? picked.label : clip(said, 60)}`, from: runId, follow: { chat: source.chat, ...(picked ? { option: picked } : { text: said, images, previews }) } });
+        const run = await begin(command, { trigger, note: `결정: ${picked ? picked.label : clip(said, 60)}`, from: runId, follow: { chat: source.chat, ...(picked ? { option: picked } : { text: said, images, previews, ...((effort || permissionMode) && { settings: { effort, permissionMode } }) }) } });
         await record(command, { id: runId, decided: { at, runId: run.id, ...choice } });
         return { run };
       } finally { deciding.delete(runId); }
@@ -547,6 +585,22 @@ export function createExecutor({ store, host, now = Date.now, newId = randomUUID
         for (const run of await store.runs(command.id, { limit: INBOX_DEPTH })) if (looks(run)) items.push({ commandId: command.id, name: command.name, ...(command.icon && { icon: command.icon }), kind: command.kind, run });
       }
       return { items: items.sort((a, b) => b.run.startedAt - a.run.startedAt) };
+    },
+    // The reports, as the 받은 보고 list shows them: one per conversation of an AI chat Command, newest first, waiting or not. A conversation is the run that began it
+    // (the one that report page opens) and what a decision led from it; `last` is where it stands now (its status and time are the conversation's).
+    async reports({ limit = 60 } = {}) {
+      const items = [];
+      for (const command of await store.all()) {
+        if (command.kind !== 'chat') continue;
+        const runs = (await store.runs(command.id, { limit: INBOX_DEPTH })).filter(run => run.status !== 'skipped'), byId = new Map(runs.map(run => [run.id, run]));
+        for (const run of runs) {
+          if (run.from && byId.get(run.from)?.decided?.runId === run.id) continue; // a later run of a conversation, on the page of the one that began it
+          let last = run;
+          for (let hops = 0; last.decided?.runId && hops < 40; hops++) { const next = byId.get(last.decided.runId); if (!next) break; last = next; }
+          items.push({ commandId: command.id, name: command.name, ...(command.icon && { icon: command.icon }), kind: command.kind, run, last });
+        }
+      }
+      return { items: items.sort((a, b) => b.last.startedAt - a.last.startedAt).slice(0, Math.min(Math.max(Number(limit) || 60, 1), 200)) };
     },
     // Stops one run, or every run of a Command (`runId` omitted): a service's instances are turned off.
     async stop(commandId, runId, { why = 'user' } = {}) {
