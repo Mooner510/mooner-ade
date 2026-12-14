@@ -66,6 +66,8 @@
 .m-title-name { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg); font-size: 15px; font-weight: 600; line-height: 1.2; }
 /* The sidebar button (projects and all tabs) and this project's tabs stay on the bar, the two most used things; a tap on a tab switches. */
 .m-project { flex: none; }
+.m-project-loading { position: absolute; top: calc(8px + env(safe-area-inset-top, 0px)); left: max(8px, var(--win-left, 0px)); z-index: 2; }
+.app.loading:has(.m-project-loading) { position: relative; }
 .m-tabs { flex: 0 1 auto; flex-wrap: nowrap; min-width: 0; align-self: stretch; display: flex; align-items: center; justify-content: safe center; gap: 2px; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none; }
 .m-tabs::-webkit-scrollbar { display: none; }
 .m-tab { flex: none; max-width: 150px; display: inline-flex; align-items: center; gap: 5px; height: 32px; padding: 0 9px; border: 0; border-radius: 7px; background: transparent; color: var(--muted); font-size: 12.5px; touch-action: manipulation; }
