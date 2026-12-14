@@ -1240,7 +1240,8 @@ function configurePlugins(config) {
   const plugins = Array.isArray(config?.plugins) ? config.plugins.filter(plugin => plugin && typeof plugin.id === 'string' && plugin.env && typeof plugin.env === 'object' && strings(plugin.path) && Object.values(plugin.env).every(value => typeof value === 'string')
     && (plugin.mcp === null || (typeof plugin.mcp?.name === 'string' && typeof plugin.mcp.command === 'string' && strings(plugin.mcp.args) && (plugin.mcp.disabledTools === undefined || strings(plugin.mcp.disabledTools))))) : [];
   pluginTerminal = { node: typeof config?.node === 'string' ? config.node : null, plugins };
-  pluginUi.configure(config?.ui);
+  // The PC's own windows ask for the screens again when they change: the plugin state they hear of may come before this list (a remote window asks on focus).
+  if (pluginUi.configure(config?.ui)) for (const socket of clients) if (!socket.workspaceContract) send(socket, { type: 'plugins/ui-changed' });
   pluginSlash = (Array.isArray(config?.slash) ? config.slash : []).filter(item => item && /^[a-z0-9][a-z0-9-]{1,39}$/.test(item.plugin ?? '') && SLASH_NAME.test(item.name ?? '') && typeof item.description === 'string' && typeof item.prompt === 'string' && item.prompt.length <= 16384 && (item.hint === undefined || typeof item.hint === 'string'))
     .slice(0, 64).map(({ plugin, name, description, hint, prompt }) => ({ name, description: description.slice(0, 200), ...(hint && { hint: hint.slice(0, 60) }), prompt, plugin }));
   applyMcpServers();

@@ -520,12 +520,13 @@ xterm 터미널을 그립니다. 글꼴, 색, 커서 같은 설정은 앱의 터
 | `ade.on('board', fn)` | 오케스트레이터(`name`, `agent`, `family`, `status`), 러너(`id`, `name`, `agent`, `family`, `state`, `parked`, `task {id,title}`, `steps {done,total}`, `line`, `ask`, `cost`, `topic`), 러너 없는 확인 필요 `asks`, `counts {running,need,queued,max}`, `cost`. `state`는 스페이스와 같은 말입니다: `need`(결정), `fresh`(새 결과), `stop`(멈춤), `run`(진행 중), `wait`(대기), `done`(끝남), `idle` |
 | `ade.on('events', fn)` | 보드 사이에 일어난 일: `assign`(러너가 작업을 맡음), `result`(결과를 돌려줌), `leave`(러너가 끝나고 사라짐). 처음 받은 보드에는 없습니다 |
 | `ade.on('stream', fn)` | 오케스트레이터의 답(`mine`, `answer`, `done`, `phase`, `opacity`, `where`) 또는 `null`. 사라지는 규칙(본 뒤 5초, 3초에 걸쳐 흐려짐)은 ADE가 계산해 `opacity`로 보냅니다. 무대에서는 입력창 위 대화 줄 대신 무대가 이것을 그립니다 |
+| `ade.on('focus', fn)` | ADE 쪽에서 상세 창이 열린 러너 `{id, cover}`(`cover`: 그 창이 가린 무대 오른쪽 폭, px), 닫히면 `null`. 무대는 이것에 맞춰 보이는 쪽에서 확대하거나 확대를 풉니다 |
 | `ade.on('theme' \| 'visible', fn)` | 테마 변수(앱 변수, `--model-<계열>`, `--brand-<에이전트>`), 화면이 앞에 있는지 |
 | `ade.focus(kind, id)`, `ade.open(kind, id)` | `runner`(러너 대화 서랍), `task`(작업 서랍), `orchestrator`·`conversation`(대화 전체). 답하기와 승인은 ADE의 서랍에서만 합니다 |
 | `ade.asset(path)` | 화면 폴더의 그림(`data:` URL), `.json`(읽은 값), 글 |
 
 - 무대 안의 클릭·키 입력은 ADE에 "봄"으로 전해져, 답이 사라지기 시작하는 조건이 됩니다.
-- 5초 안에 준비되지 않거나 다리 버전이 다르면 ADE는 스페이스로 돌아가고 한 줄로 알립니다.
+- 파일을 넘겨받고 8초 안에 `ready`를 보내지 않거나 다리 버전이 다르면 ADE는 스페이스로 돌아가고 한 줄로 알립니다.
 
 ### 작업공간 (`workspace`)
 

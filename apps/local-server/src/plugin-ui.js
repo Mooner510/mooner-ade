@@ -17,11 +17,14 @@ export function createPluginUi() {
   let screens = [];
   const held = new Map(); // id -> { key, value }: the last read, again while the plugin's tree hash is the same
   return {
+    // Returns whether the list the windows see changed (they are told, and ask again).
     configure(list) {
+      const before = JSON.stringify(screens.map(({ id, name, hash }) => [id, name, hash]));
       screens = (Array.isArray(list) ? list : []).filter(item => item && ID.test(item.id ?? '') && typeof item.dir === 'string' && path.isAbsolute(item.dir)
         && typeof item.entry === 'string' && typeof item.name === 'string' && typeof item.hash === 'string').slice(0, 16)
         .map(({ id, dir, entry, name, hash }) => ({ id, dir, entry, name: name.slice(0, 20), hash }));
       for (const id of held.keys()) if (!screens.some(screen => screen.id === id)) held.delete(id);
+      return JSON.stringify(screens.map(({ id, name, hash }) => [id, name, hash])) !== before;
     },
     // For the window's view switch: which screens there are (never a folder).
     list: () => screens.map(({ id, name, hash }) => ({ id, name, version: hash.slice(0, 12) })),

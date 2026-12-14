@@ -36,7 +36,8 @@ import { openOrchConfig } from './OrchestratorList';
 import { OrchStatusBar } from './StatusBar';
 import { TopicBoard } from './TopicBoard';
 import { BoardViewSwitch, Space, useBoardView } from './Space';
-import { PluginStage, useStageScreens } from './PluginStage';
+import { PluginStage } from './PluginStage';
+import { useStageScreens } from './stage-screens';
 import { TopicView, firstTab, narrowTopic, type TopicTab } from './TopicView';
 import { useSeen, useTopicRecords, useTopicScreen } from './topics-data';
 import { buildTopics, type Topic } from './topics';
@@ -328,7 +329,7 @@ export const OrchestrationView = memo(function OrchestrationView({ active, hub, 
           ? <TopicView key={topicNow.id} orch={current} board={board} topic={topicNow} tab={topicTab} settings={settings} inbox={inbox} turns={turns} later={later} looked={looked} home={home} onTab={tab => goTab(current.id, tab)} onBack={closeTopic} onTask={openTask} onRunner={readRunner} onSeen={() => looked.mark(topicNow.id, topicNow.fresh.map(task => task.id))} onReports={openReports} onDiffLayout={setDiffLayout} focus={screen.kind === 'topic' ? screen.focus : undefined} />
           : screen.kind === 'proj' ? <ProjectScreen orch={current} board={board} topics={topics} active={active} onBack={closeTopic} onOpen={openTopic} onProject={root => pickProject(current.id, root)} />
           : screen.kind === 'eff' && board ? <EfficiencyScreen board={board} onBack={closeTopic} report={report} />
-          : stageOn && stageScreen && board ? <PluginStage key={`${current.id}:${stageScreen.id}`} screen={stageScreen} orch={current} board={board} topics={topics} turns={turns} max={maxRunners} active={active} hud={shownHud} where={where} onHud={changeHud} onRunner={readRunner} onPick={pickTopic} onConversation={openHistory} onFail={stageFailed} />
+          : stageOn && stageScreen && board ? <PluginStage key={`${current.id}:${stageScreen.id}`} screen={stageScreen} orch={current} board={board} topics={topics} turns={turns} max={maxRunners} active={active} hud={shownHud} where={where} focused={runner?.id ?? null} onHud={changeHud} onRunner={readRunner} onPick={pickTopic} onConversation={openHistory} onFail={stageFailed} />
           : spaceOn && board ? <Space orch={current} board={board} failure={failure} topics={topics} turns={turns} looked={looked} need={need} max={maxRunners} selected={peekTopic?.id} selectedTask={peekOne && peekOne !== peekTopic ? peek?.task : undefined} onPick={pickTopic} onMenu={topicMenu} onTask={openTask} onRunner={readRunner} onList={showList} report={report} keepDays={keepDays} />
           : <TopicBoard orch={current} board={board} failure={failure} topics={topics} inbox={inbox} turns={turns} later={later} looked={looked} home={home} settings={settings} onOpen={openTopic} onTask={openTask} onRunner={readRunner} report={report} />)}
       </div>

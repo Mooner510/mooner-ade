@@ -4,41 +4,17 @@
 // focus or open something, which open the same drawers the canvas opens. Answering and approving stay in those drawers, drawn by ADE.
 // The orchestrator's answer (hud.ts) is the stage's to draw here, as the orchestrator's speech; its fading follows the same rules, decided on this side.
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useSyncExternalStore } from 'react';
 import { modelFamilies } from '../chat-model';
-import { usePluginsState } from '../PluginSettings';
-import { call, can, isRemote } from '../transport';
+import { call } from '../transport';
 import { fontsNow, themeNow } from '../UiFrame';
 import { hudSeen, hudView, type HudExchange } from './hud';
 import { reducedMotion } from './motion';
 import { parseStageMessage, stageBoard, stageEvents, stageStream, STAGE_BRIDGE, type StageBoard } from './stage-bridge';
+import type { StageScreen } from './stage-screens';
 import type { Board, Orchestrator } from './store';
 import type { Topic, Turn } from './topics';
 
-export type StageScreen = { id: string; name: string; version: string };
 type Files = { id: string; entry: string; version: string; files: { path: string; type: string; text?: string; data?: string }[] };
-
-// The screens the PC's plugins offer, for the view switch. Asked again when the window's plugins change (approve, turn off, update), and on focus (a window
-// of another PC hears of no plugin change).
-let screens: StageScreen[] = [], asked = 0;
-const subs = new Set<() => void>();
-function readScreens() {
-  if (!can('plugins/ui')) return;
-  const mine = ++asked;
-  void call<{ screens: StageScreen[] }>('plugins/ui').then(value => {
-    if (mine !== asked) return;
-    const next = Array.isArray(value?.screens) ? value.screens : [];
-    if (JSON.stringify(next) === JSON.stringify(screens)) return;
-    screens = next; for (const sub of subs) sub();
-  }, () => {});
-}
-export function useStageScreens(): StageScreen[] {
-  const plugins = usePluginsState();
-  const key = isRemote ? '' : JSON.stringify(plugins?.plugins.map(item => [item.id, item.hash, item.state, item.orchestration?.name ?? null]) ?? null);
-  useEffect(() => { readScreens(); }, [key]);
-  useEffect(() => { addEventListener('focus', readScreens); return () => removeEventListener('focus', readScreens); }, []);
-  return useSyncExternalStore(listener => { subs.add(listener); return () => { subs.delete(listener); }; }, () => screens);
-}
 
 // The theme the stage paints with: the app's variables, and every model family's and agent's colour (its characters wear those).
 function stageTheme() {
@@ -51,14 +27,16 @@ function stageTheme() {
 type Props = {
   screen: StageScreen; orch: Orchestrator; board: Board; topics: readonly Topic[]; turns: readonly Turn[]; max: number; active: boolean;
   hud: HudExchange | null; where: string; onHud(next: HudExchange): void;
+  // The runner whose drawer is open beside the stage (null: none), so the stage zooms back out when it closes.
+  focused: string | null;
   onRunner(id: string): void; onPick(topicId: string, tab?: string, task?: string): void; onConversation(): void;
   // The stage did not come up (its files, its bridge version, no answer): the screen goes back to its own view and says so.
   onFail(message: string): void;
 };
-const READY_MS = 5_000;
+const READY_MS = 8_000;
 
 export const PluginStage = memo(function PluginStage(props: Props) {
-  const { screen, orch, board, topics, turns, max, active, hud, where, onHud, onFail } = props;
+  const { screen, orch, board, topics, turns, max, active, hud, where, focused, onHud, onFail } = props;
   const frame = useRef<HTMLIFrameElement>(null);
   const [files, setFiles] = useState<Files | null>(null), [ready, setReady] = useState(false), [, tick] = useState(0);
   const booted = useRef(false), sentBoard = useRef<StageBoard | null>(null);
@@ -76,12 +54,16 @@ export const PluginStage = memo(function PluginStage(props: Props) {
     call<Files>('plugins/ui-files', { id: screen.id }).then(value => { if (!gone) { setFiles(value); init(value); } }, (error: Error) => { if (!gone) latest.current.onFail(`${screen.name} 화면을 불러오지 못했어요: ${error.message}`); });
     return () => { gone = true; };
   }, [screen.id, screen.version, screen.name, init]);
-  // A stage that never says it is ready is not left blank.
+  // A stage that never says it is ready is not left blank. Counted from when its files are here (reading them is not the plugin's time) and only
+  // while the window is shown (a hidden or busy page may not run the frame at all).
   useEffect(() => {
-    if (ready) return;
-    const timer = window.setTimeout(() => latest.current.onFail(`${screen.name} 화면이 응답하지 않아요.`), READY_MS);
-    return () => window.clearTimeout(timer);
-  }, [ready, screen.id, screen.name]);
+    if (ready || !files) return;
+    let timer = 0;
+    const arm = () => { window.clearTimeout(timer); if (document.visibilityState === 'visible') timer = window.setTimeout(() => latest.current.onFail(`${screen.name} 화면이 응답하지 않아요.`), READY_MS); };
+    arm();
+    document.addEventListener('visibilitychange', arm);
+    return () => { window.clearTimeout(timer); document.removeEventListener('visibilitychange', arm); };
+  }, [ready, files, screen.id, screen.name]);
 
   const filesRef = useRef(files); filesRef.current = files;
   useEffect(() => {
@@ -133,6 +115,21 @@ export const PluginStage = memo(function PluginStage(props: Props) {
     return () => window.clearTimeout(timer);
   });
   useEffect(() => { if (ready) post('visible', { value: active }); }, [ready, active, post]);
+  // With it, how much of the stage's right side the drawer covers (measured once it has slid in), so the stage centres the runner in what is left.
+  useEffect(() => {
+    if (!ready) return;
+    let gone = false;
+    const drawers = () => focused ? [...frame.current?.closest('.orch')?.querySelectorAll('.orch-drawer:not([data-leaving])') ?? []] : [];
+    const tell = () => {
+      const box = frame.current?.getBoundingClientRect();
+      const cover = box ? Math.max(0, ...drawers().map(drawer => Math.round(box.right - drawer.getBoundingClientRect().left))) : 0;
+      if (!gone) post('focus', { value: focused ? { id: focused, cover } : null });
+    };
+    tell();
+    // Again once the drawer has slid in (its animation), and in any case a moment later (it may mount a frame after this).
+    const timer = window.setTimeout(() => { void Promise.allSettled(drawers().flatMap(drawer => drawer.getAnimations({ subtree: false }).map(item => item.finished))).then(tell); }, 50);
+    return () => { gone = true; window.clearTimeout(timer); };
+  }, [ready, focused, post]);
   // A theme change reaches the stage at once.
   useEffect(() => {
     if (!ready) return;

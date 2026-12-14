@@ -36,10 +36,12 @@ test('only a configured screen is read: its folder, the allowed kinds, pictures 
   assert.ok(!JSON.stringify(value).includes('never sent'), 'nothing beside the screen folder');
   // A link inside the folder is left out (it could point anywhere).
   fs.symlinkSync(path.join(dir, 'plugin.json'), path.join(dir, 'ui', 'leak.json'));
-  ui.configure([{ id: 'stage', dir, entry: 'ui/stage.js', name: '무대', hash: 'd'.repeat(64) }]);
+  // configure says whether the windows' list changed (they are told to ask again): a new hash does, the same list again does not.
+  assert.equal(ui.configure([{ id: 'stage', dir, entry: 'ui/stage.js', name: '무대', hash: 'd'.repeat(64) }]), true);
+  assert.equal(ui.configure([{ id: 'stage', dir, entry: 'ui/stage.js', name: '무대', hash: 'd'.repeat(64) }]), false);
   assert.ok(!(await ui.files({ id: 'stage' })).files.some(file => file.path === 'leak.json'));
   // Turned off or no longer approved: gone from the list and refused.
-  ui.configure([]);
+  assert.equal(ui.configure([]), true);
   assert.deepEqual(ui.list(), []);
   await assert.rejects(ui.files({ id: 'stage' }), error => error.code === 'PLUGIN_UI_UNAVAILABLE');
 });
