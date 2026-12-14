@@ -107,7 +107,7 @@ export type ChatView = {
   activeTaskCalls?: AssistantItem[]; // calls outside the loaded transcript, used by the tracker
   blocked?: Record<string, BlockedAction>; // auto mode's refusals since the user's last message that they have not retried yet
   denied?: Record<string, true>; // tool calls the user refused at their approval card (their error result is a refusal, not a failure)
-  thinkingTokens: number; compacting: boolean; reconnecting: boolean; steers: { uuid: string; text: string; images: number; previews?: string[]; pending?: true }[]; approvals: Approval[]; seq: number; state: ChatState; ready: boolean;
+  thinkingTokens: number; compacting: boolean; reconnecting: boolean; steers: { uuid: string; text: string; images: number; previews?: string[]; pending?: true; held?: string }[]; approvals: Approval[]; seq: number; state: ChatState; ready: boolean;
 };
 export const emptyState = (): ChatState => ({ status: 'idle', model: null, effort: null, worktree: false, addDirs: [], permissionMode: 'default', sessionId: null, costUsd: 0, turns: 0, durationMs: 0, contextTokens: 0, contextWindow: null, autoCompact: null,
   tokens: { input: 0, output: 0, cacheRead: 0, cacheCreate: 0 }, slashCommands: [], tools: [], pending: 0, error: null, startedAt: Date.now(), segmentTitles: {}, chatTitle: '' });
@@ -571,7 +571,7 @@ export function reduce(view: ChatView, event: any): ChatView {
       // The drawn steer gives way by its client id; an event that lost the id on the way (an older PC, a filtered remote link) takes the oldest drawn one with the same text.
       const byId = view.steers.some(item => item.pending && item.uuid === event.clientMessageId), sameText = !event.clientMessageId && !byId && event.phase === 'queued' ? view.steers.findIndex(item => item.pending && item.text === String(event.text ?? '')) : -1;
       const rest = view.steers.filter((item, at) => item.uuid !== event.uuid && !(item.pending && item.uuid === event.clientMessageId) && at !== sameText);
-      if (event.phase === 'queued') return { ...view, steers: [...rest, { uuid: String(event.uuid), text: String(event.text ?? ''), images: Number(event.images) || 0, previews: previewsOf(event) }] };
+      if (event.phase === 'queued') return { ...view, steers: [...rest, { uuid: String(event.uuid), text: String(event.text ?? ''), images: Number(event.images) || 0, previews: previewsOf(event), ...(typeof event.held === 'string' && event.held && { held: event.held }) }] };
       if (event.phase === 'applied') return { ...append(view, { kind: 'user', key, text: String(event.text ?? ''), images: Number(event.images) || 0, previews: previewsOf(event), shells: Number(event.shells) || undefined, fresh }), steers: rest };
       return { ...view, steers: rest };
     }

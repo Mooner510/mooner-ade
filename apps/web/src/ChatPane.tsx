@@ -69,7 +69,7 @@ import { CardKey, GuideTextView, useCardBinding, useCardLabels, useKeyName, useP
 import { ChatFind } from './ChatFind';
 import { lastAnswer, lastCode, turnJumpTarget, type ThreadAction } from './chat-keys';
 import { slashMenu, loadRecentSlash, recordSlashUse, hangulToKeys } from './chat-slash';
-import { composerPlaceholder, HINTS, idleCompactOffer, sendQueueLabel, steerLabel } from './chat-hints';
+import { composerPlaceholder, HINTS, heldSteerLabel, idleCompactOffer, sendQueueLabel, steerLabel } from './chat-hints';
 import { toast } from './toast';
 import type { MutableRefObject } from 'react';
 import type { ChatAgent } from './api';
@@ -1775,9 +1775,10 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
       const thumbs = await Promise.all(attachments.map(item => chatThumbnail(item.url)));
       const previews = thumbs.filter((url): url is string => url !== null);
       thumbs.forEach((url, index) => { if (url) rememberOriginal(url, attachments[index].url); });
-      const sent = await ctx.call<{ steered?: boolean }>('chat/send', { id, text: message, steer, clientMessageId, interactiveUi: ctx.settings.interactiveUi, worktreeGuide: ctx.settings.worktreeGuide, artifact: ctx.settings.artifactAlways, images: attachments.map(({ mime, data }) => ({ mime, data })), previews: previews.length === attachments.length ? previews : [] });
+      const sent = await ctx.call<{ steered?: boolean; held?: boolean }>('chat/send', { id, text: message, steer, clientMessageId, interactiveUi: ctx.settings.interactiveUi, worktreeGuide: ctx.settings.worktreeGuide, artifact: ctx.settings.artifactAlways, images: attachments.map(({ mime, data }) => ({ mime, data })), previews: previews.length === attachments.length ? previews : [] });
       if (clientMessageId && !sent?.steered) pendingSteers.current.delete(clientMessageId);
-      settlePending(pendingId);
+      if (sent?.held) dropPending(pendingId); // held for a limit: the steering message below takes its place
+      else settlePending(pendingId);
       return true;
     }
     catch (cause) { dropPending(pendingId); ctx.fail(cause); return false; }
@@ -2533,7 +2534,7 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
         <TurnFilesContext.Provider value={turnFiles}>{renderedTurns.map((items, index) => { const current = index === renderedTurns.length - 1; return <Turn key={items[0].key} items={items} agentIds={agentIds} settled={!current || !busy} working={current && busy} results={view.results} settings={ctx.settings} plainThinking={agent === 'claude'} onBranch={embed || caps?.branch === false ? undefined : branch} onRewind={caps?.rewind === false ? undefined : rewind} onRecover={state.recoverable ? recoverSession : undefined} recovering={recovering} />; })}</TurnFilesContext.Provider>
         {rewindAsk && <FilePlanDialog mode={{ kind: 'rewind', uuid: rewindAsk, changes: rewindChanges(view.items, rewindAsk) }} ctx={turnFiles} onClose={() => setRewindAsk('')} />}
         {!empty && <ChatStatusRow active={busy} visible={visible} turnStartedAt={state.turnStartedAt} effort={state.effort} tokens={view.thinkingTokens} label={view.reconnecting ? 'Cursor 연결이 잠깐 끊겨 이어서 재시도하는 중…' : view.compacting ? '컨텍스트를 압축하는 중… 대화가 길수록 오래 걸립니다' : activityLabel || (state.configuring ? '설정을 적용하는 중' : '')} />}
-        {view.steers.map(item => { const bus = parseBusMessages(item.text), notice = bus ? null : parseAdeNotice(item.text); return notice ? <div className="chat-msg user" key={item.uuid}><UserMessageBubble text={item.text} className="bus"><NoticeCard notice={notice} /></UserMessageBubble></div> : bus ? <div className="chat-msg user" key={item.uuid}><UserMessageBubble text={item.text} className="bus"><BusCards messages={bus} /></UserMessageBubble></div> : <div className="chat-msg user" key={item.uuid}><UserImages previews={item.previews} count={item.images} /><UserMessageBubble text={item.text} className="steer" markdown={false}><small className="chat-steer">{steerLabel(caps?.cancelSteer !== false, embed === 'orchestrator')}</small><span className="chat-bubble-plain">{item.text}</span></UserMessageBubble></div>; })}
+        {view.steers.map(item => { const bus = parseBusMessages(item.text), notice = bus ? null : parseAdeNotice(item.text); return notice ? <div className="chat-msg user" key={item.uuid}><UserMessageBubble text={item.text} className="bus"><NoticeCard notice={notice} /></UserMessageBubble></div> : bus ? <div className="chat-msg user" key={item.uuid}><UserMessageBubble text={item.text} className="bus"><BusCards messages={bus} /></UserMessageBubble></div> : <div className="chat-msg user" key={item.uuid}><UserImages previews={item.previews} count={item.images} /><UserMessageBubble text={item.text} className="steer" markdown={false}><small className="chat-steer">{item.held ? heldSteerLabel(item.held) : steerLabel(caps?.cancelSteer !== false, embed === 'orchestrator')}</small><span className="chat-bubble-plain">{item.text}</span></UserMessageBubble></div>; })}
         {handable && !view.state.role && promoting && <SuggestCard projectId={ctx.projectId} chatId={id} onClose={() => setPromoting(false)} report={ctx.fail} />}
         {/* The repeat card: a command this chat ran again and again, offered as a scheduler Command (scheduler/RepeatCard.tsx). Not in a worktree: a Command runs in the project's folder. */}
         {!embed && ctx.settings.schedRepeatSuggest && ctx.projectId !== 'tour' && !view.state.role && !worktreeOf(view.state) && can('sched/suggest/check') && <RepeatCard root={ctx.root} items={view.items} results={view.results} idle={!busy && view.ready} call={ctx.call} report={ctx.fail} />}
@@ -2656,7 +2657,7 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
             // ↑ with nothing typed takes the last steering message back; otherwise ↑/↓ walk the sent messages (the draft is kept aside and ↓ past the newest brings it back).
             else if ((event.key === 'ArrowUp' || event.key === 'ArrowDown') && plain) {
               const field = event.currentTarget, up = event.key === 'ArrowUp';
-              if (up && !text && view.steers.length && caps?.cancelSteer !== false) { event.preventDefault(); void ctx.call('chat/cancel-steer', { id }).catch(ctx.fail); return; }
+              if (up && !text && view.steers.length && (caps?.cancelSteer !== false || view.steers.some(item => item.held))) { event.preventDefault(); void ctx.call('chat/cancel-steer', { id }).catch(ctx.fail); return; }
               // Picture-only messages (no text) are skipped, and the same message sent twice in a row counts once.
               const sent = shown.flatMap(item => item.kind === 'user' && item.text.trim() ? [item.text] : []).filter((line, index, all) => line !== all[index - 1]);
               if (field.selectionStart !== field.selectionEnd || !(up || recall)) return;

@@ -450,7 +450,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
     return resolveChatTitle(state.segmentTitles, segmentUserEvents(kept, since));
   };
   const refreshChatTitle = () => { state.chatTitle = fixedName || ownChatTitle(); };
-  const snapshotMeta = () => ({ configValues: meta.configValues, agent, cwd, worktreePath: meta.worktreePath, configDir: meta.configDir, resumeAt: meta.resumeAt, fork: meta.fork || undefined, sessionId: state.sessionId ?? undefined, model: meta.model, lastModel: state.model ?? undefined, effort: meta.effort, worktree: meta.worktree, addDirs: meta.addDirs, permissionMode: meta.permissionMode, prePlanMode: meta.prePlanMode, sandbox: meta.sandbox ?? undefined, network: meta.network || undefined, runEverything: meta.runEverything || undefined, autoPlan: meta.autoPlan || undefined, planHandoff: meta.planHandoff || undefined, interactiveUi: meta.interactiveUi, fileLinks: meta.fileLinks || undefined, mediaBlocks: meta.mediaBlocks || undefined, colorChips: meta.colorChips || undefined, worktreeGuide: meta.worktreeGuide || undefined, leanContext: meta.leanContext || undefined, sessionAllow: meta.sessionAllow?.length ? meta.sessionAllow : undefined, allowTools: meta.allowTools?.length ? meta.allowTools : undefined, apiCostAdopted: meta.apiCostAdopted || undefined, artifact: meta.artifact || undefined, chrome: meta.chrome || undefined, costBase: typeof state.costUsd === 'number' ? state.costUsd : meta.costBase, auth: meta.auth, lastAuth: meta.lastAuth, account: meta.account, lastAccount: meta.lastAccount, apiCostUsd: meta.apiCostUsd || undefined, limit: meta.limit, idleCompact: typeof meta.idleCompact === 'boolean' ? meta.idleCompact : undefined, compactWindow: Number.isFinite(meta.compactWindow) ? meta.compactWindow : undefined, cliCompact: meta.cliCompact || undefined, writeGuard: Array.isArray(meta.writeGuard) && meta.writeGuard.length ? meta.writeGuard : undefined, worktreeBase: meta.worktreeBase || undefined, busTag: meta.busTag, role: meta.role, orch: meta.orch, adopted: meta.adopted || undefined, tagIn: meta.tagIn, tagSent: meta.tagSent || undefined, packPrompt: meta.packPrompt || undefined, primerDue: meta.primerDue || undefined, title: state.chatTitle }); // the file keeps the running total, so a crash or kill keeps the cost
+  const snapshotMeta = () => ({ configValues: meta.configValues, agent, cwd, worktreePath: meta.worktreePath, configDir: meta.configDir, resumeAt: meta.resumeAt, fork: meta.fork || undefined, sessionId: state.sessionId ?? undefined, model: meta.model, lastModel: state.model ?? undefined, effort: meta.effort, worktree: meta.worktree, addDirs: meta.addDirs, permissionMode: meta.permissionMode, prePlanMode: meta.prePlanMode, sandbox: meta.sandbox ?? undefined, network: meta.network || undefined, runEverything: meta.runEverything || undefined, autoPlan: meta.autoPlan || undefined, planHandoff: meta.planHandoff || undefined, interactiveUi: meta.interactiveUi, fileLinks: meta.fileLinks || undefined, mediaBlocks: meta.mediaBlocks || undefined, colorChips: meta.colorChips || undefined, worktreeGuide: meta.worktreeGuide || undefined, leanContext: meta.leanContext || undefined, sessionAllow: meta.sessionAllow?.length ? meta.sessionAllow : undefined, allowTools: meta.allowTools?.length ? meta.allowTools : undefined, apiCostAdopted: meta.apiCostAdopted || undefined, artifact: meta.artifact || undefined, chrome: meta.chrome || undefined, costBase: typeof state.costUsd === 'number' ? state.costUsd : meta.costBase, auth: meta.auth, lastAuth: meta.lastAuth, account: meta.account, lastAccount: meta.lastAccount, apiCostUsd: meta.apiCostUsd || undefined, limit: meta.limit, limitHeld: meta.limitHeld, idleCompact: typeof meta.idleCompact === 'boolean' ? meta.idleCompact : undefined, compactWindow: Number.isFinite(meta.compactWindow) ? meta.compactWindow : undefined, cliCompact: meta.cliCompact || undefined, writeGuard: Array.isArray(meta.writeGuard) && meta.writeGuard.length ? meta.writeGuard : undefined, worktreeBase: meta.worktreeBase || undefined, busTag: meta.busTag, role: meta.role, orch: meta.orch, adopted: meta.adopted || undefined, tagIn: meta.tagIn, tagSent: meta.tagSent || undefined, packPrompt: meta.packPrompt || undefined, primerDue: meta.primerDue || undefined, title: state.chatTitle }); // the file keeps the running total, so a crash or kill keeps the cost
   // Most calls (every send, every child close) find nothing changed: identical content is not written again. A failed write is forgotten so the next call retries.
   let lastMeta = null;
   const saveMeta = () => {
@@ -467,6 +467,10 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
   };
   // Limits (chat-limit.js). limitNow: the last window readings for the chip. limitBypass: the automatic compact after a stop runs outside the limit.
   let limitNow = {}, limitTimer = null, limitBypass = false;
+  // Messages sent while a limit rule was reached wait here (shown as steering messages) and go out as one turn once the rule no longer holds. Memory only.
+  // The words are kept in meta (a restart keeps the waiting messages); pictures are not, so a restart drops them.
+  let limitHeld = (meta.limitHeld ?? []).map(item => ({ uuid: item.uuid, text: item.text, images: [], previews: [] })), heldTimer = null, heldFlushing = false;
+  const saveHeld = () => { meta.limitHeld = limitHeld.length ? limitHeld.map(({ uuid, text }) => ({ uuid, text })) : undefined; void saveMeta().catch(reportStorage); };
   let groupView = null;
   const hasWindowRule = () => Boolean(meta.limit?.share || meta.limit?.usage);
   const tokensShown = () => {
@@ -1526,19 +1530,51 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
     };
     limitTimer = setInterval(() => void poll(), limitPollMs); limitTimer.unref?.();
   }
-  // A send is refused while a rule is reached (windows are read now, so a reset or a raised limit lets it through at once).
-  async function assertLimit() {
-    // What stands above this chat's own rules (a runner: its orchestrator's spending rules, orchestration/limits.js).
-    await guard?.();
-    if (!meta.limit || limitBypass) return;
+  // The rule reached right now, or null (windows are read now, so a reset or a raised limit lets a send through at once). Keeps the stop mark in step with it.
+  async function limitHit() {
+    if (!meta.limit || limitBypass) return null;
     const windows = hasWindowRule() ? await readLimitWindows(true) : null;
     live();
     const hit = limitStep(limitCost(), windows);
-    if (!meta.limit) return;
-    if (!hit) { if (meta.limit.stop) { delete meta.limit.stop; await saveMeta(); publish(); } return; }
+    if (!meta.limit) return null;
+    if (!hit) { if (meta.limit.stop) { delete meta.limit.stop; await saveMeta(); publish(); } return null; }
     stopByLimit(hit, { live: false });
-    throw fault('CHAT_LIMIT', `제한 규칙(${hit.label})에 도달해 보낼 수 없습니다. 채팅 상태 표시줄의 제한 버튼에서 바꾸거나 해제하세요.${hit.resetsAt ? ' 한도 창이 초기화되면 다시 보낼 수 있습니다.' : ''}`, 409);
+    return hit;
   }
+  const limitFault = hit => fault('CHAT_LIMIT', `제한 규칙(${hit.label})에 도달해 보낼 수 없습니다. 채팅 상태 표시줄의 제한 버튼에서 바꾸거나 해제하세요.${hit.resetsAt ? ' 한도 창이 초기화되면 다시 보낼 수 있습니다.' : ''}`, 409);
+  // A send while a rule is reached: what stands above this chat's own rules (a runner: its orchestrator's spending rules, orchestration/limits.js) refuses it;
+  // the chat's own rule returns the rule, and the send holds the message until it clears (holdForLimit).
+  async function assertLimit() { await guard?.(); return limitHit(); }
+  // Held as a steering message in the thread; sent by itself when the window resets or the user raises or clears the limit.
+  function holdForLimit(hit, { text, images, previews, clientMessageId }) {
+    const uuid = randomUUID();
+    limitHeld.push({ uuid, text, images, previews }); saveHeld();
+    emit({ kind: 'steer', phase: 'queued', uuid, text, images: images.length, previews, held: hit?.label ?? '제한 해제', ...(validMessageUuid(clientMessageId) && { clientMessageId }) });
+    syncHeldPoll();
+    return { steered: true, held: true };
+  }
+  // Looks again every poll (the pace usage.js allows) while something is held; a limit change looks at once (setLimit).
+  function syncHeldPoll() {
+    const want = !closed && limitHeld.length > 0;
+    if (want === Boolean(heldTimer)) return;
+    if (!want) { clearInterval(heldTimer); heldTimer = null; return; }
+    heldTimer = setInterval(() => void flushHeld(), limitPollMs); heldTimer.unref?.();
+  }
+  async function flushHeld() {
+    if (heldFlushing || closed || !limitHeld.length || turnOpen) return;
+    heldFlushing = true;
+    try {
+      if (await limitHit()) return;
+      if (closed || turnOpen || !limitHeld.length) return;
+      const items = limitHeld.splice(0); saveHeld(); syncHeldPoll();
+      for (const item of items) emit({ kind: 'steer', phase: 'cancelled', uuid: item.uuid, text: item.text, resent: true });
+      const text = items.map(item => item.text).join('\n\n'), images = items.flatMap(item => item.images), previews = items.flatMap(item => item.previews);
+      try { await chatApi.send(text, images, { previews }); }
+      catch (error) { emit({ kind: 'steer', phase: 'cancelled', uuid: '', text }); throw error; } // not sent: the text goes back into the input box
+    } catch { /* the message went back to the input box; the next poll or a send tries again */ }
+    finally { heldFlushing = false; }
+  }
+
   // The turn a limit interrupted has ended: compact once if asked to. The compact's own result ends the bypass. Never again for the same stop.
   function limitAfterResult() {
     if (limitBypass) { limitBypass = false; syncLimitPoll(); return; }
@@ -1550,7 +1586,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
 
   // A command that was running when the last server stopped never reported its end: it did not survive, and its card must not spin.
   for (const orphan of retainedEvents().filter(event => event.kind === 'shell' && event.phase === 'start' && !events.some(item => item.kind === 'shell' && item.phase === 'end' && item.id === event.id))) emit({ kind: 'shell', phase: 'end', id: orphan.id, status: 'interrupted', exitCode: null, signal: null, ms: null, stdout: '', stderr: '' });
-  await saveMeta(); setStatus();
+  await saveMeta(); setStatus(); syncHeldPoll();
   if (handed) await takeOver(handed);
   await refreshCache();
   // The agent a stopped server left running in the pty-host: attached again with the turn, approvals and background tasks it had.
@@ -1617,7 +1653,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
         liveTasks: state.liveTasks, foregroundTasks: [...foregroundTasks], protocol: protocol?.snapshot() };
       proc.detach();
       closed = true; child = null; protocol = null; unsubscribeSpend?.();
-      clearTimeout(idleTimer); clearTimeout(activityTimer); clearTimeout(publishTimer); clearTimeout(cacheLater); clearInterval(limitTimer); stopIdleCompact(); stopCursorStorePoll();
+      clearTimeout(idleTimer); clearTimeout(activityTimer); clearTimeout(publishTimer); clearTimeout(cacheLater); clearInterval(limitTimer); clearInterval(heldTimer); stopIdleCompact(); stopCursorStorePoll();
       await worktreeChain.catch(() => {});
       await writing.catch(() => {});
       await saveMeta().catch(() => {});
@@ -1716,6 +1752,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
         const hit = limitStep(limitCost(), hasWindowRule() ? await readLimitWindows(true) : null);
         if (hit) stopByLimit(hit, { live: false });
         syncLimitPoll(); publish(); await saveMeta();
+        void flushHeld();
       }
       const { limit, limitOptions: options } = shown();
       return { limit, options };
@@ -1916,7 +1953,16 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
         }
         return { steered: true };
       }
-      await assertLimit();
+      const hit = await assertLimit();
+      // Only the user's own plain message waits: another agent's or ADE's own text, a slash command or a plugin prompt must not be re-sent joined with it or as the user's words.
+      const mayHold = !(meta.role === 'runner' || by || idle || typeof prompt === 'string' || text.startsWith('/'));
+      if (hit && !mayHold) throw limitFault(hit);
+      // Messages still wait from a limit that has cleared since: this one goes after them, so they all go out now, in order.
+      if (hit || (limitHeld.length && mayHold && !turnOpen)) {
+        const held = holdForLimit(hit, { text, images, previews, clientMessageId });
+        if (!hit) await flushHeld();
+        return held;
+      }
       if (turnOpen) throw fault('CHAT_BUSY', '이전 응답이 끝난 뒤 보내세요.', 409);
       if (meta.modelSwap) await chatApi.settleModel();
       state.error = null; turnOpen = true; reopened = false; turnSeq += 1; sawHeaders = false; stopIdleCompact();
@@ -2383,6 +2429,9 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
     // Esc on a queued steering message: the CLI withdraws it if the running turn has not taken it in yet (cancel_async_message).
     async cancelSteer() {
       live();
+      // A message held for a limit comes back first (↑): the rule stays, the text returns to the input box.
+      const heldItem = limitHeld.pop();
+      if (heldItem) { saveHeld(); syncHeldPoll(); emit({ kind: 'steer', phase: 'cancelled', uuid: heldItem.uuid, text: heldItem.text }); return true; }
       if (!state.capabilities.cancelSteer) throw fault('CHAT_UNSUPPORTED', state.capabilities.limitations.cancelSteer, 409);
       const uuid = [...steers.keys()].at(-1), item = steers.get(uuid);
       if (!item || !child) return false;
@@ -2400,7 +2449,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
       if (turnOpen || approvals.size) throw fault('CHAT_BUSY', '응답이 끝난 뒤 새 대화를 시작할 수 있습니다.', 409);
       if (state.liveTasks.length && !force) throw fault('CHAT_BACKGROUND', '백그라운드 작업이 실행 중입니다. 새 대화를 시작하면 종료됩니다.', 409);
       const previousCostUsd = state.costUsd;
-      if (state.sessionId && !swap) await seedChat({ directory, id: randomUUID(), events: retainedEvents(), meta: { ...snapshotMeta(), limit: undefined, busTag: undefined, tagIn: undefined, tagSent: undefined, packPrompt: undefined, primerDue: undefined, role: undefined, orch: undefined }, preserveCost: Boolean(claudeUsage) });
+      if (state.sessionId && !swap) await seedChat({ directory, id: randomUUID(), events: retainedEvents(), meta: { ...snapshotMeta(), limit: undefined, limitHeld: undefined, busTag: undefined, tagIn: undefined, tagSent: undefined, packPrompt: undefined, primerDue: undefined, role: undefined, orch: undefined }, preserveCost: Boolean(claudeUsage) });
       restart();
       meta.resumeAt = undefined; meta.fork = false;
       clearApprovals(); dropSteers(false); turnOpen = false; meta.sessionId = undefined; meta.tagSent = undefined; meta.sessionAllow = undefined; meta.allowTools = undefined; meta.costBase = 0; if (meta.limit?.stop) delete meta.limit.stop; state.sessionId = null; state.costUsd = agent === 'claude' ? 0 : null; state.contextTokens = 0; state.tokens = zero(); resetLive(); state.turns = 0; state.durationMs = 0;
@@ -2429,7 +2478,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
     async close({ forget = false, archiveAs } = {}) {
       if (closed) return;
       await endShells();
-      closed = true; unsubscribeSpend?.(); clearTimeout(idleTimer); clearTimeout(activityTimer); clearTimeout(publishTimer); clearTimeout(cacheLater); clearInterval(limitTimer); stopIdleCompact(); stopCursorStorePoll();
+      closed = true; unsubscribeSpend?.(); clearTimeout(idleTimer); clearTimeout(activityTimer); clearTimeout(publishTimer); clearTimeout(cacheLater); clearInterval(limitTimer); clearInterval(heldTimer); stopIdleCompact(); stopCursorStorePoll();
       if (agent === 'codex') dropSteers();
       if (child) {
         const proc = dropChild(); setTimeout(() => { if (proc.exitCode === null) proc.kill('SIGKILL'); }, 3000).unref();

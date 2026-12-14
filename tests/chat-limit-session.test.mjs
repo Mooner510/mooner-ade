@@ -28,15 +28,18 @@ test('a cost limit stops the chat when the turn brings the cost over it, compact
   assert.equal(chat.session.state().limit.stop, '비용 $0.01');
   assert.equal(events.filter(event => event.kind === 'compact').length, 1, 'compacted once, and not stopped again by its own cost');
   assert.ok(events.some(event => event.kind === 'compact') && stops[0].seq < events.find(event => event.kind === 'compact').seq);
-  await refused(chat.session.send('again'));
+  assert.equal((await chat.session.send('again')).held, true, 'a send past the rule waits instead of failing');
+  assert.equal(events.filter(event => event.kind === 'steer' && event.phase === 'queued' && event.held).length, 1, 'shown as a waiting steering message');
   assert.equal(events.filter(event => event.kind === 'user').length, 2, 'only hello and the automatic /compact');
   assert.equal(events.filter(event => event.kind === 'compact').length, 1, 'a refused send does not compact again');
   // The stop and the rule are part of the chat: they survive a reopen, and the thread shows the line again from the stored events.
   const again = await chat.reopen();
   assert.equal(again.state().limit.stop, '비용 $0.01');
   assert.deepEqual(fromReplay(again.replay(), 0).items.filter(item => item.kind === 'note' && item.text.includes('제한 규칙')).map(item => item.text), ['제한 규칙(비용 $0.01)에 따라 중지되었습니다']);
-  await again.setLimit({ cost: 5 });
+  await again.setLimit({ cost: 5 }); // the waiting message (kept across the reopen) goes out by itself
   assert.equal(again.state().limit.stop, null);
+  await until(() => events.some(event => event.kind === 'user' && event.text === 'again') && again.state().status === 'idle');
+  assert.ok(events.some(event => event.kind === 'steer' && event.phase === 'cancelled' && event.text === 'again' && event.resent), 'the waiting bubble gives way to the real message');
   await again.send('go on'); await until(() => again.state().status === 'idle');
   assert.ok(events.some(event => event.kind === 'user' && event.text === 'go on'));
   await again.setLimit(null);
@@ -71,12 +74,13 @@ test('a usage limit is read while the turn runs: it interrupts the turn like the
   assert.ok(forced.every(value => value === true), 'every read asks for a fresh one (usage.js still serves its cache inside its own gap)');
   assert.equal(compacts(), 1, 'the automatic compact (the fake CLI just answers it) ran once, after the interrupted turn');
   const sends = reads;
-  await refused(session.send('again'));
+  assert.equal((await session.send('again')).held, true);
   assert.equal(compacts(), 1);
   assert.equal(reads, sends + 1, 'a send reads the window once');
-  percent = 40; // the window reset
-  await session.send('after reset'); await until(() => session.state().status === 'idle');
+  percent = 40; // the window reset: the poll sees it and the waiting message restarts the chat by itself
+  await until(() => events.some(event => event.kind === 'user' && event.text === 'again') && session.state().status === 'idle');
   assert.equal(session.state().limit.stop, null);
+  await session.send('after reset'); await until(() => session.state().status === 'idle');
   assert.ok(events.some(event => event.kind === 'user' && event.text === 'after reset'));
 });
 
@@ -89,10 +93,11 @@ test('a share limit measures the rise since it was set, and starts over when the
   await session.send('fine'); await until(() => session.state().status === 'idle');
   assert.equal(session.state().limit.now.share, 4);
   reading = { percent: 45, resetsAt: 9e12 };
-  await refused(session.send('over'));
+  assert.equal((await session.send('over')).held, true);
   assert.equal(session.state().limit.stop, '주간 할당 5%');
   reading = { percent: 7, resetsAt: 9e12 + 7 * 86_400_000 }; // reset: the next reading is the new baseline
-  await session.send('new window'); await until(() => session.state().status === 'idle');
+  await session.send('new window'); await until(() => session.state().status === 'idle'); // goes out after the waiting message, joined with it, in order
+  assert.ok(chat.events.some(event => event.kind === 'user' && event.text === 'over\n\nnew window'));
   assert.equal(session.state().limit.stop, null);
   assert.equal(session.state().limit.now.share, 0);
 });
@@ -103,4 +108,18 @@ test('a limit the chat cannot measure is refused: plan windows on an API key', a
   await assert.rejects(key.session.setLimit({ usage: { window: 'session', percent: 50 } }), error => error.code === 'INVALID_INPUT');
   await key.session.setLimit({ cost: 1 });
   assert.equal(key.session.state().limit.cost, 1);
+});
+
+test('what is not the user\'s plain message is refused while a rule is reached, and a waiting message can be taken back', async t => {
+  const chat = await open(t, 'fake-claude-compact-stream.mjs'), { session, events } = chat;
+  await session.setLimit({ cost: 0.01 });
+  await session.send('hello'); await until(() => session.state().status === 'idle');
+  await refused(session.send('/compact'));
+  await refused(session.send('from a plugin', [], { by: 'plugin' }));
+  assert.equal((await session.send('mine')).held, true);
+  assert.equal(await session.cancelSteer(), true, 'the waiting message comes back (↑)');
+  assert.ok(events.some(event => event.kind === 'steer' && event.phase === 'cancelled' && event.text === 'mine' && !event.resent));
+  await session.setLimit({ cost: 5 });
+  await new Promise(resolve => setTimeout(resolve, 100));
+  assert.ok(!events.some(event => event.kind === 'user' && event.text === 'mine'), 'a taken-back message is not sent');
 });
