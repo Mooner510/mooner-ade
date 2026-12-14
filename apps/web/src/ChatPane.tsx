@@ -208,7 +208,7 @@ function ModelsModal({ current, agent, fallback, aliases, settings, onSettingsCh
   const [query, setQuery] = useState('');
   useEffect(() => { search.current?.focus(); }, []);
   // Read fresh each time the window opens; a remote device shows the list it kept meanwhile and redraws only when the answer changed.
-  useEffect(() => { void cachedCall('chat/model-catalog', { projectId, agent, ...(id ? { id } : {}) }, { agent }).then((result: any) => setCatalog(previous => result?.catalog === undefined ? [] : previous === result.catalog ? previous : result.catalog), () => setCatalog(previous => previous ?? [])); }, [projectId, agent, id]);
+  useEffect(() => { void cachedCall('chat/model-catalog', { projectId, agent, ...(agent === 'codex' ? { refresh: true } : {}), ...(id ? { id } : {}) }, { agent }).then((result: any) => setCatalog(previous => result?.catalog === undefined ? [] : previous === result.catalog ? previous : result.catalog), () => setCatalog(previous => previous ?? [])); }, [projectId, agent, id]);
   const rows = useMemo(() => modelRows(catalog?.length ? catalog : fallback, aliases), [catalog, fallback, aliases]);
   const defaultQuick = useMemo(() => new Set(modelQuickDefaults(rows, agent).map(row => row.value)), [rows, agent]);
   const pins = settings.chatModelPins[agent] ?? [];

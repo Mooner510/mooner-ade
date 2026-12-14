@@ -1250,6 +1250,18 @@ function applyMcpServers() {
   mcpGateway.sync(agentMcpServerList());
 }
 const agentModelProbes = new Map();
+// Which CLI build a probe would start: the real file behind the first `name` on PATH and its mtime. An update swaps the file (or the symlink target),
+// so the stamp changes and the cached model list is dropped at once instead of waiting out the TTL.
+const MODEL_PROBE_TTL = 5 * 60_000;
+function cliStamp(agent, env) {
+  try {
+    for (const dir of String(env?.PATH ?? process.env.PATH ?? '').split(path.delimiter)) for (const name of process.platform === 'win32' ? [`${agent}.exe`, `${agent}.cmd`] : [agent]) {
+      const file = path.join(dir, name);
+      if (dir && fsSync.existsSync(file)) { const real = fsSync.realpathSync(file); return `${real}:${fsSync.statSync(real).mtimeMs}`; }
+    }
+  } catch {}
+  return '';
+}
 const cursorModels = createCursorModelCache({ file: path.join(dataRoot, 'cursor-models.json') });
 await cursorModels.load();
 const grokModels = createCursorModelCache({ file: path.join(dataRoot, 'grok-models.json') });
@@ -2419,9 +2431,9 @@ async function route(action, input, project, plugin = null) {
           const listed = await grokModelsAnswer(project, input);
           if (listed) return listed;
         }
-        const key = JSON.stringify([agent, workspace.root, pluginEnv().CODEX_HOME ?? '', pluginEnv().CURSOR_CONFIG_DIR ?? '', agentKeys.signature(agent)]);
+        const key = JSON.stringify([agent, workspace.root, pluginEnv().CODEX_HOME ?? '', pluginEnv().CURSOR_CONFIG_DIR ?? '', agentKeys.signature(agent), cliStamp(agent, chatEnv(agent)())]);
         let cached = agentModelProbes.get(key);
-        if (!cached || input.refresh === true || Date.now() - cached.at > 3_600_000) {
+        if (!cached || input.refresh === true || Date.now() - cached.at > MODEL_PROBE_TTL) {
           cached = { at: Date.now(), promise: probeAgentModels({ agent, cwd: workspace.root, env: chatEnv(agent), executableArgs: chatArgs(agent) }) };
           agentModelProbes.set(key, cached);
           cached.promise.catch(() => { if (agentModelProbes.get(key) === cached) agentModelProbes.delete(key); });
