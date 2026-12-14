@@ -416,7 +416,8 @@ test('a script\'s result rules: a line in its output asks the user, an exit code
   const end = async command => { const started = await executor.start(command.id); return until(async () => { const run = await store.run(command.id, started.id); return run?.status !== 'running' && run; }); };
   const warned = await end(await make('warn', 'echo "WARN: 오래된 키"'));
   assert.equal(warned.status, 'done'); assert.equal(warned.result.outcome, 'attention'); assert.equal(warned.result.ask, '경고를 보고 다시 돌릴까요?'); assert.equal(warned.result.actions[0].commandId, other.id);
-  assert.ok(notices.some(notice => notice.status === 'attention' && notice.body === '경고를 보고 다시 돌릴까요?'));
+  // The run reads as ended as soon as it is stored; its notice is sent right after, so wait for it instead of asserting at once.
+  await until(() => notices.some(notice => notice.status === 'attention' && notice.body === '경고를 보고 다시 돌릴까요?'));
   assert.ok((await executor.inbox()).items.some(item => item.run.id === warned.id), 'the question waits in the inbox');
   assert.equal((await executor.decide(warned.commandId, warned.id, { dismiss: true })).run, null, 'a script\'s question is closed without a chat');
   const three = await end(await make('three', 'exit 3'));
