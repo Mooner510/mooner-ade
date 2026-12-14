@@ -41,7 +41,7 @@ import { caretEdges } from './caret-lines';
 import { modeIcons as MODE_ICONS, type BlockedAction, agentsOf, keepAgents, isAgentTool, planSections, type AgentStatus, type SubAgent, autoDenial, chatKey, processGroups, toolRuns, isStub, prependPage, type ProcessGroup, type ToolRun, ro, withSettingChange, hasStarted, pickGreeting, comboOf, showCombo, compact, contextEnds, contextGauge, contextPendingText, contextPercent, contextReported, contextWindow, cursorSettingName, effortLabel, effortLevel, effortStyle, efforts, emptyView, enqueueSendNow, fromReplay, cursorModelGroups, displayCost, displayModel, isChatSlashCommand, isCursorEffort, isCursorMax, isCursorSwitch, lastIndexWhere, maxOffValue, maxOnValue, maxSelected, modelProvider, modelAppearance, modelQuickDefaults, modelQuickRows, modelRows, modelValue, parseChatSlashCommand, permissionLabel, permissionModeColor, reduce, shortModel, dollars, duration, briefDuration,toolLabel, toolSummary, toolInputFields, awaitingTools, webSearchResult, lineChanges, relativePath, mcpTool, artifactsOf, turnAllowsMessageActions, turnDoneParts, turnTokenRows, type TurnDone, type Tokens, type Approval, type AssistantItem, type ToolResultValue, type Block, type CatalogModel, type ChatState, type ChatView, type Item, type SettingsChange, type Tone, type UsageSnap, planFile, planVerdict, approvalAgents, isHandoffWait, shownModes, planApprovals, baseCatalog, type PlanHandoff } from './chat-model';
 import { dropOptimistic, mergeOptimistic, optimisticKeys, optimisticPatch, optimisticSettled, withOptimistic, type Optimistic } from './chat-optimistic';
 import { copyText, toastAttached } from './toast';
-import { MAX_CHAT_IMAGES, REMOTE_IMAGE_BYTES, prepareChatImage } from './image-fit';
+import { MAX_CHAT_IMAGES, REMOTE_IMAGE_BYTES, prepareChatImage, chatThumbnail } from './image-fit';
 import { originalOf, rememberOriginal } from './sent-originals';
 import { UserMessageBubble } from './user-message-bubble';
 import { Dropdown, Modal, ModelLabel } from './views';
@@ -1167,19 +1167,6 @@ const fileData = (file: File) => new Promise<Attachment>((resolve, reject) => {
   reader.onerror = () => reject(reader.error); reader.readAsDataURL(file);
 });
 
-// The thread shows these instead of the full images (which only go to the agent): small JPEGs that fit the event log. Failure just means no preview.
-const thumbnail = (url: string) => new Promise<string | null>(resolve => {
-  const image = new Image();
-  image.onload = () => {
-    const scale = Math.min(1, 640 / Math.max(image.naturalWidth, image.naturalHeight)), canvas = document.createElement('canvas');
-    canvas.width = Math.max(1, Math.round(image.naturalWidth * scale)); canvas.height = Math.max(1, Math.round(image.naturalHeight * scale));
-    const draw = canvas.getContext('2d'); if (!draw) return resolve(null);
-    draw.fillStyle = '#fff'; draw.fillRect(0, 0, canvas.width, canvas.height); draw.drawImage(image, 0, 0, canvas.width, canvas.height);
-    const out = canvas.toDataURL('image/jpeg', 0.6); resolve(out.length <= 150_000 ? out : null);
-  };
-  image.onerror = () => resolve(null); image.src = url;
-});
-
 // Images of a sent message: thumbnails that open large, or just the count when the thread came from somewhere that kept no pictures.
 function UserImages({ previews, count }: { previews?: string[]; count: number }) {
   const media = useMediaMenu();
@@ -1778,7 +1765,7 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
     const pendingId = clientMessageId ?? crypto.randomUUID();
     apply(view => reduce(view, { kind: 'pending', action: steer ? 'steer' : 'user', id: pendingId, text: message, images: attachments.length, previews: attachments.map(item => item.url) }));
     try {
-      const thumbs = await Promise.all(attachments.map(item => thumbnail(item.url)));
+      const thumbs = await Promise.all(attachments.map(item => chatThumbnail(item.url)));
       const previews = thumbs.filter((url): url is string => url !== null);
       thumbs.forEach((url, index) => { if (url) rememberOriginal(url, attachments[index].url); });
       const sent = await ctx.call<{ steered?: boolean }>('chat/send', { id, text: message, steer, clientMessageId, interactiveUi: ctx.settings.interactiveUi, worktreeGuide: ctx.settings.worktreeGuide, artifact: ctx.settings.artifactAlways, images: attachments.map(({ mime, data }) => ({ mime, data })), previews: previews.length === attachments.length ? previews : [] });

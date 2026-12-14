@@ -2,6 +2,7 @@
 // scheduler plugin (an agent's MCP tools) and, read and run only, an installed plugin (plugin API v4). Who asked decides who saved a Command (`by`),
 // which matters for Bypass (model.js). `caller` is how a running `ade` step proves itself to the built-in ADE control and agent bus plugins.
 import { fault, text } from '../files.js';
+import { MAX_CHAT_IMAGES, MAX_IMAGE_BASE64, MAX_PREVIEW_CHARS } from '../image-limit.js';
 import { describeCron, localZone, nextRuns, validZone } from './cron.js';
 import { STARTER } from './inline.js';
 import { josa } from './josa.js';
@@ -17,6 +18,7 @@ const VIEWS = ['digest', 'tail', 'grep'];
 const sameCommand = command => String(command).trim().replace(/\s+/g, ' ');
 const object = value => value && typeof value === 'object' && !Array.isArray(value) ? value : {};
 // What a plugin the user installed may do (plugin API v4 workspace requests): read and run, never change a Command.
+const IMAGE_MIMES = ['image/png', 'image/jpeg', 'image/gif', 'image/webp'];
 export const PLUGIN_ACTIONS = new Set(['sched/list', 'sched/run', 'sched/stop', 'sched/runs', 'sched/instances', 'sched/run-log']);
 
 export function createSchedRoutes({ store, executor, engine = null, inline = null, site = null, host = {}, now = Date.now }) {
@@ -201,7 +203,11 @@ export function createSchedRoutes({ store, executor, engine = null, inline = nul
         const option = input.option === undefined || input.option === null ? undefined : Number(input.option);
         if (option !== undefined && (!Number.isInteger(option) || option < 0)) throw fault('INVALID_INPUT', '선택지 번호가 올바르지 않습니다.');
         if (input.text !== undefined && (typeof input.text !== 'string' || input.text.length > 4000)) throw fault('INVALID_INPUT', '요청은 4000자까지 쓸 수 있습니다.');
-        return executor.decide(id(input.id), id(input.runId, '실행'), { option, text: input.text, dismiss: input.dismiss === true }, { trigger: triggerOf(plugin) });
+        // Pictures the person attached in the report's composer: the same limits as a chat message (index.js chat/send).
+        const images = Array.isArray(input.images) ? input.images : [];
+        if (images.length > MAX_CHAT_IMAGES || images.some(image => !image || !IMAGE_MIMES.includes(image.mime) || typeof image.data !== 'string' || image.data.length > MAX_IMAGE_BASE64 || !/^[A-Za-z0-9+/=]+$/.test(image.data))) throw fault('INVALID_INPUT', `이미지는 ${MAX_CHAT_IMAGES}장까지 붙일 수 있습니다.`);
+        const previews = (Array.isArray(input.previews) ? input.previews : []).slice(0, images.length).filter(url => typeof url === 'string' && url.length <= MAX_PREVIEW_CHARS && /^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(url));
+        return executor.decide(id(input.id), id(input.runId, '실행'), { option, text: input.text, dismiss: input.dismiss === true, images: images.map(({ mime, data }) => ({ mime, data })), previews }, { trigger: triggerOf(plugin) });
       }
       // What waits for the person to decide, across every Command.
       case 'sched/inbox': return executor.inbox();

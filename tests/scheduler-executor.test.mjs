@@ -197,7 +197,7 @@ function chatSetup(t, reply = () => 'all good') {
     chat.storedEvents = () => chat.events;
     chat.interrupt = async () => { chat.status = 'idle'; };
     chat.send = async (text, files, options) => {
-      chat.sent.push({ text, by: options?.by }); chat.status = 'working';
+      chat.sent.push({ text, by: options?.by, ...(files?.length && { images: files }) }); chat.status = 'working';
       setTimeout(() => {
         chat.events.push({ kind: 'message', role: 'assistant', at: 1, blocks: [{ type: 'text', text: reply(chat) }] });
         chat.status = 'idle';
@@ -326,11 +326,28 @@ test('a question goes to the inbox; an option or a request goes on in the same c
   assert.match(opened.at(-1).sent[0].text, /이렇게 요청했습니다\.\n\n받는 사람에 팀장님도 넣어 주세요/);
   assert.equal((await store.run(command.id, third.id)).decided.text, '받는 사람에 팀장님도 넣어 주세요');
 
+  // The conversation goes on from its last run, whether that run asked or not: a run that asked nothing, and one closed without a run. Pictures
+  // go to the chat with the words. A run that already led to another one takes nothing more.
+  const plain = await ends(rewritten);
+  assert.equal(plain.result, undefined);
+  await assert.rejects(executor.decide(command.id, plain.id, { option: 0 }), error => error.code === 'NOT_FOUND');
+  answers.push('봤습니다.');
+  const picture = { mime: 'image/png', data: 'AAAA' };
+  const { run: more } = await executor.decide(command.id, plain.id, { text: '이 화면도 봐 주세요', images: [picture], previews: ['data:image/jpeg;base64,AAAA'] });
+  await ends(more);
+  assert.equal(more.from, plain.id); assert.deepEqual(opened.at(-1).sent[0].images, [picture]);
+  assert.deepEqual([(await store.run(command.id, plain.id)).decided.runId, (await store.run(command.id, plain.id)).decided.images], [more.id, 1]);
+  await assert.rejects(executor.decide(command.id, plain.id, { text: '한 번 더' }), error => error.code === 'DECIDED');
+  answers.push('이어서 했습니다.');
+  const { run: afterClose } = await executor.decide(command.id, second.id, { text: '보류했던 것, 지금 보내 주세요' });
+  await ends(afterClose);
+  assert.equal((await store.run(command.id, second.id)).decided.runId, afterClose.id);
+
   // "확인 필요" with nothing to decide reads as done: no inbox, no mark, no notice of its own.
   answers.push('변화 없음\n```ade-result\n{"outcome": "attention", "title": "할 일 16건, 변화 없음"}\n```');
   const quiet = await ends(await executor.start(command.id));
   assert.deepEqual(quiet.result, { outcome: 'done', title: '할 일 16건, 변화 없음' });
-  await assert.rejects(executor.decide(command.id, quiet.id, { text: 'x' }), error => error.code === 'NOT_FOUND');
+  await assert.rejects(executor.decide(command.id, quiet.id, { option: 0 }), error => error.code === 'NOT_FOUND'); // nothing to pick (what the person writes still goes on, above)
   summary = (await executor.summary())[command.id];
   assert.deepEqual([summary.unseen, summary.last.outcome, summary.last.title, summary.last.ask], [undefined, 'done', '할 일 16건, 변화 없음', undefined]);
 });

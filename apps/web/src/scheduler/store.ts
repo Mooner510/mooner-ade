@@ -51,7 +51,7 @@ export type Outcome = 'done' | 'failed' | 'attention';
 export type RunAction = { label: string; commandId?: string; shell?: string; prompt?: string };
 export type RunOption = { label: string; reply?: string; recommended?: boolean; dismiss?: boolean };
 export type RunResult = { outcome: Outcome; title?: string; summary?: string; ask?: string; options?: RunOption[]; actions?: RunAction[] };
-export type Decided = { at: number; runId?: string; option?: number; label?: string; text?: string; dismissed?: boolean };
+export type Decided = { at: number; runId?: string; option?: number; label?: string; text?: string; images?: number; dismissed?: boolean };
 export type RunStatus = 'running' | 'done' | 'failed' | 'timeout' | 'stopped' | 'skipped' | 'interrupted';
 export type Run = {
   id: string; commandId: string; kind: SchedKind; trigger: string; status: RunStatus; startedAt: number; endedAt?: number; exitCode?: number | null; error?: string; reason?: string;

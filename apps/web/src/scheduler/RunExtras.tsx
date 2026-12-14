@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState, type DragEvent } from 'react';
 import { api } from '../api';
 import { isRemote } from '../transport';
 import { errorText } from '../errors';
+import { ExternalLink } from '../ExternalLink';
 import { Icon, type IconName } from '../Icon';
 import { Markdown } from '../Markdown';
 import { copyText } from '../toast';
@@ -172,7 +173,7 @@ export function Jobs({ command, data, onSelect }: { command: Command; data: Retu
         <small className="sched-job-id">{job.id}</small>
       </div>
       {job.task.action && <p className="sched-job-action">{job.task.action}</p>}
-      {job.task.sources?.length ? <p className="sched-job-sources">{job.task.sources.map((source, index) => source.url ? <a key={index} href={source.url} target="_blank" rel="noreferrer">{source.label}</a> : <span key={index}>{source.label}</span>)}</p> : null}
+      {job.task.sources?.length ? <p className="sched-job-sources">{job.task.sources.map((source, index) => source.url ? <ExternalLink key={index} href={source.url}>{source.label}</ExternalLink> : <span key={index}>{source.label}</span>)}</p> : null}
       {job.blocked.length > 0 && <small className="sched-job-note">먼저 끝나야 함: {job.blocked.join(', ')}</small>}
       {!job.current && <small className="sched-job-note">최근 보고에는 없습니다</small>}
       <div className="sched-job-foot">

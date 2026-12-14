@@ -108,3 +108,16 @@ export async function prepareChatImage(file: File, limit = MAX_IMAGE_BYTES): Pro
   const out = bytesToBase64(fitted.bytes);
   return { mime: fitted.mime, data: out, url: `data:${fitted.mime};base64,${out}`, reduced: true };
 }
+
+// The thread shows these instead of the full images (which only go to the agent): small JPEGs that fit the event log. Failure just means no preview.
+export const chatThumbnail = (url: string) => new Promise<string | null>(resolve => {
+  const image = new Image();
+  image.onload = () => {
+    const scale = Math.min(1, 640 / Math.max(image.naturalWidth, image.naturalHeight)), canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.round(image.naturalWidth * scale)); canvas.height = Math.max(1, Math.round(image.naturalHeight * scale));
+    const draw = canvas.getContext('2d'); if (!draw) return resolve(null);
+    draw.fillStyle = '#fff'; draw.fillRect(0, 0, canvas.width, canvas.height); draw.drawImage(image, 0, 0, canvas.width, canvas.height);
+    const out = canvas.toDataURL('image/jpeg', 0.6); resolve(out.length <= 150_000 ? out : null);
+  };
+  image.onerror = () => resolve(null); image.src = url;
+});

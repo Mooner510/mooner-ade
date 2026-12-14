@@ -1,8 +1,11 @@
 // The scheduler mode's screen (docs/SCHEDULER.md): with no Command picked, every Command as a card to run from; with one picked, what runs of it
 // now (each instance can be stopped), its schedules, and its runs with what each printed.
-import { lazy, Suspense, useCallback, useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { lazy, Suspense, useCallback, useContext, createContext, useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import { api, basename } from '../api';
 import { errorText } from '../errors';
+import { agentNames } from '../Editor';
+import { shortModel } from '../chat-model';
 import { Markdown } from '../Markdown';
 import { Icon, IconButton, type IconName } from '../Icon';
 import { setDrawer, useMobile } from '../mobile';
@@ -11,7 +14,9 @@ import { InlineDetail, InlineEditor } from './Inline';
 import { askConfirm, RunControl, schedReport, serviceOff, useNow } from './RunControl';
 import { ScheduleEditor } from './ScheduleEditor';
 import { Artifacts, ConfirmCards, Jobs, SessionRow, useJobs } from './RunExtras';
-import { DecisionBar, Inbox, parseReportId, ReportView, reportId, RunChip, useInbox } from './Inbox';
+import { chipSource, DecisionBar, Inbox, parseReportId, ReportView, reportId, RunChip, RunSurface, useInbox, type ReportSettings } from './Inbox';
+import { useFileChips, useLinkChips } from '../orchestration/chips';
+import { QuickInput, type QuickItem, type QuickRequest } from '../QuickInput';
 import { josa } from './josa';
 import {
   KIND_ICON, KIND_LABEL, MODE_LABEL, askOf, flattenCommands, isUnseen, markSeen, needsLook, outcomeOf, runLabel, schedCall, schedEditable, took, TRIGGER_LABEL, useRunChanges, when,
@@ -23,6 +28,9 @@ const WorkflowGraph = lazy(() => import('./WorkflowEditor').then(module => ({ de
 const loadingEditor = <p className="sched-empty" role="status">편집기를 불러오는 중…</p>;
 
 // A log as text: stderr (marked red by the server) is drawn red; a terminal's other escapes are dropped, not shown as codes.
+// The app's settings a run's words are drawn with (the chat's text size and width, its chips), for the screens deep inside.
+const SettingsContext = createContext<ReportSettings>({ interactiveUi: true, chatFileChipLabel: 'path', chatFontSize: 13, chatWidth: 'default' });
+
 function LogText({ text }: { text: string }) {
   const parts: { text: string; err: boolean }[] = [];
   let err = false;
@@ -46,7 +54,7 @@ export const newChild = (parentId: string) => dispatchEvent(new CustomEvent('ade
 export const editCommand = (id: string) => dispatchEvent(new CustomEvent('ade:sched-edit', { detail: id }));
 
 function describe(command: Command) {
-  if (command.kind === 'chat') return `${command.chat!.agent}${command.chat!.model ? ` ${command.chat!.model}` : ''}, ${MODE_LABEL[command.chat!.mode]} 모드`;
+  if (command.kind === 'chat') return `${agentNames[command.chat!.agent]}${command.chat!.model ? ` ${shortModel(command.chat!.model)}` : ''}, ${MODE_LABEL[command.chat!.mode]} 모드`;
   if (command.kind === 'ade') return `${command.ade!.steps.length}단계`;
   if (command.kind === 'workflow') return `노드 ${command.workflow!.nodes.length}개, 단계 ${command.workflow!.nodes.filter(node => node.type === 'command').length}개`;
   const spec = command.shell ?? command.service!;
@@ -100,7 +108,7 @@ function ResultCard({ command, run, commands, onSelect }: { command: Command; ru
   if (waiting) return <div className="sched-result-wrap">
     {result.title && result.ask && <p className="sched-result-title"><b>{result.title}</b>{report}</p>}
     {result.summary && <p className="sched-report-summary">{result.summary}</p>}
-    <DecisionBar command={command} run={run} commands={commands} compact />
+    <DecisionBar command={command} run={run} commands={commands} />
     {!(result.title && result.ask) && report}
   </div>;
   return <div className="sched-result" data-tone={tone}>
@@ -112,6 +120,7 @@ function ResultCard({ command, run, commands, onSelect }: { command: Command; ru
 
 // `listed`: the run as the list has it, read again on every change (a pressed action marks it), while the log is read only as the run goes on.
 function RunLog({ command, commands, listed, running, onNodes, onSelect, onBack }: { command: Command; commands: Command[]; listed: Run; running: boolean; onNodes(nodes?: Record<string, NodeRun>): void; onSelect(id: string): void; onBack(): void }) {
+  const settings = useContext(SettingsContext);
   const runId = listed.id;
   const [log, setLog] = useState<{ run: Run; output: string } | null>(null), [error, setError] = useState('');
   const box = useRef<HTMLDivElement & HTMLPreElement>(null), stick = useRef(true);
@@ -145,7 +154,7 @@ function RunLog({ command, commands, listed, running, onNodes, onSelect, onBack 
     <Artifacts command={command} run={{ ...run, ...listed }} />
     {((run.error && run.error !== run.result?.title) || run.reason || (run.note && !run.parent && !run.from)) && <p className="sched-log-note" data-tone={run.error ? 'fail' : undefined}>{run.error || run.reason || run.note}</p>}
     {run.steps && <ol className="sched-log-steps">{run.steps.map((step, index) => <li key={index} data-tone={step.status === 'failed' ? 'fail' : 'done'}><code>{step.server}.{step.tool}</code> {step.text}</li>)}</ol>}
-    {markdown ? <div ref={box} className="sched-output sched-answer" onScroll={scrolled}><Markdown text={log.output} assistantReply /></div>
+    {markdown ? <div ref={box} className="sched-output sched-answer" onScroll={scrolled}><RunSurface run={run} settings={settings}><Markdown text={log.output} assistantReply /></RunSurface></div>
       : <pre ref={box} className="sched-output" onScroll={scrolled}>{log.output ? <LogText text={log.output} /> : run.status === 'running' ? (run.kind === 'chat' ? 'AI 에이전트가 답을 쓰는 중…' : '출력을 기다리는 중…') : '출력이 없습니다.'}</pre>}
   </div>;
 }
@@ -321,8 +330,15 @@ function InboxPage({ onSelect }: { onSelect(id: string): void }) {
   </div>;
 }
 
-type Props = { active: boolean; state: SchedState | null; error: string; selected: string; onSelect(id: string): void; projects: string[] };
-export function SchedulerView({ active, state, error, selected, onSelect, projects }: Props) {
+type Props = { active: boolean; state: SchedState | null; error: string; selected: string; onSelect(id: string): void; projects: string[]; settings: ReportSettings; onOpenFile?(folder: string, file: string, location: { line?: number; column?: number }): Promise<void> };
+export function SchedulerView({ active, state, error, selected, onSelect, projects, settings, onOpenFile }: Props) {
+  // A link, a colour chip or a file chip in a run's words only raises an event (Markdown.tsx); this screen answers while it is in front, as a
+  // project's workspace and the orchestration screen do for theirs. Without it a click did nothing here.
+  const [quick, setQuick] = useState<{ key: number; request: QuickRequest } | null>(null);
+  const pick = useCallback((title: string, items: QuickItem[]) => new Promise<string | null>(resolve => setQuick(previous => { previous?.request.resolve(null); return { key: (previous?.key ?? 0) + 1, request: { kind: 'pick', title, items, resolve } }; })), []);
+  const front = useRef(active); front.current = active;
+  useLinkChips(() => front.current, pick);
+  useFileChips(() => front.current, chipSource, pick, schedReport, onOpenFile);
   const [creating, setCreating] = useState<{ parentId?: string } | null>(null), [editing, setEditing] = useState(''), [newInline, setNewInline] = useState(false);
   useEffect(() => {
     const open = (event: Event) => {
@@ -342,14 +358,14 @@ export function SchedulerView({ active, state, error, selected, onSelect, projec
   const inline = selected.startsWith('inline:') ? state?.inline?.find(item => item.id === selected.slice(7)) ?? null : null;
   const report = parseReportId(selected);
   const mobile = useMobile();
-  return <section className="sched-view" hidden={!active} aria-label="스케줄러" data-feedback-region="스케줄러">
+  return <SettingsContext.Provider value={settings}><section className="sched-view" hidden={!active} aria-label="스케줄러" data-feedback-region="스케줄러">
     {/* On a phone the sidebar is a drawer, and the way back to ADE (and to the other screens) is in it: this bar is what opens it. */}
     {mobile && <header className="sched-mhead">
       <IconButton icon="panelLeft" className="bar-icon mobile-menu" label="Command 목록과 모드 전환" tip="header" onClick={() => setDrawer(open => !open)} />
-      <strong className="sched-mhead-title">{command?.name ?? '스케줄러'}</strong>
+      <strong className="sched-mhead-title">{command?.name ?? (report && flat.find(item => item.command.id === report.commandId)?.command.name) ?? '스케줄러'}</strong>
     </header>}
     {!state ? <div className="sched-welcome">{error ? <p className="setting-note orch-set-error">{error}</p> : <p>불러오는 중…</p>}</div>
-      : report ? <ReportView key={selected} state={state} commandId={report.commandId} runId={report.runId} onSelect={onSelect} />
+      : report ? <ReportView key={selected} state={state} commandId={report.commandId} runId={report.runId} onSelect={onSelect} settings={settings} />
       : selected === 'inbox' ? <InboxPage onSelect={onSelect} />
       : command ? <Detail key={command.id} command={command} ancestors={ancestors} state={state} projects={projects} onSelect={onSelect} />
       : inline ? <InlineDetail key={inline.id} plugin={inline} state={state} projects={projects} onClose={() => onSelect('')} placements={<Placements kind="inline" target={inline.id} state={state} />} />
@@ -359,5 +375,6 @@ export function SchedulerView({ active, state, error, selected, onSelect, projec
       {creating && <CommandEditor command={null} projects={projects} parentId={creating.parentId} defaultRoot={creatingParent?.scope.type === 'project' ? creatingParent.scope.root : undefined} onClose={() => setCreating(null)} onSaved={saved => onSelect(saved.id)} />}
       {editingCommand && <CommandEditor command={editingCommand} projects={projects} onClose={() => setEditing('')} />}
     </Suspense>
-  </section>;
+    {quick && createPortal(<QuickInput key={quick.key} request={quick.request} onClose={() => setQuick(now => now?.key === quick.key ? null : now)} />, document.body)}
+  </section></SettingsContext.Provider>;
 }
