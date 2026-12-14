@@ -93,13 +93,14 @@ try {
     tasks: [
       { id: T1, title: '로그인 버튼 정렬', status: 'active', steps: [{ text: '원인 찾기', state: 'done' }, { text: '간격 고치기', state: 'doing' }, { text: '스크린샷', state: 'todo' }], runnerIds: [R1], reportIds: [], createdAt: now, updatedAt: now },
       { id: T2, title: '결제 화면 조사', status: 'waiting', steps: [{ text: 'API 확인', state: 'doing' }], runnerIds: [R2], reportIds: [], createdAt: now + 1, updatedAt: now + 1, blockedOn: { kind: 'user_decision', what: '테스트 키 사용', since: now } },
-      { id: T3, title: '의존성 조사', status: 'waiting', steps: [], runnerIds: [], reportIds: [], createdAt: now + 2, updatedAt: now + 2 }
+      { id: T3, title: '의존성 조사', status: 'waiting', steps: [], runnerIds: [], reportIds: [], createdAt: now + 2, updatedAt: now + 2 },
+      { id: randomUUID(), title: '빌드 경고 정리', status: 'done', steps: [{ text: '정리', state: 'done' }], runnerIds: [], reportIds: [], createdAt: now - 3600_000, updatedAt: now - 600_000, closedAt: now - 600_000, summary: '경고 12개를 없앴어요' }
     ],
     runners: [runner(R1, '정렬 러너', { taskId: T1, model: 'claude-opus-5-5' }), runner(R2, '결제 러너', { taskId: T2, model: 'claude-sonnet-5-5' }), runner(R3, '조사 러너', { state: 'parked', model: 'claude-haiku-5-5', keep: true })] };
   writeFileSync(ledgerFile, JSON.stringify(ledger));
   restart();
   const seeded = await until(async () => { const board = await call('orch/board', { id: orch.id }); return board.runners?.length === 3 ? board : null; }, 60000);
-  check('S1 the server reads the seeded board back', seeded && seeded.tasks.length, 3);
+  check('S1 the server reads the seeded board back', seeded && seeded.tasks.length, 4);
   // The view is chosen fresh: the canvas as the last pick, the stage never opened by itself yet.
   await c.ev(`localStorage.setItem('ade.orch.view', 'space'); localStorage.removeItem('ade.orch.stage-seen'); localStorage.setItem('ade.orch.seen.${orch.id}', JSON.stringify({ base: ${Date.now()}, at: {} })); return 1`);
   await c.ev('location.reload(); return 1').catch(() => {});
@@ -117,6 +118,9 @@ try {
   check('F1 the stage draws the orchestrator and every runner in the canvas\'s states', await until(() => frame.ev(`const u = [...document.querySelectorAll('.st-unit')]; return u.length === 4 ? u.map(el => el.dataset.id === 'orch' ? 'orch' : el.dataset.state + (el.dataset.parked === '1' ? ':parked' : '')).sort() : null`)), ['idle:parked', 'need', 'orch', 'wait'].sort());
   check('F2 a runner shows its piece of work, its steps and its question; the bar counts', await frame.ev(`const by = s => [...document.querySelectorAll('.st-unit')].find(el => el.dataset.state === s); return [by('wait').querySelector('.st-title').textContent, by('wait').querySelector('.st-feet').textContent.includes('1/3'), by('need').querySelector('.st-say')?.textContent, /확인 필요 1/.test(document.querySelector('.st-bar').textContent)]`), ['로그인 버튼 정렬', true, '결제 API를 테스트 키로 불러도 될까요?', true]);
   check('F3 the orchestrator speaks the last answer', await until(() => frame.ev(`return document.querySelector('.st-speech .st-answer')?.textContent.includes('정렬 러너에게') || null`)), true);
+  check('F5 the wall board lists the work by column, the ended one under 끝남', await frame.ev(`const cols = [...document.querySelectorAll('.sc-col')].map(c => c.textContent); return [document.querySelectorAll('.sc-note').length >= 4, cols.some(t => t.includes('끝남') && t.includes('빌드 경고 정리')), /오늘 끝남 1/.test(document.querySelector('.st-bar').textContent)]`), [true, true, true]);
+  check('F6 a desk shows its model and since when; free desks show the room left', await frame.ev(`const d = document.querySelector('.st-unit[data-state="wait"]'); return [/Opus 5\.5/.test(d.textContent), !!d.querySelector('[data-since]'), document.querySelectorAll('.sc-empty').length > 0]`), [true, true, true]);
+  check('F7 no seam: the stage runs on under the composer (no band of another colour)', await c.ev(`const f = document.querySelector('.orch:not([hidden]) .orch-stage iframe').getBoundingClientRect(), t = document.querySelector('.orch:not([hidden]) .orch-talk').getBoundingClientRect(); return f.bottom >= t.bottom - 2 && f.top < t.top`), true);
   check('F4 the frame has no network: fetch is refused by its policy', await frame.ev(`try { await fetch('/api/orch/state'); return 'reached'; } catch { return 'refused'; }`), 'refused');
   await c.shot('orchestration-stage');
 

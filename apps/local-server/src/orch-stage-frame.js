@@ -17,7 +17,7 @@ function runtime(bridgeVersion) {
   const emit = (type, data) => { last.set(type, data); for (const fn of listeners.get(type) ?? []) { try { fn(data); } catch (error) { console.error(error); } } };
   window.ade = Object.freeze({
     bridge: bridgeVersion,
-    // `on('board' | 'stream' | 'events' | 'focus' | 'theme' | 'visible', fn)`; a listener added late hears the last value at once (not for `events`).
+    // `on('board' | 'stream' | 'events' | 'focus' | 'inset' | 'theme' | 'visible', fn)`; a listener added late hears the last value at once (not for `events`).
     on(type, fn) {
       if (typeof fn !== 'function') return () => {};
       if (!listeners.has(type)) listeners.set(type, new Set());
@@ -63,7 +63,7 @@ function runtime(bridgeVersion) {
       for (const file of [...scripts, entry].filter(Boolean)) { const el = document.createElement('script'); el.textContent = `${file.text}\n//# sourceURL=stage/${file.path}`; document.body.append(el); }
       post({ type: 'ready', bridge: bridgeVersion });
     } else if (data.type === 'theme') applyTheme(data.theme);
-    else if (['board', 'stream', 'events', 'focus', 'visible'].includes(data.type)) emit(data.type, data.value);
+    else if (['board', 'stream', 'events', 'focus', 'visible', 'inset'].includes(data.type)) emit(data.type, data.value);
   });
   post({ type: 'boot', bridge: bridgeVersion });
 }

@@ -130,6 +130,22 @@ export const PluginStage = memo(function PluginStage(props: Props) {
     const timer = window.setTimeout(() => { void Promise.allSettled(drawers().flatMap(drawer => drawer.getAnimations({ subtree: false }).map(item => item.finished))).then(tell); }, 50);
     return () => { gone = true; window.clearTimeout(timer); };
   }, [ready, focused, post]);
+  // How much of the stage's bottom the composer covers (the stage runs on under it): told at once and whenever either changes size.
+  useEffect(() => {
+    if (!ready) return;
+    const host = frame.current, talk = host?.closest('.orch-body')?.querySelector<HTMLElement>('.orch-talk');
+    if (!host || !talk) return;
+    let last = -1;
+    const tell = () => {
+      const box = host.getBoundingClientRect(), dock = talk.getBoundingClientRect();
+      const bottom = dock.height ? Math.max(0, Math.round(box.bottom - dock.top)) : 0;
+      if (bottom !== last) { last = bottom; post('inset', { value: { bottom } }); }
+    };
+    tell();
+    const observer = new ResizeObserver(tell);
+    observer.observe(host); observer.observe(talk);
+    return () => observer.disconnect();
+  }, [ready, post]);
   // A theme change reaches the stage at once.
   useEffect(() => {
     if (!ready) return;

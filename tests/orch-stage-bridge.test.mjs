@@ -34,12 +34,18 @@ function view(shown, asks = []) {
 test('runners carry the canvas states, their task, steps, line, model family; asks without a runner go to the orchestrator', () => {
   const shown = board(), asks = [{ id: 'k1', runnerId: 'r2', taskId: 't2', at: 1 }, { id: 'k2', runnerId: null, at: 1 }], { topics, turns } = view(shown, asks);
   const out = stageBoard(orch, shown, topics, turns, 4);
-  assert.deepEqual(out.orchestrator, { id: 'o', name: '메인', agent: 'claude', family: 'fable', model: 'claude-fable-5-2', status: 'working' });
+  assert.deepEqual(out.orchestrator, { id: 'o', name: '메인', agent: 'claude', family: 'fable', model: 'claude-fable-5-2', status: 'working', label: 'Fable 5.2', effort: null });
   const [r1, r2] = out.runners;
   assert.equal(r1.family, 'opus'); assert.equal(r2.family, 'sol');
   assert.deepEqual(r1.task, { id: 't1', title: '작업 t1' });
   assert.deepEqual(r1.steps, { done: 1, total: 2 });
   assert.equal(r1.line, '파일 읽는 중');
+  // What a desk shows besides: the model as people read it, since when, its project (a folder name, never the path).
+  assert.equal(r1.label, 'Opus 5.5'); assert.equal(r1.since, 1); assert.equal(r1.project, 'r1'); assert.equal(r1.subagents, 0);
+  // The board on the wall: the open tasks, the one waiting for the user marked, and what happened lately.
+  assert.deepEqual(out.tasks.map(t => [t.id, t.state]).sort(), [['t1', 'active'], ['t2', 'need']]);
+  assert.equal(out.counts.done, 0);
+  assert.deepEqual(out.log, []);
   assert.equal(r2.state, 'need');
   assert.equal(r2.ask, '어느 쪽으로 갈까요?');
   assert.deepEqual(out.asks.map(ask => ask.text), ['배포해도 될까요?']);
