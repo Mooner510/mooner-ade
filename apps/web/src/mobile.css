@@ -179,6 +179,8 @@
   /* The one-line composer folds the foot with display:contents and then clips whatever does not fit. On a phone that ate the Effort control. Keep the foot a real row under the field, and open its menus as a sheet: anchoring them to the button left a list a few pixels tall under the keyboard. */
   .chat-composer[data-compact] { flex-direction: column; align-items: stretch; }
   .chat-composer[data-compact] > .chat-foot { display: flex; flex-wrap: nowrap; width: 100%; }
+  /* style.css hides .drag-space in the one-line composer, because there the foot folds into the row. Here the foot is its own row, so bring the spacer back: it pushes the ring and the send/stop button to the right edge instead of leaving the whole row packed on the left. */
+  .chat-composer[data-compact] > .chat-foot .drag-space { display: block; flex: 1 1 0; min-width: 8px; }
   .chat-composer[data-compact] > .chat-input-row { height: auto; min-height: 28px; }
   .chat-composer .dropdown > div:popover-open { left: 0 !important; right: 0 !important; top: auto !important; bottom: 0 !important; width: 100% !important; min-width: 0 !important; max-width: 100% !important; max-height: min(70dvh, 420px) !important; margin: 0; border-radius: 16px 16px 0 0; padding: 8px 8px calc(8px + env(safe-area-inset-bottom, 0px)); animation: none !important; transform: none !important; }
   .chat-composer .effort-wrap summary { min-width: 40px; min-height: 40px; }
