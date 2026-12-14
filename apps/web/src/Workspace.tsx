@@ -1784,7 +1784,8 @@ export const Workspace = memo(forwardRef<WorkspaceHandle, WorkspaceProps>(functi
     if (active && (project || openError)) phoneScreenReady();
   }, [active, project, openError]);
 
-  if (!project) return <main className="app loading" hidden={!active}><ErrorToast scope={root} active={active} />{openError && <div className="open-failed"><p>프로젝트를 열지 못했습니다: {openError}</p><button onClick={open}>다시 시도</button></div>}{!openError && remoteClient === 'phone' && <p role="status" className="remote-boot">프로젝트를 불러오는 중…</p>}{quickDialog}</main>;
+  // A phone has no way to the sidebar drawer (the other projects, the mode switch, the settings) but this button: while a project loads or fails to open the header is not there yet.
+  if (!project) return <main className="app loading" hidden={!active}><ErrorToast scope={root} active={active} />{mobile && <button type="button" className="icon-btn bar-icon m-project m-project-loading" aria-label="프로젝트와 탭 목록" onClick={() => setDrawer(true)}><Icon name="panelLeft" /></button>}{openError && <div className="open-failed"><p>프로젝트를 열지 못했습니다: {openError}</p><button onClick={open}>다시 시도</button></div>}{!openError && remoteClient === 'phone' && <p role="status" className="remote-boot">프로젝트를 불러오는 중…</p>}{quickDialog}</main>;
 
   const noGit = project.repositories.length === 0;
   const gitRepository = project.repositories.find(repo => repo.id === gitRepositoryId);

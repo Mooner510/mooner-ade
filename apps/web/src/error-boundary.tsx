@@ -1,4 +1,5 @@
-import { phoneScreenReady, reportClientError } from './transport';
+import { isRemote, phoneScreenReady, reportClientError } from './transport';
+import { resetDeviceMode } from './orchestration/remote';
 import { Component, type ErrorInfo, type ReactNode } from 'react';
 
 // The boundary's own screen is plain markup. A component used here (an icon, a button helper) could throw again and leave the window empty.
@@ -35,6 +36,8 @@ export class ErrorBoundary extends Component<{ children: ReactNode }, { message:
       <b>화면을 표시하지 못했습니다</b>
       <p>{this.state.message}</p>
       <button type="button" className="primary" onClick={() => location.reload()}>다시 불러오기</button>
+      {/* A remote device remembers the screen it was on and comes back to it; when that screen is the one that fails, reloading alone never gets out. */}
+      {isRemote && <button type="button" onClick={() => { resetDeviceMode(); location.reload(); }}>ADE 모드로 다시 시작</button>}
     </div></div>;
   }
 }

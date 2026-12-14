@@ -22,6 +22,13 @@ export function deviceView(): Partial<DeviceView> {
     ...(Number.isInteger(saved.orchestrationChatWidth) && { orchestrationChatWidth: saved.orchestrationChatWidth as number })
   };
 }
+// The way out of a screen that fails every time it opens (the error screen, error-boundary.tsx): the device starts again in the ADE mode, everything else it keeps.
+export function resetDeviceMode() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(KEY) ?? '{}') ?? {};
+    localStorage.setItem(KEY, JSON.stringify({ ...saved, appMode: 'ade' }));
+  } catch { /* private mode or unreadable: the reload then starts as it did */ }
+}
 export function keepDeviceView(view: DeviceView) {
   try { localStorage.setItem(KEY, JSON.stringify({ appMode: view.appMode, orchestrationLayout: view.orchestrationLayout, orchestrationChatWidth: view.orchestrationChatWidth })); } catch { /* private mode: this page only */ }
 }
