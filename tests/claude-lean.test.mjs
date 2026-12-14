@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import path from 'node:path';
-import { LEAN_SETTINGS, LEAN_SKILLS, leanClaudeEnv } from '../apps/local-server/src/claude-lean.js';
+import { validateAppState } from '../apps/local-server/src/ui-state.js';
+import { LEAN_SETTINGS, LEAN_SKILLS, claudeAiConnectorsEnv, leanClaudeEnv } from '../apps/local-server/src/claude-lean.js';
 
 const gitbash = [{ id: 'pwsh', path: 'pwsh.exe' }, { id: 'gitbash', path: 'C:\Program Files\Git\bin\bash.exe' }];
 const none = async () => null;
@@ -29,4 +30,18 @@ test('the PowerShell tool stays when there is no Bash to fall back on, off Windo
   assert.deepEqual(await leanClaudeEnv({ platform: 'win32', env: {}, shells: gitbash, configDir: 'C:\cfg', cwd: 'C:\repo', read: settings({ sandbox: { windows: { backend: 'mxc' } } }, project) }), {},
     'a sandbox backend that runs PowerShell only would stop Claude Code from starting');
   assert.deepEqual(await leanClaudeEnv({ platform: 'win32', env: {}, shells: gitbash, configDir: 'C:\cfg', read: settings({ sandbox: { windows: { backend: 'sandboxuser' } } }, user) }), OFF, 'the Git Bash backend is fine');
+});
+
+test('claude.ai connectors: off adds the switch for Claude only, on or unknown adds nothing (a value of the user\'s own stays)', () => {
+  assert.deepEqual(claudeAiConnectorsEnv('claude', false), { ENABLE_CLAUDEAI_MCP_SERVERS: 'false' });
+  assert.deepEqual(claudeAiConnectorsEnv('claude', true), {});
+  assert.deepEqual(claudeAiConnectorsEnv('claude', undefined), {}, 'an unread setting never turns them off');
+  for (const agent of ['codex', 'cursor', 'grok']) assert.deepEqual(claudeAiConnectorsEnv(agent, false), {}, `${agent} has no claude.ai connectors`);
+});
+
+test('the claude.ai connectors setting is saved only as a true or false', () => {
+  const state = settings => ({ version: 1, openProjects: [], activeProjectId: '', settings });
+  assert.equal(validateAppState(state({ claudeAiConnectors: false })).settings.claudeAiConnectors, false);
+  assert.equal(validateAppState(state({ claudeAiConnectors: true })).settings.claudeAiConnectors, true);
+  for (const bad of ['false', 0, null, {}]) assert.throws(() => validateAppState(state({ claudeAiConnectors: bad })), { code: 'INVALID_INPUT' }, JSON.stringify(bad));
 });
