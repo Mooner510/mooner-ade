@@ -53,6 +53,8 @@ const MAX_LINE = 8 * 1024 * 1024, KEEP_EVENTS = 4000, IDLE_MS = 10 * 60_000, CUR
 let echoesSeen = false;
 const isClaudeCompact = text => /^\/compact(?:\s|$)/.test(text);
 const BACKGROUND_QUIET_MS = 3 * 60_000;
+// A chat whose account is in use for another history folder waits this long for the other chat's answer to end (the account then moves over without a sign-in) before it is told to sign in.
+const ACCOUNT_WAIT_MS = 5 * 60_000, ACCOUNT_POLL_MS = 1500;
 // A chat's role in the orchestration mode (docs/ORCHESTRATOR.md), kept in its meta with the id of the orchestrator it belongs to (`orch`).
 export const CHAT_ROLES = Object.freeze(['orchestrator', 'runner']);
 // An orchestrator works on its own (it starts runners, writes the board, answers the bus), so it runs only in the automatic mode or Bypass; any
@@ -97,7 +99,7 @@ export function withUtf8Ctype(env, platform = process.platform) {
 
 // `procHost` (the pty-host's piped processes, pty-client.js) runs the agent outside this server: `detach()` then leaves it running for the
 // next server, which takes it over from `live.json` exactly where this one stopped reading. Without it the agent is a child of this server.
-export async function openChatSession({ directory, id, projectId, cwd, agent = 'claude', env = {}, spawnProcess = spawnAgent, procHost = null, keyAvailable = () => true, spend = null, executable = agent === 'cursor' ? 'cursor-agent' : agent === 'grok' ? 'grok' : agent, executableArgs = [], onEvent, onState, prepare, recover, defaults, onModePicked, account, quietMs = BACKGROUND_QUIET_MS, shell = null, shellEnv = null, shellTimeoutMs = SHELL_TIMEOUT_MS, cursorModels = null, trusted = () => [], readUsage = null, limitPollMs = POLL_MS, idleCompact = () => null, tagInMessage = () => false, primer = null, modelSwap = null, idleLead = IDLE_LEAD, idleMs = null, chatText = createChatTextStore(directory), onLedger = null, onWindows = null, onTurnUsage = null, accounts = null, guard = null, onPlanHandoff = null, launchStamp = null }) {
+export async function openChatSession({ directory, id, projectId, cwd, agent = 'claude', env = {}, spawnProcess = spawnAgent, procHost = null, keyAvailable = () => true, spend = null, executable = agent === 'cursor' ? 'cursor-agent' : agent === 'grok' ? 'grok' : agent, executableArgs = [], onEvent, onState, prepare, recover, defaults, onModePicked, account, quietMs = BACKGROUND_QUIET_MS, accountWaitMs = ACCOUNT_WAIT_MS, accountPollMs = ACCOUNT_POLL_MS, shell = null, shellEnv = null, shellTimeoutMs = SHELL_TIMEOUT_MS, cursorModels = null, trusted = () => [], readUsage = null, limitPollMs = POLL_MS, idleCompact = () => null, tagInMessage = () => false, primer = null, modelSwap = null, idleLead = IDLE_LEAD, idleMs = null, chatText = createChatTextStore(directory), onLedger = null, onWindows = null, onTurnUsage = null, accounts = null, guard = null, onPlanHandoff = null, launchStamp = null }) {
   if (!chatAgents.includes(agent)) throw fault('INVALID_INPUT', '지원하지 않는 에이전트입니다.');
   const root = chatFolder(directory, id);
   // Captures the agent makes for the user (ADE_MEDIA_DIR): the one place outside the work folder that /chat-media may read, so it must not be /tmp or any shared folder.
@@ -127,7 +129,14 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
   // The chat runs on its own account or not at all: a removed account or a locked keychain stops here instead of falling back to another login.
   async function readyAccount() {
     if (!accounts) return;
-    const ready = await accounts.prepare(meta.account, { configDir: agent === 'claude' ? configDirOf() : codexDirOf(), sessionId: meta.sessionId });
+    const prepareNow = () => accounts.prepare(meta.account, { configDir: agent === 'claude' ? configDirOf() : codexDirOf(), sessionId: meta.sessionId });
+    let ready = await prepareNow();
+    // Another chat is answering on this account for a different history folder: instead of asking for a sign-in at once, wait for that answer to end. The account then moves over by itself.
+    for (const until = Date.now() + accountWaitMs; ready.loginNeeded && !closed && Date.now() < until;) {
+      await new Promise(resolve => { const timer = setTimeout(resolve, accountPollMs); timer.unref?.(); });
+      ready = await prepareNow();
+    }
+    if (closed) throw fault('NOT_FOUND', '닫힌 채팅입니다.', 404);
     if (ready.loginNeeded) throw fault('ACCOUNT_LOGIN_NEEDED', `이 계정은 다른 기록 폴더의 채팅이나 터미널이 지금 쓰는 중이라, 이 채팅의 기록 폴더(${ready.loginNeeded.source})에서는 따로 로그인해야 합니다. 그 채팅의 응답이 끝나고 잠시 지난 뒤(또는 닫은 뒤) 다시 보내면 로그인 없이 계정이 옮겨 옵니다. 바로 쓰려면 터미널에서 한 번 로그인하세요: CLAUDE_CONFIG_DIR='${ready.loginNeeded.home}' claude auth login`);
     if (ready.missing) throw fault('ACCOUNT_MISSING', ready.missing === 'locked' ? '키체인이 잠겨 있어 이 채팅의 계정을 읽지 못했습니다. 잠금을 푼 뒤 다시 보내세요.' : '이 채팅의 계정이 삭제되었습니다. 상태바에서 계정을 고른 뒤 다시 보내세요.', 409);
     accountHome = ready.codexHome ?? ready.claudeHome ?? null;

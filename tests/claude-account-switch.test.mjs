@@ -51,7 +51,7 @@ async function setup() {
     },
     hold(h, source, proc, stopIdle) { const release = holds.hold(h, source, () => proc.exitCode === null && !proc.signalCode, stopIdle); proc.once('close', release); }
   };
-  const open = (name, configDir) => openChatSession({ directory: path.join(root, name), id: name, cwd: root, agent: 'claude', executable: process.execPath, executableArgs: [script], accounts: adapter, defaults: { account: 'acct' },
+  const open = (name, configDir, extra = {}) => openChatSession({ accountWaitMs: 0, accountPollMs: 20, ...extra, directory: path.join(root, name), id: name, cwd: root, agent: 'claude', executable: process.execPath, executableArgs: [script], accounts: adapter, defaults: { account: 'acct' },
     env: () => ({ CLAUDE_CONFIG_DIR: configDir }), spawnProcess: (file, args, options) => spawn(file, args, options) });
   const lines = async () => (await fs.readFile(log, 'utf8').catch(() => '')).split('\n').filter(Boolean).map(line => JSON.parse(line));
   return { root, a, b, home, open, lines };
@@ -93,6 +93,20 @@ test('while a chat is answering, the account stays on its history folder and the
     // Once the first chat has answered and idles, the second one can take the account.
     await two.send('again'); await until(() => two.state().status === 'idle' && two.replay().events.some(event => event.kind === 'user' && /again/.test(JSON.stringify(event))), 'second chat did not take over');
     assert.equal(await fs.readlink(path.join(home, 'projects')), path.join(b, 'projects'));
+  } finally { await one.close().catch(() => {}); await two.close().catch(() => {}); await removeDir(root); }
+});
+
+test('a chat whose account is busy for another history folder waits for that answer and then takes the account without a sign-in', async () => {
+  const { root, a, b, home, open, lines } = await setup();
+  await fs.mkdir(path.join(root, 'one'), { recursive: true }); await fs.mkdir(path.join(root, 'two'), { recursive: true });
+  const one = await open('one', a), two = await open('two', b, { accountWaitMs: 10_000 });
+  try {
+    await one.send('slow please'); await until(async () => (await lines()).length === 1, 'the first chat did not start');
+    await two.send('second'); // not refused: it waits for the first answer (700 ms) to end
+    await until(done(two, 1), 'second chat did not take over');
+    assert.equal(two.state().error ?? null, null);
+    assert.equal(await fs.readlink(path.join(home, 'projects')), path.join(b, 'projects'));
+    assert.equal((await lines()).at(-1).dir, home, 'it runs in the account folder that is signed in');
   } finally { await one.close().catch(() => {}); await two.close().catch(() => {}); await removeDir(root); }
 });
 
