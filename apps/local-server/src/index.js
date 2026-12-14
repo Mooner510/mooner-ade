@@ -2684,7 +2684,7 @@ const server = http.createServer(async (request, response) => {
       const wideBody = url.pathname.startsWith('/api/feedback/image/') || url.pathname === '/api/files/upload' || (verifyPlugins && url.pathname === '/api/verify/plugins/uploadZip');
       const fileWrite = url.pathname === '/api/files/write';
       if (fileWrite && !authenticated(request)) throw fault('UNAUTHORIZED', '로컬 인증이 필요합니다.', 401);
-      const input = await body(request, url.pathname === '/api/chat/send' ? MAX_CHAT_SEND_BODY :
+      const input = await body(request, url.pathname === '/api/chat/send' || url.pathname === '/api/sched/decide' ? MAX_CHAT_SEND_BODY :
         fileWrite ? bufferLimits.MAX_STRING_LENGTH : wideBody ? 12 * 1024 * 1024 : undefined);
       let value;
       if (url.pathname === '/api/auth') {

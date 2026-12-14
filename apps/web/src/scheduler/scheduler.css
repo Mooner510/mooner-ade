@@ -1,8 +1,9 @@
 /* The scheduler (docs/SCHEDULER.md): its screen, its sidebar list, its editors, and the run control placed anywhere. */
-.sched-view { position: absolute; inset: 0; display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow-y: auto; background: var(--bg); container: sched / inline-size; }
+/* The screen sits on the chat's ground (--surface, as .chat-pane), with its cards one step up (--raised) and its wells one step down (--bg). */
+.sched-view { position: absolute; inset: 0; display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow-y: auto; background: var(--surface); container: sched / inline-size; }
 .sched-view[hidden] { display: none; }
 /* A phone's top bar: the button that opens the sidebar drawer (the mode switch back to ADE is in it). Sticky, so it stays while the page scrolls. */
-.sched-mhead { position: sticky; top: 0; z-index: 5; flex: none; height: calc(48px + env(safe-area-inset-top, 0px)); display: flex; align-items: center; gap: 6px; padding: env(safe-area-inset-top, 0px) max(6px, var(--win-edge, 0px)) 0 max(6px, var(--win-left, 0px)); border-bottom: 1px solid var(--border); background: var(--bg); }
+.sched-mhead { position: sticky; top: 0; z-index: 5; flex: none; height: calc(48px + env(safe-area-inset-top, 0px)); display: flex; align-items: center; gap: 6px; padding: env(safe-area-inset-top, 0px) max(6px, var(--win-edge, 0px)) 0 max(6px, var(--win-left, 0px)); border-bottom: 1px solid var(--border); background: var(--surface); }
 .sched-mhead .bar-icon { width: 34px; height: 34px; }
 .sched-mhead-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 15px; font-weight: 600; }
 .sched-view h2 { margin: 0; font-size: 16px; font-weight: 650; }
@@ -12,7 +13,7 @@
 .sched-empty { margin: 4px 0 10px; color: var(--muted); font-size: 12.5px; }
 
 /* status chips and dots */
-.sched-status { display: inline-flex; align-items: center; height: 18px; padding: 0 7px; border-radius: 9px; font-size: 11px; font-weight: 600; white-space: nowrap; background: var(--surface); color: var(--muted); border: 1px solid var(--border); }
+.sched-status { display: inline-flex; align-items: center; height: 18px; padding: 0 7px; border-radius: 9px; font-size: 11px; font-weight: 600; white-space: nowrap; background: var(--raised); color: var(--muted); border: 1px solid var(--border); }
 .sched-status[data-tone=work] { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 45%, var(--border)); }
 .sched-status[data-tone=done] { color: var(--add); border-color: color-mix(in srgb, var(--add) 40%, var(--border)); }
 .sched-status[data-tone=fail] { color: var(--error); border-color: color-mix(in srgb, var(--error) 45%, var(--border)); }
@@ -32,7 +33,7 @@
 .sched-overview-head { display: flex; align-items: center; gap: 8px; margin-bottom: 14px; }
 .set-btn { display: inline-flex; align-items: center; gap: 6px; }
 .sched-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 10px; }
-.sched-card { display: flex; flex-direction: column; min-width: 0; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); transition: border-color .12s; }
+.sched-card { display: flex; flex-direction: column; min-width: 0; border: 1px solid var(--border); border-radius: 10px; background: var(--raised); transition: border-color .12s; }
 .sched-card[data-on] { border-color: color-mix(in srgb, var(--accent) 45%, var(--border)); }
 .sched-card-open { display: flex; align-items: center; gap: 10px; min-width: 0; padding: 12px 12px 8px; border: 0; background: none; text-align: left; border-radius: 10px 10px 0 0; }
 .sched-card-open:hover { background: var(--hover); }
@@ -75,7 +76,7 @@
 .sched-detail-desc code, .sched-schedules code, .sched-instances code { font-family: var(--mono); font-size: 11.5px; }
 .sched-section { min-width: 0; }
 .sched-instances, .sched-schedules, .sched-runs { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
-.sched-instances li, .sched-schedules li { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); }
+.sched-instances li, .sched-schedules li { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--raised); }
 .sched-instances li + li, .sched-schedules li + li { margin-top: 6px; }
 .sched-inst-main, .sched-sched-main { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1; }
 .sched-inst-main small, .sched-sched-main small { color: var(--muted); font-size: 11.5px; }
@@ -105,7 +106,7 @@
 .sched-log { display: flex; flex-direction: column; gap: 8px; min-width: 0; min-height: 0; }
 .sched-log-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; color: var(--muted); font-size: 12px; }
 .sched-log-head .set-btn { margin-left: auto; height: 26px; padding: 0 10px; }
-.sched-log-note { margin: 0; padding: 6px 10px; border-radius: 7px; background: var(--surface); font-size: 12px; }
+.sched-log-note { margin: 0; padding: 6px 10px; border-radius: 7px; background: var(--raised); font-size: 12px; }
 .sched-log-note[data-tone=fail] { color: var(--error); }
 .sched-result { --tone: var(--add); display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 8px 12px; border: 1px solid color-mix(in srgb, var(--tone) 40%, var(--border)); border-radius: 8px; background: color-mix(in srgb, var(--tone) 7%, var(--surface)); font-size: 13px; }
 .sched-result[data-tone=warn] { --tone: var(--warn); }
@@ -115,10 +116,10 @@
 .sched-result-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-left: auto; }
 .sched-result-actions .set-btn { height: 26px; padding: 0 10px; gap: 5px; }
 .sched-result-actions small { color: var(--faint); font-size: 11px; }
-.sched-output.sched-answer { font: inherit; font-size: 13px; line-height: 1.6; white-space: normal; padding: 4px 14px; background: var(--bg); }
+.sched-output.sched-answer { font: inherit; font-size: var(--chat-font); line-height: 1.6; white-space: normal; padding: 14px 16px; background: var(--bg); }
 .sched-log-steps { margin: 0; padding-left: 20px; font-size: 12px; }
 .sched-log-steps li[data-tone=fail] { color: var(--error); }
-.sched-output { flex: 1 1 0; margin: 0; min-height: 360px; overflow: auto; padding: 10px 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); font: 12px/1.5 var(--mono); white-space: pre-wrap; word-break: break-word; }
+.sched-output { flex: 1 1 0; margin: 0; min-height: 360px; overflow: auto; padding: 10px 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg); font: 12px/1.5 var(--mono); white-space: pre-wrap; word-break: break-word; }
 
 /* the sidebar list: it fills the height like the project tree, so the sidebar foot stays at the bottom */
 .sched-list { flex: 1; min-height: 0; list-style: none; margin: 0; padding: 0 6px 8px; display: flex; flex-direction: column; gap: 1px; overflow-y: auto; }
@@ -304,9 +305,9 @@ html.quick-dragging iframe { pointer-events: none !important; }
 .wf-graph { border: 1px solid var(--border); border-radius: 10px; overflow: hidden; background: var(--bg); margin: 8px 0; }
 .wf-graph.fill { flex: 1 1 auto; height: auto; min-height: 0; margin: 0; }
 .wf-graph .react-flow__handle { opacity: .5; }
-.wf-canvas .react-flow__minimap { border: 1px solid var(--border); border-radius: 8px; overflow: hidden; background: var(--surface); }
+.wf-canvas .react-flow__minimap { border: 1px solid var(--border); border-radius: 8px; overflow: hidden; background: var(--raised); }
 .wf-canvas .react-flow__controls, .wf-graph .react-flow__controls { border: 1px solid var(--border); border-radius: 8px; overflow: hidden; box-shadow: none; }
-.wf-node { min-width: 150px; max-width: 240px; padding: 8px 10px; border: 1px solid var(--border-strong); border-radius: 9px; background: var(--surface); color: var(--fg); font-size: 12px; display: flex; flex-direction: column; gap: 3px; box-shadow: 0 2px 8px rgba(0, 0, 0, .2); }
+.wf-node { min-width: 150px; max-width: 240px; padding: 8px 10px; border: 1px solid var(--border-strong); border-radius: 9px; background: var(--raised); color: var(--fg); font-size: 12px; display: flex; flex-direction: column; gap: 3px; box-shadow: 0 2px 8px rgba(0, 0, 0, .2); }
 .wf-node[data-selected] { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
 .wf-node[data-type=start], .wf-node[data-type=failure], .wf-node[data-type=finally] { border-radius: 18px; }
 .wf-node[data-type=start] { border-color: color-mix(in srgb, var(--accent) 55%, var(--border-strong)); }
@@ -377,7 +378,7 @@ html.quick-dragging iframe { pointer-events: none !important; }
 .quick-tile-inline { gap: 2px; }
 .quick-tile-inline > .quick-tile-name { padding: 0 8px; }
 .quick-widget[data-inline] > .inline-panel { flex: 1; }
-.inline-detail-frame { height: 260px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); overflow: hidden; }
+.inline-detail-frame { height: 260px; border: 1px solid var(--border); border-radius: 10px; background: var(--raised); overflow: hidden; }
 .sched-list-group small { display: block; padding: 12px 10px 2px; font-size: 11px; color: var(--muted); }
 .inline-name { width: 240px; margin-left: 8px; }
 .inline-edit { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); flex: 1; min-height: 0; }
@@ -386,9 +387,9 @@ html.quick-dragging iframe { pointer-events: none !important; }
 .inline-preview { display: flex; flex-direction: column; gap: 12px; padding: 12px 14px; overflow: auto; min-height: 0; }
 .inline-preview h3 { margin: 0; font-size: 13px; }
 .inline-preview small { color: var(--muted); font-size: 11.5px; }
-.inline-preview-bar { display: flex; align-items: center; gap: 10px; min-height: 36px; padding: 4px 8px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); }
+.inline-preview-bar { display: flex; align-items: center; gap: 10px; min-height: 36px; padding: 4px 8px; border: 1px solid var(--border); border-radius: 8px; background: var(--raised); }
 .inline-preview-panel { display: flex; flex-direction: column; gap: 6px; }
-.inline-preview-panel > .inline-panel { height: 240px; flex: none; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); }
+.inline-preview-panel > .inline-panel { height: 240px; flex: none; border: 1px solid var(--border); border-radius: 8px; background: var(--raised); }
 .sched-cards + .sched-overview-head, .sched-cards + .sched-empty { margin-top: 18px; }
 
 /* ---- the repeat card at the end of a chat (RepeatCard.tsx): the hand-over card's look, the name and the buttons on one row ---- */
@@ -413,14 +414,14 @@ html.quick-dragging iframe { pointer-events: none !important; }
 .sched-artifacts-title { font-size: 12.5px; }
 .sched-artifacts-title small { color: var(--muted); font-weight: 500; margin-left: 4px; }
 .sched-artifacts ul { display: flex; flex-wrap: wrap; gap: 6px; margin: 0; padding: 0; list-style: none; }
-.sched-artifacts li button { display: inline-flex; align-items: center; gap: 6px; max-width: 280px; height: 28px; padding: 0 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); color: var(--fg); font-size: 12.5px; cursor: pointer; }
+.sched-artifacts li button { display: inline-flex; align-items: center; gap: 6px; max-width: 280px; height: 28px; padding: 0 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--raised); color: var(--fg); font-size: 12.5px; cursor: pointer; }
 .sched-artifacts li button span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sched-artifacts li button small { color: var(--muted); font-size: 11px; }
 .sched-artifacts li button[aria-current] { border-color: var(--accent); }
 .sched-artifacts li button[draggable] { cursor: grab; }
 .sched-artifacts li button[draggable]:active { cursor: grabbing; }
 .sched-artifacts li button .icon:last-child:not(:first-child) { flex: none; color: var(--muted); }
-.sched-art-preview { min-width: 0; border: 1px solid var(--border); border-radius: 8px; padding: 8px; background: var(--surface); }
+.sched-art-preview { min-width: 0; border: 1px solid var(--border); border-radius: 8px; padding: 8px; background: var(--raised); }
 .sched-art-preview .sched-output { min-height: 0; max-height: 420px; }
 .sched-art-image { display: block; max-width: 100%; max-height: 480px; margin: 0 auto; object-fit: contain; }
 .sched-art-crumb { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; min-width: 0; }
@@ -437,7 +438,7 @@ html.quick-dragging iframe { pointer-events: none !important; }
 
 /* Job cards. */
 .sched-jobs { display: flex; flex-direction: column; gap: 8px; margin: 0; padding: 0; list-style: none; }
-.sched-job { display: flex; flex-direction: column; gap: 4px; padding: 9px 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); min-width: 0; }
+.sched-job { display: flex; flex-direction: column; gap: 4px; padding: 9px 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--raised); min-width: 0; }
 .sched-job[data-dim] { opacity: .65; }
 .sched-job-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-width: 0; }
 .sched-job-head b { min-width: 0; overflow-wrap: anywhere; }
@@ -474,49 +475,68 @@ html.quick-dragging iframe { pointer-events: none !important; }
 .sched-inbox > .sched-link { margin-top: 8px; }
 .sched-card-ask { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--fg); }
 
-.sched-report { flex: 1 0 auto; display: flex; flex-direction: column; gap: 16px; width: 100%; max-width: 860px; margin: 0 auto; padding: 14px 24px 0; min-width: 0; }
-.sched-report-head { display: flex; align-items: flex-start; gap: 10px; min-width: 0; }
+.sched-view { --agent: var(--accent); --chat-font: 13px; --chat-width: 780px; }
+/* A report page is laid out like a chat (style.css .chat-scroll, .chat-thread, .chat-dock): the head and the dock stay, only the thread scrolls,
+   and all three share the chat's column. */
+.sched-report { flex: 1 1 auto; display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; --col: max(20px, calc((100% - var(--chat-width)) / 2 + 20px)); }
+.sched-report-head { flex: none; display: flex; align-items: flex-start; gap: 10px; min-width: 0; padding: 14px var(--col) 12px; border-bottom: 1px solid var(--border); }
 .sched-report-title { flex: 1; display: flex; flex-direction: column; gap: 4px; min-width: 0; }
-.sched-report-title h2 { margin: 2px 0 0; font-size: 18px; line-height: 1.35; }
+.sched-report-title h2 { margin: 2px 0 0; font-size: 18px; line-height: 1.35; overflow-wrap: anywhere; }
 .sched-report-title small { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 6px; font-size: 12px; }
 .sched-report-title .sched-link { font-size: 12px; }
-.sched-report-section { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
-.sched-report-section + .sched-report-section { padding-top: 16px; border-top: 1px dashed var(--border); }
-.sched-report-step { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin: 0; font-size: 13px; font-weight: 600; }
-.sched-report-step > span { color: var(--muted); font-weight: 400; }
-.sched-report-asked { margin: 0; padding: 6px 10px; border-left: 3px solid var(--accent); background: var(--surface); border-radius: 0 6px 6px 0; font-size: 12.5px; white-space: pre-wrap; }
+.sched-report-scroll { flex: 1 0 96px; min-height: 0; overflow-y: auto; scrollbar-gutter: stable both-edges; }
+/* The thread fades out over the dock, as a chat's does (an overlay in the background colour, not a mask: docs/perf/FRAME_COST.md). */
+.sched-report-scroll::after { content: ''; display: block; position: sticky; bottom: 0; height: 28px; margin-top: -28px; pointer-events: none; background: linear-gradient(transparent, var(--surface)); }
+.sched-report-thread { box-sizing: border-box; width: 100%; max-width: var(--chat-width); margin: 0 auto; padding: 20px 20px 32px; display: flex; flex-direction: column; gap: 18px; font-size: var(--chat-font); }
+.sched-report-section { display: flex; flex-direction: column; gap: 12px; min-width: 0; scroll-margin-top: 12px; }
+.sched-report-step { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin: 0; font-size: 12.5px; color: var(--muted); }
 .sched-report-part { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
-.sched-report-summary { margin: 0; padding: 10px 14px; border-radius: 8px; background: var(--surface); border: 1px solid var(--border); font-size: 14px; line-height: 1.6; white-space: pre-wrap; }
-.sched-report-wait { display: flex; align-items: center; gap: 8px; }
-.sched-report-body { position: relative; min-width: 0; border: 1px solid var(--border); border-radius: 8px; background: var(--bg); }
-.sched-report-body .sched-answer { padding: 4px 16px; font-size: 13.5px; line-height: 1.65; overflow-x: auto; }
-.sched-report-body[data-folded] .sched-answer { max-height: 340px; overflow: hidden; mask-image: linear-gradient(to bottom, #000 70%, transparent); }
-.sched-report-body-foot { display: flex; gap: 14px; justify-content: flex-end; padding: 6px 12px 8px; border-top: 1px solid var(--border); }
-.sched-report-body-foot .sched-link, .sched-art-copy { display: inline-flex; align-items: center; gap: 4px; }
-.sched-art-copy { float: right; margin: 0 0 6px 8px; }
-.sched-report-end { display: flex; align-items: center; gap: 6px; margin: 0 0 20px; color: var(--muted); font-size: 12.5px; }
+.sched-report-part > .chat-msg-actions { margin-top: -6px; }
+.sched-report-summary { margin: 0; padding: 12px 14px; border-radius: 10px; background: var(--raised); border: 1px solid var(--border); font-size: 1.04em; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; }
+.sched-report-answer { min-width: 0; line-height: 1.6; overflow-wrap: anywhere; }
+.sched-report-end { display: flex; align-items: center; gap: 8px; margin: 0; color: var(--muted); font-size: 12.5px; }
+.sched-art-copy { display: inline-flex; align-items: center; gap: 4px; float: right; margin: 0 0 6px 8px; }
+/* A short window (a phone with its keyboard up) keeps the thread and the composer: the dock gives way, and the question card scrolls inside it. */
+.sched-report-dock { flex: 0 1 auto; min-height: 0; display: flex; flex-direction: column; box-sizing: border-box; width: 100%; max-width: var(--chat-width); margin: 0 auto; padding: 0 16px 12px; }
+.sched-report-dock > .sched-decide { flex: 0 1 auto; min-height: 0; }
+.sched-report-dock .sched-decide-card { flex: 0 1 auto; min-height: 44px; overflow-y: auto; }
+.sched-report-dock .sched-decide-compose textarea { max-height: min(220px, 22vh); }
+.sched-report-working { display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 8px 0 16px; border: 1px solid var(--border-strong); border-radius: 18px; background: var(--input); color: var(--muted); font-size: 13px; }
+.sched-report-working > span { flex: 1; min-width: 0; }
+.sched-report-working .set-btn { height: 28px; gap: 5px; border-radius: 14px; }
 
-/* The answer bar sticks to the bottom of the scheduler's scroll, so the question stays in sight while the report is read. */
-.sched-decide { position: sticky; bottom: 0; z-index: 2; display: flex; flex-direction: column; gap: 10px; margin: 4px -24px 0; padding: 12px 24px 14px; border-top: 1px solid color-mix(in srgb, var(--warn) 40%, var(--border)); background: color-mix(in srgb, var(--warn) 6%, var(--bg)); box-shadow: 0 -8px 18px -12px #000a; }
-.sched-decide[data-compact] { position: static; margin: 0; padding: 10px 12px; border: 1px solid color-mix(in srgb, var(--warn) 40%, var(--border)); border-radius: 8px; box-shadow: none; }
-.sched-decide-ask { display: flex; align-items: center; gap: 7px; margin: 0; font-size: 14px; font-weight: 600; }
-.sched-decide-ask .icon { flex: none; color: var(--warn); }
+/* What answers a run: the question with its options as a card (the look of a chat's question card), and under it the chat's composer. */
+.sched-decide { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.sched-decide-card { display: flex; flex-direction: column; gap: 10px; padding: 12px 14px; border: 1px solid color-mix(in srgb, var(--warn) 45%, var(--border)); border-radius: 12px; background: color-mix(in srgb, var(--warn) 6%, var(--raised)); }
+.sched-decide-ask { display: flex; align-items: flex-start; gap: 7px; margin: 0; font-size: 13.5px; font-weight: 600; line-height: 1.45; }
+.sched-decide-ask > span { min-width: 0; overflow-wrap: anywhere; }
+.sched-decide-ask .icon { flex: none; margin-top: 2px; color: var(--warn); }
 .sched-decide-options { display: flex; flex-wrap: wrap; gap: 8px; }
 .sched-decide-options .set-btn { height: 30px; padding: 0 14px; gap: 6px; font-size: 13px; }
 .sched-decide-options .set-btn.primary { background: var(--accent); color: var(--accent-fg); border-color: var(--accent); font-weight: 600; }
 .sched-decide-options .set-btn.primary small { color: inherit; opacity: .75; font-size: 11px; }
-.sched-decide-skip { margin-left: auto; color: var(--muted); }
+.sched-decide-skip { color: var(--muted); }
 .sched-decide-compose { flex: none; margin: 0; }
-.sched-decide-compose textarea { field-sizing: content; min-height: 24px; max-height: 160px; }
-.sched-decide-compose .chat-send { color: var(--accent-fg); }
+.sched-decide-compose textarea { field-sizing: content; min-height: 24px; max-height: 220px; }
+.sched-decide-compose .chat-send:not(:disabled) { color: var(--accent-fg); }
+.sched-decide-compose[data-dropping] { border-color: var(--accent); }
+.sched-decide-who { display: inline-flex; align-items: center; gap: 10px; min-width: 0; white-space: nowrap; overflow: hidden; }
+.sched-decide-who > span { display: inline-flex; align-items: center; gap: 5px; }
+.sched-decide-who > span:first-child { color: var(--fg); }
+.sched-decide-who [data-agent=claude] .icon { color: var(--brand-claude); } .sched-decide-who [data-agent=codex] .icon { color: var(--brand-codex); } .sched-decide-who [data-agent=cursor] .icon { color: var(--brand-cursor); }
 .sched-result-wrap { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
 .sched-result-title { display: flex; align-items: center; gap: 10px; margin: 0; font-size: 13px; }
 .sched-result-note { color: var(--muted); font-size: 12px; }
 .sched-result .sched-link { margin-left: auto; }
 @container sched (max-width: 560px) {
-  .sched-report { padding: 10px 12px 0; }
-  .sched-decide { margin: 4px -12px 0; padding: 10px 12px 12px; }
-  .sched-decide-skip { margin-left: 0; }
+  .sched-report { --col: 12px; }
+  .sched-report-head { align-items: center; padding-top: 8px; padding-bottom: 8px; }
+  .sched-report-title h2 { margin: 0; font-size: 15px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .sched-report-open { width: 32px; padding: 0; justify-content: center; }
+  .sched-report-open-label { display: none; }
+  .sched-decide-who > span:nth-child(n+3) { display: none; }
+  .sched-report-thread { padding: 14px 12px 24px; }
+  .sched-report-dock { padding: 0 8px calc(6px + env(safe-area-inset-bottom, 0px)); }
 }
 .sched-list-inbox { color: var(--muted); }
 .sched-list-inbox > small { color: var(--warn); font-size: 11px; font-weight: 600; }
