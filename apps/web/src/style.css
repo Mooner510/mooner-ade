@@ -579,7 +579,7 @@ body.resizing .shell { transition: none; }
 .icon-count { position: absolute; top: -3px; right: -4px; }
 .attn-count { position: static; flex: none; margin-left: auto; margin-right: 5px; box-shadow: none; }
 .rail-item > .attn-count { position: absolute; top: -5px; left: -5px; margin: 0; box-shadow: 0 0 0 2px var(--badge-ring, var(--bg)); }
-.folder-head > .attn-count ~ .folder-actions { margin-left: 0; }
+.folder-head:not(:hover, :focus-within) > .attn-count ~ .folder-actions { margin-left: 0; } /* the count is hidden while hovered, so the actions take over the right push */
 .folder-head em.attn-count, .rail-item em.attn-count { min-width: 13px; padding: 0 3px; border: 0; border-radius: 7px; box-sizing: border-box; font-size: 8.5px; line-height: 13px; background: var(--ask); color: #fff; } /* beats the project row's accent count (.folder-head em) */
 .rail-item em.attn-count { right: auto; }
 .folders { flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; padding: 0 6px 8px; display: flex; flex-direction: column; gap: 4px; }
