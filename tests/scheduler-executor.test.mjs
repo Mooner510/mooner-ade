@@ -187,17 +187,19 @@ test('ade steps call the tools in order and stop at a failure unless told to go 
 // A host whose chats answer `reply()` a moment after each prompt.
 function chatSetup(t, reply = () => 'all good', cache = null) {
   const chats = new Map(), closed = [], opened = [];
-  let executor;
+  let executor, touched = null;
   const fakeChat = (projectId, id, agent) => {
     const chat = { agent, status: 'idle', sets: [], sent: [], events: [] };
     chat.state = () => ({ status: chat.status, ...(cache && { cache }) });
     chat.set = async change => { chat.sets.push(change); };
     chat.rename = async () => {};
+    chat.idle = [];
+    chat.setIdleCompact = async value => { chat.idle.push(value); };
     chat.accountId = () => 'cli';
     chat.storedEvents = () => chat.events;
     chat.interrupt = async () => { chat.status = 'idle'; };
     chat.send = async (text, files, options) => {
-      chat.sent.push({ text, by: options?.by, ...(files?.length && { images: files }) }); chat.status = 'working';
+      chat.sent.push({ text, by: options?.by, ...(files?.length && { images: files }) }); chat.status = 'working'; touched = chat;
       setTimeout(() => {
         chat.events.push({ kind: 'message', role: 'assistant', at: 1, blocks: [{ type: 'text', text: reply(chat) }] });
         chat.status = 'idle';
@@ -215,7 +217,8 @@ function chatSetup(t, reply = () => 'all good', cache = null) {
     closeChat: async (project, chatId) => { closed.push(chatId); chats.delete(`${project.id}\0${chatId}`); }
   });
   executor = made.executor;
-  return { ...made, opened, closed };
+  // A chat a run left open is taken again by the next request, so the one that took the last message is the one to look at.
+  return { ...made, opened, closed, chats, lastChat: () => touched };
 }
 
 test('an AI chat run sets the Command\'s mode after opening, sends the prompt and ends with the turn', async t => {
@@ -239,7 +242,7 @@ test('an AI chat run sets the Command\'s mode after opening, sends the prompt an
 
 test('a chat run keeps the result its answer reports, and its actions run only when pressed', async t => {
   let answer = '';
-  const { store, executor, opened, notices } = chatSetup(t, () => answer);
+  const { store, executor, opened, notices, lastChat } = chatSetup(t, () => answer);
   const other = await store.upsert({ kind: 'shell', name: 'deploy', scope: { type: 'global' }, shell: { script: 'echo deployed' } }, { by: 'user' });
   const command = await store.upsert({ kind: 'chat', name: 'watch', scope: { type: 'global' }, notify: { success: false, failure: false, attention: true }, chat: { agent: 'claude', mode: 'auto', prompt: 'look', folder: '/tmp' } }, { by: 'user' });
   const ends = async run => until(async () => { const item = await store.run(run.commandId, run.id); return item?.status !== 'running' && item; });
@@ -253,7 +256,7 @@ test('a chat run keeps the result its answer reports, and its actions run only w
   run = await ends(await executor.start(command.id));
   assert.equal(run.status, 'done');
   assert.deepEqual(run.result.actions, [{ label: '배포', commandId: other.id }, { label: '목록', shell: 'echo listed' }, { label: '초안', prompt: 'draft a reply' }]);
-  assert.match(opened.at(-1).sent[0].text, /- deploy/); // the Commands it may name are listed
+  assert.match(lastChat().sent.at(-1).text, /- deploy/); // the Commands it may name are listed
   await until(() => notices.length); assert.deepEqual(notices.map(item => item.status), ['attention']); // success and failure are silent, what needs a look is not
   // Not answered yet: counted for the red marks. Opening it is kept, but only an answer (here, pressing an action) clears the mark.
   assert.equal((await executor.summary())[command.id].unseen, 1);
@@ -270,7 +273,7 @@ test('a chat run keeps the result its answer reports, and its actions run only w
   }
   const chatAction = await executor.act(command.id, run.id, 2);
   assert.equal(chatAction.kind, 'chat'); await ends(chatAction);
-  assert.ok(opened.at(-1).sent[0].text.startsWith('draft a reply\n'));
+  assert.ok(lastChat().sent.at(-1).text.startsWith('draft a reply\n'));
   const acted = await store.run(command.id, run.id);
   assert.equal(acted.acted[0].runId, first.id); assert.equal(acted.acted[2].runId, chatAction.id);
   assert.ok(!(await executor.inbox()).items.some(item => item.run.id === run.id)); // pressed: answered (the chat action asks again on its own run)
@@ -283,7 +286,7 @@ test('a chat run keeps the result its answer reports, and its actions run only w
 
 test('a question goes to the inbox; an option or a request goes on in the same chat, and the question is answered once', async t => {
   const answers = [];
-  const { store, executor, opened, notices } = chatSetup(t, () => answers.shift() ?? 'plain');
+  const { store, executor, opened, notices, lastChat } = chatSetup(t, () => answers.shift() ?? 'plain');
   const command = await store.upsert({ kind: 'chat', name: 'reply-draft', scope: { type: 'global' }, chat: { agent: 'claude', mode: 'auto', prompt: 'draft', folder: '/tmp', noSubagents: true } }, { by: 'user' });
   const ends = async run => until(async () => { const item = await store.run(run.commandId, run.id); return item?.status !== 'running' && item; });
   const FENCE = '```';
@@ -305,7 +308,7 @@ test('a question goes to the inbox; an option or a request goes on in the same c
   assert.equal(next.from, source.id); assert.equal(next.note, '결정: 이대로 회신'); assert.equal(next.trigger, 'button');
   const followed = await ends(next);
   assert.equal(followed.status, 'done'); assert.equal(followed.chat.chatId, source.chat.chatId);
-  const sent = opened.at(-1).sent[0].text;
+  const sent = lastChat().sent.at(-1).text;
   assert.match(sent, /"이대로 회신"을\(를\) 골랐습니다/); assert.match(sent, /초안 그대로 보내 주세요/); assert.match(sent, /```ade-result/); assert.match(sent, /하위 에이전트/);
   const answered = await store.run(command.id, source.id);
   assert.deepEqual([answered.decided.option, answered.decided.label, answered.decided.runId], [0, '이대로 회신', next.id]);
@@ -323,7 +326,7 @@ test('a question goes to the inbox; an option or a request goes on in the same c
   answers.push('고쳤습니다.');
   const { run: rewritten } = await executor.decide(command.id, third.id, { text: '받는 사람에 팀장님도 넣어 주세요' });
   await ends(rewritten);
-  assert.match(opened.at(-1).sent[0].text, /이렇게 요청했습니다\.\n\n받는 사람에 팀장님도 넣어 주세요/);
+  assert.match(lastChat().sent.at(-1).text, /이렇게 요청했습니다\.\n\n받는 사람에 팀장님도 넣어 주세요/);
   assert.equal((await store.run(command.id, third.id)).decided.text, '받는 사람에 팀장님도 넣어 주세요');
 
   // The conversation goes on from its last run, whether that run asked or not: a run that asked nothing, and one closed without a run. Pictures
@@ -335,13 +338,25 @@ test('a question goes to the inbox; an option or a request goes on in the same c
   const picture = { mime: 'image/png', data: 'AAAA' };
   const { run: more } = await executor.decide(command.id, plain.id, { text: '이 화면도 봐 주세요', images: [picture], previews: ['data:image/jpeg;base64,AAAA'] });
   await ends(more);
-  assert.equal(more.from, plain.id); assert.deepEqual(opened.at(-1).sent[0].images, [picture]);
+  assert.equal(more.from, plain.id); assert.deepEqual(lastChat().sent.at(-1).images, [picture]);
   assert.deepEqual([(await store.run(command.id, plain.id)).decided.runId, (await store.run(command.id, plain.id)).decided.images], [more.id, 1]);
   await assert.rejects(executor.decide(command.id, plain.id, { text: '한 번 더' }), error => error.code === 'DECIDED');
   answers.push('이어서 했습니다.');
   const { run: afterClose } = await executor.decide(command.id, second.id, { text: '보류했던 것, 지금 보내 주세요' });
   await ends(afterClose);
   assert.equal((await store.run(command.id, second.id)).decided.runId, afterClose.id);
+  // The Effort and mode the composer picked go to the chat for that request, after the Command's own; a Command's model is not theirs to change. One the chat refuses is left as it was.
+  answers.push('고른 대로 했습니다.');
+  const { run: picked } = await executor.decide(command.id, afterClose.id, { text: '더 깊게 생각해 주세요', effort: 'max', permissionMode: 'plan' });
+  await ends(picked);
+  const changes = lastChat().sets;
+  assert.deepEqual(changes.slice(-2), [{ effort: 'max' }, { permissionMode: 'plan' }]);
+  assert.ok(!changes.some(change => 'model' in change), 'the model is never changed by a request');
+  answers.push('그대로 했습니다.');
+  const setsBefore = lastChat().sets.length;
+  const { run: kept } = await executor.decide(command.id, picked.id, { text: '고르지 않고 보냅니다' });
+  await ends(kept);
+  assert.ok(!lastChat().sets.slice(setsBefore).some(change => change.effort === 'max'), 'nothing picked: the Command\'s own settings');
 
   // "확인 필요" with nothing to decide reads as done: no inbox, no mark, no notice of its own.
   answers.push('변화 없음\n```ade-result\n{"outcome": "attention", "title": "할 일 16건, 변화 없음"}\n```');
@@ -434,7 +449,7 @@ test('a result rule refuses a pattern that nests repeats', async () => {
   assert.equal(resultRules({ rules: [{ match: 'WARN', outcome: 'failed' }] })[0].match, 'WARN');
 });
 
-test('the answer bar reads the cache of the chat a run asked in: the chat is opened for it and closed again, and only a Claude question has one', async t => {
+test('the answer bar reads the cache of the chat a run asked in, and only a Claude question has one', async t => {
   const cache = { at: 1, ttl: 3600, tokens: 182000, model: 'claude-opus-5-5' };
   const FENCE = '```';
   const asked = `ok\n\n${FENCE}ade-result\n{"outcome": "attention", "title": "t", "ask": "계속할까요?", "options": [{"label": "네", "reply": "네"}]}\n${FENCE}`;
@@ -444,7 +459,7 @@ test('the answer bar reads the cache of the chat a run asked in: the chat is ope
   const source = await ends(await executor.start(command.id));
   const before = opened.length;
   assert.deepEqual(await executor.chatCache(command.id, source.id), { cache, working: false });
-  assert.equal(opened.length, before + 1, 'the finished run\'s chat was closed, so reading opens it');
+  assert.equal(opened.length, before, 'the finished run\'s chat is still open for its compact, so it is read where it is');
   await assert.rejects(executor.chatCache(command.id, 'nope'), error => error.code === 'NOT_FOUND');
   // Answered: nothing to warn about any more.
   await executor.decide(command.id, source.id, { dismiss: true });
@@ -453,4 +468,47 @@ test('the answer bar reads the cache of the chat a run asked in: the chat is ope
   const other = await store.upsert({ kind: 'chat', name: 'codex-ask', scope: { type: 'global' }, chat: { agent: 'codex', mode: 'auto', prompt: 'draft', folder: '/tmp' } }, { by: 'user' });
   const run = await ends(await executor.start(other.id));
   assert.deepEqual(await executor.chatCache(other.id, run.id), { cache: null });
+});
+
+test('a Claude chat of a run has idle compact forced on and stays open until its compact was sent, then goes; others close at once', async t => {
+  const { store, executor, chats, closed, lastChat } = chatSetup(t);
+  const claude = await store.upsert({ kind: 'chat', name: 'keep', scope: { type: 'global' }, chat: { agent: 'claude', mode: 'auto', prompt: 'x', folder: '/tmp' } }, { by: 'user' });
+  const codex = await store.upsert({ kind: 'chat', name: 'codex', scope: { type: 'global' }, chat: { agent: 'codex', mode: 'auto', prompt: 'x', folder: '/tmp' } }, { by: 'user' });
+  const ends = async run => until(async () => { const item = await store.run(run.commandId, run.id); return item?.status !== 'running' && item; });
+  const ran = await ends(await executor.start(claude.id));
+  const chat = lastChat();
+  assert.deepEqual(chat.idle, [true], 'idle compact is forced on, whatever the global setting');
+  assert.equal(closed.length, 0, 'it stays open: the compact is a timer of the open chat');
+  // A compact is due: it stays. Once the cache holds none (sent, a small context or the window passed): it goes.
+  chat.state = () => ({ status: 'idle', cache: { at: 1, ttl: 3600, tokens: 300000, compactAt: Date.now() + 60_000 } });
+  await new Promise(resolve => setTimeout(resolve, 400)); assert.equal(closed.length, 0);
+  chat.state = () => ({ status: 'idle', cache: { at: 1, ttl: 3600, tokens: 300000, compacted: { trigger: 'auto' } } });
+  await until(() => closed.length === 1); assert.deepEqual(closed, [ran.chat.chatId]);
+  // A later request takes the chat over: the watch lets go, and that run closes it itself.
+  const again = await ends(await executor.start(claude.id));
+  const second = lastChat();
+  second.state = () => ({ status: 'idle', cache: { at: 1, ttl: 3600, tokens: 300000, compactAt: Date.now() + 60_000 } });
+  await new Promise(resolve => setTimeout(resolve, 300));
+  second.events.push({ kind: 'message', role: 'user', blocks: [{ type: 'text', text: '내가 직접 쓴 글' }] });
+  await new Promise(resolve => setTimeout(resolve, 400));
+  assert.equal(closed.length, 1, 'what the person wrote in it makes it theirs: not closed under them'); assert.ok(chats.has(`p1\0${again.chat.chatId}`));
+  // Not Claude: nothing to compact, closed at once.
+  const other = await ends(await executor.start(codex.id));
+  assert.ok(closed.includes(other.chat.chatId));
+});
+
+test('the report list has one row per conversation of an AI chat Command, newest first, with where it stands now; scripts have none', async t => {
+  const answers = ['첫 보고', '이어서 했습니다', '다른 Command 보고'];
+  const { store, executor } = chatSetup(t, () => answers.shift() ?? 'x');
+  const ends = async run => until(async () => { const item = await store.run(run.commandId, run.id); return item?.status !== 'running' && item; });
+  const one = await store.upsert({ kind: 'chat', name: 'one', scope: { type: 'global' }, chat: { agent: 'claude', mode: 'auto', prompt: 'x', folder: '/tmp' } }, { by: 'user' });
+  const two = await store.upsert({ kind: 'chat', name: 'two', scope: { type: 'global' }, chat: { agent: 'codex', mode: 'auto', prompt: 'x', folder: '/tmp' } }, { by: 'user' });
+  await store.upsert({ kind: 'shell', name: 'script', scope: { type: 'global' }, shell: { script: 'echo hi' } }, { by: 'user' });
+  const first = await ends(await executor.start(one.id));
+  const { run: next } = await executor.decide(one.id, first.id, { text: '이어서 해 주세요' });
+  const followed = await ends(next);
+  const other = await ends(await executor.start(two.id));
+  const { items } = await executor.reports();
+  assert.deepEqual(items.map(item => [item.name, item.run.id, item.last.id]), [['two', other.id, other.id], ['one', first.id, followed.id]], 'the follow-up joins the conversation it came from; the newest conversation is first');
+  assert.equal((await executor.reports({ limit: 1 })).items.length, 1);
 });

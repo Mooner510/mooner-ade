@@ -34,7 +34,7 @@ for (const item of runs) fs.writeFileSync(path.join(dir, id, `${item.id}.log`), 
 const made = await call('sched/command/upsert', { command: { id, kind: 'chat', name, scope: { type: 'global' }, chat: { agent: 'claude', mode: 'auto', prompt: 'draft', folder: repo } } });
 if (!made?.command) throw new Error(JSON.stringify(made));
 const appMode = (await call('settings/get'))?.settings?.appMode ?? 'ade';
-const row = `[...document.querySelectorAll('.sched-inbox-row')]`;
+const row = `[...document.querySelectorAll('.sched-inbox:not(.sched-reports) .sched-inbox-row')]`;
 try {
   await c.waitFor(`!!document.querySelector('.mode-switch')`, 60000);
   await press('.mode-switch [role=tab][aria-label="스케줄러"]');
@@ -45,7 +45,7 @@ try {
   check('I1 the mode tab counts the two questions, not the old block without one', await waitFor(`document.querySelector('.mode-switch [aria-label="스케줄러"] .mode-count')?.textContent === '2'`));
   check('I2 the first screen opens with the inbox: the questions, newest first', await waitFor(`${row}.length === 2`) && await c.ev(`return ${row}.map(e => e.querySelector('.sched-inbox-text b').textContent)`), ['이 초안으로 회신할까요?', '금요일 배포로 잡을까요?']);
   check('I3 a row says which Command, and its file', await c.ev(`return ${row}[0].querySelector('small').textContent.includes(${JSON.stringify(name)}) && ${row}[0].querySelector('small').textContent.includes('파일 1개')`));
-  check('I4 the recommended option is a button on the row', await c.ev(`return ${row}.map(e => e.querySelector('.sched-inbox-quick')?.textContent ?? '')`), ['이대로 회신', '']);
+  check('I4 a row has no answer button of its own: only the report answers', await c.ev(`return document.querySelectorAll('.sched-inbox-quick, .sched-inbox .set-btn').length`), 0);
   check('I5 the sidebar has 받은 보고 with the count', await c.ev(`return [...document.querySelectorAll('.sched-list-row')].find(e => e.textContent.includes('받은 보고'))?.querySelector('small')?.textContent`), '2');
   await c.shot('sched-inbox-overview');
 
@@ -101,14 +101,17 @@ try {
   await press('.sched-report .sched-decide-options button', '넘기기');
   check('P3 넘기기 closes it', await waitFor(`/넘기기를 골라 닫았습니다/.test(document.querySelector('.sched-report-end')?.textContent ?? '')`));
   await press('.sched-list-row', '받은 보고');
-  check('P4 nothing waits now, and the marks are gone', await waitFor(`/기다리는 결정이 없습니다/.test(document.querySelector('.sched-overview')?.textContent ?? '') && !document.querySelector('.mode-switch [aria-label="스케줄러"] .mode-count')`));
+  check('P4 nothing waits now (the reports stay listed), and the marks are gone', await waitFor(`!document.querySelector('.sched-inbox:not(.sched-reports)') && !document.querySelector('.mode-switch [aria-label="스케줄러"] .mode-count')`));
   await c.shot('sched-inbox-empty');
 
   // The Command's own runs read the same.
   await c.ev(`[...document.querySelectorAll('.sched-list-row')].find(e => e.title.startsWith(${JSON.stringify(name)})).click(); return true`);
   check('C1 the runs read 답함, 답함 and 성공 (the old block without a question)', await waitFor(`document.querySelectorAll('.sched-runs li').length === 3`) && await text('.sched-runs li .sched-status'), ['답함', '답함', '성공']);
-  await c.ev(`const b = document.querySelector('.sched-runs li button'); if (!b.getAttribute('aria-current')) b.click(); return true`);
-  check('C2 an answered run says what was picked, with 보고서로 보기', await waitFor(`/"보류"을\\(를\\) 골랐습니다/.test(document.querySelector('.sched-result')?.textContent ?? '') && [...document.querySelectorAll('.sched-result .sched-link')].some(e => e.textContent === '보고서로 보기')`));
+  // An AI chat run in the records opens its report, which says what was picked; back returns to the Command.
+  await c.ev(`document.querySelector('.sched-runs li button').click(); return true`);
+  check('C2 an AI chat run in the records opens its report, which says what was picked', await waitFor(`document.querySelector('.sched-report-title h2') && /"보류"/.test(document.querySelector('.sched-report-end')?.textContent ?? '')`));
+  await press('.sched-report-head .icon-btn');
+  await waitFor(`!document.querySelector('.sched-report') && document.querySelector('.sched-detail-head')`);
 
   // The editor: 보고된 할 일 바로 처리.
   await press('.sched-detail-head button[aria-label="편집"]');
@@ -121,7 +124,7 @@ try {
 
   // A closed question still takes what the person writes: it goes on in the same chat, as their message in the thread and a run below it.
   await waitFor(`!document.querySelector('dialog.sched-editor[open]')`);
-  await press('.sched-result .sched-link', '보고서로 보기');
+  await c.ev(`document.querySelector('.sched-runs li button').click(); return true`);
   await waitFor(`document.querySelector('.sched-report-dock textarea')?.placeholder === '이어서 요청하기'`);
   await c.ev(`const ta = document.querySelector('.sched-report-dock textarea'); Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(ta, '보류했던 것, 지금 보내 주세요'); ta.dispatchEvent(new Event('input', { bubbles: true })); return true`);
   await press('.sched-report-dock .chat-send');

@@ -79,6 +79,8 @@ export type Instance = { id: string; startedAt: number; trigger: string; pid?: n
 export type Summary = { running: number; last?: { id: string; status: RunStatus; startedAt: number; endedAt?: number; outcome?: Outcome; title?: string; ask?: string; pending?: boolean }; cooldownUntil?: number; unseen?: number };
 // What waits for the person to decide, across every Command (sched/inbox).
 export type InboxItem = { commandId: string; name: string; icon?: string; kind: SchedKind; run: Run };
+// A report of the list (sched/reports): the run that began the conversation, and `last`, where it stands now.
+export type ReportItem = InboxItem & { last: Run };
 export type LimitWindow = { count: number; unit: 'minute' | 'hour' | 'day' | 'week' | 'month'; mode: 'calendar' | 'sliding'; size?: number };
 export type Schedule = {
   id: string; commandId: string; name: string; enabled: boolean; cron: string; zone: string; start: number | null; end: number | null; missed: 'skip' | 'once' | 'all'; action?: 'on' | 'off';
@@ -227,3 +229,9 @@ export function took(ms: number) {
   const m = Math.floor(s / 60);
   return m < 60 ? `${m}분 ${s % 60}초` : `${Math.floor(m / 60)}시간 ${m % 60}분`;
 }
+
+export const reportId = (commandId: string, runId: string) => `report:${commandId}:${runId}`;
+// The report is where a run is read and answered, so the rest of the scheduler opens it (a record, a Job card, the inbox). Back goes to where it was opened from
+// (`from`: a Command's page), or to the first screen.
+export const cameFrom = new Map<string, string>();
+export const openReport = (onSelect: (id: string) => void, commandId: string, runId: string, from = '') => { const id = reportId(commandId, runId); if (from) cameFrom.set(id, from); else cameFrom.delete(id); onSelect(id); };

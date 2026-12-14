@@ -3,6 +3,8 @@
 // which matters for Bypass (model.js). `caller` is how a running `ade` step proves itself to the built-in ADE control and agent bus plugins.
 import { fault, text } from '../files.js';
 import { MAX_CHAT_IMAGES, MAX_IMAGE_BASE64, MAX_PREVIEW_CHARS } from '../image-limit.js';
+// The chat's permission modes (chat-rpc.js chatCapabilities), for the mode a report's composer picked.
+const PERMISSION_MODES = ['default', 'acceptEdits', 'plan', 'auto', 'bypassPermissions', 'ask'];
 import { describeCron, localZone, nextRuns, validZone } from './cron.js';
 import { STARTER } from './inline.js';
 import { josa } from './josa.js';
@@ -207,12 +209,17 @@ export function createSchedRoutes({ store, executor, engine = null, inline = nul
         const images = Array.isArray(input.images) ? input.images : [];
         if (images.length > MAX_CHAT_IMAGES || images.some(image => !image || !IMAGE_MIMES.includes(image.mime) || typeof image.data !== 'string' || image.data.length > MAX_IMAGE_BASE64 || !/^[A-Za-z0-9+/=]+$/.test(image.data))) throw fault('INVALID_INPUT', `이미지는 ${MAX_CHAT_IMAGES}장까지 붙일 수 있습니다.`);
         const previews = (Array.isArray(input.previews) ? input.previews : []).slice(0, images.length).filter(url => typeof url === 'string' && url.length <= MAX_PREVIEW_CHARS && /^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(url));
-        return executor.decide(id(input.id), id(input.runId, '실행'), { option, text: input.text, dismiss: input.dismiss === true, images: images.map(({ mime, data }) => ({ mime, data })), previews }, { trigger: triggerOf(plugin) });
+        // What the composer's pickers chose for this request (the model is not among them).
+        if (input.effort !== undefined && (typeof input.effort !== 'string' || !/^[\w.-]{1,40}$/.test(input.effort))) throw fault('INVALID_INPUT', 'Effort 값이 올바르지 않습니다.');
+        if (input.permissionMode !== undefined && !PERMISSION_MODES.includes(input.permissionMode)) throw fault('INVALID_INPUT', '권한 모드가 올바르지 않습니다.');
+        return executor.decide(id(input.id), id(input.runId, '실행'), { option, text: input.text, dismiss: input.dismiss === true, effort: input.effort, permissionMode: input.permissionMode, images: images.map(({ mime, data }) => ({ mime, data })), previews }, { trigger: triggerOf(plugin) });
       }
       // The prompt cache of the chat a run asked in (the answer bar's timer and its cold-cache question).
       case 'sched/chat-cache': return executor.chatCache(id(input.id), id(input.runId, '실행'));
       // What waits for the person to decide, across every Command.
       case 'sched/inbox': return executor.inbox();
+      // Every report, waiting or answered, one per conversation (the 받은 보고 list).
+      case 'sched/reports': return executor.reports({ limit: input.limit });
       case 'sched/seen': {
         if (plugin && plugin !== REMOTE) throw fault('NOT_FOUND', '지원하지 않는 작업입니다.', 404);
         return executor.seen(id(input.id), input.runId === undefined ? undefined : id(input.runId, '실행'));
