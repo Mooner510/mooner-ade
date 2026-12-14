@@ -107,7 +107,7 @@ export type PluginsBridge = {
   // A console tab (plugin API v2): requests to the plugin, and the events of the commands it runs. Desktop window only.
   console?(id: string, request: ConsoleRequest): Promise<unknown>; consoleEvents?(listener: (event: ConsoleEvent) => void): () => void;
 };
-export type ConsoleRequest = { op: 'warm' } | { op: 'run'; run: string; command: string } | { op: 'signal'; run: string; signal: 'INT' | 'TERM' | 'KILL' } | { op: 'password'; run: string; value?: string; save?: boolean }
+export type ConsoleRequest = { op: 'warm' } | { op: 'focus'; id: string; on: boolean } | { op: 'run'; run: string; command: string } | { op: 'signal'; run: string; signal: 'INT' | 'TERM' | 'KILL' } | { op: 'password'; run: string; value?: string; save?: boolean }
   | { op: 'pty'; run: string; cols: number; rows: number } | { op: 'resize'; run: string; cols: number; rows: number } | { op: 'input'; run: string; data: string }
   // A remote device's answer to a confirmation its request set off (`confirm` below).
   | { op: 'confirm'; id: string; ok: boolean };
