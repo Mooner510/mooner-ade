@@ -94,7 +94,7 @@ function RunnerRows({ value, onChange }: { value: OrchestrationSettings['runners
 }
 // The one choice about finished work: it leaves the board's sight at once; this is how long it then waits before it is removed for good.
 function TaskRows({ value, onChange }: { value: OrchestrationSettings['tasks']; onChange(value: OrchestrationSettings['tasks']): void }) {
-  return <Row title="끝난 작업을 지우기까지" hint="끝난 작업은 보드에서 바로 '끝난 작업'으로 접힙니다. 이 기간이 지나면 보고서와 함께 저절로 완전히 지워지고, 그 전에는 보드에서 직접 지울 수 있습니다."><Pick label="끝난 작업을 지우기까지" value={String(value.keepDays)} options={KEEP_CHOICES.includes(value.keepDays) ? KEEP_CHOICES.map(days => ({ value: String(days), label: keepWord(days) })) : [...KEEP_CHOICES, value.keepDays].sort((a, b) => a - b).map(days => ({ value: String(days), label: keepWord(days) }))} onChange={days => onChange({ keepDays: Number(days) })} /></Row>;
+  return <Row title="끝난 작업을 지우기까지" hint="끝난 작업은 보드에서 바로 '끝난 작업'으로 접힙니다. 이 기간이 지나면 보고서와 함께 저절로 완전히 지워지고, 그 전에는 보드에서 직접 지울 수 있습니다. 남은 일이 없는 대주제도 '끝난 작업'에서 빠지며, 개요 글과 결정 기록은 남습니다."><Pick label="끝난 작업을 지우기까지" value={String(value.keepDays)} options={KEEP_CHOICES.includes(value.keepDays) ? KEEP_CHOICES.map(days => ({ value: String(days), label: keepWord(days) })) : [...KEEP_CHOICES, value.keepDays].sort((a, b) => a - b).map(days => ({ value: String(days), label: keepWord(days) }))} onChange={days => onChange({ keepDays: Number(days) })} /></Row>;
 }
 function CompactRows({ value, onChange }: { value: OrchestrationSettings['compact']; onChange(value: OrchestrationSettings['compact']): void }) {
   return <>

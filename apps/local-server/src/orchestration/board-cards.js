@@ -58,7 +58,7 @@ function draw([view, racksOf], { board, records, inbox }, limit, want) {
     });
     out.list = {
       cards: cut(cards),
-      folded: cut(topics.filter(view.isTidy).map(topic => ({ column: '끝난 작업(접힘)', id: short(topic.id.replace(/^[tr]:/, '')), title: clip(topic.title) }))),
+      folded: cut(view.finishedTopics(topics).map(topic => ({ column: '끝난 작업(접힘)', id: short(topic.id.replace(/^[tr]:/, '')), title: clip(topic.title) }))),
       ...((board.queue.length || board.stops.length) && { above: { queued: board.queue.length, stops: board.stops.map(stop => stop.label) } })
     };
   }

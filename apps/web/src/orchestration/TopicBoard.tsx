@@ -14,7 +14,7 @@ import { TurnList, useFolds, type Folds } from './Decisions';
 import { QueueList, SpendStops } from './QueueList';
 import { Now, SeatChip, StepSection, SwapNote, TopicChips, TopicMark, WorkBar, topicTint } from './TopicParts';
 import type { LaterApi, useSeen } from './topics-data';
-import { isTidy, roundOf, seatOf, seatTask, stepsOf, workAt, type Topic, type Turn } from './topics';
+import { finishedTopics, isCleared, isTidy, roundOf, seatOf, seatTask, stepsOf, workAt, type Topic, type Turn } from './topics';
 import { retryBoard, type Board, type Orchestrator } from './store';
 import { markEverythingRead, unreadCounts, useReadMap } from './report-read';
 
@@ -79,8 +79,8 @@ export const TopicBoard = memo(function TopicBoard({ orch, board, failure = '', 
   // Wide, the cards stand in two columns like a wall (no hole under a short card beside a tall one); placed before they glide, so the glide reads the new place.
   useLanes(blocks, '.tp-blocks > [data-flip]', 10);
   useFlip(blocks, '.tp-blocks > [data-flip]');
-  const empty = Boolean(board) && !topics.length && !board!.queue.length && !board!.stops.length && !turns.length;
-  const tidy = topics.filter(isTidy), live = topics.filter(topic => !isTidy(topic));
+  const empty = Boolean(board) && topics.every(isCleared) && !board!.queue.length && !board!.stops.length && !turns.length;
+  const tidy = finishedTopics(topics), live = topics.filter(topic => !isTidy(topic));
   return <div className="orch-dash tp-board" aria-label="작업">
     {!board && !failure && <p className="orch-dash-loading" role="status">보드를 불러오는 중이에요</p>}
     {failure && <div className="orch-fail" role="alert"><span>{board ? '최신 보드를 불러오지 못했어요. 지금 보이는 것은 이전 내용이에요.' : '보드를 불러오지 못했어요.'}</span><button type="button" className="secondary" onClick={() => retryBoard(orch.id)}>다시 시도</button></div>}
