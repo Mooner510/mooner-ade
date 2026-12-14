@@ -23,8 +23,9 @@ ADE 0.6.3의 플러그인 계약을 API v1로 정의합니다. `plugin.json`의 
 | v2 | 지원 | v1에 [콘솔 탭](#콘솔-탭-console-api-v2)(`console`)을 더함. 매니페스트 `console`, `init.features`의 `console`, `console` 메시지. 작업공간은 v1과 같음 ([스키마](../apps/plugin-api/v2/manifest.schema.json), [IPC](../apps/plugin-api/v2/ipc.schema.json)) |
 | v3 | 지원 | v2에 [채팅 명령](#채팅-명령-slashcommands-api-v3)(`slashCommands`)과 [피드백 제안](#피드백-제안-feedbackpropose-api-v3)(`feedback/propose`)을 더함. `init.apiVersions`(이 앱이 실행하는 API 목록), `init.features`에 `slashCommands`·`feedback.propose`와 v1의 `workspace.quiet`·`workspace.lazyOutput`·`confirm.alt` ([스키마](../apps/plugin-api/v3/manifest.schema.json), [IPC](../apps/plugin-api/v3/ipc.schema.json)) |
 | v4 | 지원 | v3에 [스케줄러](#스케줄러-api-v4)를 더함. 작업공간 요청 `sched/list`·`sched/run`·`sched/stop`·`sched/runs`·`sched/instances`·`sched/run-log`와 이벤트 `sched/changed`, `init.features`의 `scheduler` ([스키마](../apps/plugin-api/v4/manifest.schema.json), [IPC](../apps/plugin-api/v4/ipc.schema.json)) |
+| v5 | 지원 | v4에 [오케스트레이션 화면](#오케스트레이션-화면-uiorchestration-api-v5)(`ui.orchestration`)을 더하고 `main`을 선택으로 바꿈(화면만 있는 플러그인). `init.features`의 `ui.orchestration`. 작업공간은 v4와 같음 ([스키마](../apps/plugin-api/v5/manifest.schema.json), [IPC](../apps/plugin-api/v5/ipc.schema.json)) |
 
-v2는 v1의 모듈을, v3는 v1·v2의 모듈을, v4는 v3의 모듈을 다시 씁니다(`apps/plugin-api/v2/host.js`, `v3/host.js`, `v3/workspace.js`, `v4/host.js`, `v4/workspace.js`). 앞 버전을 종료하려면 뒤 버전이 쓰는 부분을 그 폴더로 먼저 옮깁니다.
+v2는 v1의 모듈을, v3는 v1·v2의 모듈을, v4는 v3의 모듈을, v5는 v4의 모듈을 다시 씁니다(`apps/plugin-api/v2/host.js`, `v3/host.js`, `v3/workspace.js`, `v4/host.js`, `v4/workspace.js`, `v5/host.js`, `v5/workspace.js`). 앞 버전을 종료하려면 뒤 버전이 쓰는 부분을 그 폴더로 먼저 옮깁니다.
 
 ## 내장 플러그인
 
@@ -241,6 +242,8 @@ Hub가 출처이고, GitHub는 Hub를 모르는 옛 MoonerADE와 Hub에 로그�
   암호화를 쓸 수 없으면 승인이 필요한 플러그인은 쓸 수 없습니다. 파일을 열 수 없으면 승인이 없는 것으로 봅니다.
 - **분리된 프로세스.** 승인한 플러그인은 각자 Node 프로세스로 실행되고 main과는 IPC로만 이야기합니다. 렌더러에는
   접근할 수 없습니다. 화면에 보이는 플러그인 내용은 정해진 모양(상태, 정보, 입력칸, 버튼)의 텍스트로만 그려집니다.
+  하나의 예외는 API v5의 [오케스트레이션 화면](#오케스트레이션-화면-uiorchestration-api-v5)입니다. 그 스크립트는 격리된 프레임(sandbox, 다른 출처)에서만 돌고,
+  네트워크·쿠키·저장소·앱 화면에 닿지 못하며, ADE가 넘긴 현황을 그리고 포커스·열기만 요청할 수 있습니다.
 - **선언한 것만 더합니다.** 터미널에 더하는 환경 변수는 `plugin.json`의 `terminal.envPrefix`로 시작하는 것만 받습니다
   (`PATH`, `NODE_*`, `ADE_*`, `CLAUDE*`, 그리고 셸 시작·프록시·TLS 신뢰·언어 런타임에 닿는 `BASH_*`, `PROMPT_*`,
   `HTTPS_*`, `SSL_*`, `JAVA_*` 같은 접두사는 선언할 수 없습니다). PATH에는 플러그인의 `terminal.bin` 폴더만,
@@ -290,7 +293,7 @@ Hub가 출처이고, GitHub는 Hub를 모르는 옛 MoonerADE와 Hub에 로그�
 - 경로는 모두 플러그인 폴더 안의 상대 경로이고 `/`로 씁니다. `..`과 절대 경로, `:`(NTFS 대체 데이터 스트림)는 받지 않습니다.
 - `name`과 `description`은 승인 확인 창에 그대로 나오므로 제어 문자와 글자 방향을 바꾸는 문자를 쓸 수 없습니다.
   `name`에 있으면 받지 않고, `description`에서는 지웁니다(줄바꿈은 두 줄까지 남깁니다).
-- `terminal`, `mcp`, `workspace`, `feedback`, `header`, `icon`은 선택입니다. API v2는 `console`(콘솔 탭)도, API v3는 `slashCommands`(채팅 명령)도 받습니다.
+- `terminal`, `mcp`, `workspace`, `feedback`, `header`, `icon`은 선택입니다. API v2는 `console`(콘솔 탭)도, API v3는 `slashCommands`(채팅 명령)도, API v5는 `ui`(오케스트레이션 화면)도 받습니다. API v5에서는 `main`도 선택이지만 `main`과 `ui` 중 하나는 있어야 합니다.
 - `icon`은 플러그인을 나타내는 SVG 파일 하나(플러그인 폴더 안, `.svg`, 32 KiB 이하)입니다. 설정 → 플러그인 목록과 상세 화면, 헤더 패널, 상단 바 버튼에 이 아이콘이 나옵니다.
   MoonerADE는 이 SVG를 모양(투명도)만 쓰는 마스크로 그리고 색은 주변 글자색으로 칠하므로, 앱의 다른 아이콘처럼 테마와 버튼 상태를 따릅니다.
   그래서 `viewBox="0 0 24 24"`, 채움 없이 선 굵기 1.7 정도의 선 아이콘으로 그리면 잘 어울립니다(선 색은 상관없습니다). 이미지로만 쓰여 SVG 안의 스크립트는 실행되지 않고 외부 파일도 읽지 않습니다.
@@ -495,6 +498,34 @@ xterm 터미널을 그립니다. 글꼴, 색, 커서 같은 설정은 앱의 터
 - 이벤트 `{ type: 'sched/changed', commandId, removed? }`가 Command가 바뀌거나 실행이 시작되고 끝날 때 옵니다. 실행 결과 알림의 내용은 오지 않습니다.
 - 쿨다운과 연속 실행 규칙은 버튼과 같습니다. 막히면 오류로 답합니다.
 - 사용자가 화면 안에 직접 만드는 [인라인 플러그인](SCHEDULER.md#인라인-플러그인-inlinetsx-서버-inlinejs)은 설치형 플러그인이 아닙니다. 프레임 안의 `window.ade`로 같은 일을 합니다.
+
+### 오케스트레이션 화면 (`ui.orchestration`, API v5)
+
+오케스트레이션 화면의 보기 전환("스페이스 | 목록")에 플러그인의 보기를 하나 더합니다(예: 캐릭터 무대 `orch-stage`). PC와 다른 PC의 원격 창에서 보이고, 폰은 목록만 씁니다.
+플러그인을 설치한 뒤 처음 한 번은 이 보기로 열리고, 그 뒤로는 마지막에 고른 보기를 기억합니다.
+
+```json
+{ "id": "orch-stage", "name": "무대", "version": "0.1.0", "apiVersion": 5, "ui": { "orchestration": { "entry": "ui/stage.js", "name": "무대" } } }
+```
+
+- `entry`는 하위 폴더 안의 `.js` 파일입니다. 그 폴더의 `.js`, `.css`, `.json`, `.svg`, `.png`(링크 제외, 400개, 16 MiB 이하)가 화면 파일입니다. 다른 파일과 폴더 밖은 넘기지 않습니다.
+  `name`은 보기 전환에 나오는 이름(20자 이하)입니다.
+- 승인되고 켜진 동안만 보입니다. 화면만 있는 플러그인은 프로세스를 띄우지 않고 설정에서 `켜짐`으로 보입니다. 승인 확인 창에는 "오케스트레이션 화면에 보기를 더합니다"가 나옵니다.
+- 창이 `plugins/ui-files`로 파일을 받아 `/orch-stage-frame.html`(쿠키 없음, CSP: `default-src 'none'`, 인라인 스크립트·스타일과 `data:` 그림만, `connect-src 'none'`, `sandbox allow-scripts`)에 넘깁니다.
+  CSS를 먼저 넣고, 스크립트는 이름 순으로 실행하되 `entry`를 마지막에 실행합니다.
+- 프레임 안의 `window.ade`([다리](../apps/local-server/src/orch-stage-frame.js), 버전 `ade.bridge` = 1):
+
+| | 내용 |
+| --- | --- |
+| `ade.on('board', fn)` | 오케스트레이터(`name`, `agent`, `family`, `status`), 러너(`id`, `name`, `agent`, `family`, `state`, `parked`, `task {id,title}`, `steps {done,total}`, `line`, `ask`, `cost`, `topic`), 러너 없는 확인 필요 `asks`, `counts {running,need,queued,max}`, `cost`. `state`는 스페이스와 같은 말입니다: `need`(결정), `fresh`(새 결과), `stop`(멈춤), `run`(진행 중), `wait`(대기), `done`(끝남), `idle` |
+| `ade.on('events', fn)` | 보드 사이에 일어난 일: `assign`(러너가 작업을 맡음), `result`(결과를 돌려줌), `leave`(러너가 끝나고 사라짐). 처음 받은 보드에는 없습니다 |
+| `ade.on('stream', fn)` | 오케스트레이터의 답(`mine`, `answer`, `done`, `phase`, `opacity`, `where`) 또는 `null`. 사라지는 규칙(본 뒤 5초, 3초에 걸쳐 흐려짐)은 ADE가 계산해 `opacity`로 보냅니다. 무대에서는 입력창 위 대화 줄 대신 무대가 이것을 그립니다 |
+| `ade.on('theme' \| 'visible', fn)` | 테마 변수(앱 변수, `--model-<계열>`, `--brand-<에이전트>`), 화면이 앞에 있는지 |
+| `ade.focus(kind, id)`, `ade.open(kind, id)` | `runner`(러너 대화 서랍), `task`(작업 서랍), `orchestrator`·`conversation`(대화 전체). 답하기와 승인은 ADE의 서랍에서만 합니다 |
+| `ade.asset(path)` | 화면 폴더의 그림(`data:` URL), `.json`(읽은 값), 글 |
+
+- 무대 안의 클릭·키 입력은 ADE에 "봄"으로 전해져, 답이 사라지기 시작하는 조건이 됩니다.
+- 5초 안에 준비되지 않거나 다리 버전이 다르면 ADE는 스페이스로 돌아가고 한 줄로 알립니다.
 
 ### 작업공간 (`workspace`)
 

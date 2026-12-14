@@ -789,3 +789,30 @@ test('a plugin may name one SVG icon in its folder; a bad icon only falls back t
   assert.equal(scanPlugins(root)[0].error, null, 'a missing icon does not break the plugin');
   assert.equal(readIcon(folder, {}), null);
 });
+
+test('a screen-only plugin (API v5 ui.orchestration) runs no process, is offered to the server while approved and on, and says what it adds', async t => {
+  const { dir, manager, hosts, asked, terminals } = setup(t, { answers: [0, 0] });
+  const folder = path.join(dir, 'stage');
+  fs.mkdirSync(path.join(folder, 'ui'), { recursive: true });
+  fs.writeFileSync(path.join(folder, 'plugin.json'), JSON.stringify({ id: 'stage', name: '무대', version: '0.1.0', apiVersion: 5, ui: { orchestration: { entry: 'ui/stage.js', name: '무대' } } }));
+  fs.writeFileSync(path.join(folder, 'ui', 'stage.js'), '// stage');
+  assert.equal(manager.rescan().plugins[0].state, 'new');
+  await manager.setEnabled(true);
+  const approved = await manager.approve('stage');
+  assert.equal(hosts.length, 0, 'no host process for a plugin without main');
+  assert.equal(approved.plugins[0].state, 'ready');
+  assert.deepEqual(approved.plugins[0].orchestration, { name: '무대' });
+  const detail = asked.at(-1).detail;
+  assert.match(detail, /오케스트레이션 화면에 보기\(무대\)/);
+  assert.doesNotMatch(detail, /별도 프로세스/, 'no process grant without main');
+  assert.deepEqual(terminals.at(-1).ui, [{ id: 'stage', dir: folder, hash: approved.plugins[0].hash, entry: 'ui/stage.js', name: '무대' }]);
+  // Its files changed: no longer approved, no longer offered.
+  fs.writeFileSync(path.join(folder, 'ui', 'stage.js'), '// changed');
+  const after = manager.rescan();
+  assert.equal(after.plugins[0].state, 'changed');
+  assert.equal(after.plugins[0].orchestration, null);
+  assert.deepEqual(terminals.at(-1).ui, []);
+  // An entry that is not there is refused at scan time.
+  fs.rmSync(path.join(folder, 'ui', 'stage.js'));
+  assert.equal(manager.rescan().plugins[0].state, 'invalid');
+});

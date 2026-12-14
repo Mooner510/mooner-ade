@@ -36,6 +36,7 @@ import { openOrchConfig } from './OrchestratorList';
 import { OrchStatusBar } from './StatusBar';
 import { TopicBoard } from './TopicBoard';
 import { BoardViewSwitch, Space, useBoardView } from './Space';
+import { PluginStage, useStageScreens } from './PluginStage';
 import { TopicView, firstTab, narrowTopic, type TopicTab } from './TopicView';
 import { useSeen, useTopicRecords, useTopicScreen } from './topics-data';
 import { buildTopics, type Topic } from './topics';
@@ -150,10 +151,14 @@ export const OrchestrationView = memo(function OrchestrationView({ active, hub, 
     return () => removeEventListener('ade:orch-home', home);
   }, [closeHistory]);
   // The whole view is a canvas ("스페이스") or the cards one under the other ("목록"); a phone has only the cards, and so has a board with nothing on it or one that never loaded (the list says those).
-  const [boardView, setBoardView] = useBoardView(), failure = boardFailure(current?.id);
+  // A plugin's view of the board (plugin API v5, PluginStage.tsx) is a third one, "무대", on a PC and in a window of another PC; a phone keeps the cards.
+  const stages = useStageScreens(), stageScreen = mobile ? undefined : stages[0];
+  const [boardView, setBoardView] = useBoardView(stageScreen?.name), failure = boardFailure(current?.id);
   const showList = useCallback(() => setBoardView('list'), [setBoardView]);
+  const stageFailed = useCallback((message: string) => { setBoardView('space'); report(new Error(message)); }, [setBoardView, report]);
+  const stageOn = boardView === 'stage' && Boolean(stageScreen) && !mobile;
   const spaceOn = boardView === 'space' && !mobile && (topics.length > 0 || turns.some(turn => turn.topicId === null));
-  const peekTopic = spaceOn && screen.kind === 'all' && peek && peek.orchId === current?.id ? topics.find(item => item.id === peek.id) : undefined;
+  const peekTopic = (spaceOn || stageOn) && screen.kind === 'all' && peek && peek.orchId === current?.id ? topics.find(item => item.id === peek.id) : undefined;
   const peekOne = peekTopic && board ? narrowTopic(peekTopic, peek?.task, board) : undefined, peekTitle = peekOne && peekOne !== peekTopic ? peekOne.subs[0]!.title : peekTopic?.title;
   const peekTab: TopicTab = peek?.tab ?? (peekOne ? firstTab(peekOne) : 'ov');
   const need = needOf(topics, inbox.count, board?.stops.length ?? 0), effWarn = board?.efficiency?.signals.length ?? 0;
@@ -308,7 +313,7 @@ export const OrchestrationView = memo(function OrchestrationView({ active, hub, 
       {/* Which orchestrator this is and how it stands: what waits on the user, or whether work goes on, and its runners (the window says more). */}
       {current && state && list.length > 0 && <span className="orch-head"><strong className="orch-head-title">{current.title}</strong><RunChip orch={current} board={board} topics={topics} need={need} max={maxRunners} active={active} talking={orchStatus === 'working'} onOpen={openTopic} /></span>}
       <span className="drag-space" />
-      {current && state && list.length > 0 && screen.kind === 'all' && <BoardViewSwitch view={boardView} onChange={setBoardView} />}
+      {current && state && list.length > 0 && screen.kind === 'all' && <BoardViewSwitch view={boardView} stage={stageScreen?.name} onChange={setBoardView} />}
       {current && can('orch/update') && <IconButton icon="tune" className="bar-icon" label="오케스트레이터 설정" onClick={() => openOrchConfig(current.id)} />}
       {headerTools}
     </header>}
@@ -323,6 +328,7 @@ export const OrchestrationView = memo(function OrchestrationView({ active, hub, 
           ? <TopicView key={topicNow.id} orch={current} board={board} topic={topicNow} tab={topicTab} settings={settings} inbox={inbox} turns={turns} later={later} looked={looked} home={home} onTab={tab => goTab(current.id, tab)} onBack={closeTopic} onTask={openTask} onRunner={readRunner} onSeen={() => looked.mark(topicNow.id, topicNow.fresh.map(task => task.id))} onReports={openReports} onDiffLayout={setDiffLayout} focus={screen.kind === 'topic' ? screen.focus : undefined} />
           : screen.kind === 'proj' ? <ProjectScreen orch={current} board={board} topics={topics} active={active} onBack={closeTopic} onOpen={openTopic} onProject={root => pickProject(current.id, root)} />
           : screen.kind === 'eff' && board ? <EfficiencyScreen board={board} onBack={closeTopic} report={report} />
+          : stageOn && stageScreen && board ? <PluginStage key={`${current.id}:${stageScreen.id}`} screen={stageScreen} orch={current} board={board} topics={topics} turns={turns} max={maxRunners} active={active} hud={shownHud} where={where} onHud={changeHud} onRunner={readRunner} onPick={pickTopic} onConversation={openHistory} onFail={stageFailed} />
           : spaceOn && board ? <Space orch={current} board={board} failure={failure} topics={topics} turns={turns} looked={looked} need={need} max={maxRunners} selected={peekTopic?.id} selectedTask={peekOne && peekOne !== peekTopic ? peek?.task : undefined} onPick={pickTopic} onMenu={topicMenu} onTask={openTask} onRunner={readRunner} onList={showList} report={report} keepDays={keepDays} />
           : <TopicBoard orch={current} board={board} failure={failure} topics={topics} inbox={inbox} turns={turns} later={later} looked={looked} home={home} settings={settings} onOpen={openTopic} onTask={openTask} onRunner={readRunner} report={report} />)}
       </div>
@@ -334,7 +340,7 @@ export const OrchestrationView = memo(function OrchestrationView({ active, hub, 
         {/* The piece of work open beside the canvas, named over the composer, with the way to say something about it (the composer's own "이 일에 대해 말하기"). */}
         {peekTopic && <p className="sp-talk"><span>「{peekTopic.title}」</span>{can('chat/send') && <button type="button" onClick={() => say(current, `「${peekTopic.title}」 `)}>이 일에 대해 말하기</button>}</p>}
         {/* The orchestrator's answer, read in its chat as the conversation reads it (pictures, file chips, ui fences). */}
-        <ChatSurface source={home} settings={settings}><HudStream item={shownHud} where={where} active={active} onChange={changeHud} onOpen={openHistory} /></ChatSurface></>, slots.top)}
+        {!stageOn && <ChatSurface source={home} settings={settings}><HudStream item={shownHud} where={where} active={active} onChange={changeHud} onOpen={openHistory} /></ChatSurface>}</>, slots.top)}
       {slots.lead && current && createPortal(<HistoryChip open={history} controls={talkId} onClick={history ? closeHistory : openHistory} />, slots.lead)}
       {/* A piece of work opened from the canvas: the topic's own screen in a drawer beside it (the runner's drawer's shape and ways to close). */}
       {peekTopic && board && current && <aside className="orch-drawer orch-panel sp-peek" role="complementary" aria-label={`작업 ${peekTitle}`} {...topicTint(peekTopic)}>

@@ -49,6 +49,8 @@ import { DEFAULT_K, validMinK } from './chat-idle-compact.js';
 import { resolveTerminalCommand, spawnAgent } from './agent-spawn.js';
 import { readClaudeCache, transcriptOf } from './claude-cache.js';
 import { UI_FRAME_CSP, UI_FRAME_HTML } from './ui-frame.js';
+import { STAGE_FRAME_CSP, STAGE_FRAME_HTML } from './orch-stage-frame.js';
+import { createPluginUi } from './plugin-ui.js';
 import { createRemoteMedia } from './remote-media.js';
 import { createRemoteUi, listFolders, gzipReply, cachedReply, CACHED_ACTIONS } from './remote-ui.js';
 import { createLazyOutput, filledMessage, head, MAX_REPLY } from './lazy-output.js';
@@ -176,7 +178,8 @@ const installationUUID = await deviceUUID(dataRoot);
 const projects = new Map();
 // The feedback inbox (feedback-store.js). Every screen is told when an item changes and fetches the list again.
 const feedback = createFeedbackStore({ root: path.join(dataRoot, 'feedback'), onChange: id => { for (const socket of clients) send(socket, { type: 'feedback/changed', ...(id && { id }) }); } });
-const remoteUi = createRemoteUi({ webRoot, frame: { csp: UI_FRAME_CSP, html: UI_FRAME_HTML }, feedbackFile: (id, name) => feedback.filePath(id, name) });
+const pluginUi = createPluginUi();
+const remoteUi = createRemoteUi({ webRoot, frame: { csp: UI_FRAME_CSP, html: UI_FRAME_HTML }, stageFrame: { csp: STAGE_FRAME_CSP, html: STAGE_FRAME_HTML }, feedbackFile: (id, name) => feedback.filePath(id, name) });
 const feedbackIncoming = feedback.incomingDir;
 await fs.mkdir(feedbackIncoming, { recursive: true, mode: 0o700 });
 // Whether a plugin can submit for a signed-in account (pushed by the app as `feedback/status`). Without one, feedback goes to
@@ -1237,6 +1240,7 @@ function configurePlugins(config) {
   const plugins = Array.isArray(config?.plugins) ? config.plugins.filter(plugin => plugin && typeof plugin.id === 'string' && plugin.env && typeof plugin.env === 'object' && strings(plugin.path) && Object.values(plugin.env).every(value => typeof value === 'string')
     && (plugin.mcp === null || (typeof plugin.mcp?.name === 'string' && typeof plugin.mcp.command === 'string' && strings(plugin.mcp.args) && (plugin.mcp.disabledTools === undefined || strings(plugin.mcp.disabledTools))))) : [];
   pluginTerminal = { node: typeof config?.node === 'string' ? config.node : null, plugins };
+  pluginUi.configure(config?.ui);
   pluginSlash = (Array.isArray(config?.slash) ? config.slash : []).filter(item => item && /^[a-z0-9][a-z0-9-]{1,39}$/.test(item.plugin ?? '') && SLASH_NAME.test(item.name ?? '') && typeof item.description === 'string' && typeof item.prompt === 'string' && item.prompt.length <= 16384 && (item.hint === undefined || typeof item.hint === 'string'))
     .slice(0, 64).map(({ plugin, name, description, hint, prompt }) => ({ name, description: description.slice(0, 200), ...(hint && { hint: hint.slice(0, 60) }), prompt, plugin }));
   applyMcpServers();
@@ -1849,6 +1853,9 @@ async function route(action, input, project, plugin = null) {
   // The version this server runs and the one installed on disk: they differ after an update was applied to the files but the app was not restarted.
   if (action === 'app/version') return { running: appVersion, restart: restartVersion(appVersion, await installedVersion(appPackageFile)) };
   if (action === 'app/tip') return { claimed: await claimTip(input.id, input.version) };
+  // The orchestration screens plugins add (API v5, plugin-ui.js): the list for the view switch, and one screen's files for its frame.
+  if (action === 'plugins/ui') return { screens: pluginUi.list() };
+  if (action === 'plugins/ui-files') return pluginUi.files(input);
   if (action === 'app/state') {
     const file = path.join(dataRoot, 'app-state.json');
     if (input.state === undefined) return readJson(file, { version: 1, openProjects: [], activeProjectId: '', settings: null });
@@ -2706,6 +2713,8 @@ const server = http.createServer(async (request, response) => {
     } else {
       if (request.method !== 'GET') throw fault('NOT_FOUND', '경로가 없습니다.', 404);
       // Interactive chat UIs run in an iframe on this page; it has its own, much tighter CSP and needs no session.
+      // A plugin's orchestration screen (API v5) runs in a frame of its own, as closed as the one above (orch-stage-frame.js).
+      if (url.pathname === '/orch-stage-frame.html') { response.setHeader('Content-Security-Policy', STAGE_FRAME_CSP.replace('font-src data:', `font-src data: http://${request.headers.host}`)); response.setHeader('Content-Type', 'text/html; charset=utf-8'); response.end(STAGE_FRAME_HTML); return; }
       if (url.pathname === '/ade-ui-frame.html') { response.setHeader('Content-Security-Policy', UI_FRAME_CSP.replace('font-src data:', `font-src data: http://${request.headers.host}`)); response.setHeader('Content-Type', 'text/html; charset=utf-8'); response.end(UI_FRAME_HTML); return; }
       // Feedback screenshots for the inbox: same session cookie as the API, names checked by the store.
       if (url.pathname.startsWith('/feedback-file/')) {
