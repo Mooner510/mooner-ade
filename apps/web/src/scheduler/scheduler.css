@@ -48,24 +48,28 @@
 .sched-crumb button { border: 0; background: none; padding: 0; color: var(--muted); }
 .sched-crumb button:hover { color: var(--fg); }
 .sched-detail { flex: 1 0 auto; padding: 14px 20px 28px; display: flex; flex-direction: column; gap: 18px; min-width: 0; }
-/* A workflow's page is tabs (graph, schedule, buttons, runs). The open tab fills the view instead of sharing a short strip. */
+/* A Command's page (data-tabs) is a fixed head, what runs now, and tabs (graph, runs, schedule, children, Job, buttons). The open tab fills the height left and scrolls on its own, so the page itself never has to. */
 .sched-detail[data-tabs] { flex: 1 1 auto; min-height: 0; overflow: hidden; gap: 12px; padding-bottom: 14px; }
+.sched-detail[data-tabs] > * { flex: none; }
+.sched-live { display: flex; flex-direction: column; gap: 12px; max-height: 34%; overflow-y: auto; }
+.sched-live:empty { display: none; }
 .sched-tabs { display: flex; gap: 2px; flex: none; border-bottom: 1px solid var(--border); overflow-x: auto; scrollbar-width: none; }
 .sched-tabs [role=tab] { display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 12px; margin-bottom: -1px; border: 0; border-bottom: 2px solid transparent; border-radius: 6px 6px 0 0; background: none; color: var(--muted); white-space: nowrap; }
 .sched-tabs [role=tab][aria-selected=true] { color: var(--fg); border-bottom-color: var(--accent); }
 .sched-tabs [role=tab]:hover { color: var(--fg); background: var(--hover); }
-.sched-tabs small { color: var(--faint); font-size: 11px; font-weight: 600; }
-.sched-tab-panel { flex: 1 1 auto; min-height: 0; overflow: auto; display: flex; flex-direction: column; }
+.sched-tabs small { min-width: 16px; padding: 0 5px; border-radius: 8px; background: var(--raised); color: var(--muted); font-size: 11px; font-weight: 600; line-height: 16px; text-align: center; }
+.sched-tabs small[data-warn] { background: var(--warn); color: var(--bg); }
+.sched-detail[data-tabs] > .sched-tab-panel { flex: 1 1 0; min-height: 0; overflow: auto; display: flex; flex-direction: column; gap: 18px; scrollbar-gutter: stable; }
+.sched-detail[data-tabs] > .sched-tab-panel[hidden] { display: none; }
+.sched-detail[data-tabs] > .sched-tab-panel:not([data-fill]) > * { flex: none; }
 .sched-tab-panel[hidden] { display: none; }
-.sched-tab-panel[data-fill] { overflow: hidden; }
+.sched-detail[data-tabs] > .sched-tab-panel[data-fill] { overflow: hidden; gap: 0; }
+.sched-detail[data-tabs] > .sched-tab-panel[data-fill] > .sched-runs-wrap { flex: 1 1 0; }
 .sched-tab-note { flex: none; margin: 0 0 6px; color: var(--muted); font-size: 12px; }
-.sched-tab-panel > .sched-runs-wrap { flex: 1 1 auto; min-height: 0; }
-.sched-tab-panel .sched-runs-split { flex: 1 1 auto; min-height: 0; }
-.sched-tab-panel .sched-runs { max-height: none; }
-.sched-tab-panel .sched-output { min-height: 0; }
-/* The runs take the height left under the rest, and an open run's output fills it (scrolling inside only past that, so a running log can follow its end). */
-.sched-runs-wrap { flex: 1 0 auto; display: flex; flex-direction: column; min-height: 0; }
-.sched-runs-wrap > .sched-runs-split { flex: 1 0 auto; }
+/* The runs fill the tab: the list and the open run's log each scroll on their own (the log follows its end while it runs). */
+.sched-runs-wrap { display: flex; flex-direction: column; min-height: 0; }
+.sched-runs-wrap > .sched-runs-split { flex: 1 1 0; min-height: 0; }
+.sched-runs-wrap > .sched-confirms { flex: none; max-height: 40%; overflow-y: auto; }
 .sched-detail-head { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .sched-detail-title { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1; }
 .sched-detail-title h2 { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -88,10 +92,13 @@
 .sched-view h3 .sched-add { height: 22px; padding: 0 8px; margin-left: 2px; font-size: 11.5px; font-weight: 500; letter-spacing: 0; }
 .sched-inst-stop { flex: none; height: 26px; padding: 0 10px; font-size: 12px; }
 .sched-inst-stop:not(:disabled) { color: var(--error); }
-.sched-runs-split { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; min-width: 0; }
+.sched-runs-split { display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); gap: 10px; min-width: 0; min-height: 0; }
 .sched-runs-split[data-open] { grid-template-columns: minmax(0, 340px) minmax(0, 1fr); }
-@container sched (max-width: 720px) { .sched-runs-split[data-open] { grid-template-columns: minmax(0, 1fr); } }
-.sched-runs { max-height: 520px; overflow-y: auto; border: 1px solid var(--border); border-radius: 8px; }
+/* Narrow (a phone, a small pane): the list and the log take turns, with a way back to the list in the log's head. */
+@container sched (max-width: 720px) { .sched-runs-split[data-open] { grid-template-columns: minmax(0, 1fr); } .sched-runs-split[data-open] > .sched-runs { display: none; } }
+.sched-log .sched-log-back { display: none; height: 26px; margin-left: 0; padding: 0 10px; }
+@container sched (max-width: 720px) { .sched-log .sched-log-back { display: inline-flex; } }
+.sched-runs { min-height: 0; overflow-y: auto; border: 1px solid var(--border); border-radius: 8px; }
 .sched-runs:empty { display: none; }
 .sched-runs button { display: grid; grid-template-columns: auto auto auto minmax(0, 1fr) auto; align-items: center; gap: 8px; width: 100%; min-height: 32px; padding: 4px 10px; border: 0; border-radius: 0; background: none; text-align: left; font-size: 12px; }
 .sched-runs li + li button { border-top: 1px solid var(--border); }
@@ -102,7 +109,8 @@
 .sched-run-line { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sched-runs-split[data-open] .sched-runs button { grid-template-columns: auto auto minmax(0, 1fr) auto; }
 .sched-runs-split[data-open] .sched-run-line { display: none; }
-.sched-log { display: flex; flex-direction: column; gap: 8px; min-width: 0; min-height: 0; }
+.sched-log { display: flex; flex-direction: column; gap: 8px; min-width: 0; min-height: 0; overflow-y: auto; }
+.sched-log > * { flex: none; }
 .sched-log-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; color: var(--muted); font-size: 12px; }
 .sched-log-head .set-btn { margin-left: auto; height: 26px; padding: 0 10px; }
 .sched-log-note { margin: 0; padding: 6px 10px; border-radius: 7px; background: var(--surface); font-size: 12px; }
@@ -118,7 +126,7 @@
 .sched-output.sched-answer { font: inherit; font-size: 13px; line-height: 1.6; white-space: normal; padding: 4px 14px; background: var(--bg); }
 .sched-log-steps { margin: 0; padding-left: 20px; font-size: 12px; }
 .sched-log-steps li[data-tone=fail] { color: var(--error); }
-.sched-output { flex: 1 1 0; margin: 0; min-height: 360px; overflow: auto; padding: 10px 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); font: 12px/1.5 var(--mono); white-space: pre-wrap; word-break: break-word; }
+.sched-output { flex: 1 1 0; margin: 0; min-height: 220px; overflow: auto; padding: 10px 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); font: 12px/1.5 var(--mono); white-space: pre-wrap; word-break: break-word; }
 
 /* the sidebar list: it fills the height like the project tree, so the sidebar foot stays at the bottom */
 .sched-list { flex: 1; min-height: 0; list-style: none; margin: 0; padding: 0 6px 8px; display: flex; flex-direction: column; gap: 1px; overflow-y: auto; }
@@ -233,7 +241,6 @@ dialog.sched-confirm { width: min(520px, 92vw); padding: 18px; background: var(-
 .sched-run.small input[role=switch]:checked::after { transform: translateX(12px); }
 .sched-checks.sched-presets { padding: 0; }
 .sched-checks button { display: inline-flex; align-items: center; gap: 3px; }
-.sched-runs { align-self: start; }
 
 /* ---- quick run (QuickRun.tsx): a Command's button wherever it is placed ---- */
 .quick-bar { display: inline-flex; align-items: center; gap: 2px; flex: none; min-width: 0; }

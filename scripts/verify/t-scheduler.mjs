@@ -52,6 +52,7 @@ try {
   await c.shot('sched-4-run-log');
 
   // ---- a schedule with the cron preview ----
+  await c.clickSel('.sched-tabs [role=tab]', '스케줄');
   await c.clickSel('.sched-section h3 button[aria-label="스케줄 더하기"]');
   await waitFor(`document.querySelector('dialog.sched-editor input[aria-label="Cron 식"]')`);
   await typeInto('dialog.sched-editor input[aria-label="Cron 식"]', '*/5 9-18 * * 1-5');
