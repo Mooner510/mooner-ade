@@ -1,4 +1,4 @@
-import { useContext, useState } from 'react';
+import { useContext, useEffect, useState } from 'react';
 import type { ChatMediaSpec } from './chat-media';
 import { ImageThumbnail } from './ImageGallery';
 import { useMediaMenu } from './media-menu';
@@ -6,6 +6,7 @@ import { RemoteChatMedia } from './RemoteChatMedia';
 import { can, isRemote } from './transport';
 import { ChatUiContext } from './UiFrame';
 import { ExternalLink } from './ExternalLink';
+import type { ToolMedia } from './tool-media';
 
 let warned = false;
 export function ChatMedia({ media }: { media: ChatMediaSpec }) {
@@ -36,6 +37,42 @@ export function ChatMedia({ media }: { media: ChatMediaSpec }) {
       <img src={source} alt={label} loading="lazy" decoding="async" referrerPolicy="no-referrer" onError={fail} />
     </ImageThumbnail> : <video src={source} aria-label={label} controls playsInline preload="metadata" onContextMenu={menu.open(source, 'video', media.src)} onError={fail} />}
     {(alt || externalLink) && <figcaption>{alt} {externalLink}</figcaption>}
+    {menu.menu}
+  </figure>;
+}
+
+
+// What a media tool made (tool-media.ts), shown as the picture or video itself in the opened tool card. Data in the output is shown in place; a file or link goes through ChatMedia.
+export function ToolMediaView({ media }: { media: ToolMedia[] }) {
+  return <div className="chat-tool-media">{media.map((item, index) => item.kind === 'file'
+    ? <ChatMedia key={index} media={item.spec} />
+    : <InlineMedia key={index} src={item.src} type={item.type} label={item.type === 'image' ? '생성한 이미지' : '생성한 영상'} />)}</div>;
+}
+
+// A video's data URL as a blob: URL. The app's CSP allows media from blob: (media-src), not from data:, and Chrome refuses a data: video ("URL safety check").
+// A picture stays a data URL: img-src allows data:.
+function blobUrl(dataUrl: string): string {
+  try {
+    const [head, body = ''] = dataUrl.split(',');
+    const mime = /^data:([^;]+)/.exec(head)?.[1] ?? 'application/octet-stream';
+    return URL.createObjectURL(new Blob([Uint8Array.from(atob(body), char => char.charCodeAt(0))], { type: mime }));
+  } catch { return ''; }
+}
+
+function InlineMedia({ src, type, label }: { src: string; type: 'image' | 'video'; label: string }) {
+  const menu = useMediaMenu(), [failed, setFailed] = useState(false), [blob, setBlob] = useState('');
+  useEffect(() => {
+    if (type !== 'video') return;
+    const next = blobUrl(src); setBlob(next); if (!next) setFailed(true);
+    return () => { if (next) URL.revokeObjectURL(next); };
+  }, [src, type]);
+  if (failed) return <figure className="md-media"><figcaption role="status">{label}을 표시할 수 없어요.</figcaption></figure>;
+  const url = type === 'video' ? blob : src;
+  if (!url) return null;
+  return <figure className="md-media">
+    {type === 'image' ? <ImageThumbnail photo={{ src: url, alt: label }} aria-label={`${label} 크게 보기`} onContextMenu={menu.open(url, 'image')}>
+      <img src={url} alt={label} decoding="async" onError={() => setFailed(true)} />
+    </ImageThumbnail> : <video src={url} aria-label={label} controls playsInline preload="metadata" onContextMenu={menu.open(url, 'video')} onError={() => setFailed(true)} />}
     {menu.menu}
   </figure>;
 }

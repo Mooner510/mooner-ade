@@ -333,7 +333,7 @@ export function createChatProtocol(agent, { write, emit, fail, transportResumeDe
       if (finished && !old.finished) {
         const parts = Array.isArray(item.content) ? item.content : [];
         emit({ kind: 'tool_result', toolUseId: update.toolCallId, isError: item.status === 'failed', ...parent,
-          content: typeof item.content === 'string' ? item.content : parts.map(part => part.type === 'content' ? part.content?.text ?? `[${part.content?.type}]` : part.type === 'diff' ? `${part.path}\n${part.newText}` : JSON.stringify(part)).join('\n') });
+          content: typeof item.content === 'string' ? item.content : parts.map(part => part.type === 'content' ? (part.content?.type === 'image' && typeof part.content.data === 'string' ? `data:${part.content.mimeType || 'image/png'};base64,${part.content.data}` : part.content?.text ?? `[${part.content?.type}]`) : part.type === 'diff' ? `${part.path}\n${part.newText}` : JSON.stringify(part)).join('\n') });
       }
       chunks.set(update.toolCallId, { ...item, shown, finished: finished || old.finished });
     } else if (type === 'available_commands_update') {

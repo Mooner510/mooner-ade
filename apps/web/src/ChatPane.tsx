@@ -10,6 +10,8 @@ import { chatDarkVars, themeById } from './themes';
 import { placeAbove, UsageRows, usageHueStyle, useUsage } from './Usage';
 import { ImageGallery, ImageThumbnail } from './ImageGallery';
 import { useMediaMenu } from './media-menu';
+import { ToolMediaView } from './ChatMedia';
+import { toolMedia } from './tool-media';
 import { Icon, type IconName, IconButton, SettingGlyph, SplitButton } from './Icon';
 import { QuestionCard, QuestionList, usePlayedEntrance } from './QuestionCard';
 import { HandoffWaitCard } from './HandoffWaitCard';
@@ -440,6 +442,7 @@ function ToolBody({ block, input, result, settings, refused, lazyText }: { block
   const denial = result?.isError ? autoDenial(result.content) : null;
   const answeredQuestions = block.name === 'AskUserQuestion' && Array.isArray(input.questions) && Boolean(result) && !result!.isError && !result!.lazy && askedAnswers(input.questions, result!.content) !== null;
   const quietSuccess = FILE_TOOLS.has(block.name) || patches.length > 0, plan = block.name === 'ExitPlanMode' && typeof input.plan === 'string';
+  const made = result && !result.isError ? toolMedia(block.name, result.content) : null;
   return <div className="chat-tool-body">
       {edit ? edit.map((item: { from: string; to: string }, index: number) => <ChatDiff key={index} from={item.from} to={item.to} path={String(input.file_path ?? 'edit')} settings={settings} />)
         : write !== null ? <CodeBlock code={clip(write)} lang={basename(String(input.file_path ?? ''))} />
@@ -451,6 +454,10 @@ function ToolBody({ block, input, result, settings, refused, lazyText }: { block
       {patches.map((patch: any, index: number) => typeof patch.diff === 'string' ? <div className="chat-diff" key={index}><CodeBlock code={`${patch.path}\n${patch.diff}`} lang="diff" /></div> : <ChatDiff key={index} named from={patch.oldText ?? ''} to={patch.newText ?? ''} path={patch.path ?? 'edit'} settings={settings} />)}
       {plan ? null : refused && result ? (result.content.trim() === DENIED_DEFAULT ? null : <ToolResult label="거부하며 보낸 지시" isError={false} text={/the user said:\n([\s\S]*)$/.exec(result.content)?.[1].trim() ?? result.content} prose />)
       : denial && result ? <div className="chat-tool-result blocked"><small>자동 모드가 차단함{denial.reason && `, ${denial.reason}`}</small><p>분류기가 이 작업을 위험하다고 판단해 실행하지 않았습니다. 허용하려면 입력창 위의 승인 카드를 쓰거나 직접 다시 요청하세요.</p><details><summary>원문</summary><pre>{clip(result.content)}</pre></details></div>
+      : made ? <>
+        <ToolMediaView media={made.media} />
+        {!made.payload && <ToolResult label="결과" isError={false} text={result!.content} />}
+      </>
       : result && !result.isError && block.name === 'WebSearch' && webSearchResult(result.content) ? <WebResults raw={result.content} />
       : result && !result.isError && loaded(block, result.content) ? <ToolResult label="불러옴" isError={false} text={loaded(block, result.content)!} />
       : result?.lazy && lazyText && !result.isError ? <LazyToolResult lazy={result.lazy} out={lazyText} />
