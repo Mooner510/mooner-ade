@@ -522,6 +522,7 @@ API 키는 설정 › AI 툴 › Claude Code·Codex·Cursor CLI 탭에서 한 �
 | AI 툴 › Claude Code | Follow-up 대기열 (Tab) | 켬 | 끄면 Tab은 항상 Claude Code로 전달 |
 | AI 툴 › Claude Code | 인터랙티브 UI (`interactiveUi`) | 켬 | 끄면 `ui`·`ade-ui` 펜스가 일반 코드 블록으로 보임. 켜고 끄는 값은 새 채팅의 에이전트 지침부터 적용(§7) |
 | AI 툴 › Claude Code | Artifact 항상 켜기 (`artifactAlways`) | 끔 | 끄면 메시지에 `artifact`·`아티팩트`가 들어갈 때 그 채팅에서만 켬. 켜면 모든 채팅이 처음부터 켜져 요청마다 컨텍스트가 늘어남(§7) |
+| AI 툴 › Claude Code | claude.ai 커넥터 (`claudeAiConnectors`) | 켬 | 끄면 Claude 채팅을 `ENABLE_CLAUDEAI_MCP_SERVERS=false`로 시작해 claude.ai 계정에 연결한 서비스(Figma, Google 문서 등)를 불러오지 않음. 연결 시간과 도구 목록만큼 컨텍스트가 줄어듦. 열려 있는 채팅은 다시 시작될 때 적용. 원격 기기에서는 바꿀 수 없음 |
 | AI 툴 › Claude Code | 프롬프트 캐시 타이머 | 켬 | 채팅·터미널 헤더와 사이드바에 표시 |
 | AI 툴 › Claude Code | 캐시 만료 시 전송 경고 | 켬 | 캐시가 식기 전 경고 |
 | 단축키 | 채팅 단축키 | 아래 §18 | 입력창 단축키 재지정 |

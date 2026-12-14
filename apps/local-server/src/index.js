@@ -56,6 +56,7 @@ import { createRemoteUi, listFolders, gzipReply, cachedReply, CACHED_ACTIONS } f
 import { createLazyOutput, filledMessage, head, MAX_REPLY } from './lazy-output.js';
 import { terminalAsks, terminalTitle } from './terminal-question.js';
 import { chatLaunchFiles } from './chat-launch-files.js';
+import { claudeAiConnectorsEnv } from './claude-lean.js';
 import { toolsFor, callTool } from './orchestration/tools.js';
 import { createOrchStore } from './orchestration/store.js';
 import { createGroup } from './orchestration/group.js';
@@ -339,7 +340,7 @@ const usage = createUsage({ version: appVersion, account: accounts, accountLogin
 } });
 const ledger = createUsageLedger({ root: path.join(dataRoot, 'usage-ledger'), deviceId: installationUUID, keyOf: (provider, key) => apiSpend.idOf(provider, key) });
 // The window's active project (app-state.json), for what runs with no project of its own (a global Command's terminal, its tool list and `ade` steps).
-let activeProjectId = '', terminalShell = '', feedbackAgentTool = true, mcpTrust = {}, idleCompactSetting = { enabled: false, minK: DEFAULT_K };
+let activeProjectId = '', terminalShell = '', feedbackAgentTool = true, claudeAiConnectors = true, mcpTrust = {}, idleCompactSetting = { enabled: false, minK: DEFAULT_K };
 // The orchestration mode's app-wide defaults (docs/ORCHESTRATOR.md), as saved in the app settings.
 let orchSettings = orchestrationSettings();
 // How much run history the scheduler keeps (docs/SCHEDULER.md "보관"): the store reads this object on each write, so a change applies at once.
@@ -347,6 +348,7 @@ const schedRetention = { ...RETENTION };
 function applyAppState(state) {
   activeProjectId = typeof state?.activeProjectId === 'string' ? state.activeProjectId : '';
   if (feedbackAgentTool !== (state?.settings?.feedbackAgentTool !== false)) { feedbackAgentTool = !feedbackAgentTool; applyMcpServers(); }
+  claudeAiConnectors = state?.settings?.claudeAiConnectors !== false; // read when a Claude child starts (chatEnv): a running chat takes it at its next start
   terminalShell = typeof state?.settings?.terminalShell === 'string' ? state.settings.terminalShell : '';
   mcpTrust = state?.settings?.mcpTrust ?? {};
   orchSettings = orchestrationSettings(state?.settings?.orchestration);
@@ -1279,7 +1281,7 @@ const commandMeta = new Map(); // agent + cwd + config -> { at, promise } of the
 // dropped at once: each ask starts the CLI for up to 25 seconds, and the menu and model list ask on every chat that opens.
 const initProbes = new Map(); // cwd + config -> { at, promise, failed }
 function claudeInit(cwd, env, refresh = false) {
-  const configDir = (typeof env === 'function' ? env() : env)?.CLAUDE_CONFIG_DIR ?? '', key = JSON.stringify([cwd, configDir, agentKeys.signature('claude')]);
+  const configDir = (typeof env === 'function' ? env() : env)?.CLAUDE_CONFIG_DIR ?? '', key = JSON.stringify([cwd, configDir, agentKeys.signature('claude'), claudeAiConnectors]); // the connectors add their prompts to the command list
   let cached = initProbes.get(key);
   if (!cached || refresh || Date.now() - cached.at > (cached.failed ? 5 * 60_000 : 3_600_000)) {
     cached = { at: Date.now(), promise: probeInit({ env, cwd }), failed: false };
@@ -1294,7 +1296,7 @@ function claudeInit(cwd, env, refresh = false) {
 // `auth` is the chat's own login choice (its meta); the chat passes it at every start.
 // `account` is the chat's own account id; without one (model probes, the catalog) the account Settings starts new chats on.
 const launchOf = (agent, account) => agentKeys.launch(agent, account === undefined ? agentKeys.defaultId(agent) : account);
-const chatEnv = agent => account => ({ ...pluginEnv(), ...signatureEnv, ...launchOf(agent, account).env });
+const chatEnv = agent => account => ({ ...pluginEnv(), ...signatureEnv, ...claudeAiConnectorsEnv(agent, claudeAiConnectors), ...launchOf(agent, account).env });
 const chatArgs = agent => account => launchOf(agent, account).args;
 // Where a Claude config folder keeps its state file (.claude.json): inside it, except the default folder, whose file is ~/.claude.json.
 const claudeStateFile = configDir => {

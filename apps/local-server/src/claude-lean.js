@@ -17,6 +17,12 @@ export const LEAN_SETTINGS = Object.freeze({ skillOverrides: LEAN_SKILLS });
 
 const readJson = async file => { try { return JSON.parse(await fs.readFile(file, 'utf8')); } catch { return null; } };
 
+// The services linked to the user's claude.ai account (Figma, Google Docs, ...) load into every Claude session: a connection each, and their tool names in the context. The setting
+// "claude.ai 커넥터" (`claudeAiConnectors`) turns them off for ADE's Claude chats; `claude mcp list` on 2.1.341 drops all nine of them with this variable. On adds nothing,
+// so a value the user set in their own environment still counts. Not part of `leanContext`: that is kept per chat from its first start, this one is the user's choice and
+// is read at every start (a running chat takes it at its next start, which changes its tool list once).
+export const claudeAiConnectorsEnv = (agent, on) => agent === 'claude' && on === false ? { ENABLE_CLAUDEAI_MCP_SERVERS: 'false' } : {};
+
 // Windows: Claude Code offers both a Bash (Git Bash) and a PowerShell tool. With Git Bash installed the Bash tool does the same work, so the PowerShell
 // tool is turned off. Left alone when the user chose for themselves (the variable in the environment or in their settings' env), when Claude Code would
 // have no Bash to fall back on, or when their sandbox backend runs PowerShell only (Claude Code refuses to start then).
