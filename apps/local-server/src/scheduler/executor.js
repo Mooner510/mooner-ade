@@ -368,7 +368,7 @@ export function createExecutor({ store, host, now = Date.now, newId = randomUUID
       poll = setTimer(look, pollMs); poll.unref?.();
       if (spec.timeoutMin) { total = setTimer(() => void end('timeout', { error: `제한 시간 ${spec.timeoutMin}분이 지났습니다.` }), spec.timeoutMin * 60_000); total.unref?.(); }
       const prompt = follow ? `${spec.noSubagents ? `${NO_SUBAGENTS}\n` : ''}${decisionPrompt(follow, others)}` : `${held.context ? substitute(spec.prompt, held.context) : spec.prompt}\n${spec.noSubagents ? `${NO_SUBAGENTS}\n` : ''}${resultGuide(others)}`;
-      chat.send(prompt, [], { by: 'ade' }).catch(error => void end('failed', { error: clip(error.message, 300) }));
+      chat.send(prompt, follow?.images ?? [], { by: 'ade', ...(follow?.previews?.length && { previews: follow.previews }) }).catch(error => void end('failed', { error: clip(error.message, 300) }));
     });
   }
 
@@ -496,21 +496,26 @@ export function createExecutor({ store, host, now = Date.now, newId = randomUUID
     // The person's answer to what a run asked (result.js): an option (`option`: its index), or what they wrote (`text`), goes on in the run's own chat
     // as a new run of the same Command (`from`: the run asked). A `dismiss` option, or `dismiss`, closes the question without running anything.
     // A run is answered once; its `decided` takes it out of the inbox.
-    async decide(commandId, runId, { option, text, dismiss = false } = {}, { trigger = 'button' } = {}) {
+    // What the person wrote (with `images`: [{ mime, data }], `previews`: their thumbnails for the chat's thread) also goes on from a run that asked
+    // nothing, or whose question was closed without a run: the report page keeps the conversation going. Only the last run of a conversation
+    // takes it (one that already led to a run does not).
+    async decide(commandId, runId, { option, text, dismiss = false, images = [], previews = [] } = {}, { trigger = 'button' } = {}) {
       const command = await store.get(commandId), source = command && await store.run(commandId, runId);
       if (!source) throw fault('NOT_FOUND', '실행 기록을 찾을 수 없습니다.', 404);
-      if (!asks(source)) throw fault('NOT_FOUND', '이 실행에는 고를 것이 없습니다.', 404);
-      if (source.decided || deciding.has(runId)) throw fault('DECIDED', '이미 답한 실행입니다.', 409);
+      const wrote = typeof text === 'string' ? text.trim().slice(0, 4000) : '';
+      const goesOn = !Number.isInteger(option) && !dismiss && Boolean(wrote || images.length) && source.status !== 'running' && !source.decided?.runId;
+      if ((source.decided && !goesOn) || deciding.has(runId)) throw fault('DECIDED', '이미 답한 실행입니다.', 409);
+      if (!asks(source) && !goesOn) throw fault('NOT_FOUND', '이 실행에는 고를 것이 없습니다.', 404);
       const picked = Number.isInteger(option) ? source.result.options?.[option] : null;
       if (Number.isInteger(option) && !picked) throw fault('NOT_FOUND', '선택지를 찾을 수 없습니다.', 404);
-      const said = !picked && typeof text === 'string' ? text.trim().slice(0, 4000) : '';
+      const said = !picked ? wrote || (images.length ? '(첨부한 이미지를 봐 주세요.)' : '') : '';
       if (!picked && !said && !dismiss) throw fault('INVALID_INPUT', '선택지를 고르거나 요청을 쓰세요.');
       deciding.add(runId);
       try {
-        const at = now(), choice = picked ? { option, label: picked.label } : said ? { text: clip(said, 300) } : { dismissed: true };
+        const at = now(), choice = picked ? { option, label: picked.label } : said ? { text: clip(wrote, 300), ...(images.length && { images: images.length }) } : { dismissed: true };
         if (dismiss || picked?.dismiss) { await record(command, { id: runId, decided: { at, ...choice } }); return { run: null }; }
         if (command.kind !== 'chat' || !source.chat) throw fault('NO_CHAT', '이 실행에는 이어 갈 AI 대화가 없습니다.', 409);
-        const run = await begin(command, { trigger, note: `결정: ${picked ? picked.label : clip(said, 60)}`, from: runId, follow: { chat: source.chat, ...(picked ? { option: picked } : { text: said }) } });
+        const run = await begin(command, { trigger, note: `결정: ${picked ? picked.label : clip(said, 60)}`, from: runId, follow: { chat: source.chat, ...(picked ? { option: picked } : { text: said, images, previews }) } });
         await record(command, { id: runId, decided: { at, runId: run.id, ...choice } });
         return { run };
       } finally { deciding.delete(runId); }

@@ -32,3 +32,19 @@ export function chipPaths(text: string): string {
     return part;
   }).join('');
 }
+
+// The project a clicked chip's path is found in, on the orchestration screen (chips.ts `useFileChips`): the runner whose chat wrote it; the runner
+// whose folder holds a full path (the deepest); for a full path no runner holds (a report written to Documents, a runner since gone) any runner's
+// project, since a full path is found the same from every project (the orchestrators' home cannot look at files: index.js INTERNAL_ACTIONS);
+// and the home project for its own conversation's relative paths. A relative path nobody owns has no base: null, the menu then offers the path.
+type ChipRunner = { projectId: string; chatId: string; root: string };
+export function chipProject(target: { path: string; chatId?: string }, runners: readonly ChipRunner[], home: { projectId: string; chatId: string }): { projectId: string; chatId?: string; root?: string } | null {
+  const path = target.path.replace(/\\/g, '/');
+  const wrote = runners.find(item => item.chatId === target.chatId);
+  if (wrote) return { projectId: wrote.projectId, chatId: wrote.chatId, root: wrote.root };
+  const holds = runners.filter(item => path.startsWith(`${item.root.replace(/\\/g, '/')}/`)).sort((a, b) => b.root.length - a.root.length)[0];
+  if (holds) return { projectId: holds.projectId, root: holds.root };
+  const any = /^(?:[A-Za-z]:\/|\/)/.test(path) ? runners.find(item => item.projectId) : undefined;
+  if (any) return { projectId: any.projectId, root: any.root };
+  return home.projectId && target.chatId && target.chatId === home.chatId ? { projectId: home.projectId, chatId: home.chatId } : null;
+}

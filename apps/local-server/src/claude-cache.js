@@ -9,6 +9,7 @@ import { readLiveClaudeSession } from './terminal-sessions.js';
 const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
 const TAIL = 2 * 1024 * 1024;
 const TTL = { '5m': 300, '1h': 3600 };
+const MOVED_CHECK_MS = 5000;
 
 export async function transcriptOf(configDir, live) {
   const name = `${live.sessionId}.jsonl`, projects = path.join(configDir, 'projects');
@@ -20,6 +21,17 @@ export async function transcriptOf(configDir, live) {
     if (await fs.access(file).then(() => true, () => false)) return file;
   }
   return null;
+}
+
+// The most recently written copy of a session file across the config dir's project folders.
+async function newestCopy(configDir, sessionId) {
+  const projects = path.join(configDir, 'projects');
+  let best = null;
+  for (const dir of await fs.readdir(projects).catch(() => [])) {
+    const file = path.join(projects, dir, `${sessionId}.jsonl`), stat = await fs.stat(file).catch(() => null);
+    if (stat?.isFile() && (!best || stat.mtimeMs > best.mtimeMs)) best = { file, stat, mtimeMs: stat.mtimeMs };
+  }
+  return best;
 }
 
 // Idle compaction: a long conversation on the 1h cache is summarized just before the cache would expire, so the next request writes only the summary.
@@ -93,20 +105,30 @@ export async function readClaudeCache(configDir, pid, state = null, live) {
 // `onTranscript` shares the bounded read with chat features that also need newly completed lines.
 export async function readSessionCache(configDir, live, state = null, { idle = true, onTranscript } = {}) {
   if (!uuid.test(String(live?.sessionId))) return null;
-  const same = state?.sessionId === live.sessionId;
-  const file = same ? state.file : await transcriptOf(configDir, live);
+  // The folder the transcript is read from and the chat's own folder are part of the reading's identity: when either changes the old file is dropped and found again (the CLI writes to another copy: a chat moved into its worktree, a switched account).
+  let same = state?.sessionId === live.sessionId && state.configDir === configDir && state.cwd === live.cwd;
+  let file = same ? state.file : await transcriptOf(configDir, live);
   if (!file) return null;
-  const size = (await fs.stat(file).catch(() => null))?.size;
-  if (size === undefined) return null;
+  let stat = await fs.stat(file).catch(() => null);
+  if (!stat) return null;
+  if (same && state.offset === stat.size) {
+    // Nothing new in this file. Now and then look whether the CLI went on in a newer copy elsewhere (it moved the session itself, e.g. into a worktree); a stale file would keep the timer on its last request for good.
+    if (Date.now() - (state.checkedAt ?? 0) < MOVED_CHECK_MS) return state;
+    state.checkedAt = Date.now();
+    const newest = await newestCopy(configDir, live.sessionId);
+    if (!newest || newest.file === file || newest.mtimeMs <= stat.mtimeMs) return state;
+    same = false; file = newest.file; stat = newest.stat;
+  }
+  const size = stat.size;
   const resume = same && state.offset <= size && size - state.offset <= TAIL;
-  if (resume && state.offset === size) return state;
   const start = resume ? state.offset : Math.max(0, size - TAIL);
   const buffer = Buffer.alloc(size - start), handle = await fs.open(file);
   try { await handle.read(buffer, 0, buffer.length, start); } finally { await handle.close(); }
   // Only whole lines: the tail may start mid-line, and the CLI may be mid-write at the end.
   const from = start > 0 && !resume ? buffer.indexOf(10) + 1 : 0, end = buffer.lastIndexOf(10) + 1;
   const requests = resume ? state.requests : new Map();
-  const before = resume ? state.value : null;
+  // A file that was left for another copy keeps its last reading until the new copy shows a request.
+  const before = resume || state?.sessionId === live.sessionId ? state.value : null;
   let value = before;
   if (end > from) {
     const text = buffer.subarray(from, end).toString('utf8');
@@ -114,5 +136,5 @@ export async function readSessionCache(configDir, live, state = null, { idle = t
     value = cacheFromText(text, requests, value);
   }
   if (idle && value && value !== before && !value.compacted) { const compactAt = await idleCompactAt(configDir, live.cwd, value); if (compactAt) value = { ...value, compactAt }; }
-  return { sessionId: live.sessionId, file, offset: start + Math.max(end, from), requests, value };
+  return { sessionId: live.sessionId, configDir, cwd: live.cwd, file, offset: start + Math.max(end, from), requests, value, checkedAt: Date.now() };
 }

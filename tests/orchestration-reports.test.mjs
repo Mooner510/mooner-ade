@@ -212,7 +212,7 @@ test('an orchestrator publishes on a task, with files from the runner it names; 
 test('a report is drawn with the chat\'s own parts, and its clicks are answered by the screen in front', async () => {
   const read = file => fs.readFile(new URL(file, import.meta.url), 'utf8');
   const blocks = await read('../apps/web/src/orchestration/ReportBlocks.tsx'), frame = await read('../apps/web/src/orchestration/AppFrame.tsx'), chips = await read('../apps/web/src/orchestration/chips.ts');
-  const view = await read('../apps/web/src/orchestration/OrchestrationView.tsx'), workspace = await read('../apps/web/src/Workspace.tsx'), markdown = await read('../apps/web/src/Markdown.tsx'), media = await read('../apps/web/src/ChatMedia.tsx');
+  const view = await read('../apps/web/src/orchestration/OrchestrationView.tsx'), workspace = await read('../apps/web/src/Workspace.tsx'), markdown = await read('../apps/web/src/Markdown.tsx'), media = await read('../apps/web/src/ChatMedia.tsx'), fileOpen = await read('../apps/web/src/file-open.ts');
   for (const part of ['<Markdown ', '<ChatMedia ', '<UiSpecView ', '<UiFrame ', '<DiffView ', '<AppFrame ']) assert.ok(blocks.includes(part), `${part} is reused, not copied`);
   assert.match(blocks, /\/orch-media\?/); assert.match(media, /chat\.mediaUrl\?\.\(media\.src\) \?\?/, 'a picture kept with a report is read from the report');
   assert.match(markdown, /chatId=\{ui\.sendTo \?\? ui\.chatId\}/, 'what a form in a report sends goes to the orchestrator, not to the runner that wrote it');
@@ -224,8 +224,8 @@ test('a report is drawn with the chat\'s own parts, and its clicks are answered 
   assert.match(workspace, /useLinkChips\(\(\) => refs\.active\.current, pick\);/); assert.ok(!workspace.includes("addEventListener('ade:link'"));
   assert.match(view, /useLinkChips\(\(\) => front\.current\.active, pick\);/); assert.match(view, /useFileChips\(\(\) => front\.current\.active,/);
   assert.match(chips, /if \(!live\.current\.isActive\(\) \|\| typeof uri !== 'string'\) return;/);
-  // One menu for a file chip (file-open.ts); the click itself differs: the board opens in ADE at once, a chat asks.
-  assert.match(chips, /openFileTarget\(\{ target, resolved, pick, direct: true,/); assert.match(workspace, /await openFileTarget\(\{ target, resolved, pick, editors,/);
+  // One menu for a file chip (file-open.ts), and the same click on both: it asks (an HTML page offers the browser). No screen may skip it.
+  assert.match(chips, /openFileTarget\(\{ target, resolved, pick,\r?\n/); assert.ok(!/\bdirect\b|\.menu\b|shiftKey/.test(chips + workspace + fileOpen + markdown), 'no screen opens a chip without asking'); assert.match(workspace, /await openFileTarget\(\{ target, resolved, pick, editors,/);
   assert.ok(!/byLastUsed|ideIcon/.test(chips + workspace), 'the menu is not built twice');
 });
 

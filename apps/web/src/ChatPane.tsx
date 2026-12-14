@@ -41,7 +41,7 @@ import { caretEdges } from './caret-lines';
 import { modeIcons as MODE_ICONS, type BlockedAction, agentsOf, keepAgents, isAgentTool, planSections, type AgentStatus, type SubAgent, autoDenial, chatKey, processGroups, toolRuns, isStub, prependPage, type ProcessGroup, type ToolRun, ro, withSettingChange, hasStarted, pickGreeting, comboOf, showCombo, compact, contextEnds, contextGauge, contextPendingText, contextPercent, contextReported, contextWindow, cursorSettingName, effortLabel, effortLevel, effortStyle, efforts, emptyView, enqueueSendNow, fromReplay, cursorModelGroups, displayCost, displayModel, isChatSlashCommand, isCursorEffort, isCursorMax, isCursorSwitch, lastIndexWhere, maxOffValue, maxOnValue, maxSelected, modelProvider, modelAppearance, modelQuickDefaults, modelQuickRows, modelRows, modelValue, parseChatSlashCommand, permissionLabel, permissionModeColor, reduce, shortModel, dollars, duration, briefDuration,toolLabel, toolSummary, toolInputFields, awaitingTools, webSearchResult, lineChanges, relativePath, mcpTool, artifactsOf, turnAllowsMessageActions, turnDoneParts, turnTokenRows, type TurnDone, type Tokens, type Approval, type AssistantItem, type ToolResultValue, type Block, type CatalogModel, type ChatState, type ChatView, type Item, type SettingsChange, type Tone, type UsageSnap, planFile, planVerdict, approvalAgents, isHandoffWait, shownModes, planApprovals, baseCatalog, type PlanHandoff } from './chat-model';
 import { dropOptimistic, mergeOptimistic, optimisticKeys, optimisticPatch, optimisticSettled, withOptimistic, type Optimistic } from './chat-optimistic';
 import { copyText, toastAttached } from './toast';
-import { MAX_CHAT_IMAGES, REMOTE_IMAGE_BYTES, prepareChatImage } from './image-fit';
+import { MAX_CHAT_IMAGES, REMOTE_IMAGE_BYTES, prepareChatImage, chatThumbnail } from './image-fit';
 import { originalOf, rememberOriginal } from './sent-originals';
 import { UserMessageBubble } from './user-message-bubble';
 import { Dropdown, Modal, ModelLabel } from './views';
@@ -202,13 +202,13 @@ function ResumeModal({ agent, exclude, call, isOpen, onPick, onClose }: { agent:
 
 // "더 많은 모델": every model the CLI lists (read fresh on open), newest version first, the current one checked.
 function ModelsModal({ current, agent, fallback, aliases, settings, onSettingsChange, onPick, onClose, id, projectId }: { projectId: string; current: string; agent: ChatAgent; fallback: CatalogModel[]; aliases: Record<string, string>; settings: Settings; onSettingsChange: ChatCtx['onSettingsChange']; call: ChatCtx['call']; onPick(value: string): void; onClose(): void; id?: string }) {
-  const [catalog, setCatalog] = useState<CatalogModel[] | null>(() => cached<{ catalog?: CatalogModel[] }>('chat/model-catalog', { agent })?.catalog ?? null);
+  const [catalog, setCatalog] = useState<CatalogModel[] | null>(() => cached<{ catalog?: CatalogModel[] }>('chat/model-catalog', { agent, ...(id ? { id } : {}) })?.catalog ?? null);
   const [party, setParty] = useState(modelProvider(current)?.party ?? 'First Party');
   const panelId = useId(), list = useRef<HTMLDivElement>(null), search = useRef<HTMLInputElement>(null);
   const [query, setQuery] = useState('');
   useEffect(() => { search.current?.focus(); }, []);
   // Read fresh each time the window opens; a remote device shows the list it kept meanwhile and redraws only when the answer changed.
-  useEffect(() => { void cachedCall('chat/model-catalog', { projectId, agent, ...(id ? { id } : {}) }, { agent }).then((result: any) => setCatalog(previous => result?.catalog === undefined ? [] : previous === result.catalog ? previous : result.catalog), () => setCatalog(previous => previous ?? [])); }, [projectId, agent, id]);
+  useEffect(() => { void cachedCall('chat/model-catalog', { projectId, agent, ...(agent === 'codex' ? { refresh: true } : {}), ...(id ? { id } : {}) }, { agent, ...(id ? { id } : {}) }).then((result: any) => setCatalog(previous => result?.catalog === undefined ? [] : previous === result.catalog ? previous : result.catalog), () => setCatalog(previous => previous ?? [])); }, [projectId, agent, id]);
   const rows = useMemo(() => modelRows(catalog?.length ? catalog : fallback, aliases), [catalog, fallback, aliases]);
   const defaultQuick = useMemo(() => new Set(modelQuickDefaults(rows, agent).map(row => row.value)), [rows, agent]);
   const pins = settings.chatModelPins[agent] ?? [];
@@ -517,8 +517,8 @@ type AgentsValue = { agents: Map<string, SubAgent>; colors: Map<string, string>;
 // Exported for the orchestration mode's cards (orchestration/Inbox.tsx): a runner's approval reads its paths against that runner's folder.
 export const CwdContext = createContext('');
 // What the /usage and /btw cards in the thread need from the pane: where to read the plan limits, how to colour them, and what closing or retrying a question does.
-type LocalCards = { projectId: string; colors: boolean; showSession: boolean; closeBtw(key: string): void; retryBtw(key: string): void; mcpCall(input: Record<string, unknown>): Promise<any>; stopShell(runId: string): void; skipShell(runId: string, on: boolean): void; fetchOutput: LazyFetch; fill(messageIds: string[]): void; watchShell: ((runId: string, on: boolean) => void) | null; shellNote: { lastId: string; pending: number } };
-const LocalCardsContext = createContext<LocalCards>({ projectId: '', colors: true, showSession: true, closeBtw() {}, retryBtw() {}, mcpCall: async () => ({}), stopShell() {}, skipShell() {}, fetchOutput: async () => ({}), fill() {}, watchShell: null, shellNote: { lastId: '', pending: 0 } });
+type LocalCards = { projectId: string; chatId: string; account?: string; colors: boolean; showSession: boolean; closeBtw(key: string): void; retryBtw(key: string): void; mcpCall(input: Record<string, unknown>): Promise<any>; stopShell(runId: string): void; skipShell(runId: string, on: boolean): void; fetchOutput: LazyFetch; fill(messageIds: string[]): void; watchShell: ((runId: string, on: boolean) => void) | null; shellNote: { lastId: string; pending: number } };
+const LocalCardsContext = createContext<LocalCards>({ projectId: '', chatId: '', colors: true, showSession: true, closeBtw() {}, retryBtw() {}, mcpCall: async () => ({}), stopShell() {}, skipShell() {}, fetchOutput: async () => ({}), fill() {}, watchShell: null, shellNote: { lastId: '', pending: 0 } });
 // Tool calls waiting at an approval prompt (awaitingTools): their rows show "승인 대기", not a spinner.
 const AwaitingContext = createContext<ReadonlySet<string>>(new Set());
 // Tool calls the user refused: shown as "거부됨" (muted), not as a red error; an instruction sent with the refusal (다르게 하기) is shown as such.
@@ -984,8 +984,8 @@ function McpCardRow({ enter }: { enter?: true }) {
   return <div data-enter={enter}><McpCard call={mcpCall} /></div>;
 }
 function UsageCardRow({ item, enter }: { item: Extract<Item, { kind: 'usage' }>; enter?: true }) {
-  const { projectId, colors, showSession } = useContext(LocalCardsContext);
-  return <div data-enter={enter}><UsageCard snap={item.snap} projectId={projectId} colors={colors} showSession={showSession} /></div>;
+  const { projectId, chatId, account, colors, showSession } = useContext(LocalCardsContext);
+  return <div data-enter={enter}><UsageCard snap={item.snap} projectId={projectId} chatId={chatId} account={account} colors={colors} showSession={showSession} /></div>;
 }
 function ShellCardRow({ item, enter }: { item: Extract<Item, { kind: 'shell' }>; enter?: true }) {
   const { stopShell, skipShell, watchShell, fetchOutput, shellNote } = useContext(LocalCardsContext);
@@ -1167,19 +1167,6 @@ const fileData = (file: File) => new Promise<Attachment>((resolve, reject) => {
   reader.onerror = () => reject(reader.error); reader.readAsDataURL(file);
 });
 
-// The thread shows these instead of the full images (which only go to the agent): small JPEGs that fit the event log. Failure just means no preview.
-const thumbnail = (url: string) => new Promise<string | null>(resolve => {
-  const image = new Image();
-  image.onload = () => {
-    const scale = Math.min(1, 640 / Math.max(image.naturalWidth, image.naturalHeight)), canvas = document.createElement('canvas');
-    canvas.width = Math.max(1, Math.round(image.naturalWidth * scale)); canvas.height = Math.max(1, Math.round(image.naturalHeight * scale));
-    const draw = canvas.getContext('2d'); if (!draw) return resolve(null);
-    draw.fillStyle = '#fff'; draw.fillRect(0, 0, canvas.width, canvas.height); draw.drawImage(image, 0, 0, canvas.width, canvas.height);
-    const out = canvas.toDataURL('image/jpeg', 0.6); resolve(out.length <= 150_000 ? out : null);
-  };
-  image.onerror = () => resolve(null); image.src = url;
-});
-
 // Images of a sent message: thumbnails that open large, or just the count when the thread came from somewhere that kept no pictures.
 function UserImages({ previews, count }: { previews?: string[]; count: number }) {
   const media = useMediaMenu();
@@ -1236,8 +1223,8 @@ function onlyTranscriptText(message: any) {
 export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom, onSplit, embed, dockTop, orchDock }: Props) {
   const id = leaf.id, cwd = leaf.cwd || ctx.root, agent = leaf.agent ?? 'claude', agentLabel = agent === 'claude' ? 'Claude Code' : agent === 'codex' ? 'Codex' : agent === 'grok' ? 'Grok Build' : 'Cursor Agent';
   type AgentModels = { models: Record<string, string>; catalog: CatalogModel[] };
-  // A remote device starts from the lists it kept (transport.ts cachedCall); they are the project's, whichever chat asked.
-  const modelsKey = { projectId: ctx.projectId, agent };
+  // A remote device starts from the lists it kept (transport.ts cachedCall); kept per chat, as the chat's account decides what the list holds.
+  const modelsKey = { projectId: ctx.projectId, agent, id }; // a chat's own account decides the list (Mythos only where the account has it), so the kept answer is per chat
   const [agentModels, setAgentModels] = useState<AgentModels>(() => ({ models: {}, catalog: [], ...cached<AgentModels>('chat/models', modelsKey) }));
   const [view, setView] = useState<ChatView>(emptyView), viewRef = useRef(view);
   const visibleRef = useRef(visible); visibleRef.current = visible;
@@ -1579,7 +1566,7 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
   const hintSeen = (name: string) => { if (!ctx.settings.hintsSeen.includes(name)) ctx.onSettingsChange({ ...ctx.settings, hintsSeen: [...ctx.settings.hintsSeen, name] }); };
   const canLoadModels = agent !== 'codex' || (view.ready && view.state.agent === agent);
   // Asked again each time the model picker opens; the same object comes back while the lists did not change (no new render).
-  const loadModels = useCallback(() => cachedCall<AgentModels>('chat/models', { projectId: ctx.projectId, agent, id }, { projectId: ctx.projectId, agent }), [agent, id, ctx.projectId]);
+  const loadModels = useCallback(() => cachedCall<AgentModels>('chat/models', { projectId: ctx.projectId, agent, id }, { projectId: ctx.projectId, agent, id }), [agent, id, ctx.projectId]);
   const refreshModels = () => { if (canLoadModels) void loadModels().then(setAgentModels, () => {}); };
   useEffect(() => {
     // The answer also sets the chat's model list and (Codex) its Effort levels on the server, so the pane still asks once; a remote device
@@ -1588,7 +1575,7 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
     let alive = true;
     // The model list is a file read; the alias answers can take a CLI start. Show the list first so the picker is not stuck on the stand-ins meanwhile.
     // Saving data, the kept lists stand in instead, and the picker asks when it opens.
-    if (agent === 'claude' && !dataSaver) void ctx.call('chat/model-catalog', { agent }).then((result: any) => { if (alive && result?.catalog?.length) setAgentModels(previous => previous.catalog.length ? previous : { ...previous, catalog: result.catalog }); }, () => {});
+    if (agent === 'claude' && !dataSaver) void ctx.call('chat/model-catalog', { agent, ...(id ? { id } : {}) }).then((result: any) => { if (alive && result?.catalog?.length) setAgentModels(previous => previous.catalog.length ? previous : { ...previous, catalog: result.catalog }); }, () => {});
     void loadModels().then(result => { if (alive) setAgentModels(result); }, ctx.fail);
     return () => { alive = false; };
   }, [loadModels, canLoadModels]);
@@ -1778,7 +1765,7 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
     const pendingId = clientMessageId ?? crypto.randomUUID();
     apply(view => reduce(view, { kind: 'pending', action: steer ? 'steer' : 'user', id: pendingId, text: message, images: attachments.length, previews: attachments.map(item => item.url) }));
     try {
-      const thumbs = await Promise.all(attachments.map(item => thumbnail(item.url)));
+      const thumbs = await Promise.all(attachments.map(item => chatThumbnail(item.url)));
       const previews = thumbs.filter((url): url is string => url !== null);
       thumbs.forEach((url, index) => { if (url) rememberOriginal(url, attachments[index].url); });
       const sent = await ctx.call<{ steered?: boolean }>('chat/send', { id, text: message, steer, clientMessageId, interactiveUi: ctx.settings.interactiveUi, worktreeGuide: ctx.settings.worktreeGuide, artifact: ctx.settings.artifactAlways, images: attachments.map(({ mime, data }) => ({ mime, data })), previews: previews.length === attachments.length ? previews : [] });
@@ -1983,9 +1970,9 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
         .catch(() => part.forEach(message => filling.current.delete(message)));
     }
   }, [id]);
-  const localCards = useMemo<LocalCards>(() => ({ projectId: ctx.projectId, colors: ctx.settings.usageColors, showSession: ctx.settings.claudeSession, closeBtw: key => btwApi.current.closeBtw(key), retryBtw: key => btwApi.current.retryBtw(key), shellNote, mcpCall: input => ctxRef.current.call('chat/mcp', { id, ...input }), stopShell: runId => { void ctxRef.current.call('chat/shell-stop', { id, runId }).catch(() => {}); }, skipShell: (runId, on) => { void ctxRef.current.call('chat/shell-skip', { id, runId, on }).catch(() => {}); },
+  const localCards = useMemo<LocalCards>(() => ({ projectId: ctx.projectId, chatId: id, account: view.state.account?.id, colors: ctx.settings.usageColors, showSession: ctx.settings.claudeSession, closeBtw: key => btwApi.current.closeBtw(key), retryBtw: key => btwApi.current.retryBtw(key), shellNote, mcpCall: input => ctxRef.current.call('chat/mcp', { id, ...input }), stopShell: runId => { void ctxRef.current.call('chat/shell-stop', { id, runId }).catch(() => {}); }, skipShell: (runId, on) => { void ctxRef.current.call('chat/shell-skip', { id, runId, on }).catch(() => {}); },
     fetchOutput: (ref, limit, withInput) => ctxRef.current.call('chat/tool-output', { id, ref, ...(limit !== undefined && { limit }), ...(withInput && { input: true }) }),
-    fill, watchShell }), [ctx.projectId, ctx.settings.usageColors, ctx.settings.claudeSession, shellNote, watchShell, fill]);
+    fill, watchShell }), [ctx.projectId, id, view.state.account?.id, ctx.settings.usageColors, ctx.settings.claudeSession, shellNote, watchShell, fill]);
   // The model, Effort and mode pickers (menus, models window, shortcuts) and the /model, /effort, /permissions commands all end here, so each leaves the same 변경 line in the chat.
   async function chooseModel(value: string) {
     if (await setChat({ id, model: value }, false, true) === false) return false;

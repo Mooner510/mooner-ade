@@ -30,6 +30,8 @@ import { ORCH_AGENTS, effective, orchConfig } from './settings.js';
 import { pick, reviewed } from './ledger.js';
 import { changesOf, fileDiff } from './changes.js';
 import { createTopicView } from './topic-view.js';
+import { defineTool } from './tools.js';
+import { boardCardsTool } from './board-cards.js';
 import { hourlySpend, SPEND_WEEK } from './spend.js';
 
 const object = value => value && typeof value === 'object' && !Array.isArray(value) ? value : {};
@@ -79,6 +81,16 @@ export function createOrchRoutes({ store, host, inbox, ledger: board, runners, r
     const list = await store.list();
     return { homeId: list.length ? (await host.home()).id : '', orchestrators: await Promise.all(list.map(describe)), settings: host.settings() };
   }
+
+  // The board as the window gets it. A task the orchestrator is still taking up (what the user said about it) is marked, so the window shows it in
+  // progress, not as closed. An open task nothing moves, which its orchestrator left that way (blocked.js left), is marked `idle`: shown stopped, never in progress.
+  async function shownBoard(id, entry) {
+    const shown = await board.board(id), following = await inbox.following(id, shown.tasks), idle = entry.archivedAt ? new Set() : await Promise.resolve(blocked?.left(id)).catch(() => null) ?? new Set();
+    return following.size || idle.size ? { ...shown, tasks: shown.tasks.map(task => following.has(task.id) ? { ...task, following: true } : idle.has(task.id) ? { ...task, idle: true } : task) } : shown;
+  }
+  const waitingOn = async (id, entry) => entry.archivedAt ? { id, approvals: [], asks: [], queued: 0 } : inbox.list(id);
+  // The same board for an agent, card by card and why (board-cards.js).
+  defineTool(boardCardsTool(async id => { const entry = await store.get(id); return { board: await shownBoard(id, entry), records: await topicView().records(id), inbox: await waitingOn(id, entry) }; }));
 
   return async function orchRoute(action, input, plugin) {
     if (plugin && plugin !== REMOTE) throw fault('FORBIDDEN', '플러그인은 이 작업을 할 수 없습니다.', 403);
@@ -163,15 +175,10 @@ export function createOrchRoutes({ store, host, inbox, ledger: board, runners, r
       return { config, effective: effective(host.settings(), config) };
     }
     // What waits on the user: the runners' approvals as the chats hold them (answered with `chat/approve` and the runner's project), and the questions asked with ask_user.
-    if (action === 'orch/inbox') return entry.archivedAt ? { id, approvals: [], asks: [], queued: 0 } : inbox.list(id);
+    if (action === 'orch/inbox') return waitingOn(id, entry);
     if (action === 'orch/ask/answer') return inbox.answer(id, text(input.ask, '질문 ID', 64), input.answer);
     if (action === 'orch/ask/dismiss') return inbox.dismiss(id, text(input.ask, '질문 ID', 64));
-    // A task the orchestrator is still taking up (what the user said about it) is marked, so the window shows it in progress, not as closed.
-    // An open task nothing moves, which its orchestrator left that way (blocked.js left), is marked `idle`: the window shows it stopped, never in progress.
-    if (action === 'orch/board') {
-      const shown = await board.board(id), following = await inbox.following(id, shown.tasks), idle = entry.archivedAt ? new Set() : await Promise.resolve(blocked?.left(id)).catch(() => null) ?? new Set();
-      return following.size || idle.size ? { ...shown, tasks: shown.tasks.map(task => following.has(task.id) ? { ...task, following: true } : idle.has(task.id) ? { ...task, idle: true } : task) } : shown;
-    }
+    if (action === 'orch/board') return shownBoard(id, entry);
     if (action === 'orch/task/follow') return inbox.follow(id, text(input.task, '작업 ID', 64));
     // The numbers behind the board's "효율" block, whole (the window exports them as JSON).
     if (action === 'orch/efficiency') return runners.efficiency(id, { fresh: true });

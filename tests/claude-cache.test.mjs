@@ -109,3 +109,35 @@ test('a chat reads its cache clock by session id (no sessions/<pid>.json), and n
   assert.equal(await readSessionCache(config, { sessionId: '../x', cwd }), null);
   await fs.rm(config, { recursive: true, force: true });
 });
+
+test('a session file that moved to another folder is followed instead of leaving the timer on its last request', async () => {
+  const config = await fs.mkdtemp(path.join(os.tmpdir(), 'ade-cache-'));
+  const folder = place => path.join(config, 'projects', place.replace(/[^a-zA-Z0-9]/g, '-'));
+  const main = '/Users/me/app', worktree = '/Users/me/app-wt';
+  await fs.mkdir(folder(main), { recursive: true }); await fs.mkdir(folder(worktree), { recursive: true });
+  const first = path.join(folder(main), `${session}.jsonl`), second = path.join(folder(worktree), `${session}.jsonl`);
+  const turn = (id, at) => `${request(id, at)}\n${reply({ requestRef: id, promptCacheRequested: '5m', timestamp: at }, {})}\n`;
+  await fs.writeFile(first, turn('r1', '2026-11-06T10:00:00.000Z'));
+  const before = await readSessionCache(config, { sessionId: session, cwd: main }, null, { idle: false });
+  assert.equal(before.value.at, Date.parse('2026-11-06T10:00:00.000Z'));
+
+  // The chat moved into its worktree: the transcript is copied there and only the copy grows.
+  await fs.copyFile(first, second);
+  await fs.appendFile(second, turn('r2', '2026-11-06T11:00:00.000Z'));
+  const moved = await readSessionCache(config, { sessionId: session, cwd: worktree }, before, { idle: false });
+  assert.equal(moved.value.at, Date.parse('2026-11-06T11:00:00.000Z'), 'a changed folder looks the file up again');
+  assert.equal(moved.file, second);
+
+  // The CLI moved the session itself (the chat's folder is unchanged): the next look past the recheck interval finds the newer copy.
+  const third = path.join(folder('/Users/me/other'), `${session}.jsonl`);
+  await fs.mkdir(path.dirname(third), { recursive: true });
+  await fs.copyFile(second, third);
+  await fs.appendFile(third, turn('r3', '2026-11-06T12:00:00.000Z'));
+  const later = new Date(Date.now() + 5000); await fs.utimes(third, later, later);
+  assert.equal((await readSessionCache(config, { sessionId: session, cwd: worktree }, moved, { idle: false })).value.at, moved.value.at, 'a look right after the last one does not scan');
+  moved.checkedAt = 0;
+  const followed = await readSessionCache(config, { sessionId: session, cwd: worktree }, moved, { idle: false });
+  assert.equal(followed.value.at, Date.parse('2026-11-06T12:00:00.000Z'));
+  assert.equal(followed.file, third);
+  await fs.rm(config, { recursive: true, force: true });
+});

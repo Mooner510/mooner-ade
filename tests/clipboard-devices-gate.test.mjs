@@ -59,11 +59,12 @@ test('the plugin says whether a device is connected through its badge; a version
 test('auto-detect reads the clipboard only while a device is connected, stages what is copied when one connects, and an older plugin keeps it on', async t => {
   const { manager, remote } = await setup(t);
   const board = { text: '복사한 글' };
-  const clipboard = { availableFormats: () => ['text/plain'], readText: () => board.text, readImage: () => ({ isEmpty: () => true }), readBuffer: () => Buffer.alloc(0), read: () => '' };
+  // Electron 44's clipboard: every read answers with a Promise.
+  const clipboard = { readText: async () => board.text, read: async () => [{ types: ['text/plain'], getType: async () => new Blob([board.text]) }] };
   let timer = null, reads = 0;
   const staged = [];
   const sync = createClipboardSync({
-    clipboard: { ...clipboard, readText: () => { reads++; return board.text; } }, platform: 'linux', file: '/settings.json',
+    clipboard: { ...clipboard, readText: async () => { reads++; return board.text; } }, platform: 'linux', file: '/settings.json',
     fsApi: { readFileSync: () => JSON.stringify({ auto: true, instant: false }), writeFileSync() {}, mkdirSync() {}, statSync: () => ({ size: 1, isDirectory: () => false }) },
     send() {}, stage: item => staged.push(item),
     hostRunning: () => watchClipboard(manager.snapshot().plugins.find(plugin => plugin.id === 'mooner-remote')?.state === 'running', manager.remoteDevices()),
@@ -84,6 +85,7 @@ test('auto-detect reads the clipboard only while a device is connected, stages w
   remote().emit('message', { type: 'badge', badge: { text: '폰 1대 접속 중', tone: 'info' } });
   sync.refresh();
   assert.ok(timer);
+  await sync.idle();
   assert.equal(staged.at(-1).summary.includes('복사한 글'), true);
   assert.ok(reads > before);
   // The last device leaves: reading stops and what was staged is withdrawn.

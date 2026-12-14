@@ -1,5 +1,5 @@
 // The menu a clicked file chip opens (apps/web/src/file-open.ts), shared by a project's chat (Workspace.tsx: always asks) and the orchestration
-// screen (orchestration/chips.ts: a click opens in ADE at once, Shift or Alt asks).
+// screen (orchestration/chips.ts): a click asks on both.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
@@ -46,18 +46,20 @@ test('a chat chip always asks where; ADE comes first and opens there', async t =
   assert.deepEqual(r.ade, ['ade']);
 });
 
-test('a board chip opens in ADE at once; Shift/Alt and a folder still ask', async t => {
+test('a click asks on every screen: the board too, and an HTML page offers the browser (no way to skip the menu)', async t => {
   const { openFileTarget } = await load(t);
-  const r = rig('cancel');
-  await openFileTarget({ target: { path: 'src/a.ts', line: 3 }, resolved, pick: r.pick, editors, inAde: r.inAde, openWith: r.openWith, direct: true });
-  assert.deepEqual(r.ade, ['ade']); assert.equal(r.asked.length, 0);
-  await openFileTarget({ target: { path: 'src/a.ts', menu: true }, resolved, pick: r.pick, editors, inAde: r.inAde, openWith: r.openWith, direct: true });
-  await openFileTarget({ target: { path: 'src', folder: true }, resolved, pick: r.pick, editors, inAde: r.inAde, openWith: r.openWith, direct: true });
-  assert.equal(r.asked.length, 2); assert.equal(r.ade.length, 1);
+  const r = rig('browser');
+  const page = { path: 'C:/Users/a/Documents/ade-reports/initial-context.html', editor: { folder: 'C:/Users/a/Documents/ade-reports', file: 'initial-context.html' }, open: { browser: true, program: true } };
+  // Whatever a caller passes (an old `direct` included), the click asks first and never opens the file in ADE by itself.
+  await openFileTarget({ target: { path: page.path }, resolved: page, pick: r.pick, editors, inAde: r.inAde, openWith: r.openWith, direct: true });
+  assert.equal(r.asked.length, 1); assert.deepEqual(r.ade, []);
+  assert.deepEqual(r.asked[0].ids, ['ade', 'ide:vscode', 'browser', 'default', 'files', 'copy', 'cancel']);
+  assert.deepEqual(r.opened, ['browser']);
+  await openFileTarget({ target: { path: 'src', folder: true }, resolved, pick: r.pick, editors, inAde: r.inAde, openWith: r.openWith });
   assert.match(r.asked[1].title, /^폴더를 열까요\?/);
-  // Without a way into ADE the menu has no ADE line, even for a direct click.
-  await openFileTarget({ target: { path: 'src/a.ts' }, resolved, pick: r.pick, editors, openWith: r.openWith, direct: true });
-  assert.equal(r.asked.length, 3); assert.equal(r.asked[2].ids[0], 'ide:vscode');
+  // Without a way into ADE the menu has no ADE line.
+  await openFileTarget({ target: { path: 'src/a.ts' }, resolved, pick: r.pick, editors, openWith: r.openWith });
+  assert.equal(r.asked[2].ids[0], 'ide:vscode');
 });
 
 test('an editor picked is remembered and opened; a missing file offers its path', async t => {
@@ -72,7 +74,7 @@ test('an editor picked is remembered and opened; a missing file offers its path'
   assert.deepEqual(copied, ['C:/p/gone.ts']); assert.deepEqual(c.ade, [], 'a missing file never opens');
 });
 
-test('a remote device gets ADE and the path only, and a direct click still asks there', async t => {
+test('a remote device gets ADE and the path only', async t => {
   const { openFileTarget } = await load(t, { remote: true });
   const r = rig('cancel');
   await openFileTarget({ target: { path: 'src/a.ts' }, resolved, pick: r.pick, inAde: r.inAde, openWith: r.openWith, direct: true });

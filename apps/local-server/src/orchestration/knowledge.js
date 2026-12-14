@@ -8,7 +8,7 @@ import { spawn } from 'node:child_process';
 // `store`: settings.knowledge ({ folder, command }); empty when the user set nothing.
 export const hasKnowledge = store => Boolean(store?.folder);
 // What an orchestrator reads in overview.
-export const knowledgeView = store => hasKnowledge(store) ? { folder: store.folder, ...(store.command && { find: store.command }), use: 'When a runner starts, and with new_task in runner_send, ADE runs the find command with the task\'s title and first line and hands the answer to the runner; runner_start and runner_send return it as `knowledge` (answer, or why it failed): read it to plan, and do not tell the runner to search the same again. Whenever a task makes a result (design, plan, mockup, code change including a bug fix or UI change, document, recommendation), the runner searches here once before its first result. It is one command, so small or known work runs it too; do not write it out of a task, and your own steps or limits are not the user fixing the method. Skip only: a few tool calls that make nothing, a method and format the user fixed in their own words, the same task already looked up, a sub-task handed the lookup. When it lists items, the runner opens the core of each that fits and uses it. The runner ends its report with one line: `아카이브: <ids> — <what each changed>` / `아카이브: 해당 지식 없음 — <why the listed items did not fit>` (searched, nothing) / `아카이브: 조회 안 함(<reason>)`.' } : undefined;
+export const knowledgeView = store => hasKnowledge(store) ? { folder: store.folder, ...(store.command && { find: store.command }), use: 'When a runner starts, and with new work in runner_send (new_task, or task_id with new steps), ADE runs the find command with the task\'s title and first line and hands the answer to the runner; runner_start and runner_send return it as `knowledge` (answer, or why it failed): read it to plan, and do not tell the runner to search the same again. Whenever a task makes a result (design, plan, mockup, code change including a bug fix or UI change, document, recommendation), the runner searches here once before its first result. It is one command, so small or known work runs it too; do not write it out of a task, and your own steps or limits are not the user fixing the method. Skip only: a few tool calls that make nothing, a method and format the user fixed in their own words, the same task already looked up, a sub-task handed the lookup. When it lists items, the runner opens the core of each that fits and uses it. The runner ends its report with one line: `아카이브: <ids> — <what each changed>` / `아카이브: 해당 지식 없음 — <why the listed items did not fit>` (searched, nothing) / `아카이브: 조회 안 함(<reason>)`.' } : undefined;
 // What a runner is handed with its task. The command is the user's own text from the locked settings, so it is quoted as theirs.
 export function knowledgeLine(store) {
   if (!hasKnowledge(store)) return '';
@@ -38,10 +38,26 @@ export function insideStore(store, root) {
   return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
 }
 
-// The sentence searched for: the task's title and its first line, short (a whole task message would drown the subject).
+// Sentences of a task's first line that say how the task is handed over, not what it is about. Searched for, their words matched the store's
+// entries on "사용자", "머리말", "코드" (measured 2026-12-13: "사용자의 말은 위 머리말에 그대로 있습니다." in most queries of one orchestrator).
+const HANDOVER = [
+  /머리말|머릿말|header above|in the header/i,
+  /^(사용자의?\s*말|user'?s words)[은는이가]?\s*(위|아래|above|below)/i,
+  /^코드는\s*(아직\s*)?(고치|바꾸|수정하)지\s*않(습니다|는다)/,
+  /^(조사|읽기)만\s*(합니다|한다|하라|해\s*주세요)/,
+];
+// Words that only point somewhere (a link, an id): they say nothing of the subject.
+const POINTERS = [/https?:\/\/\S+/g, /\b[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\b/gi, /\b(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{7,40}\b/g];
+const sentences = line => line.split(/(?<=[.!?。]|다\.|요\.)\s+/).map(item => item.trim()).filter(Boolean);
+const subjectOf = line => {
+  const kept = sentences(line).filter(item => !HANDOVER.some(re => re.test(item))).join(' ');
+  return POINTERS.reduce((text, re) => text.replace(re, ' '), kept).replace(/\(\s+/g, '(').replace(/\s+\)/g, ')').replace(/\(\s*[,;]?\s*\)/g, ' ').replace(/\s+/g, ' ').trim();
+};
+// The sentence searched for: the task's title and its first line, short (a whole task message would drown the subject), without its handover sentences and links.
 export function lookupQuery(title, task) {
-  const first = String(task ?? '').split('\n').map(line => line.trim()).find(Boolean) ?? '';
-  const both = title && !first.startsWith(String(title).trim()) ? `${String(title).trim()}: ${first}` : first || String(title ?? '').trim();
+  const first = subjectOf(String(task ?? '').split('\n').map(line => line.trim()).find(Boolean) ?? '');
+  const name = String(title ?? '').trim();
+  const both = name && !first.startsWith(name) ? `${name}: ${first}`.replace(/:\s*$/, '') : first || name;
   return both.replace(/\s+/g, ' ').slice(0, LOOKUP.queryChars).trim();
 }
 

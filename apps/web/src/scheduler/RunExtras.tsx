@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState, type DragEvent } from 'react';
 import { api } from '../api';
 import { isRemote } from '../transport';
 import { errorText } from '../errors';
+import { ExternalLink } from '../ExternalLink';
 import { Icon, type IconName } from '../Icon';
 import { Markdown } from '../Markdown';
 import { copyText } from '../toast';
@@ -128,14 +129,19 @@ export function Artifacts({ command, run, openFirst = false }: { command: Comman
 // ---- Job cards ----
 const JOB_LABEL: Record<JobStatus, string> = { new: '신규', progress: '진행중', done: '완료', failed: '실패' };
 const JOB_TONE: Record<JobStatus, string> = { new: 'warn', progress: 'work', done: 'done', failed: 'fail' };
-export function Jobs({ command, onSelect }: { command: Command; onSelect(id: string): void }) {
-  const [jobs, setJobs] = useState<Job[] | null>(null), [hiddenCount, setHiddenCount] = useState(0), [showHidden, setShowHidden] = useState(false), [busy, setBusy] = useState('');
+// The Command's Job cards, read once here so the page can show a Job tab only when there are any (the tab and its list share this).
+export function useJobs(command: Command) {
+  const [jobs, setJobs] = useState<Job[] | null>(null), [hiddenCount, setHiddenCount] = useState(0), [showHidden, setShowHidden] = useState(false);
   const load = useCallback(() => api<{ jobs: Job[]; hiddenCount?: number }>('sched/jobs', { id: command.id, hidden: showHidden })
     .then(value => { setJobs(value.jobs); setHiddenCount(value.hiddenCount ?? 0); }, () => setJobs([])), [command.id, showHidden]);
   useEffect(() => { void load(); }, [load]);
   useEffect(() => { if (!hiddenCount) setShowHidden(false); }, [hiddenCount]);
   const later = useCoalesced(load);
   useRunChanges(useCallback((_: string, run?: Run) => { if (movesLists(run)) later(); }, [later]));
+  return { jobs, hiddenCount, showHidden, setShowHidden, load, count: (jobs?.length ?? 0) + hiddenCount };
+}
+export function Jobs({ command, data, onSelect }: { command: Command; data: ReturnType<typeof useJobs>; onSelect(id: string): void }) {
+  const { jobs, hiddenCount, showHidden, setShowHidden, load } = data, [busy, setBusy] = useState('');
   if (!jobs?.length && !hiddenCount) return null;
   const list = jobs ?? [], stale = list.filter(job => !job.current && !job.runs.some(run => run.status === 'running')).length;
   const act = async (key: string, action: string, input: Record<string, unknown>) => {
@@ -167,7 +173,7 @@ export function Jobs({ command, onSelect }: { command: Command; onSelect(id: str
         <small className="sched-job-id">{job.id}</small>
       </div>
       {job.task.action && <p className="sched-job-action">{job.task.action}</p>}
-      {job.task.sources?.length ? <p className="sched-job-sources">{job.task.sources.map((source, index) => source.url ? <a key={index} href={source.url} target="_blank" rel="noreferrer">{source.label}</a> : <span key={index}>{source.label}</span>)}</p> : null}
+      {job.task.sources?.length ? <p className="sched-job-sources">{job.task.sources.map((source, index) => source.url ? <ExternalLink key={index} href={source.url}>{source.label}</ExternalLink> : <span key={index}>{source.label}</span>)}</p> : null}
       {job.blocked.length > 0 && <small className="sched-job-note">먼저 끝나야 함: {job.blocked.join(', ')}</small>}
       {!job.current && <small className="sched-job-note">최근 보고에는 없습니다</small>}
       <div className="sched-job-foot">

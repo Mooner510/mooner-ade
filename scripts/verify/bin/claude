@@ -4,7 +4,7 @@ import fs from 'node:fs'; import readline from 'node:readline'; import crypto fr
 const argv = process.argv.slice(2), log = o => { try { fs.appendFileSync(process.env.FAKE_LOG, JSON.stringify({ t: Date.now(), ...o }) + '\n'); } catch {} };
 const ctl = () => { try { return JSON.parse(fs.readFileSync(process.env.FAKE_CTL, 'utf8')); } catch { return {}; } };
 const send = m => process.stdout.write(JSON.stringify(m) + '\n');
-const envLog = { CLAUDE_CODE_ARTIFACT: process.env.CLAUDE_CODE_ARTIFACT, CLAUDE_CODE_MCP_STARTUP_WAIT_MS: process.env.CLAUDE_CODE_MCP_STARTUP_WAIT_MS };
+const envLog = { CLAUDE_CODE_ARTIFACT: process.env.CLAUDE_CODE_ARTIFACT, CLAUDE_CODE_MCP_STARTUP_WAIT_MS: process.env.CLAUDE_CODE_MCP_STARTUP_WAIT_MS, ENABLE_CLAUDEAI_MCP_SERVERS: process.env.ENABLE_CLAUDEAI_MCP_SERVERS };
 // `claude update` (Settings/chat "새 버전" notice): installs the registry's newest version, i.e. what a real update would leave behind.
 const versionFile = process.env.FAKE_CTL + '.version', installed = () => { try { return fs.readFileSync(versionFile, 'utf8').trim(); } catch { return '2.1.322'; } };
 if (argv[0] === '--version') { console.log(installed() + ' (fake)'); process.exit(0); }

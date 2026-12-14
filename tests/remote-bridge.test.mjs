@@ -48,16 +48,18 @@ test('send, copy and close act on the link and this PC; haptic (with or without 
   assert.deepEqual(ctx.posted, []);
 });
 
-test('clip-read answers with this PC clipboard, and without a reader it answers empty', () => {
-  const read = () => ({ kind: 'text', text: '복사됨' });
+test('clip-read answers with this PC clipboard (read at once or later), and without a reader it answers empty', async () => {
+  const read = async () => ({ kind: 'text', text: '복사됨' });
   const ctx = setup();
   const bridge = createBridge({ link: { open: true, call: async () => ({}), send: () => true }, post: value => ctx.posted.push(value), copy: () => {}, read, close: () => {} });
   bridge.receive(JSON.stringify({ k: 'clip-read', id: 'c1' }));
   bridge.receive(JSON.stringify({ k: 'clip-read' }));
   bridge.receive(JSON.stringify({ k: 'clip-read', id: 'x'.repeat(41) }));
+  await new Promise(resolve => setImmediate(resolve));
   assert.deepEqual(ctx.posted, [{ k: 'clip', id: 'c1', clip: { kind: 'text', text: '복사됨' } }]);
   const bare = setup();
   bare.bridge.receive(JSON.stringify({ k: 'clip-read', id: 'c2' }));
+  await new Promise(resolve => setImmediate(resolve));
   assert.deepEqual(bare.posted, [{ k: 'clip', id: 'c2', clip: null }]);
 });
 

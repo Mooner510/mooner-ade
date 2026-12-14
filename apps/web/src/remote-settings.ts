@@ -5,7 +5,7 @@ import type { Settings } from './Editor';
 import { can, isRemote, readOnly } from './transport';
 
 const LOCKED = new Set(['chatDefaultPermission', 'chatPermissionAutoSet', 'claudeArgs', 'codexArgs', 'cursorArgs', 'grokArgs', 'terminalShell', 'mcpTrust',
-  'feedbackAgentTool', 'feedbackAiContext', 'wakatime', 'wakatimeAiSync', 'orchestration']);
+  'feedbackAgentTool', 'feedbackAiContext', 'wakatime', 'wakatimeAiSync', 'orchestration', 'claudeAiConnectors']);
 const DEVICE = new Set(['uiZoom', 'appMode', 'orchestrationLayout', 'orchestrationChatWidth', 'sidebarWidth', 'sidebarCompact', 'agentDrawerWidth',
   'gitBranchesWidth', 'gitDetailsWidth', 'gitLogHeight', 'reviewWidth', 'onboarded', 'tourVersion', 'hintsSeen', 'tips', 'chatTipPending', 'gitTipPending']);
 

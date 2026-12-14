@@ -708,7 +708,7 @@ body.resizing .shell { transition: none; }
   background: color-mix(in srgb, var(--bg) 88%, transparent); backdrop-filter: blur(6px); color: var(--fg); text-align: center;
 }
 .update-restarting > b { font-size: 16px; }
-.update-restarting > span:last-child { color: var(--muted); font-size: 13px; max-width: 320px; }
+.update-restarting > span:not(.update-restarting-spinner) { color: var(--muted); font-size: 13px; max-width: 320px; }
 .update-restarting-spinner { width: 28px; height: 28px; border-radius: 50%; border: 3px solid color-mix(in srgb, var(--accent) 25%, transparent); border-top-color: var(--accent); animation: update-restarting-spin .9s linear infinite; }
 @keyframes update-restarting-spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) {
@@ -987,7 +987,7 @@ body:has(dialog.settings-modal.bar-live) .app > .statusbar { color: var(--fg); b
 .clip-preview img { display: block; max-width: 100%; max-height: 140px; margin: 0 auto 6px; object-fit: contain; border-radius: 4px; }
 .clip-send { padding: 6px 8px; border-radius: 6px; background: var(--accent); color: var(--accent-fg); }
 .clip-send:disabled { opacity: .6; }
-.clip-toggle { display: flex; align-items: center; gap: 10px; cursor: pointer; }
+.clip-toggle { flex-direction: row; align-items: center; gap: 10px; cursor: pointer; } /* the global `label` is a column: without this the switch fell under its text */
 .clip-toggle > span { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
 .clip-toggle small { color: var(--muted); font-size: 11px; line-height: 1.35; }
 .clip-toggle.sub { padding-left: 12px; }

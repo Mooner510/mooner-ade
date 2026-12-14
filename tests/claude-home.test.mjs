@@ -167,7 +167,7 @@ test('removing an account takes the links away and leaves the shared folder whol
 
 const SESSION = '8f520766-7f87-4ac6-91e6-59c35bd83929';
 
-test('an account folder serves one history folder; another history folder gets a folder of its own, and neither is relinked', async () => {
+test('while a running CLI uses an account folder for one history folder, another history folder gets a folder of its own, and neither is relinked', async () => {
   const { root, source, home } = await setup();
   try {
     const other = path.join(root, 'other');
@@ -175,7 +175,8 @@ test('an account folder serves one history folder; another history folder gets a
     const first = await claudeHomeFor({ home, source });
     assert.deepEqual(first, { home, derived: false });
     await ensureClaudeHome({ home: first.home, source });
-    const second = await claudeHomeFor({ home, source: other });
+    const busy = async () => true;
+    const second = await claudeHomeFor({ home, source: other, busy });
     assert.equal(second.derived, true);
     assert.notEqual(second.home, home);
     assert.equal(path.dirname(second.home), path.dirname(home));
@@ -183,11 +184,31 @@ test('an account folder serves one history folder; another history folder gets a
     // Each keeps its own history folder, however the chats alternate.
     assert.equal(await fs.readlink(path.join(home, 'projects')), path.join(source, 'projects'));
     assert.equal(await fs.readlink(path.join(second.home, 'projects')), path.join(other, 'projects'));
-    assert.deepEqual(await claudeHomeFor({ home, source }), { home, derived: false });
-    assert.deepEqual(await claudeHomeFor({ home, source: other }), second);
+    assert.deepEqual(await claudeHomeFor({ home, source, busy }), { home, derived: false });
+    assert.deepEqual(await claudeHomeFor({ home, source: other, busy }), second);
     assert.deepEqual(await derivedClaudeHomes(home), [second.home]);
     assert.equal(isOwnEntry('.ade-source'), true);
     assert.equal((await fs.readFile(path.join(second.home, '.ade-source'), 'utf8')), path.resolve(other));
+  } finally { await removeDir(root); }
+});
+
+test('an account folder no running CLI uses moves to the other history folder, so the account changes freely', async () => {
+  const { root, source, home } = await setup();
+  try {
+    const other = path.join(root, 'other');
+    await fs.mkdir(path.join(other, 'projects'), { recursive: true });
+    await ensureClaudeHome({ home: (await claudeHomeFor({ home, source })).home, source });
+    const asked = [];
+    const moved = await claudeHomeFor({ home, source: other, busy: async call => { asked.push(call); return false; } });
+    assert.deepEqual(moved, { home, derived: false, moved: true });
+    assert.deepEqual(asked, [{ home, source: path.resolve(other) }]);
+    await ensureClaudeHome({ home, source: other });
+    assert.equal(await fs.readlink(path.join(home, 'projects')), path.join(other, 'projects'));
+    assert.deepEqual(await derivedClaudeHomes(home), []);
+    // The way back works the same, and the folders it was linked to stay known for finding a session.
+    assert.deepEqual(await claudeHomeFor({ home, source }), { home, derived: false, moved: true });
+    assert.equal(isOwnEntry('.ade-sources'), true);
+    assert.deepEqual((await knownSources(path.dirname(home))).sort(), [path.resolve(source), path.resolve(other)].sort());
   } finally { await removeDir(root); }
 });
 
@@ -198,7 +219,7 @@ test('a folder made before the mark keeps the history folder its links point to 
     await fs.rm(path.join(home, '.ade-source'), { force: true });
     assert.deepEqual(await claudeHomeFor({ home, source }), { home, derived: false });
     const other = path.join(root, 'other');
-    assert.equal((await claudeHomeFor({ home, source: other })).derived, true);
+    assert.equal((await claudeHomeFor({ home, source: other, busy: async () => true })).derived, true);
   } finally { await removeDir(root); }
 });
 

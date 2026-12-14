@@ -1,7 +1,7 @@
 import { activeTaskEvents, pageOf, slimEvents } from './chat-replay.js';
 import { spawn } from 'node:child_process';
 import { existsSync, promises as fs } from 'node:fs';
-import { randomBytes, randomUUID } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import os from 'node:os';
 import path from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
@@ -97,7 +97,7 @@ export function withUtf8Ctype(env, platform = process.platform) {
 
 // `procHost` (the pty-host's piped processes, pty-client.js) runs the agent outside this server: `detach()` then leaves it running for the
 // next server, which takes it over from `live.json` exactly where this one stopped reading. Without it the agent is a child of this server.
-export async function openChatSession({ directory, id, projectId, cwd, agent = 'claude', env = {}, spawnProcess = spawnAgent, procHost = null, keyAvailable = () => true, spend = null, executable = agent === 'cursor' ? 'cursor-agent' : agent === 'grok' ? 'grok' : agent, executableArgs = [], onEvent, onState, prepare, recover, defaults, onModePicked, account, quietMs = BACKGROUND_QUIET_MS, shell = null, shellEnv = null, shellTimeoutMs = SHELL_TIMEOUT_MS, cursorModels = null, trusted = () => [], readUsage = null, limitPollMs = POLL_MS, idleCompact = () => null, tagInMessage = () => false, primer = null, modelSwap = null, idleLead = IDLE_LEAD, idleMs = null, chatText = createChatTextStore(directory), onLedger = null, onWindows = null, onTurnUsage = null, accounts = null, guard = null, onPlanHandoff = null }) {
+export async function openChatSession({ directory, id, projectId, cwd, agent = 'claude', env = {}, spawnProcess = spawnAgent, procHost = null, keyAvailable = () => true, spend = null, executable = agent === 'cursor' ? 'cursor-agent' : agent === 'grok' ? 'grok' : agent, executableArgs = [], onEvent, onState, prepare, recover, defaults, onModePicked, account, quietMs = BACKGROUND_QUIET_MS, shell = null, shellEnv = null, shellTimeoutMs = SHELL_TIMEOUT_MS, cursorModels = null, trusted = () => [], readUsage = null, limitPollMs = POLL_MS, idleCompact = () => null, tagInMessage = () => false, primer = null, modelSwap = null, idleLead = IDLE_LEAD, idleMs = null, chatText = createChatTextStore(directory), onLedger = null, onWindows = null, onTurnUsage = null, accounts = null, guard = null, onPlanHandoff = null, launchStamp = null }) {
   if (!chatAgents.includes(agent)) throw fault('INVALID_INPUT', '지원하지 않는 에이전트입니다.');
   const root = chatFolder(directory, id);
   // Captures the agent makes for the user (ADE_MEDIA_DIR): the one place outside the work folder that /chat-media may read, so it must not be /tmp or any shared folder.
@@ -123,14 +123,15 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
   const codexDirOf = () => agent === 'codex' ? meta.configDir || { ...process.env, ...envNow() }.CODEX_HOME || path.join(os.homedir(), '.codex') : null;
   // A Codex ChatGPT account runs in its own CODEX_HOME (codex-home.js), a Claude subscription login in its own CLAUDE_CONFIG_DIR (claude-home.js); the
   // history entries of both point at this chat's folder (meta.configDir, where every read looks). Set by readyAccount().
-  let accountHome = null;
+  let accountHome = null, reservedHome = null;
   // The chat runs on its own account or not at all: a removed account or a locked keychain stops here instead of falling back to another login.
   async function readyAccount() {
     if (!accounts) return;
     const ready = await accounts.prepare(meta.account, { configDir: agent === 'claude' ? configDirOf() : codexDirOf(), sessionId: meta.sessionId });
-    if (ready.loginNeeded) throw fault('ACCOUNT_LOGIN_NEEDED', `이 채팅의 기록 폴더(${ready.loginNeeded.source})에서 쓸 로그인이 필요합니다. 계정마다 기록 폴더가 다르면 로그인도 따로 있어야 합니다. 터미널에서 같은 계정으로 한 번 로그인한 뒤 다시 보내세요: CLAUDE_CONFIG_DIR='${ready.loginNeeded.home}' claude auth login`);
+    if (ready.loginNeeded) throw fault('ACCOUNT_LOGIN_NEEDED', `이 계정은 다른 기록 폴더의 채팅이나 터미널이 지금 쓰는 중이라, 이 채팅의 기록 폴더(${ready.loginNeeded.source})에서는 따로 로그인해야 합니다. 그 채팅의 응답이 끝나고 잠시 지난 뒤(또는 닫은 뒤) 다시 보내면 로그인 없이 계정이 옮겨 옵니다. 바로 쓰려면 터미널에서 한 번 로그인하세요: CLAUDE_CONFIG_DIR='${ready.loginNeeded.home}' claude auth login`);
     if (ready.missing) throw fault('ACCOUNT_MISSING', ready.missing === 'locked' ? '키체인이 잠겨 있어 이 채팅의 계정을 읽지 못했습니다. 잠금을 푼 뒤 다시 보내세요.' : '이 채팅의 계정이 삭제되었습니다. 상태바에서 계정을 고른 뒤 다시 보내세요.', 409);
     accountHome = ready.codexHome ?? ready.claudeHome ?? null;
+    reservedHome?.(); reservedHome = ready.reserved ?? null; // the account's reservation of its folder, until this chat's process holds it (attach)
   }
   // Last catalog and per-model options, so the bar is filled before cursor-agent answers. `null` in tests and for other agents.
   const cursorModelCache = (agent === 'cursor' || agent === 'grok') && typeof cursorModels === 'function' ? cursorModels(agent === 'grok' ? grokDirOf() : cursorDirOf()) : null;
@@ -162,11 +163,22 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
   const projectCwd = cwd; // the project's own folder: where /clear brings the chat back to, whatever folder (a worktree) it moved to or lost
   cwd = meta.cwd ?? cwd;
   const configDirOf = () => meta.configDir || envNow()?.CLAUDE_CONFIG_DIR || process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude');
+  // Where Claude really writes this chat's history. A chat on a signed-in account runs in that account's folder, whose history is a link to the folder of whichever
+  // chat set the account up last, so `meta.configDir` can hold a copy that stopped growing (the cache timer then ran from an old request and showed "expired").
+  // Of the two folders the one with the newer transcript is read: the cache timer, the idle check, the title mirror and the usage recovery.
+  // The default reads `state`, which does not exist yet while the usage is recovered at the start: that call passes the id itself.
+  const historyDirOf = async (sessionId = state.sessionId ?? meta.sessionId) => {
+    const own = configDirOf(), home = agent === 'claude' ? accountHome ?? accounts?.homeOf?.(meta.account) ?? null : null;
+    if (!home || !sessionId || path.resolve(home) === path.resolve(own)) return own;
+    const live = { sessionId, cwd: meta.worktreePath ?? cwd };
+    const stamp = async dir => { const file = await transcriptOf(dir, live).catch(() => null); return file ? (await fs.stat(file).catch(() => null))?.mtimeMs ?? 0 : 0; };
+    return await stamp(home) > await stamp(own) ? home : own;
+  };
   // The folder a plan-limit header is stored under. The status bar asks for this chat by id so it reads the same folder.
   const usageDir = () => agent === 'claude' ? configDirOf() : agent === 'codex' ? (codexDirOf() || '') : agent === 'cursor' ? cursorDirOf() : (meta.configDir || { ...process.env, ...envNow() }.GROK_HOME || path.join(os.homedir(), '.grok'));
   const usageHistory = agent === 'claude' ? await readClaudeUsageEvents(logFile) : [];
   const recovery = agent === 'claude' && (usageHistory.length || meta.sessionId)
-    ? await recoverClaudeUsage(usageHistory, { configDir: configDirOf(), cwd: meta.worktreePath ?? cwd, sessionId: meta.sessionId })
+    ? await recoverClaudeUsage(usageHistory, { configDir: await historyDirOf(meta.sessionId ?? ''), cwd: meta.worktreePath ?? cwd, sessionId: meta.sessionId })
     : undefined;
   const claudeUsage = agent === 'claude' ? claudeChatUsage(recovery) : null;
   const liveCost = claudeUsage && claudeLiveCost();
@@ -320,7 +332,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
     cacheBusy = true;
     try {
       const sessionId = state.sessionId;
-      cacheReading = await readSessionCache(configDirOf(), { sessionId, cwd: meta.worktreePath ?? cwd }, cacheReading, { idle: false, onTranscript(text) {
+      cacheReading = await readSessionCache(await historyDirOf(sessionId), { sessionId, cwd: meta.worktreePath ?? cwd }, cacheReading, { idle: false, onTranscript(text) {
         if (closed || state.sessionId !== sessionId || meta.resumeAt) return;
         const boundary = events.findLast(event => event.kind === 'divider' || event.kind === 'rewind')?.at ?? 0;
         const earliest = events[0]?.at ?? 0;
@@ -558,7 +570,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
   async function dropStaleTasks(proc) {
     if (child !== proc || turnOpen || approvals.size || !state.liveTasks.length) return;
     const stale = Date.now() - lastTaskActivity >= STALE_TASK_MS;
-    const idle = !stale && agent === 'claude' && !protocol && proc.pid ? !(await claudeBusy(configDirOf(), proc.pid).catch(() => ({ busy: true }))).busy : false;
+    const idle = !stale && agent === 'claude' && !protocol && proc.pid ? !(await claudeBusy(await historyDirOf(), proc.pid).catch(() => ({ busy: true }))).busy : false;
     if (child !== proc || turnOpen || approvals.size) return;
     if (stale || idle) { state.liveTasks = []; foregroundTasks.clear(); taskIds.clear(); taskRuns.clear(); backgroundSnapshot.clear(); publishSoon(); }
     setStatus();
@@ -721,7 +733,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
     if (!text || !sessionId || text === mirroredName) return;
     try {
       if (agent === 'claude') {
-        const file = await transcriptOf(configDirOf(), { sessionId, cwd: meta.worktreePath || cwd });
+        const file = await transcriptOf(await historyDirOf(sessionId), { sessionId, cwd: meta.worktreePath || cwd });
         if (!file) return;
         // After a restart mirroredName is empty again: the transcript's newest name decides, so the same name is not appended once per restart.
         const last = (await readLastLines(file, 200).catch(() => [])).map(line => { try { return JSON.parse(line); } catch { return null; } }).findLast(raw => raw?.type === 'custom-title');
@@ -1132,7 +1144,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
     const since = Date.now() - 15_000;
     for (let attempt = 0; attempt < 10 && !closed && child; attempt += 1) {
       const sessionId = state.sessionId ?? meta.sessionId;
-      const found = await recentJobNotices({ configDir: configDirOf(), cwd: meta.worktreePath ?? cwd, sessionId, since, seen: seenNotices }).catch(() => []);
+      const found = await recentJobNotices({ configDir: await historyDirOf(sessionId), cwd: meta.worktreePath ?? cwd, sessionId, since, seen: seenNotices }).catch(() => []);
       if (found.length) { for (const notice of found) { seenNotices.add(notice.uuid); handleEvent(notice); } return; }
       await new Promise(resolve => setTimeout(resolve, 200));
     }
@@ -1283,6 +1295,35 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
   // old child left behind) and can end it with an empty `result` while our line is lost: that is no answer, so the message is sent once more.
   let inflight = null, eventCount = 0;
   function start() { if (starting) return starting; if (child) return Promise.resolve(); return starting = startNow().finally(() => { starting = null; }); }
+  // What the agent process read when it started and keeps until it ends (docs/ORCHESTRATOR.md "변경 반영"): the instructions, the settings file, the MCP
+  // servers and, from the server (launchStamp), the app version and the tool definitions of the chat's role. A process that outlives a server in the
+  // pty-host (an update, a restart) or one started before the user's rules or a setting changed keeps the old ones: before the next turn, send() compares
+  // this key with what a start would use now and replaces a quiet process that differs (same session: the conversation goes on, and the new prefix is
+  // written to the prompt cache once).
+  let launchKey = null;
+  const launchContext = () => ({ chatId: id, projectId, agent, cwd: meta.worktreePath ?? cwd, folders: [meta.worktreePath ?? cwd, cwd], tagIn: meta.tagIn, packPrompt: meta.packPrompt, interactiveUi: meta.interactiveUi === true, fileLinks: meta.fileLinks === true, mediaBlocks: meta.mediaBlocks === true, colorChips: meta.colorChips === true, leanContext: meta.leanContext === true, worktreeGuide: meta.worktreeGuide === true, busTag: meta.busTag, role: meta.role, adopted: meta.adopted === true, compactSettings: chatCompactSettings(meta.compactWindow),
+    // A runner's write guard: the folders its orchestrator may use, and always the chat's own (its folder or worktree, the folders it was given).
+    guardRoots: Array.isArray(meta.writeGuard) && meta.writeGuard.length ? [...meta.writeGuard, meta.worktreePath ?? cwd, ...(meta.addDirs ?? [])] : undefined });
+  async function launchKeyOf(extra) {
+    const stamp = launchStamp ? String(launchStamp(meta.role) ?? '') : '';
+    let parts;
+    if (agent === 'claude') {
+      const mcp = extra?.mcpFile ? await fs.readFile(extra.mcpFile, 'utf8').catch(() => '') : '';
+      parts = { prompt: extra?.promptFile ?? null, settings: extra?.settingsFile ?? null, strict: extra?.strictMcp === true, mcp, stamp };
+    } else {
+      const servers = chatMcpServers({ chatId: id, projectId, agent, cwd: meta.worktreePath ?? cwd });
+      // Cursor and Grok Build read the instructions with every message (cursorInstructions): only their servers are fixed at the start.
+      const instructions = agent === 'codex' ? chatPrompt(meta.interactiveUi === true, meta.fileLinks === true, agent, meta.mediaBlocks === true, meta.colorChips === true, meta.worktreeGuide === true, servers.some(server => server.name === 'agent_bus') ? meta.busTag : undefined, meta.role, meta.adopted === true) : null;
+      parts = { instructions, servers: servers.map(server => ({ name: server.name, command: server.command, args: server.args, http: server.http?.url, disabled: [...(server.disabledTools ?? [])] })), stamp };
+    }
+    return createHash('sha256').update(JSON.stringify(parts)).digest('hex').slice(0, 16);
+  }
+  // Whether the running process started from other inputs than a start now would use. One taken over from a server older than this check has no key: stale.
+  async function launchStale() {
+    if (!child) return false;
+    const now = await launchKeyOf(agent === 'claude' && prepare ? await prepare(root, launchContext()) : {});
+    return now !== launchKey;
+  }
   async function startNow() {
     if (closed) throw fault('NOT_FOUND', '닫힌 채팅입니다.', 404);
     // The chat runs on its own account or not at all: a removed account or a locked keychain stops here instead of falling back to another login.
@@ -1296,9 +1337,8 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
     // Without a pick the CLI would follow ~/.claude/settings.json at every (re)start, so a change made in another project (or a terminal `/model`) would silently
     // switch this conversation on its next resume. The model and Effort it is running with are pinned to the chat instead.
     if (agent === 'claude') { let pinned = false; if (!meta.model && state.model) { meta.model = state.model; pinned = true; } if (meta.effort === undefined && state.effort && state.capabilities.efforts.includes(state.effort)) { meta.effort = state.effort; pinned = true; } if (pinned) await saveMeta(); }
-    const extra = agent === 'claude' && prepare ? await prepare(root, { chatId: id, projectId, agent, cwd: meta.worktreePath ?? cwd, folders: [meta.worktreePath ?? cwd, cwd], tagIn: meta.tagIn, packPrompt: meta.packPrompt, interactiveUi: meta.interactiveUi === true, fileLinks: meta.fileLinks === true, mediaBlocks: meta.mediaBlocks === true, colorChips: meta.colorChips === true, leanContext: meta.leanContext === true, worktreeGuide: meta.worktreeGuide === true, busTag: meta.busTag, role: meta.role, adopted: meta.adopted === true, compactSettings: chatCompactSettings(meta.compactWindow),
-      // A runner's write guard: the folders its orchestrator may use, and always the chat's own (its folder or worktree, the folders it was given).
-      guardRoots: Array.isArray(meta.writeGuard) && meta.writeGuard.length ? [...meta.writeGuard, meta.worktreePath ?? cwd, ...(meta.addDirs ?? [])] : undefined }) : {};
+    const extra = agent === 'claude' && prepare ? await prepare(root, launchContext()) : {};
+    launchKey = await launchKeyOf(extra);
     // A lean chat (claude-lean.js) on Windows with Git Bash starts without the PowerShell tool, unless the user set that choice themselves.
     const lean = agent === 'claude' && meta.leanContext ? await leanClaudeEnv({ env: { ...process.env, ...envNow() }, shells: shellsNow(), configDir: meta.configDir, cwd: meta.worktreePath ?? cwd }) : {};
     const args = [...argsOf(executableArgs, accountArg()), ...(agent === 'claude' ? buildClaudeArgs({ sessionId: meta.sessionId, model: meta.model, effort: meta.effort, worktree: meta.worktree, addDirs: meta.addDirs, permissionMode: meta.permissionMode, resumeAt: meta.resumeAt, fork: meta.fork, chrome: meta.chrome === true, ...extra }) : agent === 'codex' ? ['app-server'] : agent === 'grok' ? ['agent', 'stdio'] : [...(meta.sandbox ? ['--sandbox', meta.sandbox] : []), 'acp'])];
@@ -1376,9 +1416,21 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
     } catch (error) { turnOpen = false; if (protocol) restart(); setStatus(); throw error; }
     setStatus();
   }
+  // Lets the account code stop this CLI to move its account folder to another history folder, but only when nothing runs in it (the idle stop, on demand).
+  const stopWhenIdle = proc => async () => {
+    if (child !== proc || closed || !quiet() || proc.exitCode !== null || proc.signalCode) return false;
+    const gone = new Promise(resolve => { const timer = setTimeout(resolve, 3000); timer.unref?.(); proc.once('close', () => { clearTimeout(timer); resolve(); }); });
+    idleStopped = proc; killAgentTree(proc);
+    await gone;
+    return proc.exitCode !== null || Boolean(proc.signalCode);
+  };
   function attach(proc, savedCost) {
     if (agent === 'claude') { procCost = savedCost ?? { last: null, fresh: !meta.sessionId || meta.fork === true || costMoved }; costMoved = false; }
-    child = proc; state.liveTasks = []; taskIds.clear(); taskRuns.clear(); backgroundSnapshot.clear(); foregroundTasks.clear(); subTools.clear(); // a replaced child took its subagents with it
+    child = proc;
+    // The account folder this CLI reads its sessions through must not be relinked to another history folder while it runs (claude-home.js claudeHomeFor).
+    if (agent === 'claude' && accounts?.hold) { const home = accountHome ?? accounts.homeOf?.(meta.account) ?? null; if (home) accounts.hold(home, configDirOf(), proc, stopWhenIdle(proc)); }
+    reservedHome?.(); reservedHome = null;
+    state.liveTasks = []; taskIds.clear(); taskRuns.clear(); backgroundSnapshot.clear(); foregroundTasks.clear(); subTools.clear(); // a replaced child took its subagents with it
     let buffer = '', stderr = '';
     const decoder = new StringDecoder('utf8');
     proc.stdout.on('data', chunk => {
@@ -1517,6 +1569,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
     if (agent !== 'claude') { protocol = createChatProtocol(agent, { write, emit: handleEvent, trusted }); protocol.restore(saved.protocol ?? {}); }
     liveCost?.attach(Boolean(listPrices), saved.liveCost);
     attach(proc, saved.procCost);
+    launchKey = typeof saved.launchKey === 'string' ? saved.launchKey : null;
     if (claudeUsage) {
       for (const [stream, id] of saved.streamIds ?? []) streamIds.set(stream, id);
       for (const [id, usage] of saved.subLive ?? []) subLive.set(id, usage);
@@ -1558,7 +1611,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
       await endShells();
       const proc = child;
       if (!proc?.detach || !proc.pid) return this.close();
-      const saved = { v: 1, procKey: proc.key, ack: proc.lastLine, turnOpen, turnStartedAt: state.turnStartedAt, reopened, turnSeq, inflight, restartAfterTurn, lastCommandOutput,
+      const saved = { v: 1, procKey: proc.key, ack: proc.lastLine, turnOpen, turnStartedAt: state.turnStartedAt, reopened, turnSeq, inflight, restartAfterTurn, lastCommandOutput, launchKey,
         ...(claudeUsage && { procCost, streamIds: [...streamIds], subLive: [...subLive], turnUsage, turnDone, liveId, outputFinal, liveCost: liveCost.snapshot() }),
         approvals: [...approvals.values()], steers: [...steers], taskIds: [...taskIds], taskRuns: [...taskRuns], backgroundSnapshot: [...backgroundSnapshot],
         liveTasks: state.liveTasks, foregroundTasks: [...foregroundTasks], protocol: protocol?.snapshot() };
@@ -1878,6 +1931,9 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
         if (agent === 'cursor') { await new Promise(resolve => setImmediate(resolve)); await cursorSnapshot; }
         if (configuring) await configChain;
         if (agent === 'claude' && !meta.artifact && (artifact || (meta.role !== 'runner' && wantsArtifact(input)))) await enableArtifact(); // a runner turns it on only when its orchestrator asked (runner_start artifact): the words of a task must not move the tool list
+        // A process that started from other instructions, tools or settings than a start would use now (an update, a changed rule) is replaced before
+        // this turn when nothing of it still runs (no background task, no open question), so the turn reads what holds now (launchStale).
+        if (child && !approvals.size && !state.liveTasks.length && await launchStale().catch(() => false)) restart();
         await start(); await saveMeta();
         if (meta.limit?.stop && !limitBypass) throw fault('CHAT_LIMIT', `제한 규칙(${meta.limit.stop.rule})에 도달해 보내지 못했습니다.`, 409); // a limit was reached while the agent was starting
         if (agent === 'cursor') startCursorStorePoll(Date.now() + 600_000);
@@ -2478,6 +2534,9 @@ export async function seedFromTranscript({ directory, id, file, sessionId, confi
 
 export { collectCommandMetadata, listCommands, lookupCommandMeta, mergeCommandCatalog, parseCommandFrontmatter, probeInit, probeSlashCommands } from './slash-commands.js';
 
+// { configDir, org } for a Claude config folder: where its catalog lives and which organization's files are its own.
+export async function readClaudeOrgScope(configDir, home = os.homedir()) { return { configDir: configDir || undefined, org: await claudeOrgOf(configDir, home) }; }
+
 // What each alias means comes from the CLI's own catalog (`provider_alias_targets`, fetched with the user's login):
 // { alias: { default, perProvider: { bedrock, vertex, ... } } }. Read from the file, so it costs no CLI start.
 const idLike = value => typeof value === 'string' && /^[\w.-]{1,100}$/.test(value);
@@ -2495,14 +2554,42 @@ async function readCatalogFiles(dir) {
       kept = { size: info.size, mtimeMs: info.mtimeMs, data }; catalogFiles.set(file, kept);
       if (catalogFiles.size > 32) catalogFiles.delete(catalogFiles.keys().next().value);
     }
-    if (kept.data) out.push(kept.data);
+    if (kept.data) { catalogNames.set(kept.data, name); out.push(kept.data); }
   }
   return out;
 }
-export async function readAliasTargets(home = os.homedir()) {
-  const dir = path.join(home, '.claude', 'cache', 'model-catalog');
+// The catalog files are per organization (`<organizationUuid>-<hash>-cc.json`) and every account of this machine writes into the same cache folder (the account
+// homes link to it). Taking "the newest file" mixed the accounts up: an account without Mythos was shown the list of one that has it, and the other way round.
+const catalogNames = new WeakMap();
+const ORG_PREFIX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}-/i;
+const stateOrgs = new Map(); // state file -> { size, mtimeMs, org }
+// The organization a Claude config folder is logged in to (`oauthAccount.organizationUuid` in its .claude.json; the default folder keeps it in ~/.claude.json). null when
+// unknown (an API key or token has no login there), and then the newest catalog applies as before.
+export async function claudeOrgOf(configDir, home = os.homedir()) {
+  const dir = configDir || path.join(home, '.claude'), inside = path.join(dir, '.claude.json');
+  const file = (await fs.stat(inside).catch(() => null)) ? inside : path.resolve(dir) === path.join(home, '.claude') ? path.join(home, '.claude.json') : inside;
+  const info = await fs.stat(file).catch(() => null);
+  if (!info) return null;
+  let kept = stateOrgs.get(file);
+  if (!kept || kept.size !== info.size || kept.mtimeMs !== info.mtimeMs) {
+    let org = null;
+    try { const value = JSON.parse(await fs.readFile(file, 'utf8'))?.oauthAccount?.organizationUuid; if (typeof value === 'string' && /^[0-9a-f-]{36}$/i.test(value)) org = value.toLowerCase(); } catch {}
+    kept = { size: info.size, mtimeMs: info.mtimeMs, org }; stateOrgs.set(file, kept);
+    if (stateOrgs.size > 16) stateOrgs.delete(stateOrgs.keys().next().value);
+  }
+  return kept.org;
+}
+// The catalog files that belong to `scope` ({ configDir, org }): the account's own cache folder first, then the default one. With a known organization only its files count
+// (none at all is an honest "no list yet", never another account's); an unknown organization, or a CLI that no longer names its files by organization, keeps every file.
+async function scopedCatalogFiles(home, { configDir, org } = {}) {
+  const dirs = [...new Set([configDir && path.join(configDir, 'cache', 'model-catalog'), path.join(home, '.claude', 'cache', 'model-catalog')].filter(Boolean))];
+  const files = (await Promise.all(dirs.map(dir => readCatalogFiles(dir)))).flat();
+  if (!org || !files.some(file => ORG_PREFIX.test(catalogNames.get(file) ?? ''))) return files;
+  return files.filter(file => String(file.organizationUuid ?? '').toLowerCase() === org || (catalogNames.get(file) ?? '').toLowerCase().startsWith(`${org}-`));
+}
+export async function readAliasTargets(home = os.homedir(), scope) {
   let best = null;
-  for (const file of await readCatalogFiles(dir)) {
+  for (const file of await scopedCatalogFiles(home, scope)) {
     try {
       const targets = file?.catalog?.config?.provider_alias_targets;
       if (targets && typeof targets === 'object' && Number(file.fetchedAt) > (best?.at ?? 0)) best = { at: Number(file.fetchedAt), targets };
@@ -2525,7 +2612,7 @@ const claudeListPrices = (env, settingsEnv) => {
 // the same answer the command menu uses) name the account's default. An alias nothing resolves is left out; the picker then shows its plain name.
 export async function resolveModels({ env = {}, cwd = os.tmpdir(), home = os.homedir(), init } = {}) {
   const merged = { ...process.env, ...(typeof env === 'function' ? env() : env) };
-  const [targets, layers] = await Promise.all([readAliasTargets(home), readClaudeSettingsLayers(merged.CLAUDE_CONFIG_DIR || path.join(home, '.claude'), cwd)]);
+  const [targets, layers] = await Promise.all([readClaudeOrgScope(merged.CLAUDE_CONFIG_DIR, home).then(scope => readAliasTargets(home, scope)), readClaudeSettingsLayers(merged.CLAUDE_CONFIG_DIR || path.join(home, '.claude'), cwd)]);
   const get = key => merged[key] ?? layers.env[key];
   const provider = claudeProvider(get);
   const target = alias => (provider && targets[alias]?.perProvider[provider]) || targets[alias]?.default;
@@ -2570,9 +2657,9 @@ export async function fetchApiModelCatalog({ apiKey, baseURL, timeoutMs = 10_000
 // file (and no credential) is used. [] when the CLI has no catalog yet or its format changed.
 // The newest catalog file's own clock: when it was fetched and when it goes stale (the CLI fetches a new one when it starts after that, and about hourly while it runs).
 // null when there is no catalog file at all.
-export async function catalogClock(home = os.homedir()) {
+export async function catalogClock(home = os.homedir(), scope) {
   let best = null;
-  for (const file of await readCatalogFiles(path.join(home, '.claude', 'cache', 'model-catalog'))) {
+  for (const file of await scopedCatalogFiles(home, scope)) {
     if (!Array.isArray(file?.catalog?.config?.models)) continue;
     const fetchedAt = Number(file.fetchedAt);
     if (fetchedAt > (best?.fetchedAt ?? 0)) best = { fetchedAt, staleAt: Number(file.staleAt) || 0 };
@@ -2585,7 +2672,9 @@ export async function catalogClock(home = os.homedir()) {
 // to refresh). Resolves { status: 'fresh' | 'missing' | 'refreshed' | 'unchanged' | 'failed' }; never throws.
 export async function refreshModelCatalog({ home = os.homedir(), env = {}, cwd = os.tmpdir(), executable = 'claude', spawnProcess = spawnAgent, now = Date.now, waitMs = 30_000, pollMs = 500 } = {}) {
   try {
-    const before = await catalogClock(home);
+    const scope = await readClaudeOrgScope((typeof env === 'function' ? env() : env)?.CLAUDE_CONFIG_DIR, home);
+    // An account with a known organization but no file of its own yet (its first start, or a login that never ran here) is exactly the one that needs the CLI to write it.
+    const before = await catalogClock(home, scope) ?? (scope.org ? { fetchedAt: 0, staleAt: 0 } : null);
     if (!before) return { status: 'missing' };
     if (before.staleAt > now()) return { status: 'fresh' };
     let proc, ended = false;
@@ -2598,17 +2687,16 @@ export async function refreshModelCatalog({ home = os.homedir(), env = {}, cwd =
     for (const deadline = Date.now() + waitMs; Date.now() < deadline;) {
       await new Promise(resolve => setTimeout(resolve, pollMs));
       const closed = ended;
-      after = await catalogClock(home) ?? before;
+      after = await catalogClock(home, scope) ?? before;
       if (after.fetchedAt > before.fetchedAt || closed) break;
     }
     try { killAgentTree(proc); } catch {}
     return { status: after.fetchedAt > before.fetchedAt ? 'refreshed' : 'unchanged' };
   } catch { return { status: 'failed' }; }
 }
-export async function readModelCatalog(home = os.homedir()) {
-  const dir = path.join(home, '.claude', 'cache', 'model-catalog');
+export async function readModelCatalog(home = os.homedir(), scope) {
   let best = null;
-  for (const file of await readCatalogFiles(dir)) {
+  for (const file of await scopedCatalogFiles(home, scope)) {
     try {
       const models = file?.catalog?.config?.models;
       if (Array.isArray(models) && Number(file.fetchedAt) > (best?.at ?? 0)) best = { at: Number(file.fetchedAt), models };

@@ -45,12 +45,12 @@ function LimitTile({ item, colors, now }: { item: UsageWindow; colors: boolean; 
 const TOKEN_PARTS = [['input', '입력', 'in'], ['output', '출력', 'out'], ['cacheRead', '캐시 읽기', 'cr'], ['cacheCreate', '캐시 쓰기', 'cw']] as const;
 
 /** /usage: asked locally, drawn at once from the chat's own state; the plan limits fill in from the last reading and refresh behind it. */
-export function UsageCard({ snap, projectId, colors, showSession }: { snap: UsageSnap; projectId: string; colors: boolean; showSession: boolean }) {
-  const cacheKey = `${snap.agent}|${projectId}`;
+export function UsageCard({ snap, projectId, chatId, account, colors, showSession }: { snap: UsageSnap; projectId: string; chatId?: string; account?: string; colors: boolean; showSession: boolean }) {
+  const own = account && account !== 'cli' ? account : undefined, cacheKey = `${snap.agent}|${projectId}|${own ?? ''}|${chatId ?? ''}`;
   const [usage, setUsage] = useState<Usage | null>(() => lastReading.get(cacheKey) ?? null), [loading, setLoading] = useState(false), [failed, setFailed] = useState(false), [now, setNow] = useState(Date.now());
   const load = (force: boolean) => {
     setLoading(true); setFailed(false);
-    return api<Usage>('usage/status', { provider: snap.agent, force, projectId }).then(value => { lastReading.set(cacheKey, value); setUsage(value); setNow(Date.now()); }, () => setFailed(true)).finally(() => setLoading(false));
+    return api<Usage>('usage/status', { provider: snap.agent, force, projectId, ...(own && { account: own }), ...(chatId && { chatId }) }).then(value => { lastReading.set(cacheKey, value); setUsage(value); setNow(Date.now()); }, () => setFailed(true)).finally(() => setLoading(false));
   };
   useEffect(() => { void load(false); }, [cacheKey]);
   const windows = (usage?.windows ?? []).filter(item => snap.agent === 'cursor' || showSession || item.key !== 'session');

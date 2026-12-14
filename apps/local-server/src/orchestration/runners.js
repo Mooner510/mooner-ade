@@ -13,7 +13,8 @@
 //     accounts() / allowedAccount(agent, id)       -> the accounts ADE knows by agent, and whether the user allowed runners on one (named in the sign-in notice)
 //     events(projectId, chatId)                    -> the stored events of a chat that is not open
 //     git(folder)                                  -> the folder's repository state (orchestrator.js sharedGitState)
-//     message({ from, to, text, relation, finish }) -> the text ADE sends (agent-bus formatMessage)
+//     message({ from, to, text, relation, finish, standing }) -> the text ADE sends (agent-bus formatMessage)
+//     standingRules()                              -> { rev, rules: [text] } the user's standing rules (rules.js), quoted to every runner
 //     changed(events?)                             tells the windows
 //     waiting(orchId)                              -> { own: [{ ask, question }], byRunner: Map(runner id -> question) }: what waits for the user's answer (inbox.js)
 //     retired(orchId, runnerId)                    a runner ended (archived): what waited for it goes
@@ -42,6 +43,7 @@ import { knowledgeLookup, knowledgeView, lookupLine, lookupQuery, lookupView } f
 export const SCRATCH = 'scratch';
 import { defineTool, toolsFor } from './tools.js';
 import { createWaker, wakeText } from './wake.js';
+import { rulesNotice } from './rules.js';
 import { IMPACT, MAIL, createMailbox, frame, impactOf } from './mailbox.js';
 import { TOPIC, createTopics, doneCount, lineOf } from './topics.js';
 import { adviceOf } from './advice.js';
@@ -51,7 +53,7 @@ import { THIN, changesSince, primerText, sessionBase, swapDue } from './thin.js'
 import { efficiencyOf, firstRequest, prefixOf } from './stats.js';
 import { fitOverview } from './overview-fit.js';
 import { createStartGate, gateKeyOf } from './start-gate.js';
-import { IDLE_DONE_MS, RECHECK_KEPT_MS, keepReason } from './lifecycle.js';
+import { IDLE_DONE_MS, OPEN_TASK, RECHECK_KEPT_MS, keepReason } from './lifecycle.js';
 import { createLiveLines } from './live-line.js';
 
 // The runner tools ADE serves, as the CLI receives them: an app update that changes one changes every runner's prefix (stats.js prefixOf).
@@ -473,7 +475,7 @@ export function createRunners({ store, host, now = Date.now, newId = randomUUID,
   async function letter(orchId, target, text) {
     const { entry, effective: rules } = await config(orchId), from = await host.orchestratorChat(orchId), state = from.state(), to = target.state();
     return host.message({ from: { id: entry.chatId, agent: entry.agent, title: entry.title, sessionId: state.sessionId || '', lastUsers: from.recentUserInstructions() },
-      to: { busTag: target.busTag(), permissionMode: acp(target.agent) && to.runEverything === true ? 'bypassPermissions' : to.permissionMode }, text, relation: 'runner', finish: await finish(rules.commit, to.worktreeInfo?.path || to.cwd || target.cwd) });
+      to: { busTag: target.busTag(), permissionMode: acp(target.agent) && to.runEverything === true ? 'bypassPermissions' : to.permissionMode }, text, relation: 'runner', finish: await finish(rules.commit, to.worktreeInfo?.path || to.cwd || target.cwd), standing: host.standingRules?.() ?? null });
   }
   // The finish line for a runner in `folder`: no remote means no push; a remote that turns the saved GitHub login away means the runner is told so now.
   async function finish(policy, folder) {
@@ -516,6 +518,22 @@ export function createRunners({ store, host, now = Date.now, newId = randomUUID,
     if (!chat || acp(chat.agent) || !['working', 'attention'].includes(chat.state().status)) return false;
     await chat.send(await letter(orchId, chat, text), [], { by: 'plugin', steer: true });
     return true;
+  }
+  // The user changed their standing rules: a working runner is told at once (a rule taken back must stop allowing now, not at its next message).
+  // A resting one reads the current list in the header of whatever reaches it next, and so does an agent that takes no message mid-turn.
+  async function rulesChanged() {
+    const standing = host.standingRules?.();
+    if (!standing) return;
+    for (const entry of await store.list()) {
+      for (const runner of (await store.ledger(entry.id).catch(() => null))?.runners ?? []) {
+        const chat = runner.state === 'live' && host.chat(runner.projectId, runner.chatId);
+        if (!chat || chat.orch() !== entry.id || acp(chat.agent) || !['working', 'attention'].includes(chat.state().status)) continue;
+        try {
+          await chat.send(rulesNotice(chat.busTag(), standing), [], { by: 'ade', steer: true });
+          await store.journal(entry.id, { kind: 'steer', runner: runner.id, why: 'rules' });
+        } catch { /* its next message carries the list */ }
+      }
+    }
   }
   // What was held for a runner goes out as its next turn when its turn ended well (or, from tick, when it has waited the delay and the runner rests).
   // Returns how many amendments it carried.
@@ -731,6 +749,7 @@ export function createRunners({ store, host, now = Date.now, newId = randomUUID,
 
   let sweepTimer = null; // api.soon
   const api = {
+    rulesChanged,
     topics, primer, thinSessions, swapForModel, efficiency,
     // task_done's closeout (topics.js): kept for the topic of the runner's task (a task moved to another topic takes its closeouts there; the runner's own
     // topic otherwise), folded into what is understood, its details put where topic_detail finds them. `outcome`: the line a finished result adds to "## Done".
@@ -917,9 +936,12 @@ export function createRunners({ store, host, now = Date.now, newId = randomUUID,
       const linked = taskId ? await host.linkTask(orchId, taskId, runner.id) : undefined;
       // What changed since the runner last read it: the topic (note, above: the understanding and the sessions that ended meanwhile) and the project's notes (here, only when they differ from what it was handed).
       const notes = await host.excerpt?.(runner.root).catch(() => '') ?? '', fresh = seen(notes) !== runner.notesSeen;
-      // New work on a new task: the knowledge store is searched for it as at a start.
-      const knowledge = args.new_task !== undefined ? (await config(orchId)).effective.knowledge : undefined;
-      const lookup = knowledge ? await knowledgeLookup(knowledge, lookupQuery(args.new_task?.title, text), { root: runner.root }).catch(() => null) : null;
+      // New work is searched for in the knowledge store as at a start: a new task, or a new round on a task (task_id with the steps it adds; measured 2026-12-13:
+      // most later work came this way and none of it was searched). A message without new steps (an answer, a correction) is not.
+      const newRound = args.new_task !== undefined || (args.task_id !== undefined && args.steps?.length > 0);
+      const knowledge = newRound ? (await config(orchId)).effective.knowledge : undefined;
+      const lookupTitle = args.new_task !== undefined ? args.new_task?.title : taskId ? (await store.ledger(orchId)).tasks.find(item => item.id === taskId)?.title : undefined;
+      const lookup = knowledge ? await knowledgeLookup(knowledge, lookupQuery(lookupTitle, text), { root: runner.root }).catch(() => null) : null;
       const how = await deliver(orchId, runner, [note, text, steps, knowledge ? lookupLine(knowledge, lookup) : '', fresh && notes ? `${NOTES_CHANGED}\n${notes}` : ''].filter(Boolean).join('\n\n'), { impact: args.impact });
       if (fresh) await patch(orchId, runner.id, { notesSeen: seen(notes) });
       // New work: what it reported about the last one is no longer its word on this one. A message held for a working runner is not new work yet.
@@ -1173,7 +1195,7 @@ export function createRunners({ store, host, now = Date.now, newId = randomUUID,
     // Runners whose work is over end (lifecycle.js), checked at the start of the server, every hour and soon after the board changes (a task closed):
     //   a parked runner nothing comes back to any more (its task closed since, the plan for it went), and every parked runner after the keep time
     //   (`runners.keepDays`): its conversation stays to be read, searched and continued, it only leaves the board;
-    //   a live runner that reported done and sat idle (its turn's end could not park it): it ends or is parked the same way;
+    //   a live runner that reported done, or ended a turn with no open task, and sat idle (its turn's end could not park it): it ends or is parked the same way;
     //   an ended runner's worktree that was not tidied yet, or was kept for work that would be lost (looked at again: it may be pushed by now).
     // What an older version left (runners parked for days after their task closed) is settled by the first sweep of this one.
     // `wait`: return only when the worktrees it found are tidied too (tests); the server's start does not wait for them.
@@ -1194,8 +1216,13 @@ export function createRunners({ store, host, now = Date.now, newId = randomUUID,
             changed = true;
           } else if (runner.state === 'live') {
             const chat = host.chat(runner.projectId, runner.chatId);
-            if (runner.adopted || runner.report?.status !== 'done' || !chat || working(chat) || chat.busy?.() || chat.replay?.().approvals?.length) continue;
-            if (now() - (runner.lastTurnAt ?? runner.report.at ?? runner.startedAt ?? now()) < IDLE_DONE_MS) continue;
+            // Over: it reported done, or it ended a turn and has no open task (its task_done never arrived, seen when all three of a runner's tries fell
+            // in a server restart, and the orchestrator closed the task instead; or the task was closed or removed since). Such a runner stayed live
+            // for days: it held a place, and once its closed task was removed the board showed it as a card of its own, waiting (topics.ts subState).
+            const task = runner.taskId ? ledger.tasks.find(item => item.id === runner.taskId) : null;
+            const over = runner.report?.status === 'done' || (Boolean(runner.lastTurnAt) && !(task && OPEN_TASK.includes(task.status)));
+            if (runner.adopted || !over || !chat || working(chat) || chat.busy?.() || chat.replay?.().approvals?.length) continue;
+            if (now() - (runner.lastTurnAt ?? runner.report?.at ?? runner.startedAt ?? now()) < IDLE_DONE_MS) continue;
             if ((await host.waiting?.(entry.id))?.byRunner.get(runner.id)) continue;
             await rest(entry.id, runner, keepReason(runner, { tasks: ledger.tasks, queued }) ? 'parked' : 'archived', 'idle');
           } else if (runner.state === 'archived' && !runner.adopted && !runner.detached && (!runner.tidiedAt || (runner.worktreeKept && now() - runner.tidiedAt >= RECHECK_KEPT_MS))) void tidy(entry.id, runner.id);

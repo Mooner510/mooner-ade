@@ -7,7 +7,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { briefClip, briefFiles, readSystemClipboard } from './clipboard-share.js';
+import { briefClip, briefFiles, clipboardTypes, readSystemClipboard } from './clipboard-share.js';
 
 const sha = value => crypto.createHash('sha1').update(value).digest('hex');
 // Every 64th byte (at most 64 KB): enough to tell two pictures apart without hashing all of a large one.
@@ -17,35 +17,29 @@ function sampleOf(bytes) {
   for (let i = 0; i < sample.length; i++) sample[i] = bytes[i * step];
   return sample;
 }
-// The encoded picture formats apps put on the clipboard, by platform (Electron's readBuffer names).
-const RAW_IMAGE = { darwin: ['public.png', 'public.tiff'], win32: ['PNG'], linux: ['image/png'] };
 // A Windows path (copied on this PC or read from a test) is named with the Windows rules whatever OS runs this code.
 const nameOf = file => (/^([A-Za-z]:|\\)/.test(file) ? path.win32 : path).basename(file);
-// Electron 44's clipboard is the web's (readText, read and has answer with a Promise; readBuffer, readImage and availableFormats are gone).
-// A Promise is no value this look can use: it counts as nothing (its answer is dropped) instead of reaching a hash, which threw.
-const safe = (read, fallback) => {
+// Absolute paths of copied files, or []. Every platform but Windows exposes them as a `text/uri-list` of file URLs; Windows as the raw
+// `FileNameW` format (the first file), which Electron 44 lists under its `electron application/osclipboard` MIME type.
+export async function readFilePaths(clipboard, platform = process.platform) {
+  const have = await clipboardTypes(clipboard);
   try {
-    const value = read();
-    if (typeof value?.then === 'function') { value.then(() => {}, () => {}); return fallback; }
-    return value ?? fallback;
-  } catch { return fallback; }
-};
-
-// Absolute paths of copied files, or []. Windows exposes the first file as `FileNameW`; macOS a file URL; Linux a URI list.
-export function readFilePaths(clipboard, platform = process.platform) {
-  if (platform === 'win32') {
-    const buffer = safe(() => clipboard.readBuffer('FileNameW'), null);
-    if (!buffer?.length) return [];
-    const file = buffer.toString('utf16le').split('\0')[0];
-    return path.win32.isAbsolute(file) ? [file] : [];
-  }
-  const raw = platform === 'darwin' ? safe(() => clipboard.read('public.file-url'), '') : safe(() => clipboard.read('text/uri-list'), '');
-  const files = [];
-  for (const line of String(raw).split(/\r?\n/)) {
-    if (!line.startsWith('file://')) continue;
-    try { files.push(fileURLToPath(line.trim())); } catch { /* not a local file */ }
-  }
-  return files.slice(0, 200);
+    if (platform === 'win32') {
+      const key = [...have.keys()].find(type => /^electron application\/osclipboard;format="FileNameW"$/i.test(type));
+      if (key) {
+        const file = (await have.get(key)()).toString('utf16le').split('\0')[0];
+        if (path.win32.isAbsolute(file)) return [file];
+      }
+    }
+    const list = have.get('text/uri-list');
+    if (!list) return [];
+    const files = [];
+    for (const line of (await list()).toString('utf8').split(/\r?\n/)) {
+      if (!line.startsWith('file://')) continue;
+      try { files.push(fileURLToPath(line.trim())); } catch { /* not a local file */ }
+    }
+    return files.slice(0, 200);
+  } catch { return []; }
 }
 
 // Auto-detect reads the clipboard only while the remote plugin runs and a device (a phone or another PC) is connected: nobody can fetch what is staged
@@ -62,35 +56,31 @@ export function createClipboardSync({ clipboard, platform = process.platform, fs
   let settings = { auto: false, instant: false };
   try { settings = validSettings(JSON.parse(fsApi.readFileSync(file, 'utf8'))); } catch { /* first run, or unreadable: both off */ }
   let timer = null, lastSig = '', staged = null, sentSeq = 0;
+  // Every start and stop is a new generation: a read that began before it must not stage what it saw after it.
+  let generation = 0, busy = false;
+  // Everything in flight, so a caller (and a test) can wait until what was asked has been read and staged.
+  let inflight = Promise.resolve();
+  const track = work => { inflight = inflight.then(() => work.catch(() => {})); return work; };
 
   // Cheap enough to run every tick: the clip itself is only read (and encoded) when this changes. Electron gives no change counter, so a
-  // picture is told apart by a sample of the bytes the copying app put there (PNG, usually); only when there are none is it decoded into
-  // pixels, which for a screenshot is tens of MB a second.
+  // picture is told apart by a sample of the bytes the copying app put there; reading them is one Blob read, never a decode into pixels.
   // Never throws: it runs from the plugin manager's change notice (refresh), where a throw failed the install or check that changed something.
-  function look() {
-    try { return lookNow(); } catch { return { sig: '', files: [] }; }
+  async function look() {
+    try { return await lookNow(); } catch { return { sig: '', files: [] }; }
   }
-  function lookNow() {
-    const files = readFilePaths(clipboard, platform);
+  async function lookNow() {
+    const files = await readFilePaths(clipboard, platform);
     if (files.length) return { sig: `f:${files.join('|')}`, files };
-    const formats = safe(() => clipboard.availableFormats(), []);
-    if (formats.some(format => String(format).startsWith('image/'))) {
-      for (const format of RAW_IMAGE[platform] ?? RAW_IMAGE.linux) {
-        const raw = safe(() => clipboard.readBuffer?.(format), null);
-        if (raw?.length) return { sig: `r:${format}:${raw.length}:${sha(sampleOf(raw))}`, files: [] };
-      }
-      const image = safe(() => clipboard.readImage(), null);
-      if (image && !image.isEmpty?.()) {
-        const bitmap = image.toBitmap();
-        const { width, height } = image.getSize();
-        return { sig: `i:${width}x${height}:${bitmap.length}:${sha(sampleOf(bitmap))}`, files: [] };
-      }
+    const have = await clipboardTypes(clipboard);
+    for (const mime of ['image/png', 'image/jpeg']) {
+      const raw = have.has(mime) ? await have.get(mime)().catch(() => null) : null;
+      if (raw?.length) return { sig: `r:${mime}:${raw.length}:${sha(sampleOf(raw))}`, files: [] };
     }
-    const text = safe(() => clipboard.readText(), '');
-    return typeof text === 'string' && text ?{ sig: `t:${sha(text)}`, files: [] } : { sig: '', files: [] };
+    const text = await clipboard.readText?.();
+    return typeof text === 'string' && text ? { sig: `t:${sha(text)}`, files: [] } : { sig: '', files: [] };
   }
 
-  function build(files) {
+  async function build(files) {
     if (files.length) {
       const list = files.map(item => {
         try { const stat = fsApi.statSync(item); return { name: nameOf(item), size: stat.isDirectory() ? null : stat.size }; }
@@ -98,7 +88,7 @@ export function createClipboardSync({ clipboard, platform = process.platform, fs
       });
       return { summary: briefFiles(list), clip: null };
     }
-    const clip = readSystemClipboard(clipboard);
+    const clip = await readSystemClipboard(clipboard);
     if (!clip) return null;
     if ('error' in clip) return { summary: clip.error === 'too-big' ? '너무 커서 보낼 수 없습니다' : '클립보드를 읽지 못했습니다', clip: null };
     return { summary: briefClip(clip), clip };
@@ -108,34 +98,51 @@ export function createClipboardSync({ clipboard, platform = process.platform, fs
   const emit = () => onState(state());
   function setStaged(item) {
     staged = item;
-    safe(() => stage(item ? { summary: item.summary, clip: item.clip } : null), null);
+    try { stage(item ? { summary: item.summary, clip: item.clip } : null); } catch { /* the plugin is not there */ }
   }
 
-  function tick() {
-    const { sig, files } = look();
-    if (sig === lastSig) return;
+  async function tick() {
+    if (busy || timer === null) return;
+    busy = true;
+    const mine = generation;
+    try {
+      const { sig, files } = await look();
+      if (mine !== generation || sig === lastSig) return;
+      lastSig = sig;
+      if (!sig) return;
+      const item = await build(files);
+      if (!item || mine !== generation) return;
+      setStaged(item);
+      if (settings.instant && item.clip) { try { send(item.clip); sentSeq++; } catch { /* no device is connected right now */ } }
+      emit();
+    } finally { busy = false; }
+  }
+
+  // What is on the clipboard now, as the current ready item (never sent): the first look of a start, and after this app wrote a clip itself.
+  async function stageNow(mine) {
+    const { sig, files } = await look();
+    if (mine !== generation) return;
     lastSig = sig;
-    if (!sig) return;
-    const item = build(files);
-    if (!item) return;
+    const item = sig ? await build(files) : null;
+    if (mine !== generation) return;
     setStaged(item);
-    if (settings.instant && item.clip) { try { send(item.clip); sentSeq++; } catch { /* no device is connected right now */ } }
     emit();
   }
 
   function start() {
     if (timer) return;
-    const { sig, files } = look();
-    lastSig = sig;
-    timer = timers.set(tick, interval);
+    generation++;
+    timer = timers.set(() => track(tick().catch(() => {})), interval);
     timer.unref?.();
     // What is on the clipboard now is ready as well, but is never sent only because the switch was turned on.
-    setStaged(sig ? build(files) : null);
+    track(stageNow(generation).catch(() => {}));
   }
   function stop() {
     if (!timer) return;
+    generation++;
     timers.clear(timer);
     timer = null;
+    lastSig = '';
     setStaged(null);
   }
   // Called whenever a setting or the remote plugin's state may have changed.
@@ -153,14 +160,12 @@ export function createClipboardSync({ clipboard, platform = process.platform, fs
     emit();
     return state();
   }
-  // The ADE itself put a device's clip on the clipboard: it is not a new copy to send back.
+  // The ADE itself put a device's clip on the clipboard: it is not a new copy to send back. Resolves once what is ready is updated.
   function wrote() {
-    if (!timer) return;
-    const { sig, files } = look();
-    lastSig = sig;
-    setStaged(sig ? build(files) : null);
-    emit();
+    if (!timer) return Promise.resolve();
+    generation++;
+    return track(stageNow(generation).catch(() => {}));
   }
 
-  return { state, setSettings, refresh, wrote, tick, close: () => { if (timer) { timers.clear(timer); timer = null; } } };
+  return { state, setSettings, refresh, wrote, tick, idle: () => inflight, close: () => { generation++; if (timer) { timers.clear(timer); timer = null; } } };
 }

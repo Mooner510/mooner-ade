@@ -119,11 +119,17 @@ function RestartNow({ restartAt, compact, skip }: { restartAt: number; compact: 
 }
 
 // A remote device while the PC restarts into the new version: nothing it shows can be used until the PC is back (then the window or app reloads it).
+// The screen covers everything and the link coming back is the only thing that lifts it: a PC that does not come back (the update failed to start, the PC is off)
+// would leave the device under it for good, so after a while it can be closed (the link's own screens then say what is wrong).
+const UPDATING_CLOSABLE_MS = 90_000;
 function UpdatingScreen({ version }: { version?: string }) {
+  const [closable, setClosable] = useState(false);
+  useEffect(() => { const timer = setTimeout(() => setClosable(true), UPDATING_CLOSABLE_MS); return () => clearTimeout(timer); }, []);
   return <div className="update-restarting" id="ade-update-restarting" role="status" aria-live="polite">
     <span className="update-restarting-spinner" aria-hidden="true" />
     <b>이 기기가 업데이트 중입니다</b>
     <span>{version ? `v${version} 버전으로 다시 시작하고 있습니다. ` : ''}끝나면 자동으로 다시 연결됩니다.</span>
+    {closable && <><span>오래 걸리고 있습니다. PC가 켜져 있는지 확인해 주세요.</span><button type="button" onClick={() => setRemoteUpdate(null)}>닫기</button></>}
   </div>;
 }
 

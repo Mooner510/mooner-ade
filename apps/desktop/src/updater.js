@@ -421,8 +421,9 @@ export async function preBuildStatus({ repo, asset }, branch = 'master') {
 }
 
 // The settings field "따라갈 브랜치": with a branch, the update check looks at that branch's builds instead of the releases, under the same
-// settings (detection on: it is offered; automatic update on: it is downloaded without asking and installed when the app quits). A newer build
-// of the branch, or the first one after moving to it (update-policy.js branchBuildState), counts; a newer build replaces one still waiting.
+// settings (detection on: it is offered; automatic update on: it is downloaded without asking and applied like a release's automatic update,
+// with the countdown restart once no running work would be cut off, or on quit). A newer build of the branch, or the first one after moving to
+// it (update-policy.js branchBuildState), counts; a newer build replaces one still waiting.
 async function followBranch({ repo, asset, window, branch, manual, auto, getBusy, getCountdownPosition, beforeRestart, remoteGuard }) {
   const picked = await listBranchBuild(repo, asset, branch);
   const state = branchBuildState(picked, app.getVersion(), runningBranch());
@@ -434,7 +435,7 @@ async function followBranch({ repo, asset, window, branch, manual, auto, getBusy
   if (!manual && failures.blocked(picked.version)) return 'error';
   if (pendingUpdate) discardPendingUpdate();
   rememberBuild(picked.version, branch);
-  return offer({ picked, asset, window, manual, auto: false, stage: auto && !manual, getBusy, getCountdownPosition, beforeRestart, remoteGuard });
+  return offer({ picked, asset, window, manual, auto, getBusy, getCountdownPosition, beforeRestart, remoteGuard });
 }
 
 // No branch in the field while a pre-beta build runs: the newest release of the user's channel (beta: betas included) is taken even when it is
@@ -484,7 +485,7 @@ async function check({ repo, asset, window, manual, beta, auto, getBusy, getCoun
 }
 
 // What a found release does: ask (or, automatic, stage it) and install it. The settings button for a pre-beta build comes here too.
-async function offer({ picked, asset, window, manual, auto, stage = false, revert = false, getBusy, getCountdownPosition, beforeRestart, remoteGuard }) {
+async function offer({ picked, asset, window, manual, auto, revert = false, getBusy, getCountdownPosition, beforeRestart, remoteGuard }) {
   const { release, version } = picked, label = isPreBuild(version) ? 'pre-beta 빌드' : isPrerelease(version) ? '베타 버전' : '버전';
   // The timer does not ask again about a version the user answered "later" to (and so does not even fetch its manifest).
   if (!manual && declined.has(version)) return 'declined';
@@ -496,13 +497,12 @@ async function offer({ picked, asset, window, manual, auto, stage = false, rever
   const prepare = quiet => prepareUpdate({ version, file, signature, kind, window, auto: quiet, manual, quiet, getCountdownPosition });
 
   // Automatic update: what "지금 업데이트" does, without asking. A restart never cuts off running work on its own: the downloaded update waits
-  // (sidebar card, and it is installed on quit) until nothing would be interrupted, then the countdown starts.
-  // `stage` (following a branch): the same download, installed on quit only, without the countdown restart.
-  if ((auto || stage) && !manual) {
+  // (sidebar card, and it is installed on quit) until nothing would be interrupted, then the countdown starts. Branch builds included.
+  if (auto && !manual) {
     const current = await prepare(true);
     current.onQuit = true;
     showPrepared(window);
-    if (!stage) whenIdle(current, { window, getBusy, beforeRestart, remoteGuard });
+    whenIdle(current, { window, getBusy, beforeRestart, remoteGuard });
     return 'staged';
   }
 

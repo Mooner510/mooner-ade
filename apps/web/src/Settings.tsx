@@ -112,7 +112,8 @@ function RemoteUpdates() {
 
 // "따라갈 브랜치" under the update switches: empty, the update check takes the releases (beta ones with the beta setting), and on a pre-beta build
 // it takes the newest release even if older, which is the way back; a branch of this repository, it takes that branch's newest build instead,
-// under the same switches (with the automatic update, downloaded without asking and installed when the app quits). Only on the PC itself.
+// under the same switches (with the automatic update, downloaded without asking and applied with the countdown restart once no running work
+// would be cut off). Only on the PC itself.
 const preReason = (pre: PreBuildStatus | null) => !pre ? '확인 중…'
   : pre.state === 'available' ? `지금 받을 빌드: v${pre.version}.`
   : pre.state === 'switch' ? `지금 받을 빌드: v${pre.version}(지금보다 낮은 버전, 브랜치를 옮김).`
@@ -142,7 +143,7 @@ function BranchRow({ prefs }: { prefs: { detect: boolean; auto: boolean } | null
     return () => clearTimeout(timer);
   }, [wanted]); // eslint-disable-line react-hooks/exhaustive-deps
   if (!bridge?.preBuildStatus || !bridge.setPreFollow) return null;
-  const how = !prefs?.detect ? '새 업데이트 감지가 꺼져 있어 확인하지 않습니다.' : prefs.auto ? '새 빌드는 묻지 않고 받아 두었다가 앱을 종료할 때 설치합니다.' : '새 빌드가 나오면 받을지 묻습니다.';
+  const how = !prefs?.detect ? '새 업데이트 감지가 꺼져 있어 확인하지 않습니다.' : prefs.auto ? '새 빌드는 묻지 않고 받아서, 진행 중인 작업이 없을 때 다시 시작해 적용합니다.' : '새 빌드가 나오면 받을지 묻습니다.';
   const hint = !valid ? '브랜치 이름은 영문, 숫자와 . _ / - 만 씁니다.'
     : failed ? `저장하지 못했습니다: ${failed}`
     : !wanted ? `비워 두면 정식 배포된 버전만 받습니다.${pre && PRE_VERSION.test(pre.current) ? ` 지금은 pre-beta 빌드(v${pre.current})라서 다음 확인 때 최신 정식 버전으로 돌아갑니다(지금보다 낮을 수 있음).` : ''}`
@@ -796,7 +797,7 @@ export function SettingsModal({ settings, onChange, onClose, initialSection, ini
   const number = (key: 'fontSize' | 'terminalFontSize' | 'scrollback' | 'sidebarWidth' | 'diffRefresh' | 'lineHeight' | 'cacheWarn' | 'cacheSendWarnMinutes' | 'idleCompactMinK' | 'usageRefresh' | 'letterSpacing' | 'scrollSensitivity' | 'minimumContrast' | 'diffContextLines' | 'systemRefresh' | 'reviewWidth' | 'chatFontSize' | 'chatComposerMax' | 'uiZoom' | 'diffComputeMs' | 'schedKeepRuns' | 'schedKeepOutputKB', min: number, max: number, step = 1) =>
     <input type="number" min={min} max={max} step={step} value={settings[key]} onChange={event => { const value = Number(event.target.value); if (Number.isFinite(value) && value >= min && value <= max && (step < 1 || Number.isInteger(value))) set(key, value as never); }} />;
   const swipeOpen = useSwipeOpenChoice();
-  const toggle = (key: 'dimInactivePanes' | 'cursorBlink' | 'copyOnSelect' | 'notifyDone' | 'notifyApproval' | 'notifySound' | 'notifyLooking' | 'cacheTimer' | 'schedRepeatSuggest' | 'cacheColdWarn' | 'cacheSendWarn' | 'idleCompact' | 'tips' | 'followUpQueue' | 'interactiveUi' | 'worktreeGuide' | 'artifactAlways' | 'usageColors' | 'claudeSession' | 'claudeSimpleModes' | 'codexSimpleModes' | 'rightClickPaste' | 'optionAsMeta' | 'confirmClose' | 'boldBright' | 'terminalGpu' | 'diffIgnoreWhitespace' | 'diffFoldUnchanged' | 'clock12h' | 'clockSeconds' | 'chatToolsOpen' | 'chatAutoScroll' | 'chatSmoothStream' | 'sidebarCompact' | 'animateInBackground' | 'confirmCloseChat' | 'confirmCloseProject' | 'treeGitColors' | 'feedbackAgentTool' | 'feedbackAiContext' | 'chatDarker') =>
+  const toggle = (key: 'dimInactivePanes' | 'cursorBlink' | 'copyOnSelect' | 'notifyDone' | 'notifyApproval' | 'notifySound' | 'notifyLooking' | 'cacheTimer' | 'schedRepeatSuggest' | 'cacheColdWarn' | 'cacheSendWarn' | 'idleCompact' | 'tips' | 'followUpQueue' | 'interactiveUi' | 'worktreeGuide' | 'artifactAlways' | 'claudeAiConnectors' | 'usageColors' | 'claudeSession' | 'claudeSimpleModes' | 'codexSimpleModes' | 'rightClickPaste' | 'optionAsMeta' | 'confirmClose' | 'boldBright' | 'terminalGpu' | 'diffIgnoreWhitespace' | 'diffFoldUnchanged' | 'clock12h' | 'clockSeconds' | 'chatToolsOpen' | 'chatAutoScroll' | 'chatSmoothStream' | 'sidebarCompact' | 'animateInBackground' | 'confirmCloseChat' | 'confirmCloseProject' | 'treeGitColors' | 'feedbackAgentTool' | 'feedbackAiContext' | 'chatDarker') =>
     <input type="checkbox" role="switch" checked={settings[key]} onChange={event => set(key, event.target.checked as never)} />;
   // Switch on = the agent is not in the list (shown / alerting).
   const inList = (key: 'agentsOff' | 'agentsMuted', agent: string, label: string) =>
@@ -906,6 +907,7 @@ export function SettingsModal({ settings, onChange, onClose, initialSection, ini
       <Row title="인터랙티브 UI" hint="계산기, 폼, 미리보기처럼 UI가 더 나은 답변을 채팅 안에서 직접 조작할 수 있게 보여 줍니다. 격리된 샌드박스에서 실행되며, 끄면 코드 블록으로 표시됩니다. 새 채팅부터 적용됩니다.">{toggle('interactiveUi')}</Row>
       <Row title="worktree 자동 이동 안내" hint="켜면 새 채팅의 AI 에이전트가 같은 저장소에서 다른 채팅이 일하거나 작업이 길 때 스스로 git worktree로 옮겨 작업합니다. 끄면 시작한 폴더에서 그대로 작업합니다. 새 채팅부터 적용됩니다.">{toggle('worktreeGuide')}</Row>
       <Row title="Artifact 항상 켜기" hint="기본은 메시지에 ‘artifact’, ‘아티팩트’가 들어갈 때만 그 채팅에서 Artifact 도구를 켭니다. 이 옵션을 켜면 모든 채팅이 처음부터 켜지지만 요청마다 컨텍스트가 약 1.3만 토큰 늘어납니다.">{toggle('artifactAlways')}</Row>
+      {!isRemote && <Row title="claude.ai 커넥터" hint="claude.ai 계정에 연결한 서비스(Figma, Google 문서 등)를 Claude 채팅에서 쓸 수 있게 합니다. 끄면 채팅 시작이 빨라지고 컨텍스트가 줄어들지만 그 서비스는 쓸 수 없습니다. 열려 있는 채팅은 다시 시작될 때 적용됩니다.">{toggle('claudeAiConnectors')}</Row>}
     </>}
   </>;
   const searchInput = <input type="search" className="settings-search" autoFocus placeholder="설정 검색" aria-label="설정 검색" value={query} onChange={event => setQuery(event.target.value)} onKeyDown={event => {
