@@ -151,6 +151,7 @@ export function InlineEditor({ plugin, onClose, onSaved }: { plugin: InlinePlugi
       <textarea className="inline-code" aria-label="HTML" spellCheck={false} value={html ?? ''} disabled={html === null} onChange={event => setHtml(event.target.value)} onKeyDown={keys} />
       <section className="inline-preview" aria-label="미리보기">
         <h3>미리보기</h3>
+        <p className="sched-empty">HTML과 JS로 만드는 작은 화면입니다. 코드를 직접 쓰기 어려우면 AI 에이전트에게 만들어 달라고 해도 됩니다.</p>
         <div className="inline-preview-bar"><small>바에 놓였을 때</small>{preview !== null && <InlineFrame html={preview} place="bar" roots={roots} title="바 미리보기" />}</div>
         <div className="inline-preview-panel"><small>보드와 위젯에 놓였을 때</small>{preview !== null && <InlineFrame html={preview} place="panel" roots={roots} title="미리보기" />}</div>
         <p className="sched-empty">페이지에서 <code>ade.commands()</code>, <code>ade.run(id)</code>, <code>ade.stop(id)</code>, <code>ade.runs(id)</code>, <code>ade.log(id, runId)</code>, <code>ade.subscribe(fn)</code>를 씁니다. 실행과 멈추기는 페이지 안의 버튼을 눌렀을 때만 됩니다.</p>

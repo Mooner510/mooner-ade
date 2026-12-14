@@ -7,6 +7,7 @@ import { createPortal } from 'react-dom';
 import { closeAll, PopupMenu, type MenuEntry } from '../GitMenu';
 import { Icon, IconButton, type IconName } from '../Icon';
 import type { PaletteEntry } from '../palette';
+import { toast } from '../toast';
 import { RunControl, schedReport, serviceOff, serviceOn, useNow } from './RunControl';
 import { statusChip } from './SchedulerView';
 import { InlineFrame, showInline } from './Inline';
@@ -124,9 +125,10 @@ export function ButtonBoard({ state, roots, mobile }: { state: SchedState; roots
     void schedCall('sched/placement/reorder', { where: 'board', ids }).catch(schedReport);
   };
   const resize = (placement: Placement, w: number, h: number) => void schedCall('sched/placement/upsert', { placement: { id: placement.id, w, h } }).catch(schedReport);
+  if (!items.length && !mobile) return null;
   return <section className="sched-section quick-board-wrap" aria-label="버튼 보드">
     <header className="sched-overview-head"><h2>버튼 보드</h2></header>
-    {!items.length ? <p className="sched-empty">Command를 열고 "버튼 위치"에서 버튼 보드를 고르면 여기에 놓입니다.{mobile ? '' : ' 폰에서는 이 보드로 실행합니다.'}</p>
+    {!items.length ? <p className="sched-empty">PC에서 Command의 "버튼 위치"로 버튼 보드를 고르면 여기에 놓입니다.</p>
       : <div className="quick-board">{items.map((item, index) => {
         const w = Math.min(item.placement.w ?? 1, mobile ? 2 : 4), h = item.placement.h ?? 1;
         const extra: MenuEntry[] = schedEditable ? [
@@ -246,6 +248,11 @@ export function WidgetLayer({ state, roots }: { state: SchedState | null; roots:
 
 // ---- where a Command is placed, on its page ----
 const PLACES: Where[] = ['top', 'status', 'sidebar', 'composer', 'pane', 'board', 'widget'];
+// Where each place is, said once a button sits there: the chips alone do not show it, since the button appears on other screens.
+const PLACE_HINT: Record<Where, string> = {
+  top: 'ADE 화면 맨 위 줄', status: 'ADE 화면 맨 아래 상태 줄', sidebar: '왼쪽 사이드바 아래', composer: 'AI 채팅 입력창 옆', pane: '탭 안 pane의 머리 줄',
+  board: '스케줄러 첫 화면의 버튼 보드(폰은 이 보드로 실행)', widget: 'ADE와 오케스트레이션 화면 위에 떠 있는 작은 창'
+};
 // `kind`/`target`: a Command's buttons, or an inline plugin's spots (`project`: the project a Command belongs to, it shows only there).
 export function Placements({ kind = 'command', target, project, state }: { kind?: 'command' | 'inline'; target: string; project?: boolean; state: SchedState }) {
   if (!schedEditable) return null;
@@ -259,18 +266,19 @@ export function Placements({ kind = 'command', target, project, state }: { kind?
     const spot = below + 104 < innerHeight - 40 ? { x: 16, y: below } : { x: 16 + mine.length * 24, y: 96 + mine.length * 24 };
     const work = here.length && where !== 'widget' ? Promise.all(here.map(item => schedCall('sched/placement/delete', { id: item.id })))
       : schedCall('sched/placement/upsert', { placement: { kind, ref: target, where, ...(where === 'widget' && { corner: 'tr', ...spot }) } });
-    void work.catch(schedReport);
+    void work.then(() => toast(here.length && where !== 'widget' ? 'remove' : 'check', `${WHERE_LABEL[where]}${here.length && where !== 'widget' ? '에서 뺐습니다' : '에 놓았습니다'}`), schedReport);
   };
   const widgets = mine.filter(item => item.where === 'widget').length;
   return <section className="sched-section">
-    <h3>{kind === 'inline' ? '놓을 자리' : '버튼 위치'}</h3>
+    {kind === 'inline' ? <h3>놓을 자리</h3> : <p className="sched-empty">고른 자리에 이 Command의 실행 버튼이 놓입니다. 다시 누르면 뺍니다.</p>}
     <div className="sched-presets quick-places" role="group" aria-label="버튼 위치">{PLACES.map(where => {
       const on = mine.some(item => item.where === where);
       return <button key={where} type="button" aria-pressed={on} title={where === 'widget' ? '누를 때마다 위젯을 하나 더 띄웁니다' : undefined} onClick={() => toggle(where)}>
         {on && <Icon name="check" size={12} />}{WHERE_LABEL[where]}{where === 'widget' && widgets > 1 ? ` ${widgets}` : ''}
       </button>;
     })}</div>
-    {widgets > 0 && <p className="sched-empty">위젯은 ADE와 오케스트레이션 화면에 뜹니다. 머리의 X는 숨기기만 하고, 상태 바의 눈 버튼으로 다시 띄웁니다.</p>}
+    {PLACES.filter(where => mine.some(item => item.where === where)).map(where => <p key={where} className="sched-empty sched-place-note"><Icon name="check" size={12} />{WHERE_LABEL[where]}: {PLACE_HINT[where]}</p>)}
+    {widgets > 0 && <p className="sched-empty">위젯의 X는 숨기기만 하고, 상태 바의 눈 버튼으로 다시 띄웁니다.</p>}
     {project && <p className="sched-empty">이 프로젝트가 열려 있을 때만 보입니다.</p>}
   </section>;
 }

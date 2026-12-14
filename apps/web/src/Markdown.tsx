@@ -178,8 +178,8 @@ function renderNode(node: Node, key: string, live: boolean, assistantReply: bool
     case 'hr': return <hr key={key} />;
     case 'list': {
       const Tag = node.ordered ? 'ol' : 'ul';
-      return <Tag key={key}>{node.items.map((item, i) => <li key={i} value={item.num} style={{ listStyleType: item.num === undefined ? 'disc' : 'decimal' }} className={item.depth ? 'nested' : ''}>
-        {inline(item.text)}{item.blocks?.map((block, b) => renderNode(block, `${key}-${i}-${b}`, live, assistantReply))}</li>)}</Tag>;
+      return <Tag key={key}>{node.items.map((item, i) => <li key={i} value={item.num} style={{ listStyleType: item.task ? 'none' : item.num === undefined ? 'disc' : 'decimal' }} className={[item.depth ? 'nested' : '', item.task ? 'task' : ''].filter(Boolean).join(' ')}>
+        {item.task && <span className="md-task" role="checkbox" aria-checked={item.task === 'done'} aria-readonly="true" data-done={item.task === 'done' || undefined} />}{inline(item.text)}{item.blocks?.map((block, b) => renderNode(block, `${key}-${i}-${b}`, live, assistantReply))}</li>)}</Tag>;
     }
     case 'table': return <MarkdownTable key={key} {...node} assistantReply={assistantReply} />;
     default: return <p key={key}>{lines(node.text)}</p>;

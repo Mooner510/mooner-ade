@@ -2,7 +2,7 @@
 // read as a report page laid out like a chat: a head that stays, the thread that scrolls (what was done, the draft it made, its answer), and a dock
 // that stays at the bottom with the question, the options and a composer to ask for something else. A choice goes on in the run's own chat
 // (sched/decide); what that run reports joins the same thread below.
-import { useCallback, useEffect, useRef, useState, type ClipboardEvent, type CSSProperties, type DragEvent, type ReactNode } from 'react';
+import { useCallback, useContext, useEffect, useRef, useState, type ClipboardEvent, type CSSProperties, type DragEvent, type ReactNode } from 'react';
 import { api } from '../api';
 import { ChatSurface } from '../ChatSurface';
 import { agentNames, type Settings } from '../Editor';
@@ -11,6 +11,8 @@ import { errorText } from '../errors';
 import { Icon, IconButton, type IconName } from '../Icon';
 import { chatThumbnail, MAX_CHAT_IMAGES, prepareChatImage, REMOTE_IMAGE_BYTES } from '../image-fit';
 import { Markdown } from '../Markdown';
+import { CacheTimer, type ClaudeCache } from '../CacheTimer';
+import { cacheSendWarning, cacheSendWarningText } from '../claude-cache-warning';
 import { useMobile } from '../mobile';
 import { AttachmentStrip } from '../ChatPane';
 import { isRemote } from '../transport';
@@ -18,11 +20,21 @@ import { copyText, toast } from '../toast';
 import { askConfirm, schedReport } from './RunControl';
 import { Artifacts } from './RunExtras';
 import {
-  askOf, flattenCommands, isUnseen, KIND_ICON, markSeen, outcomeOf, runLabel, schedActable, schedCall, schedDecidable, schedInboxable, schedRunnable, took, useCoalesced, useRunChanges, movesLists, when,
-  type Command, type InboxItem, type Run, type RunAction, type SchedState
+  askOf, flattenCommands, SchedCacheSettings, isUnseen, KIND_ICON, markSeen, outcomeOf, runLabel, schedActable, schedCall, schedDecidable, schedInboxable, schedRunnable, took, useCoalesced, useRunChanges, movesLists, when,
+  type CacheSettings, type Command, type InboxItem, type Run, type RunAction, type SchedState
 } from './store';
 
 export const reportId = (commandId: string, runId: string) => `report:${commandId}:${runId}`;
+// The prompt cache of the chat a run asked in (server executor.chatCache). An answer goes on in that chat, so, like a message typed in the chat window, one sent
+// after the cache ran out makes Claude read the whole conversation again at the full price.
+const chatCacheOf = (target: { id: string; kind: string }, run: Run) => target.kind === 'chat' && run.chat ? api<{ cache: ClaudeCache | null }>('sched/chat-cache', { id: target.id, runId: run.id }).then(value => value.cache, () => null) : Promise.resolve(null);
+// The question before an answer is sent into a cold (or, if set, nearly cold) cache; false = the person cancelled. Never blocks when the cache cannot be read.
+export async function confirmColdCache(command: { id: string; kind: string }, run: Run, settings: CacheSettings): Promise<boolean> {
+  if (!settings.coldWarn && !settings.sendWarn) return true;
+  const cache = await chatCacheOf(command, run), warning = cache ? cacheSendWarning(cache, Date.now(), { cold: settings.coldWarn, enabled: settings.sendWarn, minutes: settings.sendWarnMinutes, working: false }) : undefined;
+  if (!warning?.tokens) return true;
+  return askConfirm(warning.state === 'cold' ? '캐시가 식은 대화입니다' : '캐시가 곧 만료됩니다', cacheSendWarningText(warning), '그래도 보내기');
+}
 export const parseReportId = (selected: string) => { const [kind, commandId, runId] = selected.split(':'); return kind === 'report' && commandId && runId ? { commandId, runId } : null; };
 
 // A run's words work as they do in its chat (ChatSurface): pictures, ```ui blocks and file chips need to know whose words they are. The chats seen
@@ -55,12 +67,14 @@ export function useInbox() {
 
 const SHOWN = 5;
 export function Inbox({ items, onOpen }: { items: InboxItem[]; onOpen(id: string): void }) {
-  const [all, setAll] = useState(false), [busy, setBusy] = useState('');
+  const [all, setAll] = useState(false), [busy, setBusy] = useState(''), cacheSettings = useContext(SchedCacheSettings);
   if (!items.length) return null;
   const shown = all ? items : items.slice(0, SHOWN);
   const pick = async (item: InboxItem, option: number) => {
     setBusy(item.run.id);
-    try { await schedCall('sched/decide', { id: item.commandId, runId: item.run.id, option }); onOpen(reportId(item.commandId, item.run.id)); } catch (cause) { schedReport(cause); } finally { setBusy(''); }
+    try {
+      if (!await confirmColdCache({ id: item.commandId, kind: item.kind }, item.run, cacheSettings)) return;
+      await schedCall('sched/decide', { id: item.commandId, runId: item.run.id, option }); onOpen(reportId(item.commandId, item.run.id)); } catch (cause) { schedReport(cause); } finally { setBusy(''); }
   };
   return <section className="sched-inbox" aria-label="결정 기다림">
     <header className="sched-overview-head"><h2>결정 기다림 <small>{items.length}</small></h2></header>
@@ -96,7 +110,7 @@ const who = (command: Command) => command.chat && <span className="chat-foot-not
   {command.chat.effort && <span>{effortLabel(command.chat.effort)}</span>}
 </span>;
 export function RunComposer({ command, run, fillId, placeholder, autoFocus = false, locked = false }: { command: Command; run: Run; fillId?: string; placeholder: string; autoFocus?: boolean; locked?: boolean }) {
-  const key = fillId ?? `${command.id}:${run.id}`, kept = drafts.get(key);
+  const key = fillId ?? `${command.id}:${run.id}`, kept = drafts.get(key), cacheSettings = useContext(SchedCacheSettings);
   const [text, setText] = useState(kept?.text ?? ''), [images, setImages] = useState<Attachment[]>(kept?.images ?? []), [busy, setBusy] = useState(false), [dropping, setDropping] = useState(false);
   const input = useRef<HTMLTextAreaElement>(null), file = useRef<HTMLInputElement>(null);
   useEffect(() => { if (text || images.length) drafts.set(key, { text, images }); else drafts.delete(key); }, [key, text, images]);
@@ -124,6 +138,7 @@ export function RunComposer({ command, run, fillId, placeholder, autoFocus = fal
     if ((!said && !images.length) || busy || locked) return;
     setBusy(true);
     try {
+      if (!await confirmColdCache(command, run, cacheSettings)) return;
       const previews = images.length ? (await Promise.all(images.map(item => chatThumbnail(item.url)))).filter((url): url is string => Boolean(url)) : [];
       await schedCall('sched/decide', { id: command.id, runId: run.id, text: said, ...(images.length && { images: images.map(({ mime, data }) => ({ mime, data })), ...(previews.length === images.length && { previews }) }) });
       setText(''); setImages([]);
@@ -152,13 +167,24 @@ export function RunComposer({ command, run, fillId, placeholder, autoFocus = fal
 
 // The question and its options as a card, and under it the composer to ask for something else.
 export function DecisionBar({ command, run, commands, fillId, autoFocus }: { command: Command; run: Run; commands: Command[]; fillId?: string; autoFocus?: boolean }) {
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState(false), [cache, setCache] = useState<ClaudeCache | null>(null), cacheSettings = useContext(SchedCacheSettings);
   const result = run.result!;
   const options = result.options ?? [], actions = result.actions ?? [];
   const canWrite = schedDecidable && command.kind === 'chat' && Boolean(run.chat);
+  // The chat's cache timer, read once per run (the run is over, so nothing moves it; the chip counts down by itself).
+  useEffect(() => {
+    setCache(null);
+    if (!schedDecidable || !cacheSettings.timer) return;
+    let alive = true;
+    void chatCacheOf(command, run).then(value => { if (alive) setCache(value); });
+    return () => { alive = false; };
+  }, [command.id, command.kind, run.id, run.chat, cacheSettings.timer]);
   const decide = async (input: { option?: number; dismiss?: boolean }) => {
     setBusy(true);
-    try { await schedCall('sched/decide', { id: command.id, runId: run.id, ...input }); } catch (cause) { schedReport(cause); } finally { setBusy(false); }
+    try {
+      const closes = input.dismiss || (input.option !== undefined && options[input.option]?.dismiss);
+      if (!closes && !await confirmColdCache(command, run, cacheSettings)) return;
+      await schedCall('sched/decide', { id: command.id, runId: run.id, ...input }); } catch (cause) { schedReport(cause); } finally { setBusy(false); }
   };
   // An action of the first form: a Command runs at a press; a script or a prompt the AI wrote is shown first, since nobody has read it yet.
   const act = async (index: number, action: RunAction) => {
@@ -168,7 +194,10 @@ export function DecisionBar({ command, run, commands, fillId, autoFocus }: { com
   };
   return <div className="sched-decide">
     <div className="sched-decide-card">
-      <p className="sched-decide-ask"><Icon name="alert" size={15} /><span>{askOf(run) || '어떻게 할까요?'}</span></p>
+      <div className="sched-decide-head">
+        <p className="sched-decide-ask"><Icon name="alert" size={15} /><span>{askOf(run) || '어떻게 할까요?'}</span></p>
+        {cache && <CacheTimer cache={cache} working={false} warn={cacheSettings.warn} />}
+      </div>
       {schedDecidable && <div className="sched-decide-options">
         {options.map((option, index) => <button key={option.label} type="button" className={`set-btn${index === 0 && option.recommended ? ' primary' : ''}`} disabled={busy} title={option.dismiss ? '아무것도 실행하지 않고 닫습니다' : option.reply || option.label}
           onClick={() => void decide({ option: index })}>{option.label}{index === 0 && option.recommended && <small>추천</small>}</button>)}

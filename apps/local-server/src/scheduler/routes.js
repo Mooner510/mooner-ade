@@ -209,6 +209,8 @@ export function createSchedRoutes({ store, executor, engine = null, inline = nul
         const previews = (Array.isArray(input.previews) ? input.previews : []).slice(0, images.length).filter(url => typeof url === 'string' && url.length <= MAX_PREVIEW_CHARS && /^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(url));
         return executor.decide(id(input.id), id(input.runId, '실행'), { option, text: input.text, dismiss: input.dismiss === true, images: images.map(({ mime, data }) => ({ mime, data })), previews }, { trigger: triggerOf(plugin) });
       }
+      // The prompt cache of the chat a run asked in (the answer bar's timer and its cold-cache question).
+      case 'sched/chat-cache': return executor.chatCache(id(input.id), id(input.runId, '실행'));
       // What waits for the person to decide, across every Command.
       case 'sched/inbox': return executor.inbox();
       case 'sched/seen': {

@@ -29,7 +29,7 @@ try {
   await c.clickSel('.mode-switch [role=tab][aria-label="스케줄러"]');
   await waitFor(`document.querySelector('.sched-view:not([hidden])')`);
   await c.clickSel('.sched-list-row', ONCE);
-  await c.clickSel('.sched-tabs [role=tab]', '버튼');
+  await c.clickSel('.sched-tabs [role=tab]', '버튼 위치');
   check('A1 its page lists the places', await waitFor(`document.querySelectorAll('.quick-places button').length === 7`));
   for (const where of ['상단 바', '상태 바', '사이드바', '채팅 입력부', 'pane 머리', '버튼 보드', '떠 있는 위젯']) { await c.clickSel('.quick-places button', where); await sleep(250); }
   check('A2 each pick is pressed and stored', await waitFor(`[...document.querySelectorAll('.quick-places button')].every(e => e.getAttribute('aria-pressed') === 'true')`) && (await mine(once.id)).map(item => item.where).sort(), ['board', 'composer', 'pane', 'sidebar', 'status', 'top', 'widget']);
@@ -125,7 +125,7 @@ try {
   await c.clickSel('.mode-switch [role=tab][aria-label="스케줄러"]');
   await waitFor(`document.querySelector('.sched-view:not([hidden])')`);
   await c.clickSel('.sched-list-row', ONCE);
-  await c.clickSel('.sched-tabs [role=tab]', '버튼');
+  await c.clickSel('.sched-tabs [role=tab]', '버튼 위치');
   await waitFor(`document.querySelector('.quick-places button[aria-pressed=true]')`);
   await c.clickSel('.quick-places button', '상단 바');
   check('X1 unpicking a place takes it off', await waitFor(`[...document.querySelectorAll('.quick-places button')].find(e => e.textContent.includes('상단 바'))?.getAttribute('aria-pressed') === 'false'`) && !(await mine(once.id)).some(item => item.where === 'top'));

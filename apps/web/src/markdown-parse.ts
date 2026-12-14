@@ -2,7 +2,8 @@
 export type Node =
   | { t: 'p'; text: string } | { t: 'h'; level: number; text: string } | { t: 'code'; lang: string; code: string; open?: true } | { t: 'quote'; text: string } | { t: 'hr' } | { t: 'img'; alt: string; src: string }
   | { t: 'list'; ordered: boolean; items: ListItem[] } | { t: 'table'; head: string[]; rows: string[][] };
-type ListItem = { text: string; depth: number; num?: number; blocks?: Node[] };
+// `task`: a GitHub task item ("- [ ] a", "- [x] b"), drawn as a box instead of a bullet; `text` is without the box.
+type ListItem = { text: string; depth: number; num?: number; task?: 'open' | 'done'; blocks?: Node[] };
 const cells = (line: string) => line.trim().replace(/^\||\|$/g, '').split('|').map(cell => cell.trim());
 
 // The code fence opening at lines[start], up to its closing line (the returned index; lines.length when it never closed).
@@ -70,7 +71,10 @@ export function parse(source: string): Node[] {
     const item = /^(\s*)([-*+]|\d+[.)])\s+(.*)$/.exec(line);
     if (item) {
       // Each item keeps the number it was written with ("5.", "11."): a list cut by a paragraph would restart at 1, and a gap ("9." "11.") would be renumbered.
-      const make = (m: RegExpExecArray): ListItem => ({ text: m[3], depth: Math.min(1, Math.floor(m[1].length / 2)), num: /\d/.test(m[2]) ? Number.parseInt(m[2], 10) : undefined });
+      const make = (m: RegExpExecArray): ListItem => {
+        const box = /^\[([ xX])\]\s+(\S.*)$/.exec(m[3]);
+        return { text: box ? box[2] : m[3], depth: Math.min(1, Math.floor(m[1].length / 2)), num: /\d/.test(m[2]) ? Number.parseInt(m[2], 10) : undefined, ...(box && { task: box[1] === ' ' ? 'open' as const : 'done' as const }) };
+      };
       flush(); const ordered = /\d/.test(item[2]), items = [make(item)];
       while (i + 1 < lines.length) {
         const next = /^(\s*)([-*+]|\d+[.)])\s+(.*)$/.exec(lines[i + 1]);

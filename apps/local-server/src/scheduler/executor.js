@@ -520,6 +520,26 @@ export function createExecutor({ store, host, now = Date.now, newId = randomUUID
         return { run };
       } finally { deciding.delete(runId); }
     },
+    // The prompt cache of the chat a run asked in, for the answer bar (a cold cache is re-read in full by the answer, like in the chat window). A finished run's chat is
+    // closed (chatRun), so it is opened for the reading and closed again unless it was open already. null: nothing to say (not Claude, no chat, or being answered).
+    async chatCache(commandId, runId) {
+      const command = await store.get(commandId), source = command && await store.run(commandId, runId);
+      if (!source) throw fault('NOT_FOUND', '실행 기록을 찾을 수 없습니다.', 404);
+      const spec = command.chat;
+      if (command.kind !== 'chat' || !source.chat || spec?.agent !== 'claude' || source.decided || deciding.has(runId)) return { cache: null };
+      const { projectId, chatId, root } = source.chat;
+      let chat = host.chat(projectId, chatId), opened = false, project = null;
+      try {
+        if (!chat) {
+          project = await host.chatProject(root);
+          const { account, auth } = await host.account(spec.agent, spec.account || undefined);
+          chat = await host.openChat(project, chatId, { cwd: spec.folder || root, agent: spec.agent, defaults: { auth, account } });
+          opened = true;
+        }
+        const state = chat.state();
+        return { cache: state.cache ?? null, working: ['working', 'attention'].includes(state.status) };
+      } catch { return { cache: null }; } finally { if (opened && project) await host.closeChat(project, chatId).catch(() => {}); }
+    },
     // What waits for the person to decide, across every Command, newest first: the runs whose AI asked something nobody answered (sched/inbox).
     async inbox() {
       const items = [];
