@@ -199,3 +199,24 @@ export async function restoreSession({ source, sessionId, others }) {
   }
   return null;
 }
+
+// The running CLIs that use an account folder, each with the history folder it was started for. `claudeHomeFor` relinks a folder only while none of them
+// reads sessions through the links for another history folder. Chats register their process, terminals their pty.
+// `hold(home, source, alive, stopIdle)` returns the release. `stopIdle()` (chats): stops the CLI when nothing runs in it (it starts again with --resume at the
+// next message) and resolves true once it is gone. `busy({ home, source })` is the `busy` of `claudeHomeFor`: an idle CLI is stopped, so an account
+// moves between chats without a new sign-in; only a working one (or a terminal) keeps the folder.
+export function createClaudeHomeHolds() {
+  const holds = new Map();
+  return {
+    hold(home, source, alive = () => true, stopIdle = null) {
+      const item = { source: path.resolve(source), alive, stopIdle }, set = holds.get(home) ?? new Set();
+      set.add(item); holds.set(home, set);
+      return () => { set.delete(item); if (!set.size && holds.get(home) === set) holds.delete(home); };
+    },
+    async busy({ home, source }) {
+      const others = [...holds.get(home) ?? []].filter(item => item.source !== path.resolve(source) && item.alive());
+      const stillBusy = await Promise.all(others.map(async item => !(item.stopIdle && await item.stopIdle().catch(() => false)) && item.alive()));
+      return stillBusy.some(Boolean);
+    }
+  };
+}
