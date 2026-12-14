@@ -202,13 +202,13 @@ function ResumeModal({ agent, exclude, call, isOpen, onPick, onClose }: { agent:
 
 // "더 많은 모델": every model the CLI lists (read fresh on open), newest version first, the current one checked.
 function ModelsModal({ current, agent, fallback, aliases, settings, onSettingsChange, onPick, onClose, id, projectId }: { projectId: string; current: string; agent: ChatAgent; fallback: CatalogModel[]; aliases: Record<string, string>; settings: Settings; onSettingsChange: ChatCtx['onSettingsChange']; call: ChatCtx['call']; onPick(value: string): void; onClose(): void; id?: string }) {
-  const [catalog, setCatalog] = useState<CatalogModel[] | null>(() => cached<{ catalog?: CatalogModel[] }>('chat/model-catalog', { agent })?.catalog ?? null);
+  const [catalog, setCatalog] = useState<CatalogModel[] | null>(() => cached<{ catalog?: CatalogModel[] }>('chat/model-catalog', { agent, ...(id ? { id } : {}) })?.catalog ?? null);
   const [party, setParty] = useState(modelProvider(current)?.party ?? 'First Party');
   const panelId = useId(), list = useRef<HTMLDivElement>(null), search = useRef<HTMLInputElement>(null);
   const [query, setQuery] = useState('');
   useEffect(() => { search.current?.focus(); }, []);
   // Read fresh each time the window opens; a remote device shows the list it kept meanwhile and redraws only when the answer changed.
-  useEffect(() => { void cachedCall('chat/model-catalog', { projectId, agent, ...(id ? { id } : {}) }, { agent }).then((result: any) => setCatalog(previous => result?.catalog === undefined ? [] : previous === result.catalog ? previous : result.catalog), () => setCatalog(previous => previous ?? [])); }, [projectId, agent, id]);
+  useEffect(() => { void cachedCall('chat/model-catalog', { projectId, agent, ...(agent === 'codex' ? { refresh: true } : {}), ...(id ? { id } : {}) }, { agent, ...(id ? { id } : {}) }).then((result: any) => setCatalog(previous => result?.catalog === undefined ? [] : previous === result.catalog ? previous : result.catalog), () => setCatalog(previous => previous ?? [])); }, [projectId, agent, id]);
   const rows = useMemo(() => modelRows(catalog?.length ? catalog : fallback, aliases), [catalog, fallback, aliases]);
   const defaultQuick = useMemo(() => new Set(modelQuickDefaults(rows, agent).map(row => row.value)), [rows, agent]);
   const pins = settings.chatModelPins[agent] ?? [];
@@ -1236,8 +1236,8 @@ function onlyTranscriptText(message: any) {
 export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom, onSplit, embed, dockTop, orchDock }: Props) {
   const id = leaf.id, cwd = leaf.cwd || ctx.root, agent = leaf.agent ?? 'claude', agentLabel = agent === 'claude' ? 'Claude Code' : agent === 'codex' ? 'Codex' : agent === 'grok' ? 'Grok Build' : 'Cursor Agent';
   type AgentModels = { models: Record<string, string>; catalog: CatalogModel[] };
-  // A remote device starts from the lists it kept (transport.ts cachedCall); they are the project's, whichever chat asked.
-  const modelsKey = { projectId: ctx.projectId, agent };
+  // A remote device starts from the lists it kept (transport.ts cachedCall); kept per chat, as the chat's account decides what the list holds.
+  const modelsKey = { projectId: ctx.projectId, agent, id }; // a chat's own account decides the list (Mythos only where the account has it), so the kept answer is per chat
   const [agentModels, setAgentModels] = useState<AgentModels>(() => ({ models: {}, catalog: [], ...cached<AgentModels>('chat/models', modelsKey) }));
   const [view, setView] = useState<ChatView>(emptyView), viewRef = useRef(view);
   const visibleRef = useRef(visible); visibleRef.current = visible;
@@ -1579,7 +1579,7 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
   const hintSeen = (name: string) => { if (!ctx.settings.hintsSeen.includes(name)) ctx.onSettingsChange({ ...ctx.settings, hintsSeen: [...ctx.settings.hintsSeen, name] }); };
   const canLoadModels = agent !== 'codex' || (view.ready && view.state.agent === agent);
   // Asked again each time the model picker opens; the same object comes back while the lists did not change (no new render).
-  const loadModels = useCallback(() => cachedCall<AgentModels>('chat/models', { projectId: ctx.projectId, agent, id }, { projectId: ctx.projectId, agent }), [agent, id, ctx.projectId]);
+  const loadModels = useCallback(() => cachedCall<AgentModels>('chat/models', { projectId: ctx.projectId, agent, id }, { projectId: ctx.projectId, agent, id }), [agent, id, ctx.projectId]);
   const refreshModels = () => { if (canLoadModels) void loadModels().then(setAgentModels, () => {}); };
   useEffect(() => {
     // The answer also sets the chat's model list and (Codex) its Effort levels on the server, so the pane still asks once; a remote device
@@ -1588,7 +1588,7 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
     let alive = true;
     // The model list is a file read; the alias answers can take a CLI start. Show the list first so the picker is not stuck on the stand-ins meanwhile.
     // Saving data, the kept lists stand in instead, and the picker asks when it opens.
-    if (agent === 'claude' && !dataSaver) void ctx.call('chat/model-catalog', { agent }).then((result: any) => { if (alive && result?.catalog?.length) setAgentModels(previous => previous.catalog.length ? previous : { ...previous, catalog: result.catalog }); }, () => {});
+    if (agent === 'claude' && !dataSaver) void ctx.call('chat/model-catalog', { agent, ...(id ? { id } : {}) }).then((result: any) => { if (alive && result?.catalog?.length) setAgentModels(previous => previous.catalog.length ? previous : { ...previous, catalog: result.catalog }); }, () => {});
     void loadModels().then(result => { if (alive) setAgentModels(result); }, ctx.fail);
     return () => { alive = false; };
   }, [loadModels, canLoadModels]);

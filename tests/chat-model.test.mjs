@@ -485,6 +485,7 @@ test('Cursor effort, fast and max context stay distinct settings', () => {
   assert.equal(effortLevel('extra-high'), 'xhigh');
   assert.equal(effortLabel('extra-high'), '매우 높음');
   assert.equal(effortLabel('max'), '최대');
+  assert.equal(effortLabel('persistent'), '지속');
   assert.deepEqual(contextEnds({ options: [{ value: '500k' }, { value: '256k' }] }), { off: '256k', on: '500k' });
   assert.equal(contextEnds({ options: [{ value: 'true' }, { value: 'false' }] }), null);
   assert.equal(cursorSettingName({ id: 'context', name: 'Context' }), '컨텍스트');

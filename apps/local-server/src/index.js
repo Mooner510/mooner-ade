@@ -44,7 +44,7 @@ import { cursorConfigDir, forkCursorSession, listCursorSessions } from './cursor
 import { createCursorModelCache } from './cursor-model-cache.js';
 import { pickGrokModelList, readGrokInstalledCatalog } from './grok-models.js';
 import { readSessionStats, sessionFiles, withSubagents } from './chat-stats.js';
-import { chatFolder, openChatSession, listChatSessions, listCommands, collectCommandMetadata, seedChat, seedFromTranscript, resolveModels, probeInit, probeAgentModels, readModelCatalog, refreshModelCatalog, fetchApiModelCatalog } from './chat.js';
+import { chatFolder, openChatSession, listChatSessions, listCommands, collectCommandMetadata, seedChat, seedFromTranscript, resolveModels, probeInit, probeAgentModels, readModelCatalog, readClaudeOrgScope, refreshModelCatalog, fetchApiModelCatalog } from './chat.js';
 import { DEFAULT_K, validMinK } from './chat-idle-compact.js';
 import { resolveTerminalCommand, spawnAgent } from './agent-spawn.js';
 import { readClaudeCache, transcriptOf } from './claude-cache.js';
@@ -1255,6 +1255,18 @@ function applyMcpServers() {
   mcpGateway.sync(agentMcpServerList());
 }
 const agentModelProbes = new Map();
+// Which CLI build a probe would start: the real file behind the first `name` on PATH and its mtime. An update swaps the file (or the symlink target),
+// so the stamp changes and the cached model list is dropped at once instead of waiting out the TTL.
+const MODEL_PROBE_TTL = 5 * 60_000;
+function cliStamp(agent, env) {
+  try {
+    for (const dir of String(env?.PATH ?? process.env.PATH ?? '').split(path.delimiter)) for (const name of process.platform === 'win32' ? [`${agent}.exe`, `${agent}.cmd`] : [agent]) {
+      const file = path.join(dir, name);
+      if (dir && fsSync.existsSync(file)) { const real = fsSync.realpathSync(file); return `${real}:${fsSync.statSync(real).mtimeMs}`; }
+    }
+  } catch {}
+  return '';
+}
 const cursorModels = createCursorModelCache({ file: path.join(dataRoot, 'cursor-models.json') });
 await cursorModels.load();
 const grokModels = createCursorModelCache({ file: path.join(dataRoot, 'grok-models.json') });
@@ -1402,17 +1414,35 @@ async function agentAccountAction(action, input = {}) {
   throw fault('NOT_FOUND', '알 수 없는 요청입니다.', 404);
 }
 // Claude's model list: with an API key the CLI keeps no catalog of its own, so ask the Models API (cached an hour per key); otherwise the CLI's catalog.
+// The list depends on the account: the CLI keeps one catalog file per organization, so it is read for the chat's own account (else the one Settings starts new chats on).
+// Claude's launch environment for one account: the plugin environment plus the account's own config folder (a chat sets that one itself at its start).
+const claudeEnvOf = account => { const launch = launchOf('claude', account); return { ...chatEnv('claude')(account), ...(launch.claudeHome && { CLAUDE_CONFIG_DIR: launch.claudeHome }) }; };
 let apiCatalog = null; // { key, at, promise }
-async function claudeCatalog(refresh = false) {
-  const env = chatEnv('claude')(), apiKey = env.ANTHROPIC_API_KEY ?? process.env.ANTHROPIC_API_KEY;
-  if (!apiKey) return readModelCatalog();
+async function claudeCatalog(refresh = false, account) {
+  const env = claudeEnvOf(account), apiKey = env.ANTHROPIC_API_KEY ?? process.env.ANTHROPIC_API_KEY;
+  const fromCli = async () => readModelCatalog(undefined, await readClaudeOrgScope(env.CLAUDE_CONFIG_DIR ?? process.env.CLAUDE_CONFIG_DIR));
+  if (!apiKey) return fromCli();
   if (!apiCatalog || apiCatalog.key !== apiKey || refresh || Date.now() - apiCatalog.at > 3_600_000) {
     const entry = { key: apiKey, at: Date.now(), promise: fetchApiModelCatalog({ apiKey, baseURL: env.ANTHROPIC_BASE_URL ?? process.env.ANTHROPIC_BASE_URL }) };
     apiCatalog = entry;
     entry.promise.then(list => { if (!list.length && apiCatalog === entry) apiCatalog = null; }); // a failed request is retried next time
   }
   const list = await apiCatalog.promise;
-  return list.length ? list : readModelCatalog();
+  return list.length ? list : fromCli();
+}
+// The CLI only rewrites its catalog while it runs. Asked for an account (a model list is opened), a stale catalog is refreshed by one short CLI start, at most once a minute per config folder.
+const catalogRefreshes = new Map(); // config folder -> { at, promise }
+function refreshClaudeCatalog(account) {
+  const env = claudeEnvOf(account);
+  if (env.ANTHROPIC_API_KEY ?? process.env.ANTHROPIC_API_KEY) return Promise.resolve(null);
+  const key = env.CLAUDE_CONFIG_DIR ?? process.env.CLAUDE_CONFIG_DIR ?? '';
+  let entry = catalogRefreshes.get(key);
+  if (!entry || Date.now() - entry.at > 60_000) {
+    entry = { at: Date.now(), promise: refreshModelCatalog({ env: () => claudeEnvOf(account), waitMs: 20_000 }).then(result => { if (result.status === 'refreshed') modelsProbe = null; return result; }, () => null) };
+    catalogRefreshes.set(key, entry);
+    if (catalogRefreshes.size > 16) catalogRefreshes.delete(catalogRefreshes.keys().next().value);
+  }
+  return entry.promise;
 }
 const cursorModelKeyNow = () => cursorModels.key(pluginEnv().CURSOR_CONFIG_DIR || cursorConfigDir(), agentKeys.signature('cursor'));
 const cursorChatOpen = () => [...projects.values()].some(project => [...project.chats.values()].some(chat => chat.agent === 'cursor'));
@@ -2427,9 +2457,9 @@ async function route(action, input, project, plugin = null) {
           const listed = await grokModelsAnswer(project, input);
           if (listed) return listed;
         }
-        const key = JSON.stringify([agent, workspace.root, pluginEnv().CODEX_HOME ?? '', pluginEnv().CURSOR_CONFIG_DIR ?? '', agentKeys.signature(agent)]);
+        const key = JSON.stringify([agent, workspace.root, pluginEnv().CODEX_HOME ?? '', pluginEnv().CURSOR_CONFIG_DIR ?? '', agentKeys.signature(agent), cliStamp(agent, chatEnv(agent)())]);
         let cached = agentModelProbes.get(key);
-        if (!cached || input.refresh === true || Date.now() - cached.at > 3_600_000) {
+        if (!cached || input.refresh === true || Date.now() - cached.at > MODEL_PROBE_TTL) {
           cached = { at: Date.now(), promise: probeAgentModels({ agent, cwd: workspace.root, env: chatEnv(agent), executableArgs: chatArgs(agent) }) };
           agentModelProbes.set(key, cached);
           cached.promise.catch(() => { if (agentModelProbes.get(key) === cached) agentModelProbes.delete(key); });
@@ -2439,12 +2469,13 @@ async function route(action, input, project, plugin = null) {
         const chat = project.chats.get(input.id); if (chat?.agent === agent) chat.loadCatalog(result.catalog, result.models[''], result.configOptions);
         return result;
       }
-      if (!modelsProbe || modelsProbe.root !== workspace.root || input.refresh === true || Date.now() - modelsProbe.at > 3_600_000) {
-        const entry = { at: Date.now(), root: workspace.root, promise: resolveModels({ env: chatEnv('claude'), cwd: workspace.root, init: () => claudeInit(workspace.root, chatEnv('claude'), input.refresh === true) }).catch(() => ({})) };
+      const account = project.chats.get(input.id)?.accountId?.() ?? undefined, accountKey = String(account ?? '');
+      if (!modelsProbe || modelsProbe.root !== workspace.root || modelsProbe.account !== accountKey || input.refresh === true || Date.now() - modelsProbe.at > 3_600_000) {
+        const entry = { at: Date.now(), root: workspace.root, account: accountKey, promise: resolveModels({ env: () => claudeEnvOf(account), cwd: workspace.root, init: () => claudeInit(workspace.root, () => claudeEnvOf(account), input.refresh === true) }).catch(() => ({})) };
         modelsProbe = entry;
         entry.promise.then(models => { if (!Object.keys(models).length && modelsProbe === entry) modelsProbe = null; }); // a failed probe is retried next time
       }
-      const [probed, catalog] = await Promise.all([modelsProbe.promise, claudeCatalog(input.refresh === true)]);
+      const [probed, catalog] = await Promise.all([modelsProbe.promise, claudeCatalog(input.refresh === true, account)]);
       // An alias the settings don't pin (always the case with an API key in a fresh HOME) is the newest model of its family, so the picker
       // shows "haiku" as that model's row instead of a second, unversioned "Haiku".
       const models = { ...probed };
@@ -2455,7 +2486,9 @@ async function route(action, input, project, plugin = null) {
     // Just the model list (claudeCatalog: the CLI's own, or the Models API with an API key); cheap or cached, so the "more models" window reads it fresh each time it opens.
     case 'chat/model-catalog': {
       if (input.agent && input.agent !== 'claude') return route('chat/models', input, project);
-      return { catalog: await claudeCatalog() };
+      const account = project.chats.get(input.id)?.accountId?.() ?? undefined;
+      await Promise.race([refreshClaudeCatalog(account), new Promise(resolve => setTimeout(resolve, 8000).unref())]); // a stale list is renewed first, but never held up for long
+      return { catalog: await claudeCatalog(false, account) };
     }
     // The agent session ID of a terminal (Claude via its SessionStart hook, Codex via its log); null while unknown (Cursor never reports one).
     case 'terminal/session': return { sessionId: (['claude', 'codex', 'cursor'].includes(input.agent) && await readTerminalSession(project.directory, text(input.id, '터미널 ID', 128), input.agent)) || null };
@@ -3212,8 +3245,7 @@ if (!process.env.NODE_TEST_CONTEXT && process.env.ADE_NO_AGENT_PROBE !== '1') re
 // out of the picker until a chat happens to start the CLI. At start (a little later, so the window opens first) and then hourly, a stale catalog is refreshed by one short CLI start.
 if (!process.env.NODE_TEST_CONTEXT && process.env.ADE_NO_AGENT_PROBE !== '1') {
   const syncClaudeCatalog = async () => {
-    if (chatEnv('claude')().ANTHROPIC_API_KEY ?? process.env.ANTHROPIC_API_KEY) return; // with an API key the list comes from the Models API (claudeCatalog)
-    if ((await refreshModelCatalog({ env: chatEnv('claude') })).status === 'refreshed') modelsProbe = null; // the next chat/models answer reads the new list
+    await refreshClaudeCatalog(undefined); // with an API key nothing is done (the list comes from the Models API); a refreshed catalog drops the cached probe
   };
   setTimeout(() => void syncClaudeCatalog(), 5000).unref();
   setInterval(() => void syncClaudeCatalog(), 3_600_000).unref();
