@@ -128,7 +128,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
   async function readyAccount() {
     if (!accounts) return;
     const ready = await accounts.prepare(meta.account, { configDir: agent === 'claude' ? configDirOf() : codexDirOf(), sessionId: meta.sessionId });
-    if (ready.loginNeeded) throw fault('ACCOUNT_LOGIN_NEEDED', `이 채팅의 기록 폴더(${ready.loginNeeded.source})에서 쓸 로그인이 필요합니다. 계정마다 기록 폴더가 다르면 로그인도 따로 있어야 합니다. 터미널에서 같은 계정으로 한 번 로그인한 뒤 다시 보내세요: CLAUDE_CONFIG_DIR='${ready.loginNeeded.home}' claude auth login`);
+    if (ready.loginNeeded) throw fault('ACCOUNT_LOGIN_NEEDED', `이 계정은 다른 기록 폴더의 채팅이나 터미널이 지금 쓰는 중이라, 이 채팅의 기록 폴더(${ready.loginNeeded.source})에서는 따로 로그인해야 합니다. 그 채팅의 응답이 끝나고 잠시 지난 뒤(또는 닫은 뒤) 다시 보내면 로그인 없이 계정이 옮겨 옵니다. 바로 쓰려면 터미널에서 한 번 로그인하세요: CLAUDE_CONFIG_DIR='${ready.loginNeeded.home}' claude auth login`);
     if (ready.missing) throw fault('ACCOUNT_MISSING', ready.missing === 'locked' ? '키체인이 잠겨 있어 이 채팅의 계정을 읽지 못했습니다. 잠금을 푼 뒤 다시 보내세요.' : '이 채팅의 계정이 삭제되었습니다. 상태바에서 계정을 고른 뒤 다시 보내세요.', 409);
     accountHome = ready.codexHome ?? ready.claudeHome ?? null;
   }
@@ -1417,7 +1417,10 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
   }
   function attach(proc, savedCost) {
     if (agent === 'claude') { procCost = savedCost ?? { last: null, fresh: !meta.sessionId || meta.fork === true || costMoved }; costMoved = false; }
-    child = proc; state.liveTasks = []; taskIds.clear(); taskRuns.clear(); backgroundSnapshot.clear(); foregroundTasks.clear(); subTools.clear(); // a replaced child took its subagents with it
+    child = proc;
+    // The account folder this CLI reads its sessions through must not be relinked to another history folder while it runs (claude-home.js claudeHomeFor).
+    if (agent === 'claude' && accounts?.hold) { const home = accountHome ?? accounts.homeOf?.(meta.account) ?? null; if (home) accounts.hold(home, configDirOf(), proc); }
+    state.liveTasks = []; taskIds.clear(); taskRuns.clear(); backgroundSnapshot.clear(); foregroundTasks.clear(); subTools.clear(); // a replaced child took its subagents with it
     let buffer = '', stderr = '';
     const decoder = new StringDecoder('utf8');
     proc.stdout.on('data', chunk => {

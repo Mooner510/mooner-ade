@@ -1286,8 +1286,22 @@ const claudeStateFile = configDir => {
 };
 // What a chat needs to know about the accounts (chat.js `accounts`). `prepare` runs before every start: the keychain may have been locked at
 // launch, and a Codex ChatGPT account's own CODEX_HOME is brought in line with the chat's history folder (codex-home.js).
+// The running CLIs that use a signed-in Claude account folder, each with the history folder it was started for (claude-home.js claudeHomeFor: a folder is
+// relinked to another history folder only while none of these still reads its sessions through the links). Chats register their process, terminals their pty.
+const claudeHomeHolds = new Map();
+function holdClaudeHome(home, source, alive = () => true) {
+  const hold = { source: path.resolve(source), alive }, set = claudeHomeHolds.get(home) ?? new Set();
+  set.add(hold); claudeHomeHolds.set(home, set);
+  return () => { set.delete(hold); if (!set.size && claudeHomeHolds.get(home) === set) claudeHomeHolds.delete(home); };
+}
+const claudeHomeBusy = async ({ home, source }) => [...claudeHomeHolds.get(home) ?? []].some(hold => hold.source !== path.resolve(source) && hold.alive());
 const chatAccounts = agent => ({
   get: id => agentKeys.get(agent, id),
+  // A chat's running CLI uses `home` for `source`; ends when the process does.
+  hold(home, source, proc) {
+    const release = holdClaudeHome(home, source, () => proc.exitCode === null && !proc.signalCode);
+    proc.once('close', release);
+  },
   // The folder a signed-in Claude account runs in (no side effects), or null for the CLI login and keys.
   homeOf: id => agent === 'claude' ? agentKeys.launch(agent, id).claudeHome ?? null : null,
   legacyId: auth => agentKeys.legacyId(agent, auth),
@@ -1305,8 +1319,8 @@ const chatAccounts = agent => ({
     let claudeHome = launch.claudeHome ?? null;
     if (launch.claudeHome) {
       try {
-        // One account folder per history folder (claude-home.js claudeHomeFor): a chat on another history folder gets a folder of its own, with its own sign-in.
-        const picked = await claudeHomeFor({ home: launch.claudeHome, source: configDir });
+        // The account folder follows the chat's history folder; only while a running CLI still uses it for another one, this chat gets a folder of its own, with its own sign-in.
+        const picked = await claudeHomeFor({ home: launch.claudeHome, source: configDir, busy: claudeHomeBusy });
         claudeHome = picked.home;
         await ensureClaudeHome({ home: picked.home, source: configDir, stateFile: claudeStateFile(configDir) });
         if (picked.derived && !(await readClaudeLogin({ env: { CLAUDE_CONFIG_DIR: picked.home }, strict: true }).catch(() => null)) && !(await readClaudeHomeIdentity(picked.home).catch(() => null))) return { loginNeeded: { home: picked.home, source: configDir } };
@@ -2097,7 +2111,7 @@ async function route(action, input, project, plugin = null) {
         const command = input.agent === undefined ? undefined : [await terminalAgentCommand(project.directory, id, input.agent, input.restoreId, sessionShell.tracked), input.args?.trim()].filter(Boolean).join(' ');
         // A chat handed to the terminal keeps its account: its key or token goes into the terminal's environment, a ChatGPT account its own CODEX_HOME.
         // (A Codex API key needs -c switches the terminal command does not carry; that terminal runs on the CLI login.)
-        let accountEnv = {};
+        let accountEnv = {}, claudeTerminalHold = null;
         if (input.agent !== undefined && typeof input.account === 'string' && input.account !== CLI_ACCOUNT) {
           const launch = agentKeys.launch(input.agent, input.account);
           if (launch.missing) throw fault('ACCOUNT_MISSING', '이 채팅의 계정을 찾지 못했습니다.', 409);
@@ -2108,9 +2122,10 @@ async function route(action, input, project, plugin = null) {
           }
           if (launch.claudeHome) {
             const source = typeof input.configDir === 'string' && path.isAbsolute(input.configDir) ? input.configDir : process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude');
-            const picked = await claudeHomeFor({ home: launch.claudeHome, source });
+            const picked = await claudeHomeFor({ home: launch.claudeHome, source, busy: claudeHomeBusy });
             await ensureClaudeHome({ home: picked.home, source, stateFile: claudeStateFile(source) });
             accountEnv = { ...accountEnv, CLAUDE_CONFIG_DIR: picked.home };
+            claudeTerminalHold = { home: picked.home, source };
           }
         }
         // xterm handles ConEmu's OSC 9;4 progress; an inherited Windows Terminal identity suppresses Claude's reports.
@@ -2118,6 +2133,7 @@ async function route(action, input, project, plugin = null) {
         const native = await runtime.terminal.open({ shell, cwd, args: sessionShell.args, env: { ConEmuANSI: 'ON', WT_SESSION: '', TERM: 'xterm-256color', COLORTERM: 'truecolor', TERM_PROGRAM: 'MoonerADE', ...pluginEnv(), ADE_PANE_ID: id, ADE_PROJECT_ID: project.id, // which pane and project a CLI agent runs in: a plugin's notice names them so its click opens this pane
            ...(typeof input.configDir === 'string' && path.isAbsolute(input.configDir) && input.configDir.length <= 1024 && !input.configDir.includes('\0') && { [input.agent === 'codex' ? 'CODEX_HOME' : input.agent === 'cursor' ? 'CURSOR_CONFIG_DIR' : input.agent === 'grok' ? 'GROK_HOME' : 'CLAUDE_CONFIG_DIR']: input.configDir }), ...accountEnv, ...sessionShell.env }, meta: { projectId: project.id, id, cwd, startedAt: Date.now() } });
         registerTerminal(project, id, native, cwd);
+        if (claudeTerminalHold) native.onExit(holdClaudeHome(claudeTerminalHold.home, claudeTerminalHold.source));
         return { id, ...(command && { command }) };
       } finally { project.openingTerminals--; }
     }

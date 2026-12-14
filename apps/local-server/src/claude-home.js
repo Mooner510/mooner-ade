@@ -14,7 +14,9 @@ import { claudeAccountKey } from './usage-accounts.js';
 //   brought in line at every start: the newer of the two wins, in both directions.
 // Which history folder an account folder belongs to (its absolute path). A folder is made for one (account, history folder) pair and never relinked to another.
 export const SOURCE_MARK = '.ade-source';
-const ownName = name => name === '.credentials.json' || name.startsWith('.claude.json') || name === 'backups' || name === '.ade-account' || name === SOURCE_MARK || name.startsWith('policy-limits.json') || name.startsWith('remote-settings');
+// Every history folder the account folder was linked to (one absolute path per line), so a session made while it pointed elsewhere can still be found.
+export const SOURCES_LOG = '.ade-sources';
+const ownName = name => name === '.credentials.json' || name.startsWith('.claude.json') || name === 'backups' || name === '.ade-account' || name === SOURCE_MARK || name === SOURCES_LOG || name.startsWith('policy-limits.json') || name.startsWith('remote-settings');
 export const isOwnEntry = ownName;
 // Made in the shared folder first, so what Claude Code writes on its first run lands there and not in a folder of the account's own.
 const SHARED_FOLDERS = ['projects', 'sessions', 'session-env', 'shell-snapshots', 'plugins', 'todos', 'file-history'];
@@ -129,11 +131,14 @@ export async function readClaudeHomeIdentity(home) {
 }
 
 const sameFolder = (a, b) => sameTarget(path.resolve(a), path.resolve(b));
-// The account folder a chat on `source` (its history folder) runs in. One account folder serves one history folder: relinking it for another one would hide the
-// first one's sessions from a running chat. So the first history folder an account is used with keeps the account's own folder (`home`), and any other gets a
-// sibling folder (`<home>--<hash of the folder>`) with its own sign-in, linked to that history folder only. Legacy folders without a mark take the folder their
-// links point to now.
-export async function claudeHomeFor({ home, source }) {
+// The account folder a chat on `source` (its history folder) runs in. An account folder is linked to one history folder at a time. A running CLI reads its
+// sessions through those links, so relinking the folder under it would hide its session. Hence:
+//   1. the folder is linked to `source` already: it is used as it is;
+//   2. it is linked to another one, but no running CLI uses it for that one (`busy` says so): it is relinked to `source`, the account moves freely;
+//   3. a running CLI does use it for another history folder: a sibling folder (`<home>--<hash of the folder>`) with its own sign-in, linked to `source` only.
+// Legacy folders without a mark take the folder their links point to now.
+// `busy({ home, source })`: true while a running CLI uses `home` for a history folder other than `source`.
+export async function claudeHomeFor({ home, source, busy = async () => false }) {
   const wanted = path.resolve(source), markFile = path.join(home, SOURCE_MARK);
   let owner = null;
   try { owner = (await fs.readFile(markFile, 'utf8')).trim() || null; } catch { /* no mark yet */ }
@@ -144,22 +149,33 @@ export async function claudeHomeFor({ home, source }) {
     await fs.writeFile(markFile, owner, { mode: 0o600 });
   }
   if (sameFolder(owner, wanted)) return { home, derived: false };
+  if (!(await busy({ home, source: wanted }))) {
+    await rememberSource(home, owner);
+    await fs.writeFile(markFile, wanted, { mode: 0o600 });
+    return { home, derived: false, moved: true };
+  }
   const derived = `${home}--${createHash('sha256').update(wanted).digest('hex').slice(0, 8)}`;
   await fs.mkdir(derived, { recursive: true, mode: 0o700 });
   await fs.writeFile(path.join(derived, SOURCE_MARK), wanted, { mode: 0o600 });
   return { home: derived, derived: true };
+}
+async function rememberSource(home, source) {
+  const file = path.join(home, SOURCES_LOG), known = (await fs.readFile(file, 'utf8').catch(() => '')).split('\n').filter(Boolean);
+  if (!known.some(line => sameFolder(line, source))) await fs.writeFile(file, [...known, path.resolve(source)].join('\n'), { mode: 0o600 });
 }
 // The sibling folders `claudeHomeFor` made for an account (deleting the account removes them too).
 export async function derivedClaudeHomes(home) {
   const base = path.basename(home), parent = path.dirname(home);
   return (await fs.readdir(parent).catch(() => [])).filter(name => name.startsWith(`${base}--`)).map(name => path.join(parent, name));
 }
-// The history folders ADE knows of: each account folder's mark, plus the CLI's default one.
+// The history folders ADE knows of: each account folder's mark and the folders it was linked to before, plus the CLI's default one.
 export async function knownSources(homesRoot, extra = []) {
   const found = new Set(extra.map(dir => path.resolve(dir)));
   for (const name of await fs.readdir(homesRoot).catch(() => [])) {
-    const mark = await fs.readFile(path.join(homesRoot, name, SOURCE_MARK), 'utf8').catch(() => '');
-    if (mark.trim()) found.add(path.resolve(mark.trim()));
+    for (const file of [SOURCE_MARK, SOURCES_LOG]) {
+      const text = await fs.readFile(path.join(homesRoot, name, file), 'utf8').catch(() => '');
+      for (const line of text.split('\n')) if (line.trim()) found.add(path.resolve(line.trim()));
+    }
   }
   return [...found];
 }
