@@ -2521,6 +2521,9 @@ export async function seedFromTranscript({ directory, id, file, sessionId, confi
 
 export { collectCommandMetadata, listCommands, lookupCommandMeta, mergeCommandCatalog, parseCommandFrontmatter, probeInit, probeSlashCommands } from './slash-commands.js';
 
+// { configDir, org } for a Claude config folder: where its catalog lives and which organization's files are its own.
+export async function readClaudeOrgScope(configDir, home = os.homedir()) { return { configDir: configDir || undefined, org: await claudeOrgOf(configDir, home) }; }
+
 // What each alias means comes from the CLI's own catalog (`provider_alias_targets`, fetched with the user's login):
 // { alias: { default, perProvider: { bedrock, vertex, ... } } }. Read from the file, so it costs no CLI start.
 const idLike = value => typeof value === 'string' && /^[\w.-]{1,100}$/.test(value);
@@ -2538,14 +2541,42 @@ async function readCatalogFiles(dir) {
       kept = { size: info.size, mtimeMs: info.mtimeMs, data }; catalogFiles.set(file, kept);
       if (catalogFiles.size > 32) catalogFiles.delete(catalogFiles.keys().next().value);
     }
-    if (kept.data) out.push(kept.data);
+    if (kept.data) { catalogNames.set(kept.data, name); out.push(kept.data); }
   }
   return out;
 }
-export async function readAliasTargets(home = os.homedir()) {
-  const dir = path.join(home, '.claude', 'cache', 'model-catalog');
+// The catalog files are per organization (`<organizationUuid>-<hash>-cc.json`) and every account of this machine writes into the same cache folder (the account
+// homes link to it). Taking "the newest file" mixed the accounts up: an account without Mythos was shown the list of one that has it, and the other way round.
+const catalogNames = new WeakMap();
+const ORG_PREFIX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}-/i;
+const stateOrgs = new Map(); // state file -> { size, mtimeMs, org }
+// The organization a Claude config folder is logged in to (`oauthAccount.organizationUuid` in its .claude.json; the default folder keeps it in ~/.claude.json). null when
+// unknown (an API key or token has no login there), and then the newest catalog applies as before.
+export async function claudeOrgOf(configDir, home = os.homedir()) {
+  const dir = configDir || path.join(home, '.claude'), inside = path.join(dir, '.claude.json');
+  const file = (await fs.stat(inside).catch(() => null)) ? inside : path.resolve(dir) === path.join(home, '.claude') ? path.join(home, '.claude.json') : inside;
+  const info = await fs.stat(file).catch(() => null);
+  if (!info) return null;
+  let kept = stateOrgs.get(file);
+  if (!kept || kept.size !== info.size || kept.mtimeMs !== info.mtimeMs) {
+    let org = null;
+    try { const value = JSON.parse(await fs.readFile(file, 'utf8'))?.oauthAccount?.organizationUuid; if (typeof value === 'string' && /^[0-9a-f-]{36}$/i.test(value)) org = value.toLowerCase(); } catch {}
+    kept = { size: info.size, mtimeMs: info.mtimeMs, org }; stateOrgs.set(file, kept);
+    if (stateOrgs.size > 16) stateOrgs.delete(stateOrgs.keys().next().value);
+  }
+  return kept.org;
+}
+// The catalog files that belong to `scope` ({ configDir, org }): the account's own cache folder first, then the default one. With a known organization only its files count
+// (none at all is an honest "no list yet", never another account's); an unknown organization, or a CLI that no longer names its files by organization, keeps every file.
+async function scopedCatalogFiles(home, { configDir, org } = {}) {
+  const dirs = [...new Set([configDir && path.join(configDir, 'cache', 'model-catalog'), path.join(home, '.claude', 'cache', 'model-catalog')].filter(Boolean))];
+  const files = (await Promise.all(dirs.map(dir => readCatalogFiles(dir)))).flat();
+  if (!org || !files.some(file => ORG_PREFIX.test(catalogNames.get(file) ?? ''))) return files;
+  return files.filter(file => String(file.organizationUuid ?? '').toLowerCase() === org || (catalogNames.get(file) ?? '').toLowerCase().startsWith(`${org}-`));
+}
+export async function readAliasTargets(home = os.homedir(), scope) {
   let best = null;
-  for (const file of await readCatalogFiles(dir)) {
+  for (const file of await scopedCatalogFiles(home, scope)) {
     try {
       const targets = file?.catalog?.config?.provider_alias_targets;
       if (targets && typeof targets === 'object' && Number(file.fetchedAt) > (best?.at ?? 0)) best = { at: Number(file.fetchedAt), targets };
@@ -2568,7 +2599,7 @@ const claudeListPrices = (env, settingsEnv) => {
 // the same answer the command menu uses) name the account's default. An alias nothing resolves is left out; the picker then shows its plain name.
 export async function resolveModels({ env = {}, cwd = os.tmpdir(), home = os.homedir(), init } = {}) {
   const merged = { ...process.env, ...(typeof env === 'function' ? env() : env) };
-  const [targets, layers] = await Promise.all([readAliasTargets(home), readClaudeSettingsLayers(merged.CLAUDE_CONFIG_DIR || path.join(home, '.claude'), cwd)]);
+  const [targets, layers] = await Promise.all([readClaudeOrgScope(merged.CLAUDE_CONFIG_DIR, home).then(scope => readAliasTargets(home, scope)), readClaudeSettingsLayers(merged.CLAUDE_CONFIG_DIR || path.join(home, '.claude'), cwd)]);
   const get = key => merged[key] ?? layers.env[key];
   const provider = claudeProvider(get);
   const target = alias => (provider && targets[alias]?.perProvider[provider]) || targets[alias]?.default;
@@ -2613,9 +2644,9 @@ export async function fetchApiModelCatalog({ apiKey, baseURL, timeoutMs = 10_000
 // file (and no credential) is used. [] when the CLI has no catalog yet or its format changed.
 // The newest catalog file's own clock: when it was fetched and when it goes stale (the CLI fetches a new one when it starts after that, and about hourly while it runs).
 // null when there is no catalog file at all.
-export async function catalogClock(home = os.homedir()) {
+export async function catalogClock(home = os.homedir(), scope) {
   let best = null;
-  for (const file of await readCatalogFiles(path.join(home, '.claude', 'cache', 'model-catalog'))) {
+  for (const file of await scopedCatalogFiles(home, scope)) {
     if (!Array.isArray(file?.catalog?.config?.models)) continue;
     const fetchedAt = Number(file.fetchedAt);
     if (fetchedAt > (best?.fetchedAt ?? 0)) best = { fetchedAt, staleAt: Number(file.staleAt) || 0 };
@@ -2628,7 +2659,9 @@ export async function catalogClock(home = os.homedir()) {
 // to refresh). Resolves { status: 'fresh' | 'missing' | 'refreshed' | 'unchanged' | 'failed' }; never throws.
 export async function refreshModelCatalog({ home = os.homedir(), env = {}, cwd = os.tmpdir(), executable = 'claude', spawnProcess = spawnAgent, now = Date.now, waitMs = 30_000, pollMs = 500 } = {}) {
   try {
-    const before = await catalogClock(home);
+    const scope = await readClaudeOrgScope((typeof env === 'function' ? env() : env)?.CLAUDE_CONFIG_DIR, home);
+    // An account with a known organization but no file of its own yet (its first start, or a login that never ran here) is exactly the one that needs the CLI to write it.
+    const before = await catalogClock(home, scope) ?? (scope.org ? { fetchedAt: 0, staleAt: 0 } : null);
     if (!before) return { status: 'missing' };
     if (before.staleAt > now()) return { status: 'fresh' };
     let proc, ended = false;
@@ -2641,17 +2674,16 @@ export async function refreshModelCatalog({ home = os.homedir(), env = {}, cwd =
     for (const deadline = Date.now() + waitMs; Date.now() < deadline;) {
       await new Promise(resolve => setTimeout(resolve, pollMs));
       const closed = ended;
-      after = await catalogClock(home) ?? before;
+      after = await catalogClock(home, scope) ?? before;
       if (after.fetchedAt > before.fetchedAt || closed) break;
     }
     try { killAgentTree(proc); } catch {}
     return { status: after.fetchedAt > before.fetchedAt ? 'refreshed' : 'unchanged' };
   } catch { return { status: 'failed' }; }
 }
-export async function readModelCatalog(home = os.homedir()) {
-  const dir = path.join(home, '.claude', 'cache', 'model-catalog');
+export async function readModelCatalog(home = os.homedir(), scope) {
   let best = null;
-  for (const file of await readCatalogFiles(dir)) {
+  for (const file of await scopedCatalogFiles(home, scope)) {
     try {
       const models = file?.catalog?.config?.models;
       if (Array.isArray(models) && Number(file.fetchedAt) > (best?.at ?? 0)) best = { at: Number(file.fetchedAt), models };
