@@ -680,15 +680,24 @@ export const Space = memo(function Space(props: Props) {
   return <div ref={box} className="sp" tabIndex={0} aria-label="작업" onMouseDownCapture={keepFocus} onKeyDown={event => keys.current?.(event)}>{size && <ReactFlowProvider><Canvas key={props.orch.id} {...props} size={size} focusBox={focusBox} keys={keys} /></ReactFlowProvider>}</div>;
 });
 
-const VIEW_KEY = 'ade.orch.view';
-export type BoardViewKind = 'space' | 'list';
-export function useBoardView(): [BoardViewKind, (next: BoardViewKind) => void] {
-  const [view, setView] = useState<BoardViewKind>(() => { try { return localStorage.getItem(VIEW_KEY) === 'list' ? 'list' : 'space'; } catch { return 'space'; } });
+const VIEW_KEY = 'ade.orch.view', STAGE_SEEN = 'ade.orch.stage-seen';
+// 'stage': a plugin's view (PluginStage.tsx, plugin API v5); offered only while a plugin provides one, otherwise the canvas stands in for it.
+export type BoardViewKind = 'stage' | 'space' | 'list';
+const readView = (): BoardViewKind => { try { const saved = localStorage.getItem(VIEW_KEY); return saved === 'list' || saved === 'stage' ? saved : 'space'; } catch { return 'space'; } };
+export function useBoardView(stage?: string): [BoardViewKind, (next: BoardViewKind) => void] {
+  const [view, setView] = useState<BoardViewKind>(readView);
   const change = useCallback((next: BoardViewKind) => { setView(next); try { localStorage.setItem(VIEW_KEY, next); } catch { /* 저장이 막히면 다음에 기본 보기로 열린다 */ } }, []);
-  return [view, change];
+  // The first time a stage is there (a plugin just installed), it opens once; from then on the view last chosen stays (the user decided, 2026-12-14).
+  useEffect(() => {
+    if (!stage) return;
+    try { if (localStorage.getItem(STAGE_SEEN)) return; localStorage.setItem(STAGE_SEEN, '1'); } catch { return; }
+    change('stage');
+  }, [stage, change]);
+  return [view === 'stage' && !stage ? 'space' : view, change];
 }
-export function BoardViewSwitch({ view, onChange }: { view: BoardViewKind; onChange(next: BoardViewKind): void }) {
+export function BoardViewSwitch({ view, stage, onChange }: { view: BoardViewKind; stage?: string; onChange(next: BoardViewKind): void }) {
+  const kinds: [BoardViewKind, string][] = [...(stage ? [['stage', stage] as [BoardViewKind, string]] : []), ['space', '스페이스'], ['list', '목록']];
   return <span className="sp-seg" role="group" aria-label="보기">
-    {([['space', '스페이스'], ['list', '목록']] as const).map(([kind, label]) => <button type="button" key={kind} aria-pressed={view === kind} onClick={() => onChange(kind)}>{label}</button>)}
+    {kinds.map(([kind, label]) => <button type="button" key={kind} aria-pressed={view === kind} onClick={() => onChange(kind)}>{label}</button>)}
   </span>;
 }

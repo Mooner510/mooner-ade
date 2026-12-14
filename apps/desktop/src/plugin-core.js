@@ -95,7 +95,7 @@ export function readIcon(folder, manifest) {
 }
 // The files and folder the manifest names must be there (and be a file / a folder, not a link).
 export function checkPluginFiles(folder, manifest) {
-  for (const target of [manifest.main, manifest.mcp?.script, ...(manifest.slashCommands ?? []).map(command => command.prompt)].filter(Boolean)) if (!fs.lstatSync(path.join(folder, target), { throwIfNoEntry: false })?.isFile()) throw fail(`${target} 파일이 없습니다.`);
+  for (const target of [manifest.main, manifest.mcp?.script, manifest.ui?.orchestration?.entry, ...(manifest.slashCommands ?? []).map(command => command.prompt)].filter(Boolean)) if (!fs.lstatSync(path.join(folder, target), { throwIfNoEntry: false })?.isFile()) throw fail(`${target} 파일이 없습니다.`);
   if (manifest.terminal?.bin && !fs.lstatSync(path.join(folder, manifest.terminal.bin), { throwIfNoEntry: false })?.isDirectory()) throw fail(`${manifest.terminal.bin} 폴더가 없습니다.`);
 }
 
@@ -262,7 +262,9 @@ function replaceInstalledFolders(dir, root, id, folders, commit, log) {
 
 export function grantsFor(manifest) {
   return [
-    '별도 프로세스로 실행되며 이 컴퓨터에서 MoonerADE와 같은 권한을 갖습니다.',
+    manifest.main && '별도 프로세스로 실행되며 이 컴퓨터에서 MoonerADE와 같은 권한을 갖습니다.',
+    // API v5: a screen in a sandboxed frame, with no network and nothing but what ADE hands it (apps/local-server/src/orch-stage-frame.js).
+    manifest.ui?.orchestration && `오케스트레이션 화면에 보기(${manifest.ui.orchestration.name})를 더합니다. 이 보기는 격리된 창에서 돌며 네트워크와 파일에 닿지 못하고, 오케스트레이터의 현황만 받습니다.`,
     manifest.terminal && `새로 여는 MoonerADE 터미널에 명령${manifest.terminal.bin ? `(${manifest.terminal.bin} 폴더)` : ''}과 환경 변수${manifest.terminal.envPrefix ? `(${manifest.terminal.envPrefix}*)` : ''}를 추가합니다.`,
     manifest.mcp && `MoonerADE 터미널에서 실행한 Claude Code와 Codex에 MCP 도구(${manifest.mcp.name})를 줍니다. 에이전트가 그 도구를 직접 쓸 수 있습니다.`,
     manifest.workspace && '이 PC의 프로젝트와 터미널을 열고 조작할 수 있습니다.',
@@ -609,6 +611,8 @@ export function createPluginManager({ dir, builtinDir = null, dataRoot, stagingR
     if (!approval) return 'new';
     if (approval.hash !== item.hash || approval.folder !== item.folder) return 'changed';
     if (!store.state.enabled) return 'off';
+    // A screen-only plugin (API v5 without main) has no process: approved and on, its screen is offered.
+    if (!item.manifest.main) return 'ready';
     return hosts.get(item.manifest.id)?.status ?? 'stopped';
   }
   function snapshot() {
@@ -646,6 +650,8 @@ export function createPluginManager({ dir, builtinDir = null, dataRoot, stagingR
           setup: item.manifest?.setup ?? [],
           // The plugin's own history (its changelog.json), newest first; the page shows it as "변경 내역".
           notes: item.notes ?? [],
+          // The view it adds to the orchestration screen (API v5), offered while it is approved and on.
+          orchestration: item.manifest?.ui?.orchestration && eligible(item) ? { name: item.manifest.ui.orchestration.name } : null,
           update: identity && !item.builtin ? updateView(item) : null
         };
       })
@@ -724,7 +730,11 @@ export function createPluginManager({ dir, builtinDir = null, dataRoot, stagingR
     const running = [...hosts.values()].filter(host => host.status === 'running');
     onTerminal({ node: terminalNode, plugins: running.filter(host => host.terminal).map(host => withPrefs(host.terminal)),
       // The chat commands of the running plugins (API v3), for the chat's `/` menu (local server `chat/commands`).
-      slash: running.flatMap(host => (host.item.slash ?? []).map(command => ({ ...command, plugin: host.id }))) });
+      slash: running.flatMap(host => (host.item.slash ?? []).map(command => ({ ...command, plugin: host.id }))),
+      // The orchestration screens of approved plugins that are on (API v5): the server reads their files when a window asks (plugin-ui.js).
+      // They need no running host, so a screen-only plugin is here too.
+      ui: list.filter(item => !item.builtin && item.manifest?.ui?.orchestration && eligible(item))
+        .map(item => ({ id: item.manifest.id, dir: item.dir, hash: item.hash, entry: item.manifest.ui.orchestration.entry, name: item.manifest.ui.orchestration.name })) });
   }
   // Runs the plugin's MCP server once, as the agents would get it, to list its tools. Again only when what would run changes.
   function discoverTools(host, force = false) {
@@ -1118,7 +1128,7 @@ export function createPluginManager({ dir, builtinDir = null, dataRoot, stagingR
       if (!item || !eligible(item) || item.hash !== host.item.hash || item.folder !== host.item.folder) stop(host);
       else host.item = item;
     }
-    for (const item of list) if (eligible(item) && !hosts.has(item.manifest.id)) start(item);
+    for (const item of list) if (eligible(item) && item.manifest.main && !hosts.has(item.manifest.id)) start(item);
     emitTerminal();
     changed();
   }

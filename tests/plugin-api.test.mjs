@@ -107,7 +107,7 @@ test('the packaging stage excludes an inactive API directory and checks bundled 
 test('v2 adds the console tab: manifest, init features, events to the window and requests to the plugin', async t => {
   const real = pluginApi.get(2);
   assert.ok(real, 'v2 is supported');
-  assert.deepEqual(pluginApi.versions, [1, 2, 3, 4]);
+  assert.deepEqual(pluginApi.versions, [1, 2, 3, 4, 5]);
   assert.equal(validManifest({ ...manifest(2), console: true }).console, true);
   assert.equal(validManifest({ ...manifest(1), console: true }).console, undefined, 'v1 never had a console');
   assert.throws(() => validManifest({ ...manifest(2), console: 'yes' }), { code: 'PLUGIN_INVALID' });
@@ -263,6 +263,23 @@ test('the contract lets a remote device undo a turn, read a turn file, work a ch
   assert.deepEqual(keep('agent-accounts/cache-ttl', { cacheTtl: '1h' }), { cacheTtl: '1h' });
   assert.equal(request('agent-accounts/login-start', { projectId: 'p' }), null, 'signing an AI account in stays on the PC');
   assert.deepEqual(result('files/git-status', { states: { a: 'M' } }), { states: { a: 'M' } });
+});
+
+test('v5 adds an orchestration screen: ui.orchestration, main optional, and v4 workspace as it is', () => {
+  const v5 = pluginApi.get(5), v4 = pluginApi.get(4);
+  const id = { id: 'orch-stage', name: '무대', version: '0.1.0', apiVersion: 5 };
+  assert.deepEqual(v5.host.validManifest({ ui: { orchestration: { entry: 'ui/stage.js', name: '무대' } } }, id), { ...id, ui: { orchestration: { entry: 'ui/stage.js', name: '무대' } } });
+  assert.equal(v5.host.validManifest({ main: 'host.js', ui: { orchestration: { entry: 'ui/a/stage.js', name: '무대' } } }, id).main, 'host.js');
+  assert.equal(v5.host.validManifest({ main: 'host.js' }, id).ui, undefined);
+  for (const bad of [{}, { ui: {} }, { ui: { orchestration: { entry: 'stage.js', name: 'x' } } }, { ui: { orchestration: { entry: 'ui/../x.js', name: 'x' } } },
+    { ui: { orchestration: { entry: 'ui/x.html', name: 'x' } } }, { ui: { orchestration: { entry: '/ui/x.js', name: 'x' } } }, { ui: { orchestration: { entry: 'ui/x.js', name: '' } } },
+    { ui: { orchestration: { entry: 'ui/x.js', name: 'x' }, panel: {} } }, { main: 'host.sh', ui: { orchestration: { entry: 'ui/x.js', name: 'x' } } }])
+    assert.throws(() => v5.host.validManifest(bad, id), undefined, JSON.stringify(bad));
+  // v4 never had it: a v4 manifest still needs main and its ui stays unread.
+  assert.throws(() => v4.host.validManifest({ ui: { orchestration: { entry: 'ui/stage.js', name: '무대' } } }, { ...id, apiVersion: 4 }));
+  assert.ok(v5.host.encode({ type: 'init' }, { apiVersions: [1, 2, 3, 4, 5] }).features.includes('ui.orchestration'));
+  assert.equal(v5.workspace.request('sched/list', {}) !== undefined, true);
+  assert.deepEqual(v5.workspace.request('sched/run', { id: 'c1', note: 'n', trigger: 'button' }), v4.workspace.request('sched/run', { id: 'c1', note: 'n', trigger: 'button' }));
 });
 
 test('remote scheduler requests retain their required fields while plugin v4 stays read-and-run only', () => {
