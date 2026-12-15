@@ -3099,8 +3099,12 @@ dialog.plan-modal footer { border-top: 1px solid var(--border); } .plan-actions 
 .icon-btn.stop-task .icon { color: color-mix(in srgb, var(--error) 85%, var(--fg)); }
 .icon-btn.stop-task:hover { background: color-mix(in srgb, var(--error) 16%, transparent); }
 
-/* The drawer floats over the thread (the thread keeps its width) and slides in from the right. The input stays above it, so typing is not covered. */
-.chat-pane[data-drawer] .chat-dock { z-index: 21; }
+/* The drawer floats over the thread (the thread keeps its width) and slides in from the right. */
+/* The drawer is on top of everything in the pane. The input moves into the room left of it, so typing is not covered (down to 360px; a drawer
+   dragged wider than that covers the input's right side). --drawer-w is the drawer's width, set on the pane (and while its edge is dragged). */
+.chat-dock { transition: max-width .34s var(--ease), margin .34s var(--ease); }
+body.resizing .chat-dock { transition: none; }
+.chat-pane[data-drawer] .chat-dock { margin-right: auto; margin-left: max(0px, (100cqw - var(--drawer-w, 0px) - var(--chat-width)) / 2); max-width: max(360px, min(var(--chat-width), 100cqw - var(--drawer-w, 0px))); }
 .chat-agent-drawer { position: absolute; z-index: 20; top: 25px; right: 0; bottom: 0; display: flex; flex-direction: column; background: var(--surface); border-left: 1px solid var(--border); box-shadow: -12px 0 28px rgb(0 0 0 / .28); animation: chat-drawer-in .34s var(--ease) both; }
 .chat-pane[data-embed] .chat-agent-drawer { top: 0; }
 .chat-drawer-resizer { position: absolute; z-index: 2; top: 0; bottom: 0; left: 0; width: 8px; cursor: col-resize; touch-action: none; }
