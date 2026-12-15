@@ -2,7 +2,6 @@ import { createPortal } from 'react-dom';
 import { createContext, memo, useCallback, useContext, useDeferredValue, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode, type TouchEvent as ReactTouchEvent } from 'react';
 import { api, basename, type Leaf } from './api';
 import { SuggestCard } from './orchestration/SuggestCard';
-import { RepeatCard } from './scheduler/RepeatCard';
 import { DiffView, usageHue, type DiffLayoutChoice, type McpTrust, type Settings } from './Editor';
 import { addTrust } from './mcp-trust';
 import { listRoom, placeDonePop } from './popover-place';
@@ -101,9 +100,10 @@ export type ChatCtx = {
 };
 // `embed`: the pane is part of another screen instead of a tab (the orchestration mode, docs/ORCHESTRATOR.md). 'orchestrator': the user talks to the
 // orchestrator here, every turn in full; the tab's own tools (split, close, terminal) are not offered. 'reader': a runner's conversation, read in a
-// drawer of that screen: the whole of it, and nothing to type into (the user talks to a runner in a tab).
+// drawer of that screen: the whole of it, and nothing to type into (the user talks to a runner in a tab). 'issue': the conversation of an issue in the
+// scheduler, with its composer (the person goes on talking to the AI that worked on the issue).
 // `dockTop`: what the embedding screen puts right above the composer (the orchestration mode's "확인 필요" cards).
-type Props = { leaf: Leaf; focused: boolean; zoomed: boolean; visible: boolean; ctx: ChatCtx; onFocus(id: string): void; onZoom(id: string): void; onSplit(id: string, direction: 'row' | 'column'): void; embed?: 'orchestrator' | 'reader'; dockTop?: ReactNode; orchDock?: OrchDock };
+type Props = { leaf: Leaf; focused: boolean; zoomed: boolean; visible: boolean; ctx: ChatCtx; onFocus(id: string): void; onZoom(id: string): void; onSplit(id: string, direction: 'row' | 'column'): void; embed?: 'orchestrator' | 'reader' | 'issue'; dockTop?: ReactNode; orchDock?: OrchDock };
 // `orchDock` (the orchestrator only, 7차 시안 입력 영역): its chips on the status line, the topic the screen shows (named in the placeholder), and what
 // the screen hears: each message sent (the receipt line) and the conversation's last message (the one line that opens the conversation).
 export type { OrchLast } from './chat-last';
@@ -2149,7 +2149,7 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
     const cache = view.state.cache, warning = agent === 'claude' && !busy && !queue.length && !queueSending && !message.startsWith('/') && shown.length && cache ? cacheSendWarning(cache, Date.now(), { cold: ctx.settings.cacheColdWarn, enabled: ctx.settings.cacheSendWarn, minutes: ctx.settings.cacheSendWarnMinutes, working: false }) : undefined;
     if (warning?.tokens) {
       // Right when a cold cache costs something, the question also offers what avoids it next time (only while that is off for this chat).
-      const offer = idleCompactOffer({ agent, tips: ctx.settings.tips && !isRemote, idleCompactOn: view.state.idleCompact?.on });
+      const offer = idleCompactOffer({ agent, tips: ctx.settings.tips && !isRemote && embed !== 'issue', idleCompactOn: view.state.idleCompact?.on });
       const choice = await ctx.pick(cacheSendWarningText(warning), [{ id: 'no', label: '취소' }, { id: 'yes', label: '그래도 보내기', icon: 'send' }, ...(offer ? [{ id: 'idle', label: '보내고, 다음부터 자동 압축', icon: 'compress' as const, detail: '/idlecompact on: 캐시가 식기 전에 이 채팅을 압축해 둡니다' }] : [])]);
       if (choice === 'idle') void ctx.call<IdleCompactInfo>('chat/idlecompact', { id, value: true }).then(result => note(idleCompactNote(result, ctx.settings.idleCompactMinK)), ctx.fail);
       else if (choice !== 'yes') return false;
@@ -2398,7 +2398,7 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
     const edge = edgeHaptic();
     const move = (e: PointerEvent) => {
       const raw = Math.round(startW - (e.clientX - startX)), next = clampDrawerWidth(pane?.getBoundingClientRect().width ?? paneW, raw);
-      edge(next !== raw); if (next !== shown) moved = true; shown = next; drawerLive.current = next; aside.style.width = `${next}px`;
+      edge(next !== raw); if (next !== shown) moved = true; shown = next; drawerLive.current = next; aside.style.width = `${next}px`; pane?.style.setProperty('--drawer-w', `${next}px`);
     };
     const up = () => {
       handle.removeEventListener('pointermove', move); handle.removeEventListener('pointerup', up); handle.removeEventListener('pointercancel', up);
@@ -2497,7 +2497,7 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
   </span>;
   const chatTheme = themeById(ctx.settings.theme);
   const chatDark = ctx.settings.chatDarker && chatTheme.scheme === 'dark' && chatTheme.id !== 'dark' ? chatDarkVars(chatTheme.vars) : undefined;
-  return <ChatUiContext.Provider value={uiBlocks}><SetDiffLayoutContext.Provider value={setDiffLayout}><CwdContext.Provider value={state.cwd ?? ''}><AwaitingContext.Provider value={awaiting}><DeniedContext.Provider value={view.denied ?? NO_DENIED}><AgentsContext.Provider value={agentsValue}><LocalCardsContext.Provider value={localCards}><section ref={paneRef} className={`terminal-pane chat-pane ${focused ? 'focused' : ''}`} data-chat-dark={chatDark ? '' : undefined} data-drawer={drawerAgent ? 'over' : undefined} data-feedback-region="채팅 pane" data-kind="chat" data-embed={embed} data-empty={startScreen || undefined} data-swap={providerSwap || undefined} data-agent={agent} data-agent-state={agentState} style={{ '--chat-font': `${ctx.settings.chatFontSize}px`, '--chat-width': chatWidths[ctx.settings.chatWidth], ...chatDark } as CSSProperties} onMouseDownCapture={() => onFocus(id)} onFocus={() => onFocus(id)}
+  return <ChatUiContext.Provider value={uiBlocks}><SetDiffLayoutContext.Provider value={setDiffLayout}><CwdContext.Provider value={state.cwd ?? ''}><AwaitingContext.Provider value={awaiting}><DeniedContext.Provider value={view.denied ?? NO_DENIED}><AgentsContext.Provider value={agentsValue}><LocalCardsContext.Provider value={localCards}><section ref={paneRef} className={`terminal-pane chat-pane ${focused ? 'focused' : ''}`} data-chat-dark={chatDark ? '' : undefined} data-drawer={drawerAgent ? 'over' : undefined} data-feedback-region="채팅 pane" data-kind="chat" data-embed={embed} data-empty={startScreen || undefined} data-swap={providerSwap || undefined} data-agent={agent} data-agent-state={agentState} style={{ '--chat-font': `${ctx.settings.chatFontSize}px`, '--chat-width': chatWidths[ctx.settings.chatWidth], '--drawer-w': drawerAgent ? `${drawerWidth}px` : undefined, ...chatDark } as CSSProperties} onMouseDownCapture={() => onFocus(id)} onFocus={() => onFocus(id)}
     onDragEnter={event => { if (isFileDrag(event)) { event.preventDefault(); dragDepth.current++; setDropping(true); } }}
     onDragOver={event => { if (isFileDrag(event)) { event.preventDefault(); event.dataTransfer.dropEffect = 'copy'; setDropping(true); } }}
     onDragLeave={event => { if (isFileDrag(event) && --dragDepth.current <= 0) { dragDepth.current = 0; setDropping(false); } }}
@@ -2536,8 +2536,6 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
         {!empty && <ChatStatusRow active={busy} visible={visible} turnStartedAt={state.turnStartedAt} effort={state.effort} tokens={view.thinkingTokens} label={view.reconnecting ? 'Cursor 연결이 잠깐 끊겨 이어서 재시도하는 중…' : view.compacting ? '컨텍스트를 압축하는 중… 대화가 길수록 오래 걸립니다' : activityLabel || (state.configuring ? '설정을 적용하는 중' : '')} />}
         {view.steers.map(item => { const bus = parseBusMessages(item.text), notice = bus ? null : parseAdeNotice(item.text); return notice ? <div className="chat-msg user" key={item.uuid}><UserMessageBubble text={item.text} className="bus"><NoticeCard notice={notice} /></UserMessageBubble></div> : bus ? <div className="chat-msg user" key={item.uuid}><UserMessageBubble text={item.text} className="bus"><BusCards messages={bus} /></UserMessageBubble></div> : <div className="chat-msg user" key={item.uuid}><UserImages previews={item.previews} count={item.images} /><UserMessageBubble text={item.text} className="steer" markdown={false}><small className="chat-steer">{item.held ? heldSteerLabel(item.held) : steerLabel(caps?.cancelSteer !== false, embed === 'orchestrator')}</small><span className="chat-bubble-plain">{item.text}</span></UserMessageBubble></div>; })}
         {handable && !view.state.role && promoting && <SuggestCard projectId={ctx.projectId} chatId={id} onClose={() => setPromoting(false)} report={ctx.fail} />}
-        {/* The repeat card: a command this chat ran again and again, offered as a scheduler Command (scheduler/RepeatCard.tsx). Not in a worktree: a Command runs in the project's folder. */}
-        {!embed && ctx.settings.schedRepeatSuggest && ctx.projectId !== 'tour' && !view.state.role && !worktreeOf(view.state) && can('sched/suggest/check') && <RepeatCard root={ctx.root} items={view.items} results={view.results} idle={!busy && view.ready} call={ctx.call} report={ctx.fail} />}
         {state.error && state.status === 'idle' && !turnError && <ChatErrorAlert message={state.error} recoverable={state.recoverable} recovering={recovering} onRecover={state.recoverable ? recoverSession : undefined} />}
       </div>
     </div>
@@ -2598,7 +2596,7 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
         <div className="chat-input-row">
         <div className={`chat-input-field${commandHead ? ' has-command' : ''}`}>
         {commandHead && <div className="chat-input-mirror" aria-hidden ref={inputMirror}><span className="chat-input-command">{commandHead}</span>{`${text.slice(commandHead.length)} `}</div>}
-        <textarea ref={box} rows={1} value={shownDraft(text)} onScroll={event => { if (inputMirror.current) inputMirror.current.scrollTop = event.currentTarget.scrollTop; }} placeholder={composerPlaceholder({ oneLine, busy, stash: Boolean(stash || stashImages.length), foldIn, agent, modSend: ctx.settings.chatSendKey === 'mod-enter', tips: ctx.settings.tips && !isRemote, turns: turns.length, noKeyboard: noKeyboard(), orchestrator: embed === 'orchestrator', topic: orchDock?.topic }, keyName)} aria-label="메시지 입력" disabled={!view.ready && !openError}
+        <textarea ref={box} rows={1} value={shownDraft(text)} onScroll={event => { if (inputMirror.current) inputMirror.current.scrollTop = event.currentTarget.scrollTop; }} placeholder={composerPlaceholder({ oneLine, busy, stash: Boolean(stash || stashImages.length), foldIn, agent, modSend: ctx.settings.chatSendKey === 'mod-enter', tips: ctx.settings.tips && !isRemote && embed !== 'issue', turns: turns.length, noKeyboard: noKeyboard(), orchestrator: embed === 'orchestrator', topic: orchDock?.topic }, keyName)} aria-label="메시지 입력" disabled={!view.ready && !openError}
           onFocus={() => { if (!autoFocus.current) setCompact(false); }} onBlur={compactLater} onPointerDown={() => setCompact(false)}
           onChange={event => { ctx.keepChatAfterMerge?.(id); const next = shellBang(text) + event.target.value; if (!stash && text.trim().length >= 20 && !event.target.value.trim()) setPicked('keystash'); setText(next); setCaret(event.target.selectionStart + shellBang(next).length); }} onSelect={event => setCaret(event.currentTarget.selectionStart + shellBang(text).length)}
           onPaste={event => { const files = clipboardFiles(event.clipboardData); if (files.some(file => file.type.startsWith('image/'))) { event.preventDefault(); void attach(files); } pasteRefs.onPaste(event); }}

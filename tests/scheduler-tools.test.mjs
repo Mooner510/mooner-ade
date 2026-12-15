@@ -10,7 +10,7 @@ test('every tool maps to its own request and has a schema', () => {
 });
 
 test('an agent can place, move, order and remove quick-run buttons', () => {
-  const placement = { kind: 'command', ref: 'abcdefgh-1', where: 'top' };
+  const placement = { ref: 'abcdefgh-1', where: 'top' };
   assert.deepEqual(requestOf('sched_placement_upsert', { placement, extra: 1 }), { action: 'sched/placement/upsert', input: { placement } });
   assert.deepEqual(requestOf('sched_placement_delete', { id: 'abcdefgh-2' }), { action: 'sched/placement/delete', input: { id: 'abcdefgh-2' } });
   assert.deepEqual(requestOf('sched_placement_reorder', { where: 'top', ids: ['abcdefgh-2'] }), { action: 'sched/placement/reorder', input: { where: 'top', ids: ['abcdefgh-2'] } });
@@ -19,14 +19,15 @@ test('an agent can place, move, order and remove quick-run buttons', () => {
   assert.throws(() => requestOf('sched_nothing', {}), /Unknown tool/);
 });
 
-test('an agent can make, read, change and delete an inline plugin', () => {
-  const plugin = { name: '배포 단추', html: '<b>hi</b>' };
-  assert.deepEqual(requestOf('sched_inline_upsert', { plugin, extra: 1 }), { action: 'sched/inline/upsert', input: { plugin } });
-  assert.deepEqual(requestOf('sched_inline_get', { id: 'abcdefgh-1' }), { action: 'sched/inline/get', input: { id: 'abcdefgh-1' } });
-  assert.deepEqual(requestOf('sched_inline_delete', { id: 'abcdefgh-1' }), { action: 'sched/inline/delete', input: { id: 'abcdefgh-1' } });
-  assert.equal(requestOf('sched_inline_list', {}).action, 'sched/inline/list');
-  assert.equal(requestOf('sched_inline_starter', {}).action, 'sched/inline/starter');
-  assert.match(TOOLS.find(tool => tool.name === 'sched_inline_upsert').description, /window\.ade/);
+test('workflows, issue DBs, issues and drafts each have their tools; what only a person does has none', () => {
+  const names = new Set(TOOLS.map(tool => tool.name));
+  for (const name of ['sched_workflow_upsert', 'sched_workflow_patch', 'sched_run', 'sched_run_log', 'sched_db_create', 'sched_db_view_upsert', 'sched_issue_find', 'sched_issue_save', 'sched_issue_ack', 'sched_issue_draft', 'sched_draft_exec']) assert.ok(names.has(name), name);
+  const actions = new Set(TOOLS.map(tool => tool.action));
+  for (const action of ['sched/ask/answer', 'sched/issue/answer', 'sched/issue/allow-ai', 'sched/issue/move', 'sched/draft/edit', 'sched/draft/revert', 'sched/draft/sent', 'sched/run/seen']) assert.ok(!actions.has(action), action);
+  for (const gone of ['sched_command_upsert', 'sched_jobs', 'sched_inbox', 'sched_inline_upsert']) assert.ok(!names.has(gone), gone);
+  assert.deepEqual(requestOf('sched_run_log', { id: 'abcdefgh-1', runId: 'abcdefgh-2' }).input.view, 'digest', 'a log is a digest unless asked');
+  assert.deepEqual(requestOf('sched_issue_draft', { db: 'abcdefgh-1', issue: 'abcdefgh-2', channel: 'teams', body: 'x' }).action, 'sched/draft/save');
+  assert.match(TOOLS.find(tool => tool.name === 'sched_workflow_upsert').description, /issue\.draft/);
 });
 
 // Every tool reaches the server with all of its fields: the built-in scheduler plugin's allow-list (chat-worktree-routes.js BUILTIN.scheduler) must

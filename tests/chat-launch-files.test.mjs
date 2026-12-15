@@ -136,41 +136,16 @@ test('a chat of the orchestration mode starts every shell command in its own fol
   assert.ok(all.includes(WORKTREE_PROMPT) && all.includes('# Color chips'), 'an ordinary chat is unchanged');
 });
 
-test('a chat with the scheduler tools is told the saved Commands of its project; without them, or as an orchestrator, nothing is added', async t => {
+test('a chat with the scheduler tools gets no scheduler prompt lines and no Bash hook: a runner keeps only its write guard', async t => {
   const scheduler = { name: 'scheduler', command: 'node', args: ['mcp.mjs', '--port', '1'], autoApprove: true };
   const { dataRoot, chatRoot } = await setup(t, [scheduler]);
-  const asked = [];
-  const prepare = chatLaunchFiles(dataRoot, { schedHint: async folders => { asked.push(folders); return folders.includes('/p') ? '# Saved scheduler Commands for this project\n- 검사 (id c1): ./check.sh' : ''; } });
-  const root = await chatRoot('a');
-  const told = await prepare(root, { chatId: 'a', projectId: 'p', agent: 'claude', cwd: '/p/wt', folders: ['/p/wt', '/p'], interactiveUi: true });
-  assert.equal(await readFile(told.promptFile, 'utf8'), `${UI_PROMPT}\n\n# Saved scheduler Commands for this project\n- 검사 (id c1): ./check.sh`);
-  assert.deepEqual(asked, [['/p/wt', '/p']]);
-  assert.equal(await readFile((await prepare(root, { chatId: 'a', projectId: 'p', agent: 'claude', cwd: '/q', interactiveUi: true })).promptFile, 'utf8'), UI_PROMPT, 'another project: nothing added');
-  asked.length = 0;
-  await prepare(root, { chatId: 'a', projectId: 'p', agent: 'claude', cwd: '/p', role: 'orchestrator' });
-  assert.deepEqual(asked, [], 'an orchestrator runs no shells');
-  setAgentMcpServers([]);
-  await prepare(root, { chatId: 'a', projectId: 'p', agent: 'claude', cwd: '/p' });
-  assert.deepEqual(asked, [], 'no scheduler tools, no hint');
-});
-
-test('a chat with the scheduler tools gets the Bash hook that points to a saved Command; a runner keeps only its guard, an orchestrator and a chat without the tools get none', async t => {
-  const scheduler = { name: 'scheduler', command: 'node', args: ['mcp.mjs', '--port', '1'], autoApprove: true };
-  const { dataRoot, chatRoot } = await setup(t, [scheduler]);
-  const sched = join(dataRoot, 'scheduler');
-  const prepare = chatLaunchFiles(dataRoot, { schedRoot: sched });
+  const prepare = chatLaunchFiles(dataRoot);
+  const files = await prepare(await chatRoot('a'), { chatId: 'a', projectId: 'p', agent: 'claude', cwd: '/p', interactiveUi: true });
+  assert.equal(await readFile(files.promptFile, 'utf8'), UI_PROMPT);
   const matchers = async (context, id) => {
-    const files = await prepare(await chatRoot(id), { chatId: id, projectId: 'p', agent: 'claude', cwd: '/p', interactiveUi: true, ...context });
-    return (JSON.parse(await readFile(files.settingsFile, 'utf8')).hooks?.PreToolUse ?? []).map(entry => entry.matcher);
+    const made = await prepare(await chatRoot(id), { chatId: id, projectId: 'p', agent: 'claude', cwd: '/p', interactiveUi: true, ...context });
+    return (JSON.parse(await readFile(made.settingsFile, 'utf8')).hooks?.PreToolUse ?? []).map(entry => entry.matcher);
   };
-  assert.deepEqual(await matchers({}, 'a'), ['Bash']);
-  assert.deepEqual(await matchers({ role: 'runner', guardRoots: ['/p'] }, 'b'), ['Edit|Write|MultiEdit|NotebookEdit'], 'a runner: the write guard only');
-  assert.deepEqual(await matchers({ role: 'orchestrator' }, 'c'), []);
-  assert.deepEqual(await matchers({ guardRoots: ['/p'] }, 'd'), ['Edit|Write|MultiEdit|NotebookEdit', 'Bash'], 'a guard and the Bash hook side by side');
-  setAgentMcpServers([]);
-  assert.deepEqual(await matchers({}, 'e'), [], 'no scheduler tools, no hook');
-  const without = chatLaunchFiles(dataRoot);
-  setAgentMcpServers([scheduler]);
-  const plain = await without(await chatRoot('f'), { chatId: 'f', projectId: 'p', agent: 'claude', cwd: '/p', interactiveUi: true });
-  assert.equal(JSON.parse(await readFile(plain.settingsFile, 'utf8')).hooks, undefined, 'a caller that gives no scheduler folder gets none');
+  assert.deepEqual(await matchers({}, 'b'), []);
+  assert.deepEqual(await matchers({ role: 'runner', guardRoots: ['/p'] }, 'c'), ['Edit|Write|MultiEdit|NotebookEdit']);
 });

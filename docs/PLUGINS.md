@@ -46,7 +46,7 @@ v2는 v1의 모듈을, v3는 v1·v2의 모듈을, v4는 v3의 모듈을, v5는 v
 - **에이전트 버스**(`agent-bus`) — 채팅의 Claude·Codex·Cursor 에이전트가 서로 메시지를 주고받습니다. [AGENT_BUS.md](AGENT_BUS.md) 참고.
 - **ADE 조작**(`ade-control`, API v3) — 채팅의 에이전트가 MCP 도구(`ade_control`)로 MoonerADE를 조작합니다. 아래 [ADE 조작](#ade-조작-ade-control).
 - **오케스트레이터**(`orchestrator`) — 오케스트레이션 모드의 오케스트레이터와 러너가 쓰는 도구를 나릅니다. 도구의 목록과 동작은 로컬 서버가 채팅의 역할로 정합니다. [ORCHESTRATOR.md](ORCHESTRATOR.md) 참고.
-- **스케줄러**(`scheduler`) — 채팅의 에이전트가 스케줄러 Command를 만들고 실행하고 기록을 읽습니다. Bypass 모드는 사용자만 정합니다. [SCHEDULER.md](SCHEDULER.md) 참고.
+- **스케줄러**(`scheduler`) — 채팅의 에이전트가 스케줄러 워크플로를 만들고 실행하고 기록을 읽으며, 이슈 DB의 이슈와 초안을 다룹니다. Bypass 모드와 바깥 실행(Jira, Teams)은 사용자가 정합니다. [SCHEDULER.md](SCHEDULER.md) 참고.
 
 ### ADE 조작 (`ade-control`)
 
@@ -485,7 +485,9 @@ xterm 터미널을 그립니다. 글꼴, 색, 커서 같은 설정은 앱의 터
 
 ### 스케줄러 (API v4)
 
-`workspace` 권한이 있는 v4 플러그인은 사용자의 [스케줄러](SCHEDULER.md) Command를 읽고 실행할 수 있습니다. 만들기, 고치기, 지우기, 스케줄과 버튼은 사용자의 것이라 쓰지 못합니다.
+`workspace` 권한이 있는 v4 플러그인은 사용자의 [스케줄러](SCHEDULER.md) 워크플로를 읽고 실행할 수 있습니다. 만들기, 고치기, 지우기, 스케줄, 버튼, 이슈 DB는 사용자의 것이라 쓰지 못합니다.
+
+스케줄러가 저장하고 실행하는 것은 이제 워크플로뿐이지만, 이 계약은 처음 낸 이름을 그대로 씁니다. 아래의 Command는 워크플로이고(`kind`는 늘 `workflow`), `commandId`는 워크플로 id입니다.
 
 | 요청 | 입력 | 결과 |
 | --- | --- | --- |
@@ -493,12 +495,11 @@ xterm 터미널을 그립니다. 글꼴, 색, 커서 같은 설정은 앱의 터
 | `sched/run` | `id`, `note?` | 시작한 실행. 실행 기록의 계기는 "플러그인" |
 | `sched/stop` | `id`, `runId?` | `{ stopped }` |
 | `sched/runs` | `id`, `limit?` | `{ runs }` 최신 순 |
-| `sched/instances` | `id` | `{ instances }` 지금 실행 중인 것 |
+| `sched/instances` | `id` | `{ instances }` 셸 노드가 켜 둔 프로세스 |
 | `sched/run-log` | `id`, `runId` | `{ run, output }` |
 
-- 이벤트 `{ type: 'sched/changed', commandId, removed? }`가 Command가 바뀌거나 실행이 시작되고 끝날 때 옵니다. 실행 결과 알림의 내용은 오지 않습니다.
+- 이벤트 `{ type: 'sched/changed', commandId, removed? }`가 워크플로가 바뀌거나 실행이 시작되고 끝날 때 옵니다. 실행 결과 알림의 내용은 오지 않습니다.
 - 쿨다운과 연속 실행 규칙은 버튼과 같습니다. 막히면 오류로 답합니다.
-- 사용자가 화면 안에 직접 만드는 [인라인 플러그인](SCHEDULER.md#인라인-플러그인-inlinetsx-서버-inlinejs)은 설치형 플러그인이 아닙니다. 프레임 안의 `window.ade`로 같은 일을 합니다.
 
 ### 오케스트레이션 화면 (`ui.orchestration`, API v5)
 

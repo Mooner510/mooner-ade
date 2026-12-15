@@ -90,22 +90,22 @@ test('what the window is shown: an image, Markdown, a zip with its page, a page 
   assert.equal((await previewArtifact(of('log.txt'))).type, 'none'); // now a link: not the file that was kept
 });
 
-test('a run that prints ADE_ARTIFACT keeps the files; a workflow gathers its steps\' files; the notice names them', { skip: !posix }, async t => {
+test('a node that prints ADE_ARTIFACT adds the files to its run; a path outside the home or work folder does not count', { skip: !posix }, async t => {
   const { root, home, work } = setup(t);
-  const store = createSchedulerStore({ root: path.join(root, 'data') }), notices = [];
-  const host = { home: () => home, shell: () => ({ id: '/bin/sh', path: '/bin/sh' }), env: () => process.env, changed: () => {}, notify: notice => notices.push(notice) };
+  const store = createSchedulerStore({ root: path.join(root, 'data') });
+  const host = { home: () => home, shell: () => ({ id: '/bin/sh', path: '/bin/sh' }), env: () => process.env, changed: () => {}, notify: () => {} };
   const executor = createExecutor({ store, host, pollMs: 20 });
   t.after(() => executor.shutdown());
   writeFileSync(path.join(work, 'a.zip'), makeZip([{ name: 'main.html', data: 'x' }]));
-  const make = await store.upsert({ kind: 'shell', name: 'make', notify: { success: true, failure: true }, shell: { source: 'inline', script: 'echo built\necho "ADE_ARTIFACT: a.zip"\necho "ADE_ARTIFACT: /etc/hosts"', cwd: work }, once: { concurrent: true } });
-  const ended = async command => { const started = await executor.start(command.id); return until(async () => { const item = await store.run(command.id, started.id); return item?.status !== 'running' && item; }); };
-  const run = await ended(make);
-  assert.deepEqual(run.artifacts.map(item => [item.name, item.kind]), [['a.zip', 'zip']]); // /etc/hosts is outside what a run may attach
-  await until(() => notices.length); // the notice goes out right after the run reads as ended
-  assert.match(notices.at(-1).body, /산출물 a\.zip/);
-  const flow = await store.upsert({ kind: 'workflow', name: 'flow', once: { concurrent: true }, workflow: { nodes: [{ id: 's', type: 'start' }, { id: 'm', type: 'command', name: 'make', commandId: make.id }], edges: [{ from: 's', to: 'm' }] } });
-  const gathered = await ended(flow);
-  assert.deepEqual(gathered.artifacts.map(item => item.name), ['a.zip']);
+  const flow = await store.upsert({ name: 'make', scope: { type: 'global' }, nodes: [
+    { id: 's', type: 'start' },
+    { id: 'm', type: 'shell', name: 'make', script: 'echo built\necho "ADE_ARTIFACT: a.zip"\necho "ADE_ARTIFACT: /etc/hosts"', cwd: work },
+    { id: 'n', type: 'shell', name: 'again', script: 'echo "ADE_ARTIFACT: a.zip"', cwd: work }
+  ], edges: [{ from: 's', to: 'm' }, { from: 'm', to: 'n' }] });
+  const started = await executor.start(flow.id);
+  const run = await until(async () => { const item = await store.run(flow.id, started.id); return item?.status !== 'running' && item; });
+  assert.equal(run.status, 'done', run.error);
+  assert.deepEqual(run.artifacts.map(item => [item.name, item.kind]), [['a.zip', 'zip']]); // once, and /etc/hosts is outside what a run may attach
 });
 
 test('a page preview does not read symlinked resources outside its folder', { skip: !posix }, async t => {

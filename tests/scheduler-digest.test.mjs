@@ -50,9 +50,9 @@ test('tail and grep views', () => {
 });
 
 test('a brief run keeps how it ended and the workflow nodes', () => {
-  assert.deepEqual(briefRun({ id: 'r1', status: 'failed', exitCode: 2, startedAt: 1000, endedAt: 4250, chat: { root: '/x' }, error: '', nodes: { a: { status: 'done', count: 1 }, b: { status: 'failed', count: 3 }, c: {} } }),
-    { id: 'r1', status: 'failed', exitCode: 2, seconds: 3.3, nodes: { a: 'done', b: 'failed ×3' } });
-  assert.deepEqual(briefRun({ id: 'r2', commandId: 'c', trigger: 'agent', status: 'running', startedAt: 1000 }, 6000), { id: 'r2', status: 'running', seconds: 5 });
+  assert.deepEqual(briefRun({ id: 'r1', status: 'failed', startedAt: 1000, endedAt: 4250, chat: { root: '/x' }, error: '', nodes: { a: { status: 'done', count: 1 }, b: { status: 'failed', count: 3 }, c: {} } }),
+    { id: 'r1', status: 'failed', seconds: 3.3, nodes: { a: 'done', b: 'failed ×3' } });
+  assert.deepEqual(briefRun({ id: 'r2', workflowId: 'w', trigger: 'agent', status: 'running', startedAt: 1000 }, 6000), { id: 'r2', status: 'running', seconds: 5 });
 });
 
 test('neighbouring lines that differ only in numbers fold, a problem among them stays', () => {

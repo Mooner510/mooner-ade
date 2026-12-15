@@ -94,7 +94,7 @@ async function start({ storage }) {
   httpServer = await listenMcpHttp({ definition, token: link.token, port: link.httpPort, ask: ({ name, arguments: args }) => call(name, args) });
   link.httpPort = httpServer.address().port;
   toApp({ type: 'storage', value: { link: { port: link.port, httpPort: link.httpPort, token: link.token } } });
-  toApp({ type: 'view', view: { status: { tone: 'ok', text: '실행 중' }, info: [{ label: '사용법', value: '채팅의 에이전트에게 "매일 9시에 백업 스크립트 돌리는 Command 만들어 줘"처럼 말하세요. Bypass 모드는 사용자만 고를 수 있습니다.' }] } });
+  toApp({ type: 'view', view: { status: { tone: 'ok', text: '실행 중' }, info: [{ label: '사용법', value: '채팅의 AI 에이전트에게 "매일 9시에 백업 스크립트를 돌리는 워크플로 만들어 줘"처럼 말하세요. Bypass 모드는 사용자만 고를 수 있습니다.' }] } });
   toApp({ type: 'terminal', mcpArgs: ['--port', String(link.port), '--token', link.token], mcpHttp: { port: link.httpPort, token: link.token }, autoApprove: true });
   toApp({ type: 'ready' });
 }

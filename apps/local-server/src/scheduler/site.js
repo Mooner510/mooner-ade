@@ -54,6 +54,13 @@ async function sourceOf(artifact, entry) {
     const find = name => [name, name.normalize('NFC'), name.normalize('NFD')].find(item => zip.has(item));
     return { page, read: async name => { const found = find(name); return found ? zip.read(found) : null; } };
   }
+  // A folder: the page named by `entry` (relative), served with the files around it inside the folder.
+  if (artifact.kind === 'dir') {
+    const clean = String(entry ?? '');
+    if (!clean || clean.split('/').some(part => part === '..' || part.startsWith('.')) || !/\.html?$/i.test(clean)) throw new Error('열 화면을 찾을 수 없습니다.');
+    const root = artifact.path;
+    return { page: clean, read: async name => { const full = path.join(root, name); if (!inside(root, full) || !plain(root, full)) return null; const real = await realOr(full); if (!real || !inside(root, real) || !plain(root, real)) return null; const info = await fs.stat(real).catch(() => null); return info?.isFile() ? fs.readFile(real).catch(() => null) : null; } };
+  }
   if (artifact.kind !== 'html') throw new Error('화면으로 열 수 있는 파일이 아닙니다.');
   const dir = path.dirname(artifact.path), page = path.basename(artifact.path);
   return {

@@ -22,9 +22,9 @@ test('a notice in the hours is held, the end sends one that counts them; outside
   const clock = { at: local(23) }, sent = [], timers = [];
   const quiet = createQuiet({ send: (notice, info) => sent.push({ ...notice, ...info }), now: () => clock.at, setTimer: (fn, ms) => { const timer = { fn, ms }; timers.push(timer); return timer; }, clearTimer: timer => { timer.cleared = true; } });
   quiet.configure({ on: true, from: '22:00', to: '08:00' });
-  assert.equal(quiet.notify({ title: '조사', status: 'attention', commandId: 'a' }), true);
-  assert.equal(quiet.notify({ title: '빌드', status: 'failed', commandId: 'b' }), true);
-  assert.equal(quiet.notify({ title: '백업', status: 'done', commandId: 'c' }), true);
+  assert.equal(quiet.notify({ title: '조사', status: 'attention', workflowId: 'a' }), true);
+  assert.equal(quiet.notify({ title: '빌드', status: 'failed', workflowId: 'b' }), true);
+  assert.equal(quiet.notify({ title: '백업', status: 'done', workflowId: 'c' }), true);
   assert.equal(sent.length, 0); assert.equal(quiet.held(), 3);
   const live = timers.filter(timer => !timer.cleared).at(-1);
   assert.equal(live.ms, 9 * 3600_000);

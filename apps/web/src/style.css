@@ -944,10 +944,10 @@ body:has(dialog.settings-modal.bar-live) .app > .statusbar { color: var(--fg); b
 .setting-control .accent-choices button[aria-checked=true] { box-shadow: 0 0 0 2px var(--overlay), 0 0 0 4px var(--swatch); }
 .setting-control .range-value { min-width: 26px; text-align: right; color: var(--muted); font-variant-numeric: tabular-nums; }
 .setting-control input[type=text], .setting-control input[type=password] { width: 220px; }
-.setting-control input[type=checkbox], .plugins input[role=switch], .clip-menu input[role=switch] { appearance: none; flex: none; width: 34px; height: 20px; margin: 0; padding: 0; border-radius: 10px; position: relative; cursor: pointer; background: var(--border-strong); border: 0; transition: background .12s; }
-.setting-control input[type=checkbox]::after, .plugins input[role=switch]::after, .clip-menu input[role=switch]::after { content: ''; position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: 50%; background: #fff; transition: transform .12s; }
-.setting-control input[type=checkbox]:checked, .plugins input[role=switch]:checked, .clip-menu input[role=switch]:checked { background: var(--accent); }
-.setting-control input[type=checkbox]:checked::after, .plugins input[role=switch]:checked::after, .clip-menu input[role=switch]:checked::after { transform: translateX(14px); }
+.setting-control input[type=checkbox], .plugins input[role=switch], .clip-menu input[role=switch], .sched-setting input[role=switch] { appearance: none; flex: none; width: 34px; height: 20px; margin: 0; padding: 0; border-radius: 10px; position: relative; cursor: pointer; background: var(--border-strong); border: 0; transition: background .12s; }
+.setting-control input[type=checkbox]::after, .plugins input[role=switch]::after, .clip-menu input[role=switch]::after, .sched-setting input[role=switch]::after { content: ''; position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: 50%; background: #fff; transition: transform .12s; }
+.setting-control input[type=checkbox]:checked, .plugins input[role=switch]:checked, .clip-menu input[role=switch]:checked, .sched-setting input[role=switch]:checked { background: var(--accent); }
+.setting-control input[type=checkbox]:checked::after, .plugins input[role=switch]:checked::after, .clip-menu input[role=switch]:checked::after, .sched-setting input[role=switch]:checked::after { transform: translateX(14px); }
 .plugins input[role=switch]:disabled, .clip-menu input[role=switch]:disabled { cursor: default; opacity: .5; }
 .plugins input[role=switch]:focus-visible { outline: 1px solid var(--focus); outline-offset: 2px; }
 .setting-note { color: var(--muted); margin: 6px 0 0; padding-left: 10px; border-left: 2px solid var(--border-strong); font-size: 12px; }
@@ -3099,8 +3099,12 @@ dialog.plan-modal footer { border-top: 1px solid var(--border); } .plan-actions 
 .icon-btn.stop-task .icon { color: color-mix(in srgb, var(--error) 85%, var(--fg)); }
 .icon-btn.stop-task:hover { background: color-mix(in srgb, var(--error) 16%, transparent); }
 
-/* The drawer floats over the thread (the thread keeps its width) and slides in from the right. The input stays above it, so typing is not covered. */
-.chat-pane[data-drawer] .chat-dock { z-index: 21; }
+/* The drawer floats over the thread (the thread keeps its width) and slides in from the right. */
+/* The drawer is on top of everything in the pane. The input moves into the room left of it, so typing is not covered (down to 360px; a drawer
+   dragged wider than that covers the input's right side). --drawer-w is the drawer's width, set on the pane (and while its edge is dragged). */
+.chat-dock { transition: max-width .34s var(--ease), margin .34s var(--ease); }
+body.resizing .chat-dock { transition: none; }
+.chat-pane[data-drawer] .chat-dock { margin-right: auto; margin-left: max(0px, (100cqw - var(--drawer-w, 0px) - var(--chat-width)) / 2); max-width: max(360px, min(var(--chat-width), 100cqw - var(--drawer-w, 0px))); }
 .chat-agent-drawer { position: absolute; z-index: 20; top: 25px; right: 0; bottom: 0; display: flex; flex-direction: column; background: var(--surface); border-left: 1px solid var(--border); box-shadow: -12px 0 28px rgb(0 0 0 / .28); animation: chat-drawer-in .34s var(--ease) both; }
 .chat-pane[data-embed] .chat-agent-drawer { top: 0; }
 .chat-drawer-resizer { position: absolute; z-index: 2; top: 0; bottom: 0; left: 0; width: 8px; cursor: col-resize; touch-action: none; }

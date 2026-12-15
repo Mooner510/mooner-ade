@@ -22,11 +22,12 @@ execFileSync('zip', ['-qr', path.join(dir, '[12월16일]와다다원정대_UI개
 fs.writeFileSync(path.join(dir, '미리보기.html'), '<!doctype html><meta charset=utf-8><body>미리보기');
 fs.mkdirSync(path.join(dir, '폴더산출물'));
 const zipPath = path.join(dir, '[12월16일]와다다원정대_UI개발.zip');
-const made = await call('sched/command/upsert', { command: { kind: 'shell', name, scope: { type: 'global' }, shell: { source: 'inline', script: 'echo ADE_ARTIFACT: 미리보기.html\necho "ADE_ARTIFACT: [12월16일]와다다원정대_UI개발.zip"\necho ADE_ARTIFACT: 폴더산출물', cwd: dir }, once: { concurrent: true } } });
-if (!made?.command) throw new Error(JSON.stringify(made));
-const id = made.command.id, appMode = (await call('settings/get'))?.settings?.appMode ?? 'ade';
+const made = await call('sched/workflow/upsert', { workflow: { name, scope: { type: 'global' }, settings: { concurrent: true }, nodes: [{ id: 'start', type: 'start', x: 0, y: 0 }, { id: 's', type: 'shell', name: 'make', script: 'echo ADE_ARTIFACT: 미리보기.html\necho "ADE_ARTIFACT: [12월16일]와다다원정대_UI개발.zip"\necho ADE_ARTIFACT: 폴더산출물', cwd: dir, x: 220, y: 0 }, { id: 'end', type: 'finish', status: 'success', x: 440, y: 0 }], edges: [{ id: 'e1', from: 'start', to: 's' }, { id: 'e2', from: 's', to: 'end' }] } });
+if (!made?.workflow) throw new Error(JSON.stringify(made));
+const id = made.workflow.id, appMode = (await call('settings/get'))?.settings?.appMode ?? 'ade';
 const openRun = async () => {
   await c.ev(`[...document.querySelectorAll('.sched-list-row')].find(e => e.title.startsWith(${JSON.stringify(name)})).click(); return true`);
+  await press('.sched-tabs [role=tab]', '기록');
   await waitFor(`document.querySelector('.sched-runs li button')`);
   await press('.sched-runs li button');
   return waitFor(`document.querySelectorAll('.sched-artifacts li').length === 3`);
@@ -73,7 +74,7 @@ try {
   check('D10 the window raised no error', c.problems.filter(item => !/favicon/.test(item)), []);
 } finally {
   await c.ev(`delete window.adeDesktop; return true`).catch(() => {});
-  await call('sched/command/delete', { id }).catch(() => {});
+  await call('sched/workflow/delete', { id }).catch(() => {});
   await call('settings/set', { settings: { appMode } }).catch(() => {});
   fs.rmSync(dir, { recursive: true, force: true });
 }

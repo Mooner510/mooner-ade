@@ -1,4 +1,4 @@
-// Where a Command's quick-run control (or an inline plugin) is placed (docs/SCHEDULER.md "빠른 실행"): a bar, the sidebar, the chat composer, a pane
+// Where a workflow's quick-run button is placed (docs/SCHEDULER.md "빠른 실행"): a bar, the sidebar, the chat composer, a pane
 // header, the button board or a floating widget. Kept in `placements.json`, outside the settings (their size limit), and the same on every device.
 import { randomUUID } from 'node:crypto';
 import { fault } from '../files.js';
@@ -17,22 +17,21 @@ const ID = /^[A-Za-z0-9-]{8,64}$/;
 const bad = message => fault('BAD_INPUT', message, 400);
 const int = (value, min, max, fallback) => Number.isFinite(value) ? Math.min(max, Math.max(min, Math.round(value))) : fallback;
 
-// `input`: { id?, kind: 'command' | 'inline', ref, where, order?, corner?, x?, y?, w?, h?, folded? }; `previous` keeps what the input leaves out.
+// `input`: { id?, ref (the workflow's id), where, order?, corner?, x?, y?, w?, h?, folded? }; `previous` keeps what the input leaves out.
 export function cleanPlacement(input, { previous = null, newId = randomUUID } = {}) {
   const value = { ...previous, ...(input && typeof input === 'object' ? input : {}) };
-  const kind = value.kind ?? 'command';
-  if (kind !== 'command' && kind !== 'inline') throw bad('kind는 command나 inline입니다.');
-  if (typeof value.ref !== 'string' || !ID.test(value.ref)) throw bad('놓을 Command나 인라인 플러그인의 id가 없습니다.');
+  const kind = 'workflow';
+  if (typeof value.ref !== 'string' || !ID.test(value.ref)) throw bad('놓을 워크플로의 id가 없습니다.');
   if (!WHERE.includes(value.where)) throw bad(`where는 ${WHERE.join(', ')} 중 하나입니다.`);
-  if (previous && (previous.kind !== kind || previous.ref !== value.ref)) throw bad('놓인 대상은 바꿀 수 없습니다. 지우고 다시 놓으세요.');
+  if (previous && previous.ref !== value.ref) throw bad('놓인 대상은 바꿀 수 없습니다. 지우고 다시 놓으세요.');
   const placement = { id: previous?.id ?? (typeof value.id === 'string' && ID.test(value.id) ? value.id : newId()), kind, ref: value.ref, where: value.where, order: int(value.order, 0, 1e6, 0) };
   // One saved before corners counts from the top left, as it always did.
   if (value.where === 'widget') Object.assign(placement, {
     corner: CORNERS.includes(value.corner) ? value.corner : CORNERS.includes(previous?.corner) ? previous.corner : previous || Number.isFinite(value.x) || Number.isFinite(value.y) ? 'tl' : 'tr',
     x: int(value.x, 0, 10000, 16), y: int(value.y, 0, 10000, 96),
-    w: int(value.w, WIDGET.minW, WIDGET.maxW, kind === 'inline' ? 320 : 220), h: int(value.h, WIDGET.minH, WIDGET.maxH, kind === 'inline' ? 200 : 104),
+    w: int(value.w, WIDGET.minW, WIDGET.maxW, 220), h: int(value.h, WIDGET.minH, WIDGET.maxH, 104),
     folded: value.folded === true
   });
-  if (value.where === 'board') Object.assign(placement, { w: int(value.w, 1, TILE.maxW, kind === 'inline' ? 2 : 1), h: int(value.h, 1, TILE.maxH, 1) });
+  if (value.where === 'board') Object.assign(placement, { w: int(value.w, 1, TILE.maxW, 1), h: int(value.h, 1, TILE.maxH, 1) });
   return placement;
 }

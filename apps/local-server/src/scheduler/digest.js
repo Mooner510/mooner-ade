@@ -1,6 +1,6 @@
 // What an agent reads of a run instead of its whole output (docs/SCHEDULER.md "에이전트가 읽는 요약"): the lines that tell why it failed, with a
 // little context, and the last lines. A build log of thousands of lines comes back as a few dozen, so the agent's context keeps only what matters.
-import { plainText } from './workflow.js';
+import { plainText } from './template.js';
 
 export const DIGEST_LIMITS = { tail: 200, chars: 12_000, context: 5 };
 const GREP_LIMITS = { pattern: 200, line: 2000 };
@@ -78,14 +78,15 @@ export function digestOutput(text, { view = 'digest', status = '', lines: tailCo
   return { ...base, view: 'digest', text: `${shown}\n── 마지막 ${lines.length - tailFrom}줄 ──\n${tailText}` };
 }
 
-// A run as an agent needs it: how it ended and why, without the window's bookkeeping (the agent knows the Command it asked about; seconds, not timestamps).
-const RUN_FIELDS = ['id', 'status', 'note', 'exitCode', 'error', 'reason', 'lastLine', 'answer', 'restarts'];
+// A run as an agent needs it: how it ended and why, without the window's bookkeeping (the agent knows the workflow it asked about; seconds, not timestamps).
+const RUN_FIELDS = ['id', 'status', 'note', 'error', 'reason', 'message', 'lastLine', 'issue'];
 export function briefRun(run, now = Date.now()) {
   if (!run) return null;
   const out = Object.fromEntries(RUN_FIELDS.filter(key => run[key] !== undefined && run[key] !== null && run[key] !== '').map(key => [key, run[key]]));
   if (run.startedAt) out.seconds = Math.round(((run.endedAt ?? now) - run.startedAt) / 100) / 10;
   // A workflow's nodes (id -> state): which ones ran and how each ended.
-  if (run.nodes && typeof run.nodes === 'object') out.nodes = Object.fromEntries(Object.entries(run.nodes).filter(([, node]) => node?.status).map(([id, node]) => [id, node.count > 1 ? `${node.status} ×${node.count}` : node.status]));
+  if (run.nodes && typeof run.nodes === 'object') out.nodes = Object.fromEntries(Object.entries(run.nodes).filter(([, node]) => node?.status).map(([id, node]) => [id, `${node.status}${node.count > 1 ? ` ×${node.count}` : ''}${node.error ? `: ${node.error}` : ''}${node.waiting ? ' (답 기다림)' : ''}`]));
+  if (run.failure) out.failure = { node: run.failure.node, nodeId: run.failure.nodeId, error: run.failure.error };
   // The files the run made (their paths), for an agent that wants to look at them.
   if (Array.isArray(run.artifacts) && run.artifacts.length) out.artifacts = run.artifacts.map(item => item.path);
   return out;

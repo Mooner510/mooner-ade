@@ -1,34 +1,40 @@
-// What a scheduler Command is (docs/SCHEDULER.md), checked the same way whoever saves it: the window, a remote device, an agent's MCP tool, a plugin.
-// `clean(input, { by, previous })` returns the stored shape or throws INVALID_INPUT with a message the editor shows as it is.
-//   kinds:
-//     shell    a script run once (inline text or a script file), its output kept as the run's log, or typed into a terminal tab
-//     service  a script that keeps running until it is turned off (an ssh port forward), any number of instances when `multi`
-//     ade      steps that call ADE's own tools (ade_control, agent_bus) or a plugin's MCP tools, without an AI
-//     chat     an AI chat that gets a fixed prompt: provider, model, effort, mode, account, folder, session, noSubagents
-//     workflow a graph of other Commands, waits, branches and joins (workflow.js)
-//   once:   for every kind but service: whether a run may start while another still runs, and the cooldown from a run's start
-//   notify: OS (and phone) notice when a run ends well or badly, and when an AI chat run's result asks the person something
-//   job:    { auto, autoSince } for every kind but service: a Job card that names this Command (its jobType) starts it by itself
-// Bypass (every tool call allowed without asking) is the user's own choice: an agent may neither save it nor change a Command that has it.
+// What a scheduler workflow is (docs/SCHEDULER.md): the one thing the scheduler keeps and runs. A button, a schedule, an issue event, an agent's tool
+// all start a workflow; inside it, nodes do the work. `cleanWorkflow(input, { by, previous })` returns the stored shape or throws INVALID_INPUT with
+// a message the editor shows as it is, whoever saves it: the window, a remote device, an agent's MCP tool.
+//   event    start (exactly one: every run begins here), failure (at most one: an error anywhere stops every path and goes on from here)
+//   action   ai (an instruction to an AI: a session opened by tag, or a new one for this node), shell (a script in a chosen shell; "keep running"
+//            leaves it on and goes on), ade (one MCP tool call)          — these are what the UI calls a node that "does" something
+//   control  branch, loop (each item / n times / while), wait, ask (stops the run until a person answers), notify, set, join, finish
+//   AI       session (opens an AI chat under a tag that later AI nodes send to; may be kept for the next run)
+//   issue    issue.find, issue.save, issue.remove, issue.note, issue.ask, issue.draft (on an issue DB that exists; issues.js)
+// A node fails the run (or goes to the failure node) when it fails after its retries; there are no failure handles. To act on a result, branch on it.
+// Bypass (every tool call allowed without asking) is the user's own choice: an agent may neither save it nor change or delete a workflow that has it.
 import path from 'node:path';
 import { fault } from '../files.js';
-import { cleanWorkflow } from './workflow.js';
 import { josa } from './josa.js';
-import { userRegex } from './conditions.js';
+import { cleanCondition, conditionNodes } from './conditions.js';
+import { ASSIGN_OPS, checkTemplate, templateNodes } from './template.js';
 
-export const KINDS = ['shell', 'service', 'ade', 'chat', 'workflow'];
-export const ONCE_KINDS = ['shell', 'ade', 'chat', 'workflow'];
 export const AGENTS = ['claude', 'codex', 'cursor'];
 export const MODES = ['plan', 'ask', 'auto', 'bypass'];
 export const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
-// An AI chat Command's whole-turn limit when it does not set one (minutes).
-export const CHAT_TIMEOUT_MIN = 30;
-export const BUILTIN_SERVERS = ['ade_control', 'agent_bus'];
-export const LIMITS = { commands: 200, steps: 30, env: 40, args: 40, script: 100_000, prompt: 50_000, name: 60, text: 300, notes: 4000, depth: 8 };
-const ID = /^[A-Za-z0-9-]{8,64}$/;
+export const SHELLS = ['', 'bash', 'zsh', 'sh', 'pwsh', 'powershell', 'cmd'];
+export const EVENTS = ['start', 'failure'];
+export const ACTIONS = ['ai', 'shell', 'ade', 'session'];
+export const CONTROLS = ['branch', 'loop', 'wait', 'ask', 'notify', 'set', 'join', 'finish'];
+export const ISSUE_NODES = ['issue.find', 'issue.save', 'issue.remove', 'issue.note', 'issue.ask', 'issue.draft'];
+export const NODE_TYPES = [...EVENTS, ...ACTIONS, ...CONTROLS, ...ISSUE_NODES];
+// Nodes that do work: they may be retried and named, and their result is ${nodes.<name>...}.
+export const WORKING = ['ai', 'shell', 'ade', 'session', ...ISSUE_NODES];
+export const ISSUE_EVENTS = ['created', 'status', 'answered'];
+export const DRAFT_CHANNELS = ['mail', 'teams', 'jira-comment', 'jira-issue', 'other'];
+// An AI node's whole-turn limit when it does not set one (minutes).
+export const AI_TIMEOUT_MIN = 30;
+export const LIMITS = { workflows: 300, nodes: 150, edges: 400, vars: 40, branches: 10, options: 6, retries: 20, loop: 1000, script: 100_000, prompt: 50_000, env: 40, name: 60, text: 300, notes: 4000, triggers: 10 };
+const ID = /^[A-Za-z0-9-]{8,64}$/, NODE_ID = /^[A-Za-z0-9_-]{1,40}$/, NAME = /^[A-Za-z][A-Za-z0-9_]{0,39}$/, VAR_NAME = /^(?:state\.)?[A-Za-z][A-Za-z0-9_]{0,39}$/;
+export const TAG = /^[A-Za-z0-9가-힣_-]{1,40}$/;
 const MODEL = { claude: /^[\w.\[\]-]{1,100}$/, codex: /^[\w.\[\]-]{1,100}$/, cursor: /^[\w.\[\],=:-]{1,200}$/ };
-const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]{0,127}$/;
-const MCP_NAME = /^[a-z][a-z0-9_]{1,39}$/, TOOL_NAME = /^[A-Za-z0-9_.-]{1,128}$/;
+const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]{0,127}$/, MCP_NAME = /^[A-Za-z0-9_.-]{1,60}$/, TOOL_NAME = /^[A-Za-z0-9_.:-]{1,128}$/;
 const ICON = /^[a-z0-9-]{1,40}$/, COLOR = /^#[0-9a-fA-F]{6}$/;
 
 const bad = message => fault('INVALID_INPUT', message);
@@ -52,158 +58,333 @@ const folder = (value, name, { required = false } = {}) => {
   if (typeof value !== 'string' || value.length > 4096 || value.includes('\0') || !path.isAbsolute(value)) throw bad(`${name}${josa(name, '은/는')} 절대 경로여야 합니다.`);
   return path.normalize(value);
 };
-
 function scopeOf(value) {
   const scope = object(value);
   if (scope.type === 'project') return { type: 'project', root: folder(scope.root, '프로젝트 폴더', { required: true }) };
   return { type: 'global' };
 }
 
-// A script: typed into the Command (`inline`), or a file run with the interpreter its extension names (`file`).
-function script(value, kind) {
-  const input = object(value), source = input.source === 'file' ? 'file' : 'inline';
-  const env = object(input.env), envNames = Object.keys(env);
-  if (envNames.length > LIMITS.env) throw bad(`환경 변수는 ${LIMITS.env}개까지 넣을 수 있습니다.`);
-  const cleanEnv = Object.fromEntries(envNames.map(name => {
-    if (!ENV_NAME.test(name)) throw bad(`환경 변수 이름 "${line(name, 40)}"${josa(line(name, 40), '이/가')} 올바르지 않습니다.`);
-    if (typeof env[name] !== 'string' || env[name].length > 8192 || env[name].includes('\0')) throw bad(`환경 변수 ${name}의 값이 올바르지 않습니다.`);
-    return [name, env[name]];
-  }));
-  const args = Array.isArray(input.args) ? input.args : [];
-  if (args.length > LIMITS.args || args.some(item => typeof item !== 'string' || item.length > 4096 || item.includes('\0'))) throw bad('스크립트 인자가 올바르지 않습니다.');
-  return {
-    source,
-    ...(source === 'inline' ? { script: body(input.script, LIMITS.script, '스크립트') } : { file: folder(input.file, '스크립트 파일', { required: true }), args: [...args] }),
-    shell: typeof input.shell === 'string' && input.shell.length <= 4096 && !input.shell.includes('\0') ? input.shell : '',
-    cwd: folder(input.cwd, '작업 폴더'),
-    env: cleanEnv,
-    // 0: no limit. A run once stops at 10 minutes unless told otherwise; a service runs until it is turned off.
-    timeoutSec: int(input.timeoutSec, { min: 0, max: 7 * 86_400, fallback: kind === 'service' ? 0 : 600, name: '제한 시간' }),
-    terminal: bool(input.terminal)
-  };
+// The handles a node's edges may leave from.
+export function handlesOf(node) {
+  if (node.type === 'finish') return [];
+  if (node.type === 'branch') return [...node.branches.map(item => item.id), 'else'];
+  if (node.type === 'loop') return ['body', 'done'];
+  if (node.type === 'wait') return node.mode === 'condition' ? ['out', 'timeout'] : ['out'];
+  if (node.type === 'ask') return [...node.options.map(item => item.id), ...(node.input ? ['text'] : []), ...(node.timeoutSec ? ['timeout'] : [])];
+  return ['out'];
 }
 
-function step(value, index) {
-  const input = object(value), server = line(input.server, 40), tool = line(input.tool, 128);
-  if (!MCP_NAME.test(server)) throw bad(`${index + 1}번째 단계의 MCP 서버가 올바르지 않습니다.`);
-  if (!TOOL_NAME.test(tool)) throw bad(`${index + 1}번째 단계의 도구 이름이 올바르지 않습니다.`);
-  const args = input.args === undefined ? {} : input.args;
-  if (!args || typeof args !== 'object' || Array.isArray(args) || JSON.stringify(args).length > 50_000) throw bad(`${index + 1}번째 단계의 인자는 JSON 객체여야 합니다.`);
-  return { server, tool, args: structuredClone(args), waitMs: int(input.waitMs, { min: 0, max: 3_600_000, fallback: 0, name: '단계 뒤 대기' }), onFail: input.onFail === 'continue' ? 'continue' : 'stop' };
-}
-
-function chat(value, scope, { by, previous }) {
-  const input = object(value), agent = input.agent;
-  if (!AGENTS.includes(agent)) throw bad('AI 에이전트를 고르세요.');
+// The AI a node opens: provider, model, Effort, permission mode, account and folder. Bypass is the user's to pick.
+function aiSpec(input, where, { by, scope }) {
+  const agent = input.agent;
+  if (!AGENTS.includes(agent)) throw bad(`${where}: AI 에이전트를 고르세요.`);
   const mode = input.mode ?? 'auto';
-  if (!MODES.includes(mode)) throw bad('모드를 고르세요.');
-  if (mode === 'ask' && agent !== 'cursor') throw bad('질문 모드는 Cursor에서만 쓸 수 있습니다.');
-  // Bypass runs every tool call without asking: only a person picks it (agent-made Commands cannot), and an agent cannot reword one that has it.
-  if (by === 'agent' && previous?.chat?.mode === 'bypass') throw fault('FORBIDDEN', 'Bypass 모드인 Command는 사용자만 바꿀 수 있습니다.', 403);
+  if (!MODES.includes(mode)) throw bad(`${where}: 권한 모드를 고르세요.`);
+  if (mode === 'ask' && agent !== 'cursor') throw bad(`${where}: 질문 모드는 Cursor에서만 쓸 수 있습니다.`);
   if (by === 'agent' && mode === 'bypass') throw bad('Bypass 모드는 사용자가 직접 저장해야 합니다.');
   const model = input.model === undefined || input.model === '' ? '' : String(input.model);
-  if (model && !MODEL[agent].test(model)) throw bad('모델 이름이 올바르지 않습니다.');
+  if (model && !MODEL[agent].test(model)) throw bad(`${where}: 모델 이름이 올바르지 않습니다.`);
   const effort = input.effort === undefined || input.effort === '' ? '' : String(input.effort);
-  if (effort && (agent === 'cursor' || !EFFORTS.includes(effort))) throw bad(agent === 'cursor' ? 'Cursor는 Effort를 고를 수 없습니다.' : 'Effort가 올바르지 않습니다.');
+  if (effort && (agent === 'cursor' || !EFFORTS.includes(effort))) throw bad(`${where}: ${agent === 'cursor' ? 'Cursor는 Effort를 고를 수 없습니다.' : 'Effort가 올바르지 않습니다.'}`);
   return {
     agent, model, effort, mode,
     account: typeof input.account === 'string' && /^[\w-]{0,64}$/.test(input.account) ? input.account : '',
-    // A project Command runs in its project unless it names a folder; a global one must name one.
-    folder: folder(input.folder, '채팅 폴더', { required: scope.type === 'global' }),
-    worktree: bool(input.worktree),
-    prompt: body(input.prompt, LIMITS.prompt, '프롬프트'),
-    session: input.session === 'reuse' ? 'reuse' : 'new',
-    // Told in the prompt not to hand work to sub-agents or background tasks, which a turn that ends first would leave unfinished.
-    noSubagents: bool(input.noSubagents),
-    // How long a question or an approval card may wait for the person before the turn is stopped and the run fails.
-    waitMin: int(input.waitMin, { min: 1, max: 24 * 60, fallback: 30, name: '응답 대기 시간' }),
-    // The whole turn: 0 is no limit. A Command that does not say gets 30 minutes, so a stuck turn ends instead of staying "running".
-    timeoutMin: int(input.timeoutMin, { min: 0, max: 24 * 60, fallback: CHAT_TIMEOUT_MIN, name: '제한 시간' })
+    // A project workflow's AI works in its project unless it names a folder; a global one must name one.
+    folder: folder(input.folder, `${where}: 작업 폴더`, { required: scope.type === 'global' }),
+    worktree: bool(input.worktree)
   };
 }
+const tagOf = (value, where) => {
+  const tag = String(value ?? '').trim();
+  if (!TAG.test(tag)) throw bad(`${where}: 세션 태그는 글자, 숫자, _, - 로 40자까지입니다.`);
+  return tag;
+};
+const dbOf = (value, where) => {
+  if (!ID.test(value ?? '')) throw bad(`${where}: 이슈 DB를 고르세요.`);
+  return value;
+};
+const template = (value, max, name, where, options) => { const text = body(value, max, `${where}: ${name}`, options); checkTemplate(text, message => bad(`${where}: ${message}`)); return text; };
 
-function notice(value) {
-  const input = object(value);
-  return { confirm: bool(input.confirm), confirmText: line(input.confirmText, LIMITS.text), notify: bool(input.notify), notifyText: line(input.notifyText, LIMITS.text) };
+function cleanNode(value, { names, by, scope, previous }) {
+  const input = object(value), type = input.type;
+  if (!NODE_TYPES.includes(type)) throw bad('노드 종류가 올바르지 않습니다.');
+  if (!NODE_ID.test(input.id ?? '')) throw bad('노드 id가 올바르지 않습니다.');
+  const node = { id: input.id, type, x: Number.isFinite(input.x) ? Math.round(input.x) : 0, y: Number.isFinite(input.y) ? Math.round(input.y) : 0, label: line(input.label, 60) };
+  const memo = body(input.memo ?? '', 1000, '메모', { required: false }).trim();
+  if (memo) node.memo = memo;
+  const where = `노드 "${node.label || input.name || node.id}"`;
+  if (by === 'agent' && previous?.mode === 'bypass') throw fault('FORBIDDEN', 'Bypass 모드인 노드는 사용자만 바꿀 수 있습니다.', 403);
+  // A node that does work may be named, so later nodes read what it left: ${nodes.<name>.output}.
+  if (WORKING.includes(type) || type === 'ask') {
+    if (input.name !== undefined && input.name !== '') {
+      if (!NAME.test(input.name)) throw bad(`${where}: 이름은 영문자로 시작하는 영문, 숫자, _ 입니다(값을 넘길 때 씁니다).`);
+      if (names.has(input.name)) throw bad(`노드 이름 "${input.name}"${josa(input.name, '이/가')} 두 번 쓰였습니다.`);
+      names.add(input.name); node.name = input.name;
+    }
+  }
+  if (WORKING.includes(type)) {
+    const retry = object(input.retry);
+    node.retry = { count: int(retry.count, { max: LIMITS.retries, fallback: 0, name: '재시도 횟수' }), delaySec: int(retry.delaySec, { max: 86_400, fallback: 5, name: '재시도 간격' }) };
+  }
+  switch (type) {
+    case 'ai': {
+      const target = input.target === 'new' ? 'new' : 'session';
+      Object.assign(node, target === 'session' ? { target, tag: tagOf(input.tag, where) } : { target, ...aiSpec(input, where, { by, scope }) });
+      Object.assign(node, {
+        prompt: template(input.prompt, LIMITS.prompt, '지시', where),
+        // The whole turn: 0 is no limit. How long a question or an approval of the AI may wait for the person before the turn is stopped.
+        timeoutMin: int(input.timeoutMin, { max: 24 * 60, fallback: AI_TIMEOUT_MIN, name: '제한 시간' }),
+        waitMin: int(input.waitMin, { min: 1, max: 24 * 60, fallback: 30, name: '응답 대기 시간' }),
+        noSubagents: bool(input.noSubagents)
+      });
+      break;
+    }
+    case 'session': Object.assign(node, { tag: tagOf(input.tag, where), ...aiSpec(input, where, { by, scope }), keep: bool(input.keep) }); break;
+    case 'shell': {
+      const env = object(input.env), envNames = Object.keys(env);
+      if (envNames.length > LIMITS.env) throw bad(`${where}: 환경 변수는 ${LIMITS.env}개까지 넣을 수 있습니다.`);
+      Object.assign(node, {
+        shell: SHELLS.includes(input.shell ?? '') ? input.shell ?? '' : (() => { throw bad(`${where}: 셸을 고르세요.`); })(),
+        script: body(input.script, LIMITS.script, `${where}: 명령`),
+        cwd: folder(input.cwd, `${where}: 작업 폴더`),
+        env: Object.fromEntries(envNames.map(key => {
+          if (!ENV_NAME.test(key)) throw bad(`${where}: 환경 변수 이름 "${line(key, 40)}"${josa(line(key, 40), '이/가')} 올바르지 않습니다.`);
+          if (typeof env[key] !== 'string' || env[key].length > 8192 || env[key].includes('\0')) throw bad(`${where}: 환경 변수 ${key}의 값이 올바르지 않습니다.`);
+          return [key, env[key]];
+        })),
+        // 0: no limit. A node that keeps its process running has no limit: it runs until turned off.
+        timeoutSec: int(input.timeoutSec, { max: 7 * 86_400, fallback: 600, name: '제한 시간' }),
+        terminal: bool(input.terminal),
+        keep: bool(input.keep)
+      });
+      if (node.keep && node.terminal) throw bad(`${where}: 켜 두기와 터미널에서 실행은 함께 쓸 수 없습니다.`);
+      break;
+    }
+    case 'ade': {
+      const server = line(input.server, 60), tool = line(input.tool, 128), args = input.args === undefined ? {} : input.args;
+      if (!MCP_NAME.test(server)) throw bad(`${where}: MCP 서버를 고르세요.`);
+      if (!TOOL_NAME.test(tool)) throw bad(`${where}: 도구를 고르세요.`);
+      if (!args || typeof args !== 'object' || Array.isArray(args) || JSON.stringify(args).length > 50_000) throw bad(`${where}: 인자는 JSON 객체여야 합니다.`);
+      checkTemplate(JSON.stringify(args), message => bad(`${where}: ${message}`));
+      // Window tools act on a project's window: a project workflow's own, else the one named here, else the window's active project.
+      Object.assign(node, { server, tool, args: structuredClone(args), project: scope.type === 'project' ? '' : folder(input.project, `${where}: 대상 프로젝트`) });
+      break;
+    }
+    case 'branch': {
+      const branches = Array.isArray(input.branches) ? input.branches : [];
+      if (!branches.length) throw bad(`${where}: 갈래를 하나 이상 넣으세요.`);
+      if (branches.length > LIMITS.branches) throw bad(`${where}: 갈래는 ${LIMITS.branches}개까지 넣을 수 있습니다.`);
+      const ids = new Set();
+      node.branches = branches.map((item, index) => {
+        const branch = object(item), id = NODE_ID.test(branch.id ?? '') && branch.id !== 'else' ? branch.id : `b${index + 1}`;
+        if (ids.has(id)) throw bad(`${where}: 갈래 id가 겹칩니다.`);
+        ids.add(id);
+        return { id, label: line(branch.label, 40) || `갈래 ${index + 1}`, condition: cleanCondition(branch.condition) };
+      });
+      break;
+    }
+    case 'loop': {
+      const mode = ['each', 'count', 'while'].includes(input.mode) ? input.mode : 'each';
+      node.mode = mode;
+      if (mode === 'each') node.list = template(input.list, 2000, '목록', where);
+      if (mode === 'count') node.count = template(String(input.count ?? ''), 200, '횟수', where);
+      if (mode === 'while') node.condition = cleanCondition(input.condition);
+      node.max = int(input.max, { min: 1, max: LIMITS.loop, fallback: 100, name: '최대 반복 횟수' });
+      break;
+    }
+    case 'wait': {
+      const mode = ['delay', 'until', 'condition'].includes(input.mode) ? input.mode : 'delay';
+      node.mode = mode;
+      if (mode === 'delay') node.delaySec = int(input.delaySec, { min: 1, max: 7 * 86_400, fallback: 60, name: '대기 시간' });
+      if (mode === 'until') { if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(input.at ?? '')) throw bad(`${where}: 기다릴 시각을 HH:MM으로 입력하세요.`); node.at = input.at; }
+      if (mode === 'condition') Object.assign(node, {
+        condition: cleanCondition(input.condition),
+        intervalSec: int(input.intervalSec, { min: 1, max: 3600, fallback: 10, name: '확인 간격' }),
+        timeoutSec: int(input.timeoutSec, { min: 0, max: 7 * 86_400, fallback: 600, name: '대기 제한 시간' })
+      });
+      break;
+    }
+    case 'ask': {
+      const options = (Array.isArray(input.options) ? input.options : []).slice(0, LIMITS.options), ids = new Set(['text', 'timeout']);
+      node.text = template(input.text, 2000, '질문', where);
+      node.options = options.map((item, index) => {
+        const option = object(item), id = NODE_ID.test(option.id ?? '') && !ids.has(option.id) ? option.id : `o${index + 1}`;
+        if (ids.has(id)) throw bad(`${where}: 선택지 id가 겹칩니다.`);
+        ids.add(id);
+        const label = line(option.label, 40);
+        if (!label) throw bad(`${where}: 선택지 ${index + 1}의 글자를 입력하세요.`);
+        return { id, label };
+      });
+      node.input = bool(input.input);
+      if (!node.options.length && !node.input) throw bad(`${where}: 선택지를 넣거나 직접 입력을 켜세요.`);
+      // 0: waits until answered (a stop of the run ends it).
+      node.timeoutSec = int(input.timeoutSec, { max: 30 * 86_400, fallback: 0, name: '기다리는 시간' });
+      node.phone = bool(input.phone, true);
+      break;
+    }
+    case 'notify':
+      Object.assign(node, { title: template(input.title ?? '', 120, '제목', where, { required: false }), text: template(input.text, 1000, '내용', where), phone: bool(input.phone) });
+      break;
+    case 'set': {
+      const list = Array.isArray(input.assign) ? input.assign : [];
+      if (!list.length) throw bad(`${where}: 바꿀 변수를 넣으세요.`);
+      node.assign = list.slice(0, 20).map(item => {
+        const entry = object(item);
+        if (!VAR_NAME.test(entry.var ?? '')) throw bad(`${where}: 변수 이름은 영문자로 시작하는 영문, 숫자, _ 입니다(실행 사이에 남기려면 state.이름).`);
+        return { var: entry.var, op: ASSIGN_OPS.includes(entry.op) ? entry.op : 'set', value: template(String(entry.value ?? ''), 2000, '값', where, { required: false }) };
+      });
+      break;
+    }
+    case 'join': node.mode = input.mode === 'any' ? 'any' : 'all'; break;
+    case 'finish': Object.assign(node, { status: input.status === 'failure' ? 'failure' : 'success', message: template(input.message ?? '', 300, '메시지', where, { required: false }) }); break;
+    case 'issue.find': {
+      const query = object(input.query), sort = object(input.sort);
+      Object.assign(node, {
+        db: dbOf(input.db, where),
+        query: {
+          status: (Array.isArray(query.status) ? query.status : []).filter(item => NODE_ID.test(item)).slice(0, 20),
+          ...(typeof query.mine === 'boolean' && { mine: query.mine }),
+          ...(typeof query.open === 'boolean' && { open: query.open }),
+          text: template(query.text ?? '', 300, '찾을 글', where, { required: false }),
+          key: template(query.key ?? '', 300, '바깥 키', where, { required: false })
+        },
+        sort: { field: line(sort.field, 40) || 'updatedAt', dir: sort.dir === 'asc' ? 'asc' : 'desc' },
+        limit: int(input.limit, { min: 1, max: 200, fallback: 50, name: '개수' })
+      });
+      break;
+    }
+    case 'issue.save': {
+      const set = object(input.set), fields = object(set.fields);
+      if (Object.keys(fields).length > 40) throw bad(`${where}: 필드는 40개까지 넣을 수 있습니다.`);
+      const text = (key, max, name) => set[key] === undefined ? undefined : template(String(set[key]), max, name, where, { required: false });
+      const made = { title: text('title', 500, '제목'), body: text('body', 50_000, '본문'), status: text('status', 200, '상태'), priority: text('priority', 40, '중요도'), due: text('due', 200, '기한'), next: text('next', 500, '다음 행동'), sources: text('sources', 20_000, '출처') };
+      Object.assign(node, {
+        db: dbOf(input.db, where),
+        // Which issue: the run's own (${issue.id}), one with this outside key (made when none has it), or always a new one.
+        match: ['issue', 'key', 'new'].includes(input.match) ? input.match : 'key',
+        key: template(input.key ?? '', 300, '바깥 키', where, { required: false }),
+        set: { ...Object.fromEntries(Object.entries(made).filter(([, value]) => value !== undefined)), fields: Object.fromEntries(Object.entries(fields).map(([key, value]) => { if (!NODE_ID.test(key)) throw bad(`${where}: 필드 id "${line(key, 40)}"가 올바르지 않습니다.`); return [key, template(String(value ?? ''), 5000, `필드 ${key}`, where, { required: false })]; })) }
+      });
+      if (node.match === 'key' && !node.key.trim()) throw bad(`${where}: 바깥 키로 찾으려면 키를 입력하세요(예: \${loop.item|json:key}).`);
+      break;
+    }
+    case 'issue.remove': Object.assign(node, { db: dbOf(input.db, where), issue: template(input.issue ?? '${issue.id}', 300, '이슈', where) }); break;
+    case 'issue.note': Object.assign(node, { db: dbOf(input.db, where), issue: template(input.issue ?? '${issue.id}', 300, '이슈', where), text: template(input.text, 4000, '기록', where) }); break;
+    case 'issue.ask': {
+      const options = (Array.isArray(input.options) ? input.options : []).map(item => line(item, 60)).filter(Boolean).slice(0, LIMITS.options);
+      Object.assign(node, { db: dbOf(input.db, where), issue: template(input.issue ?? '${issue.id}', 300, '이슈', where), text: template(input.text, 2000, '질문', where), options, input: bool(input.input, true) });
+      break;
+    }
+    case 'issue.draft': {
+      if (!DRAFT_CHANNELS.includes(input.channel)) throw bad(`${where}: 초안 종류를 고르세요.`);
+      Object.assign(node, {
+        db: dbOf(input.db, where), issue: template(input.issue ?? '${issue.id}', 300, '이슈', where), channel: input.channel,
+        title: template(input.title ?? '', 200, '제목', where, { required: false }), to: template(input.to ?? '', 1000, '받는 곳', where, { required: false }),
+        subject: template(input.subject ?? '', 500, '메일 제목', where, { required: false }), body: template(input.body, 100_000, '초안', where),
+        target: template(input.target ?? '', 4000, '대상', where, { required: false })
+      });
+      break;
+    }
+    default: break;
+  }
+  return node;
 }
 
-export function clean(input, { by = 'user', previous = null, newId, now = Date.now(), depth = 0 } = {}) {
-  if (depth >= LIMITS.depth) throw bad(`Command는 맨 위부터 ${LIMITS.depth}단계까지 둘 수 있습니다.`);
-  const value = object(input), kind = value.kind;
-  if (!KINDS.includes(kind)) throw bad('Command 종류를 고르세요.');
-  if (previous && previous.kind !== kind) throw bad('Command 종류는 바꿀 수 없습니다. 새로 만드세요.');
+// The stored shape of a workflow, or INVALID_INPUT naming what is wrong. `dbs`: the issue DB ids that exist (an issue node or trigger must name one).
+export function cleanWorkflow(input, { by = 'user', previous = null, newId, now = Date.now(), dbs = null } = {}) {
+  const value = object(input);
+  if (by === 'agent' && previous && hasBypass(previous)) throw fault('FORBIDDEN', 'Bypass 모드인 노드가 있는 워크플로는 사용자만 바꿀 수 있습니다.', 403);
   const name = line(value.name, LIMITS.name);
   if (!name) throw bad('이름을 입력하세요.');
   const scope = scopeOf(value.scope);
-  const command = {
+  const list = Array.isArray(value.nodes) ? value.nodes : [], links = Array.isArray(value.edges) ? value.edges : [];
+  if (list.length > LIMITS.nodes) throw bad(`노드는 ${LIMITS.nodes}개까지 넣을 수 있습니다.`);
+  if (links.length > LIMITS.edges) throw bad(`연결은 ${LIMITS.edges}개까지 넣을 수 있습니다.`);
+  const names = new Set(), byId = new Map();
+  const nodes = list.map(item => cleanNode(item, { names, by, scope, previous: previous?.nodes?.find(node => node.id === item?.id) ?? null }));
+  for (const node of nodes) { if (byId.has(node.id)) throw bad(`노드 id "${node.id}"가 겹칩니다.`); byId.set(node.id, node); }
+  if (nodes.filter(node => node.type === 'start').length !== 1) throw bad('시작 노드가 하나 있어야 합니다.');
+  if (nodes.filter(node => node.type === 'failure').length > 1) throw bad('실패 노드는 하나만 둘 수 있습니다.');
+  // Two session nodes may not open the same tag; an AI node must send to a tag some session node opens.
+  const tags = new Set();
+  for (const node of nodes.filter(item => item.type === 'session')) { if (tags.has(node.tag)) throw bad(`세션 태그 "${node.tag}"${josa(node.tag, '을/를')} 여는 노드가 둘입니다.`); tags.add(node.tag); }
+  for (const node of nodes.filter(item => item.type === 'ai' && item.target === 'session')) if (!tags.has(node.tag)) throw bad(`AI 노드가 보낼 세션 "${node.tag}"${josa(node.tag, '을/를')} 여는 세션 노드가 없습니다.`);
+  const seen = new Set();
+  const edges = links.map((item, index) => {
+    const edge = object(item), from = byId.get(edge.from), to = byId.get(edge.to);
+    if (!from || !to) throw bad('연결이 없는 노드를 가리킵니다.');
+    const handles = handlesOf(from), handle = typeof edge.handle === 'string' && edge.handle ? edge.handle : handles[0];
+    if (!handles.includes(handle)) throw bad(`노드 "${from.label || from.name || from.id}"에서는 그 연결을 낼 수 없습니다.`);
+    if (EVENTS.includes(to.type)) throw bad('시작 노드와 실패 노드로 들어가는 연결은 둘 수 없습니다.');
+    const key = `${from.id}\0${handle}\0${to.id}`;
+    if (seen.has(key)) throw bad('같은 연결이 두 번 있습니다.');
+    seen.add(key);
+    return { id: NODE_ID.test(edge.id ?? '') ? edge.id : `e${index + 1}`, from: from.id, handle, to: to.id, ...(edge.max !== undefined && edge.max !== null && edge.max !== '' && { max: int(edge.max, { min: 1, max: LIMITS.loop, name: '반복 횟수' }) }) };
+  });
+  if (new Set(edges.map(edge => edge.id)).size !== edges.length) throw bad('연결 id가 겹칩니다.');
+  // Every cycle must pass a loop node (it counts its turns) or an edge that says how many times it may be taken.
+  const free = new Map(nodes.map(node => [node.id, []]));
+  for (const edge of edges) if (!edge.max && byId.get(edge.to).type !== 'loop') free.get(edge.from).push(edge.to);
+  const state = new Map();
+  const visit = id => {
+    state.set(id, 1);
+    for (const next of free.get(id)) {
+      if (state.get(next) === 1) throw bad(`되돌아가는 연결은 반복 노드로 잇거나 최대 반복 횟수를 정하세요("${byId.get(next).label || byId.get(next).name || next}" 근처).`);
+      if (!state.has(next)) visit(next);
+    }
+    state.set(id, 2);
+  };
+  for (const node of nodes) if (!state.has(node.id)) visit(node.id);
+  // What a condition or a text reads must be a named node of this workflow.
+  for (const node of nodes) {
+    const read = [...[node.condition, ...(node.branches ?? []).map(item => item.condition)].filter(Boolean).flatMap(conditionNodes), ...templateNodes(JSON.stringify(node))];
+    for (const ref of read) if (!names.has(ref)) throw bad(`노드 "${node.label || node.name || node.id}"${josa(node.label || node.name || node.id, '이/가')} 없는 노드 "${ref}"${josa(ref, '을/를')} 읽습니다.`);
+  }
+  const settings = object(value.settings);
+  const triggers = (Array.isArray(object(value.triggers).issue) ? value.triggers.issue : []).slice(0, LIMITS.triggers).map(item => {
+    const trigger = object(item);
+    if (!ISSUE_EVENTS.includes(trigger.on)) throw bad('이슈 이벤트를 고르세요(만들어짐, 상태 바뀜, 답함).');
+    return { db: dbOf(trigger.db, '이슈 이벤트'), on: trigger.on, ...(trigger.on === 'status' && NODE_ID.test(trigger.status ?? '') && { status: trigger.status }) };
+  });
+  if (dbs) for (const db of [...triggers.map(item => item.db), ...nodes.filter(node => node.db).map(node => node.db)]) if (!dbs.has(db)) throw bad('없는 이슈 DB를 가리킵니다. 이슈 DB를 먼저 만드세요.');
+  const vars = (Array.isArray(value.vars) ? value.vars : []).slice(0, LIMITS.vars).map(item => {
+    const entry = object(item);
+    if (!NAME.test(entry.name ?? '')) throw bad('변수 이름은 영문자로 시작하는 영문, 숫자, _ 입니다.');
+    return { name: entry.name, value: String(entry.value ?? '').slice(0, 2000) };
+  });
+  return {
     id: previous?.id ?? (ID.test(value.id ?? '') ? value.id : newId()),
-    name, kind, scope,
+    name, scope,
     ...(ICON.test(value.icon ?? '') && { icon: value.icon }),
     ...(COLOR.test(value.color ?? '') && { color: value.color }),
     description: line(value.description, LIMITS.text),
-    // For the AI agents that read or change it later: why it was made, what was asked and when (several lines; the window shows them in the editor).
+    // For the AI agents that read or change it later: why it was made, what was asked and when.
     notes: body(value.notes ?? '', LIMITS.notes, 'AI 참고 사항', { required: false }).trim(),
-    // `attention`: an AI chat run's result asks the person to look (result.js); it has its own notice so a Command may stay quiet otherwise.
-    notify: { success: bool(object(value.notify).success), failure: bool(object(value.notify).failure, true), attention: bool(object(value.notify).attention, true) },
+    settings: {
+      concurrent: bool(settings.concurrent),
+      cooldownSec: int(settings.cooldownSec, { max: 30 * 86_400, fallback: 0, name: '쿨다운' }),
+      issueCooldownMin: int(settings.issueCooldownMin, { max: 7 * 1440, fallback: 30, name: '같은 이슈 다시 실행 간격' }),
+      timeoutSec: int(settings.timeoutSec, { max: 7 * 86_400, fallback: 0, name: '전체 제한 시간' }),
+      notifyFailure: bool(settings.notifyFailure, true)
+    },
+    triggers: { issue: triggers },
+    nodes, edges, vars,
     createdBy: previous?.createdBy ?? (by === 'agent' ? 'agent' : 'user'),
     createdAt: previous?.createdAt ?? now,
     updatedAt: now,
     order: Number.isFinite(value.order) ? value.order : previous?.order ?? now
   };
-  if (ONCE_KINDS.includes(kind)) {
-    const once = object(value.once);
-    command.once = { concurrent: bool(once.concurrent), cooldownSec: int(once.cooldownSec, { min: 0, max: 30 * 86_400, fallback: 0, name: '쿨다운' }) };
-    // A Job card naming this Command (jobs.js) starts it by itself once a report lists the task (executor.js queueJobs). Only tasks first reported
-    // after it was turned on: `autoSince` is when, kept while it stays on.
-    const job = object(value.job);
-    if (bool(job.auto)) command.job = { auto: true, autoSince: previous?.job?.auto && Number.isFinite(previous.job.autoSince) ? previous.job.autoSince : now };
-    const jobs = jobRules(value.jobs);
-    if (jobs) command.jobs = jobs;
-  }
-  if (kind === 'shell') {
-    command.shell = script(value.shell, 'shell');
-    const rules = resultRules(value.result);
-    if (rules.length) command.result = { rules };
-  }
-  if (kind === 'service') {
-    const service = object(value.service), restart = object(service.restart);
-    command.service = {
-      ...script(service, 'service'),
-      multi: bool(service.multi),
-      restart: { on: bool(restart.on), delaySec: int(restart.delaySec, { min: 1, max: 3600, fallback: 5, name: '재시작 간격' }), max: int(restart.max, { min: 1, max: 1000, fallback: 5, name: '재시작 횟수' }) },
-      on: notice(service.on), off: notice(service.off)
-    };
-  }
-  if (kind === 'ade') {
-    const ade = object(value.ade), steps = Array.isArray(ade.steps) ? ade.steps : [];
-    if (!steps.length) throw bad('단계를 하나 이상 넣으세요.');
-    if (steps.length > LIMITS.steps) throw bad(`단계는 ${LIMITS.steps}개까지 넣을 수 있습니다.`);
-    // Window tools act on a project's window: a project Command's own, else the one named here, else the window's active project.
-    command.ade = { project: scope.type === 'project' ? '' : folder(ade.project, '대상 프로젝트'), steps: steps.map(step) };
-  }
-  if (kind === 'chat') command.chat = chat(value.chat, scope, { by, previous });
-  if (kind === 'workflow') command.workflow = cleanWorkflow(value.workflow, { previous: previous?.workflow });
-  // Sub-commands live inside this one (tree.js). Omitting `children` keeps the ones already stored; sending a list replaces them.
-  const listed = Array.isArray(value.children) ? value.children : value.children === undefined && previous?.children?.length ? previous.children : [];
-  if (value.children !== undefined && !Array.isArray(value.children)) throw bad('하위 Command가 올바르지 않습니다.');
-  if (listed.length) {
-    command.children = listed.map(child => {
-      const prior = previous?.children?.find(item => item?.id && item.id === child?.id) ?? null;
-      const kept = Number.isFinite(child?.updatedAt) ? child.updatedAt : now;
-      // Preserving stored sub-commands (the field was omitted) must not re-apply the caller's limits, so an agent
-      // editing the parent does not trip the Bypass guard of a sub-command it did not send.
-      return clean(child, { by: value.children === undefined ? 'user' : by, previous: prior, newId, now: prior ? prior.updatedAt : kept, depth: depth + 1 });
-    });
-  }
-  return command;
 }
 
-// The folder a Command runs in: its own setting, else its project's root, else the home folder.
-export const workFolder = (command, home) => command.shell?.cwd || command.service?.cwd || command.chat?.folder || (command.scope.type === 'project' ? command.scope.root : home);
+export const hasBypass = workflow => (workflow?.nodes ?? []).some(node => node.mode === 'bypass');
+// The issue DBs a workflow reads or writes (its issue nodes and its issue events).
+export const workflowDbs = workflow => [...new Set([...(workflow.triggers?.issue ?? []).map(item => item.db), ...workflow.nodes.filter(node => node.db).map(node => node.db)])];
+// The folder a node runs in: its own, else its workflow's project, else the home folder.
+export const workFolder = (workflow, node, home) => node?.cwd || node?.folder || (workflow.scope.type === 'project' ? workflow.scope.root : home);
 
-// A change to only some of a Command (sched/command/patch), merged into what is stored, which is then checked whole as on a save: an object merges
-// key by key, null takes a field away, any other value (an array too) replaces. A list whose items have an id (workflow nodes and edges, result
-// rules) merges item by item when the change's items have ids too: a known id is merged, a new one is added at the end, { id, remove: true } goes.
+// A change to only some of a workflow (sched/workflow/patch), merged into what is stored, which is then checked whole as on a save: an object merges
+// key by key, null takes a field away, any other value (an array too) replaces. A list whose items have an id (nodes, edges, branches) merges item
+// by item when the change's items have ids too: a known id is merged, a new one is added at the end, { id, remove: true } goes.
 const plain = value => Boolean(value) && typeof value === 'object' && !Array.isArray(value);
 const byIds = items => Array.isArray(items) && items.length > 0 && items.every(item => plain(item) && typeof item.id === 'string' && item.id);
 export function mergePatch(base, change, depth = 0) {
@@ -225,54 +406,4 @@ export function mergePatch(base, change, depth = 0) {
     else out[key] = plain(value) && plain(out[key]) ? mergePatch(out[key], value, depth + 1) : Array.isArray(value) ? mergePatch(out[key], value, depth + 1) : value;
   }
   return out;
-}
-
-// How the Job cards of the tasks this Command reports read (jobs.js): the words in a task's status that mean done or in progress, besides the usual
-// ones, and which Command takes a jobType (`*`: any task no other entry names) instead of the one named like it.
-const JOB_TYPE = /^(?:\*|[A-Za-z0-9_-]{1,40})$/;
-export function jobRules(value) {
-  if (value === undefined || value === null) return null;
-  const input = object(value);
-  const words = (list, name) => {
-    if (list === undefined) return [];
-    if (!Array.isArray(list) || list.length > 10) throw bad(`Job 규칙의 ${name} 단어는 10개까지 목록으로 줍니다.`);
-    return [...new Set(list.map(item => line(item, 20)).filter(Boolean))];
-  };
-  const handlers = {};
-  for (const [type, id] of Object.entries(object(input.handlers)).slice(0, 20)) {
-    if (!JOB_TYPE.test(type)) throw bad(`Job 종류 "${line(type, 40)}"가 올바르지 않습니다(영문, 숫자, _, -, 또는 *).`);
-    if (typeof id !== 'string' || !ID.test(id)) throw bad(`Job 종류 "${type}"를 맡을 Command id가 올바르지 않습니다.`);
-    handlers[type] = id;
-  }
-  const out = { done: words(input.done, '완료'), doing: words(input.doing, '진행') };
-  if (Object.keys(handlers).length) out.handlers = handlers;
-  return out.done.length || out.doing.length || out.handlers ? out : null;
-}
-
-// A script Command's result rules (result.js judgeRun): { id?, match? (a pattern its output holds), exit? (exit codes), outcome: done | failed | attention,
-// title?, ask? (the question an attention shows, required there), actions? [{ label, commandId }] }. Each needs a pattern or exit codes.
-export function resultRules(value) {
-  const list = object(value).rules;
-  if (list === undefined || list === null) return [];
-  if (!Array.isArray(list) || list.length > 10) throw bad('결과 판정 규칙은 10개까지 목록으로 줍니다.');
-  const ids = new Set();
-  return list.map((item, index) => {
-    const input = object(item), where = `결과 판정 규칙 ${index + 1}`;
-    const id = typeof input.id === 'string' && /^[A-Za-z0-9_-]{1,40}$/.test(input.id) && !ids.has(input.id) ? input.id : `r${index + 1}`;
-    ids.add(id);
-    const match = line(input.match, 200);
-    if (match && !userRegex(match, 'im')) throw bad(`${where}: 찾을 문구(정규식)가 올바르지 않거나, (a+)+처럼 반복 안에 반복이 있습니다.`);
-    if (input.exit !== undefined && (!Array.isArray(input.exit) || input.exit.length > 10 || !input.exit.every(code => Number.isInteger(code) && code >= -1 && code <= 255))) throw bad(`${where}: 종료 코드는 0~255 정수 목록입니다.`);
-    const exit = input.exit ?? [];
-    if (!match && !exit.length) throw bad(`${where}: 찾을 문구나 종료 코드가 필요합니다.`);
-    if (!['done', 'failed', 'attention'].includes(input.outcome)) throw bad(`${where}: 결과는 done, failed, attention 중 하나입니다.`);
-    const ask = line(input.ask, 160), title = line(input.title, 200);
-    if (input.outcome === 'attention' && !ask) throw bad(`${where}: 확인 필요에는 사용자에게 물을 질문(ask)이 필요합니다.`);
-    const actions = (Array.isArray(input.actions) ? input.actions : []).slice(0, 3).map(action => {
-      const label = line(action?.label, 40), commandId = action?.commandId;
-      if (!label || typeof commandId !== 'string' || !ID.test(commandId)) throw bad(`${where}: 조치는 { label, commandId }입니다.`);
-      return { label, commandId };
-    });
-    return { id, ...(match && { match }), ...(exit.length && { exit }), outcome: input.outcome, ...(title && { title }), ...(ask && { ask }), ...(actions.length && { actions }) };
-  });
 }

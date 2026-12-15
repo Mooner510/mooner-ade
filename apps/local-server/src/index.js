@@ -83,12 +83,12 @@ import { createChatKeys } from './orchestration/keys.js';
 import { createSchedulerStore, RETENTION } from './scheduler/store.js';
 import { createExecutor } from './scheduler/executor.js';
 import { createSchedRoutes } from './scheduler/routes.js';
+import { createIssues } from './scheduler/issues.js';
+import { createDrafts } from './scheduler/drafts.js';
 import { createSiteServer } from './scheduler/site.js';
-import { schedulerHint } from './scheduler/hint.js';
 import { josa } from './scheduler/josa.js';
 import { createEngine } from './scheduler/engine.js';
 import { createQuiet } from './scheduler/quiet.js';
-import { createInlineStore } from './scheduler/inline.js';
 import { formatMessage as busMessage } from '../../desktop/builtin-plugins/agent-bus/bus.mjs';
 import { finishLine, sharedGitState } from './orchestrator.js';
 import { headOf as taskHead, taskMark } from './orchestration/changes.js';
@@ -631,7 +631,7 @@ async function openChat(project, id, { cwd, agent, defaults }) {
     onEvent: event => { if (event.kind === 'tool_result' || event.kind === 'result') wakatime.markAiActivity(); chatEventOut(project, id, event); orchRunners.onChatEvent(project.id, id, event); schedExecutor.onChatEvent(project.id, id, event); orchInbox.onChatEvent(project.id, id, event); orchAutopost.onChatEvent(project.id, id, event); orchArtifacts.onChatEvent(project.id, id, event); if (!project.internal) orchClaims.onChatEvent(project.id, id, event); }, onState: (state, patch) => { broadcast(project, { type: 'chat/state', id, state }, patch && { type: 'chat/state', id, state: patch, patch: true }); if ((state.role === 'runner' || state.role === 'orchestrator') && state.orch) orchGroup.touch(state.orch); if (state.role === 'orchestrator' && state.orch) void orchAutoName.touch(state.orch, { chatTitle: project.chats.get(id)?.ownTitle?.() ?? state.chatTitle }); },
     // A runner takes no message while a spending rule of its orchestrator covers it (orchestration/limits.js).
     guard: () => { const chat = project.chats.get(id); return chat?.role?.() === 'runner' ? orchLimits.guard(chat.orch(), id) : undefined; },
-    prepare: chatLaunchFiles(dataRoot, { schedHint: async folders => schedulerHint(await schedStore.list(), folders), schedRoot: path.join(dataRoot, 'scheduler'), syncedOff: () => !claudeSyncedPlugins }), recover: () => checkAgents({ force: true }), defaults, chatText, onPlanHandoff: input => handOffPlan(project, id, input),
+    prepare: chatLaunchFiles(dataRoot, { syncedOff: () => !claudeSyncedPlugins }), recover: () => checkAgents({ force: true }), defaults, chatText, onPlanHandoff: input => handOffPlan(project, id, input),
     onWindows: (report, account, dir) => {
       if (!usage.observe(agent, account, report, dir)) return;
       tellUsage(agent, account);
@@ -984,10 +984,10 @@ const orchBlocked = createBlocked({ store: orchStore, inbox: orchInbox, queue: o
 } });
 const orchRoute = createOrchRoutes({ store: orchStore, host: orchHost, inbox: orchInbox, ledger: orchLedger, runners: orchRunners, reports: orchReports, notes: orchNotes, claims: orchClaims, queue: orchQueue, limits: orchLimits, rules: orchRules, blocked: orchBlocked });
 // ---- the scheduler (docs/SCHEDULER.md) ----
-// Commands the user runs from buttons, on a schedule, or through an agent's MCP tool: scripts, services, ADE's own tools, AI chats.
-const schedStore = createSchedulerStore({ root: path.join(dataRoot, 'scheduler'), retention: schedRetention });
+// Workflows the user runs from buttons, on a schedule, on an issue's events, or through an agent's MCP tool; and the issue DBs they read and write.
+const schedStore = createSchedulerStore({ root: path.join(dataRoot, 'scheduler'), retention: schedRetention, onBackup: target => console.warn(`예전 스케줄러 데이터를 ${target}로 옮겼습니다.`) });
 // Every window and remote device hears it; `events` (a run that ended) are what a remote plugin turns into a push for a phone that is not connected.
-// An installed plugin on API v4 hears it too, as its contract shapes it (which Command changed, never the run's notices).
+// An installed plugin on API v4 hears it too, as its contract shapes it (which workflow changed, never the run's notices).
 function schedChanged(event = {}) {
   const message = { type: 'sched/changed', ...event };
   for (const socket of clients) if (!socket.workspaceContract || socket.plugin === 'mooner-remote' || socket.apiVersion >= 4) send(socket, message);
@@ -997,14 +997,14 @@ const NOTICE_KIND = { done: 'done', attention: 'needs', on: 'on', off: 'off' };
 function sendSchedNotice(notice) {
   const title = String(notice.title ?? '').slice(0, 120), body = String(notice.body ?? '').slice(0, 200);
   if (process.connected) process.send({ type: 'notify', title, body }, () => {});
-  schedChanged({ commandId: notice.commandId, events: [{ kind: NOTICE_KIND[notice.status] ?? 'failed', title, body, ...(notice.runId && { runId: notice.runId }) }] });
+  schedChanged({ workflowId: notice.workflowId, events: [{ kind: NOTICE_KIND[notice.status] ?? 'failed', title, body, ...(notice.runId && { runId: notice.runId }) }] });
 }
 // The quiet hours (scheduler/quiet.js, setting `schedQuiet`) hold a notice; the windows still hear that something changed.
 const schedQuiet = createQuiet({ send: sendSchedNotice });
 function schedNotify(notice) {
-  if (schedQuiet.notify(notice)) schedChanged({ commandId: notice.commandId });
+  if (schedQuiet.notify(notice)) schedChanged({ workflowId: notice.workflowId });
 }
-// A terminal tab for a Command that runs "in a terminal": in its project's window, else the window's active project. The script is the terminal's own
+// A terminal tab for a shell node that runs "in a terminal": in its project's window, else the window's active project. The script is the terminal's own
 // program, so the tab ends when the script does.
 async function schedTerminal({ root, cwd, file, args, env, title, front = false }) {
   const project = root ? await openProject(root) : projects.get(activeProjectId);
@@ -1016,10 +1016,10 @@ async function schedTerminal({ root, cwd, file, args, env, title, front = false 
   broadcast(project, { type: 'sched/terminal', id, cwd, title, background: !front });
   return { projectId: project.id, id, pid: native.pid, onData: callback => native.onData(callback), onExit: callback => native.onExit(callback), close: () => native.close() };
 }
-// One MCP tool call of an `ade` step, over the same HTTP endpoint a chat's agent uses. The built-in ADE control and agent bus plugins learn the
+// One MCP tool call of an `ade` node, over the same HTTP endpoint a chat's agent uses. The built-in ADE control and agent bus plugins learn the
 // caller is a running step from `sched/caller` (its id is signed like a chat's); a plugin's own server is reached through the gateway.
-async function schedCallTool({ server, tool, args, command, caller }) {
-  const root = command.scope.type === 'project' ? command.scope.root : command.ade.project;
+async function schedCallTool({ server, tool, args, workflow, node, caller }) {
+  const root = workflow.scope.type === 'project' ? workflow.scope.root : node?.project ?? '';
   const project = root ? await openProject(root) : projects.get(activeProjectId);
   if (!project || project.internal) throw fault('NO_WINDOW', '도구를 실행할 프로젝트 창이 없습니다. 프로젝트를 연 뒤 다시 실행하세요.', 409);
   const found = chatMcpServers({ chatId: caller, projectId: project.id, agent: 'scheduler', cwd: project.root }).find(item => item.name === server);
@@ -1062,7 +1062,7 @@ const schedExecutor = createExecutor({ store: schedStore, host: {
   home: () => os.homedir(),
   shell: id => resolveShell(id || terminalShell),
   env: () => ({ ...process.env, ...pluginEnv() }),
-  // Services run in the pty-host so a server restart (an update, a dev reload) does not end them; the app's quit does (shutdown).
+  // Processes shell nodes leave running are in the pty-host so a server restart (an update, a dev reload) does not end them; the app's quit does (shutdown).
   spawnProc: (file, args, options) => chatProcHost && !ptyHostLost ? ptyHost.spawnProc(file, args, options) : null,
   attachProc: key => ptyHost && !ptyHostLost ? ptyHost.attachProc(key, 0) : Promise.reject(new Error('pty-host disconnected')),
   listProcs: () => ptyHost && !ptyHostLost ? ptyHost.listProcs() : [],
@@ -1086,14 +1086,41 @@ const schedExecutor = createExecutor({ store: schedStore, host: {
   notify: schedNotify,
   changed: schedChanged
 } });
-// Schedules start once the runs a previous server left are taken back (below), so a service it left on is not started twice.
+// Schedules start once the runs a previous server left are taken back (below).
 const schedEngine = createEngine({ store: schedStore, executor: schedExecutor, host: { changed: schedChanged, notify: schedNotify, log: message => console.warn(`스케줄러: ${message}`) } });
-// Inline plugins: pages in `scheduler/inline/`; one changed outside ADE reaches every frame showing it.
-const schedInline = createInlineStore({ root: path.join(dataRoot, 'scheduler', 'inline'), onChange: id => schedChanged({ inline: id }) });
-void schedInline.start().catch(error => console.warn(`인라인 플러그인 폴더를 지켜보지 못했습니다: ${error.message}`));
 // Pages of artifacts opened on a server of their own (scheduler/site.js); they end with their window, or here.
 const schedSites = createSiteServer();
-const schedRoute = createSchedRoutes({ store: schedStore, executor: schedExecutor, engine: schedEngine, inline: schedInline, site: schedSites, host: { changed: schedChanged, tools: schedTools } });
+// Issue DBs (scheduler/issues.js): their issues are read and written by workflow nodes, and an issue event may start a workflow.
+const schedIssues = createIssues({ root: path.join(dataRoot, 'scheduler'), store: schedStore, executor: schedExecutor, host: { changed: schedChanged } });
+schedExecutor.extend(schedIssues.extension);
+// Drafts on issues (scheduler/drafts.js): a person runs a Teams or Jira one, a mail one is copied into Outlook's Drafts and never sent from here.
+const schedDrafts = createDrafts({ issues: schedIssues, callTool: ({ server, tool, args }) => schedCallTool({ server, tool, args, workflow: { scope: { type: 'global' } }, caller: 'sched-drafts' }) });
+schedIssues.useDrafts(schedDrafts.route);
+schedExecutor.extend({ actions: schedDrafts.actions });
+// A scheduler run's chat read in the scheduler's own page (sched/chat/view): the chat's project is opened without a window, and a chat only this look
+// opened is let go when the last reader is done. A chat the run has open stays, and so does one at work: closing a chat ends the AI answering in it.
+const schedReaders = new Map();
+const schedChatKey = chat => `${chat.projectId}\0${chat.chatId}`;
+const schedChatReading = {
+  async chatView(chat) {
+    const project = projects.get(chat.projectId) ?? await openProject(chat.root, { headless: true }), key = schedChatKey(chat), reading = schedReaders.get(key);
+    if (reading) reading.count++; else schedReaders.set(key, { count: 1, owned: !project.chats.has(chat.chatId) });
+    return { projectId: project.id, chatId: chat.chatId };
+  },
+  async chatRest(chat, { running = false } = {}) {
+    const key = schedChatKey(chat), reading = schedReaders.get(key);
+    if (!reading || --reading.count > 0) return {};
+    schedReaders.delete(key);
+    const project = projects.get(chat.projectId), open = project?.chats.get(chat.chatId);
+    if (!project || !open || !reading.owned || running || ['working', 'attention'].includes(open.state().status)) return {};
+    await project.chatOpen(async () => {
+      if (project.chats.get(chat.chatId) === open) { project.chats.delete(chat.chatId); await open.close(); }
+      if (project.headless && !project.chats.size && !project.terminals.size) await closeProject(project, { force: true }).catch(() => {});
+    });
+    return {};
+  }
+};
+const schedRoute = createSchedRoutes({ store: schedStore, executor: schedExecutor, engine: schedEngine, site: schedSites, issues: schedIssues, host: { changed: schedChanged, tools: schedTools, ...schedChatReading } });
 // A runner that works without any output is reported to its orchestrator (runners.js tick), and the spending rules are looked at again (limits.js tick:
 // only for orchestrators with live runners or a stop). The queue keeps its own timer.
 setInterval(() => { if (orchRunners.live()) void orchRunners.tick().catch(() => {}); void orchRunners.thinSessions().catch(() => {}); void orchLimits.tick().catch(() => {}); }, 60_000).unref();
@@ -1841,7 +1868,7 @@ async function route(action, input, project, plugin = null) {
     if (plugin !== 'ade-control' && plugin !== 'agent-bus') throw fault('NOT_FOUND', '지원하지 않는 작업입니다.', 404);
     const projectId = String(input.projectId ?? ''), chatId = String(input.chatId ?? ''), found = chatKeys.valid(projectId, chatId, input.key) ? schedExecutor.caller(chatId) : null;
     if (!found) throw fault('NOT_A_CHAT', 'This call does not come from a running scheduler step.', 403);
-    return { id: chatId, projectId, agent: 'scheduler', title: found.command.name };
+    return { id: chatId, projectId, agent: 'scheduler', title: found.workflow.name };
   }
   if (action.startsWith('sched/')) return schedRoute(action, input, plugin);
   if (action === 'recent/remove') {
@@ -3228,7 +3255,7 @@ async function busyReport() {
   const kept = [];
   // `live`: what quitting would end (or leave running in the background), for the app's quit question.
   const running = chats.filter(item => item.chat.running);
-  const liveCount = { terminals: live.length, chats: running.length, answering: running.filter(item => chatBusy(item.chat)).length, services: schedExecutor.running().filter(item => item.kind === 'service').length };
+  const liveCount = { terminals: live.length, chats: running.length, answering: running.filter(item => chatBusy(item.chat)).length, services: schedExecutor.procs().length };
   const report = () => ({ busy: reasons.length + kept.length > 0, keepsTerminals, keepsChats, live: liveCount, reasons: [...reasons, ...kept.map(item => keepsTerminals ? { ...item, keeps: true } : item)] });
   if (!live.length) return report();
   const table = await processTable(live.filter(item => item.terminal.native.pid).map(item => item.terminal.native.pid)).catch(() => null);
@@ -3294,14 +3321,14 @@ async function syncSessionsBeforeExit() {
   await Promise.race([Promise.all(syncs), new Promise(resolve => setTimeout(resolve, 2000).unref())]);
 }
 // `keep: false` (the user quit the app): chats end instead of being left to the next server. Anything else (update, dev reload, background) keeps them.
-// `quit`: the app itself quits (not a dev reload or an update that replaces only this server): the scheduler's services end with it.
+// `quit`: the app itself quits (not a dev reload or an update that replaces only this server): processes the scheduler left running end with it.
 async function shutdown({ keep = true, clearChatText = !keep, quit = true } = {}) {
   if (closing) return; closing = true; clearInterval(sshTimer); clearInterval(remoteTimer); clearInterval(wakatimeTimer); clearInterval(lockTimer); clearInterval(pasteTimer); clearInterval(pluginBufferTimer); feedbackQueue.stop(); feedbackProgress?.stop();
   clearInterval(chatTextTimer);
   await chatText.stop(clearChatText).catch(error => console.warn(`채팅 임시 파일 정리 실패: ${error.message}`));
   void schedEngine.stop(); // no new runs; what runs now is ended just below
   await schedSites.closeAll().catch(() => {});
-  await schedExecutor.shutdown({ stopServices: quit }).catch(error => console.warn(`스케줄러 실행 정리 실패: ${error.message}`));
+  await schedExecutor.shutdown({ stopProcs: quit }).catch(error => console.warn(`스케줄러 실행 정리 실패: ${error.message}`));
   verifyPlugins?.close();
   for (const client of [...pluginSessions.values()]) client.close();
   await Promise.all([syncSessionsBeforeExit(), Promise.race([
