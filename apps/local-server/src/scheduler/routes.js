@@ -113,6 +113,15 @@ export function createSchedRoutes({ store, executor, engine = null, site = null,
         if (!VIEWS.includes(input.view)) throw fault('INVALID_INPUT', `view는 ${VIEWS.join(', ')}, full 중 하나입니다.`);
         return { run: briefRun(run), output: digestOutput(output, { ...viewOf(input), status: run.status }) };
       }
+      // The window reads an AI node's conversation inside the scheduler (SchedulerView's ChatReader), never as a tab: a tab closed ends the AI that is working in it.
+      // `view` opens the chat's project without a window so a chat pane can ask for the chat; `rest` is done reading (a chat that was already open, or one at work, stays).
+      case 'sched/chat/view': case 'sched/chat/rest': {
+        personOnly(plugin);
+        const workflow = await need(id(input.id)), run = await store.run(workflow.id, id(input.runId, '실행')), chat = run?.nodes?.[text(input.node, '노드', 128)]?.chat;
+        if (!chat?.projectId || !chat.chatId) throw fault('NOT_FOUND', '이 실행에는 읽을 대화가 없습니다.', 404);
+        if (action === 'sched/chat/view') return host.chatView(chat);
+        return host.chatRest(chat, { running: executor.isRunning(workflow.id) });
+      }
       // A failed run the person looked at leaves the home's 최근 실패.
       case 'sched/run/seen': {
         personOnly(plugin);

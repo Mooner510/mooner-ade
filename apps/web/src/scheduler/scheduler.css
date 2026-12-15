@@ -612,3 +612,10 @@ html.quick-dragging iframe { pointer-events: none !important; }
 
 /* A node's output in a run sits in the step list: as tall as what it printed, up to a screen. */
 .sched-node-out .sched-output { flex: none; min-height: 0; max-height: 60vh; }
+/* An AI node's conversation read in place (ChatReader.tsx): the chat pane in its reader form, in a box of its own height under the step. */
+.sched-chat-reader { display: flex; flex-direction: column; height: min(72vh, 680px); min-height: 280px; margin-top: 8px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); overflow: hidden; }
+.sched-chat-head { flex: none; display: flex; align-items: center; gap: 6px; padding: 6px 8px 6px 12px; border-bottom: 1px solid var(--border); font-size: 12px; }
+.sched-chat-head small { color: var(--muted); }
+.sched-chat-body { flex: 1; min-height: 0; display: flex; }
+.sched-chat-body > .chat-pane { flex: 1; min-width: 0; border: 0; border-radius: 0; }
+.sched-chat-body > .sched-empty { margin: auto; }

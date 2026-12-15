@@ -1,8 +1,8 @@
 // The scheduler screen (docs/SCHEDULER.md): home (what waits for the person), an issue DB (IssueDb.tsx), a workflow with its graph, runs and settings,
 // and a run node by node. What the sidebar picked is `selected` (store.ts pageOf).
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type KeyboardEvent, type ReactNode, type SetStateAction } from 'react';
 import { createPortal } from 'react-dom';
-import { api, basename } from '../api';
+import { api, basename, type ChatAgent } from '../api';
 import { ChatSurface } from '../ChatSurface';
 import { agentNames, type Settings } from '../Editor';
 import { errorText } from '../errors';
@@ -11,8 +11,10 @@ import { Markdown } from '../Markdown';
 import { setDrawer, useMobile } from '../mobile';
 import { useFileChips, useLinkChips } from '../orchestration/chips';
 import { QuickInput, type QuickItem, type QuickRequest } from '../QuickInput';
+import type { Hub } from '../Workspace';
 import { Dropdown, Modal } from '../views';
 import { Artifacts } from './Artifacts';
+import { ChatReader, ReaderEnvContext, type ReaderEnv } from './ChatReader';
 import { DbPage, NewDbDialog } from './IssueDb';
 import { ButtonBoard, Placements } from './QuickRun';
 import { askConfirm, RunControl, schedReport, useNow } from './RunControl';
@@ -35,7 +37,6 @@ const scopeLabel = (workflow: Workflow) => workflow.scope.type === 'project' ? b
 export const newWorkflow = () => dispatchEvent(new CustomEvent('ade:sched-edit', { detail: null }));
 export const newDb = () => dispatchEvent(new CustomEvent('ade:sched-new-db'));
 export const editWorkflow = (id: string) => dispatchEvent(new CustomEvent('ade:sched-edit', { detail: id }));
-export const openChat = (chat: ChatRef, agent?: string, cwd?: string) => dispatchEvent(new CustomEvent('ade:sched-open-chat', { detail: { ...chat, agent, cwd: cwd || chat.root } }));
 
 // A log as text: stderr (marked red by the server) is drawn red; a terminal's other escapes are dropped.
 function LogText({ text }: { text: string }) {
@@ -131,7 +132,7 @@ function HomePage({ state, projects, onSelect }: { state: SchedState; projects: 
 // ---- a run, node by node ----
 const nodeName = (node?: WfNode) => node ? nodeTitle(node) : '';
 function NodeOutput({ workflow, run, node, settings }: { workflow: Workflow; run: Run; node: WfNode; settings: SurfaceSettings }) {
-  const state = run.nodes?.[node.id], [output, setOutput] = useState<string | null>(null);
+  const state = run.nodes?.[node.id], [output, setOutput] = useState<string | null>(null), [reading, setReading] = useState(false);
   const running = state?.status === 'running';
   useEffect(() => {
     let live = true;
@@ -148,7 +149,8 @@ function NodeOutput({ workflow, run, node, settings }: { workflow: Workflow; run
     {state?.answer && <p className="sched-log-note">답: {state.answer.timeout ? '시간 안에 답이 없었습니다' : state.answer.label ?? state.answer.text}</p>}
     {state?.waiting && <div className="sched-result" data-tone="warn"><span className="sched-result-head"><Icon name="info" size={14} /><b>{state.waiting.text}</b></span>
       <AnswerBar options={state.waiting.options} input={state.waiting.input} onAnswer={answer => schedCall('sched/ask/answer', { id: workflow.id, runId: run.id, node: node.id, ...answer })} /></div>}
-    {chat && <div className="sched-tab-bar"><button type="button" className="set-btn" onClick={() => openChat(chat, spec?.agent, spec?.folder)}><Icon name="chat" size={13} />대화 열기</button><small>{agentNames[spec?.agent ?? 'claude']}</small></div>}
+    {chat && <div className="sched-tab-bar"><button type="button" className="set-btn" aria-expanded={reading} onClick={() => setReading(open => !open)}><Icon name="chat" size={13} />{reading ? '대화 닫기' : '대화 보기'}</button><small>{agentNames[spec?.agent ?? 'claude']}</small></div>}
+    {chat && reading && <ChatReader at={{ id: workflow.id, runId: run.id, node: node.id }} chat={chat} agent={(spec?.agent ?? 'claude') as ChatAgent} folder={spec?.folder} onClose={() => setReading(false)} />}
     {output === null ? loading : !output ? <p className="sched-empty">{running ? (ai ? 'AI 에이전트가 답을 쓰는 중…' : '출력을 기다리는 중…') : '출력이 없습니다.'}</p>
       : ai ? <div className="sched-output sched-answer"><Surface chat={chat} settings={settings}><Markdown text={output} assistantReply /></Surface></div>
       : <pre className="sched-output"><LogText text={output} /></pre>}
@@ -323,12 +325,13 @@ function NewWorkflow({ projects, onPick, onClose }: { projects: string[]; onPick
   </Modal>;
 }
 
-type Props = { active: boolean; state: SchedState | null; error: string; selected: string; onSelect(id: string): void; projects: string[]; settings: SurfaceSettings; onOpenFile?(folder: string, file: string, location: { line?: number; column?: number }): Promise<void> };
-export function SchedulerView({ active, state, error, selected, onSelect, projects, settings, onOpenFile }: Props) {
+type Props = { active: boolean; state: SchedState | null; error: string; selected: string; onSelect(id: string): void; projects: string[]; settings: Settings; hub: Hub; setSettings: Dispatch<SetStateAction<Settings>>; onOpenSettings(agent?: ChatAgent): void; onOpenFile?(folder: string, file: string, location: { line?: number; column?: number }): Promise<void> };
+export function SchedulerView({ active, state, error, selected, onSelect, projects, settings, hub, setSettings, onOpenSettings, onOpenFile }: Props) {
   // A link or a file chip in a run's words only raises an event (Markdown.tsx); this screen answers while it is in front.
   const [quick, setQuick] = useState<{ key: number; request: QuickRequest } | null>(null);
   const pick = useCallback((title: string, items: QuickItem[]) => new Promise<string | null>(resolve => setQuick(previous => { previous?.request.resolve(null); return { key: (previous?.key ?? 0) + 1, request: { kind: 'pick', title, items, resolve } }; })), []);
   const front = useRef(active); front.current = active;
+  const env = useMemo<ReaderEnv>(() => ({ hub, settings, onSettingsChange: setSettings, onOpenSettings, pick }), [hub, settings, setSettings, onOpenSettings, pick]);
   useLinkChips(() => front.current, pick);
   useFileChips(() => front.current, chipSource, pick, schedReport, onOpenFile);
   const [choosing, setChoosing] = useState(false), [editing, setEditing] = useState<Workflow | null>(null), [makingDb, setMakingDb] = useState(false);
@@ -346,7 +349,7 @@ export function SchedulerView({ active, state, error, selected, onSelect, projec
   const workflow = page.kind === 'workflow' ? state?.workflows.find(item => item.id === page.id) ?? null : null;
   const db = page.kind === 'db' ? state?.dbs.find(item => item.id === page.id) ?? null : null;
   const mobile = useMobile();
-  return <section className="sched-view" hidden={!active} aria-label="스케줄러" data-feedback-region="스케줄러">
+  return <ReaderEnvContext.Provider value={env}><section className="sched-view" hidden={!active} aria-label="스케줄러" data-feedback-region="스케줄러">
     {/* On a phone the sidebar is a drawer, and the way back to ADE is in it: this bar opens it. */}
     {mobile && <header className="sched-mhead">
       <IconButton icon="panelLeft" className="bar-icon mobile-menu" label="스케줄러 목록과 모드 전환" tip="header" onClick={() => setDrawer(open => !open)} />
@@ -360,5 +363,5 @@ export function SchedulerView({ active, state, error, selected, onSelect, projec
     <Suspense fallback={null}>{editing && <WorkflowEditor workflow={editing} onClose={() => setEditing(null)} onSaved={saved => { setEditing(null); onSelect(`wf:${saved.id}`); }} />}</Suspense>
     {makingDb && <NewDbDialog onClose={() => setMakingDb(false)} onMade={id => { setMakingDb(false); onSelect(`db:${id}`); }} />}
     {quick && createPortal(<QuickInput key={quick.key} request={quick.request} onClose={() => setQuick(now => now?.key === quick.key ? null : now)} />, document.body)}
-  </section>;
+  </section></ReaderEnvContext.Provider>;
 }
