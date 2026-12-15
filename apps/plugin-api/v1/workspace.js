@@ -147,9 +147,9 @@ const events = new Map(Object.entries({
   // The orchestration mode changed (its list, a board, what waits on the user); `events` are what a device may notify about.
   'orch/changed': 'events',
   'plugin/chat': 'id agent cwd',
-  // The scheduler changed (docs/SCHEDULER.md): which Command, schedule or inline plugin, or the buttons; `events` are runs a device may notify about.
+  // The scheduler changed (docs/SCHEDULER.md): which workflow or schedule, the buttons, an issue DB or one of its issues; `events` are runs a device may notify about.
   // The server sends it to the remote plugin and to API v4 plugins only (v4/workspace.js narrows it further).
-  'sched/changed': 'commandId scheduleId removed placements inline events',
+  'sched/changed': 'workflowId scheduleId removed placements db issueId events',
   // A setting changed on the PC or on another device: only the settings a device may see (the server sends it to the remote plugin alone).
   'settings/changed': 'settings',
   snapshot: 'snapshot',
@@ -209,7 +209,7 @@ const settingFields = [
   'tourVersion uiZoom usageColors usageRefresh usageShown usageStyle wakatime wakatimeBackground',
   'wordSeparator wordWrap',
   // What the chat and the file tree read, which a device otherwise replaced with its own default (the PC's value never arrived).
-  'chatFileChipLabel chatKoreanSlash chatPasteRefs schedRepeatSuggest treeGitColors worktreeGuide',
+  'chatFileChipLabel chatKoreanSlash chatPasteRefs treeGitColors worktreeGuide',
 ].join(' ');
 // The names a device may see of the PC's settings (and, minus the locked and the device's own, save: `app/settings`, local-server/src/ui-state.js).
 export const settingNames = new Set(keys(settingFields));

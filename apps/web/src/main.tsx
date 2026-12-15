@@ -70,12 +70,11 @@ import { readScreens } from './orchestration/stage-screens';
 import { goResult } from './orchestration/topic-nav';
 import { saveSettingsHere, settingsToSave, sharedSettings } from './remote-settings';
 import { deviceView, keepDeviceView, orchBack, orchHere, orchSettingsHere, orchSettingsOf, sameOrchSettings } from './orchestration/remote';
-import { SchedulerView, newCommand } from './scheduler/SchedulerView';
-import { SchedCacheSettings } from './scheduler/store';
+import { SchedulerView, newWorkflow } from './scheduler/SchedulerView';
 import { SchedulerList } from './scheduler/SchedulerList';
 import { QuickBar, schedPaletteEntries, WidgetLayer } from './scheduler/QuickRun';
 import { ConfirmHost } from './scheduler/RunControl';
-import { onSchedChanged, schedEditable, schedHere, unseenOf, useScheduler } from './scheduler/store';
+import { needsOf, onSchedChanged, schedEditable, schedHere, useScheduler } from './scheduler/store';
 import { edgeHaptic, haptic, hapticTarget, setHapticEnabled } from './haptic';
 import type { ChatAgent } from './api';
 // Opened on demand, so they are loaded then and not with the first screen (a phone gets every file over a slow link).
@@ -470,8 +469,7 @@ function Shell() {
   // The scheduler is the third screen (docs/SCHEDULER.md); a device that may not read it stays on the others.
   const mode = settings.appMode === 'orchestration' ? (orchHere ? 'orchestration' : 'ade') : settings.appMode === 'scheduler' ? (schedHere ? 'scheduler' : 'ade') : 'ade';
   const orchestrating = mode === 'orchestration', scheduling = mode === 'scheduler', modes = orchHere || schedHere;
-  const sched = useScheduler(booted && schedHere), schedNeeds = unseenOf(sched.state);
-  const schedCache = useMemo(() => ({ timer: settings.cacheTimer, warn: settings.cacheWarn, coldWarn: settings.cacheColdWarn, sendWarn: settings.cacheSendWarn, sendWarnMinutes: settings.cacheSendWarnMinutes }), [settings.cacheTimer, settings.cacheWarn, settings.cacheColdWarn, settings.cacheSendWarn, settings.cacheSendWarnMinutes]);
+  const sched = useScheduler(booted && schedHere), schedNeeds = needsOf(sched.state);
   const [schedSelected, setSchedSelected] = useState(() => { try { return localStorage.getItem('ade-sched-selected') ?? ''; } catch { return ''; } });
   const selectSched = useCallback((id: string) => { setSchedSelected(id); try { localStorage.setItem('ade-sched-selected', id); } catch { /* private mode */ } }, []);
   const schedSeen = useRef(false); if (scheduling) schedSeen.current = true;
@@ -492,7 +490,7 @@ function Shell() {
     addEventListener('ade:sched-open-chat', open);
     return () => removeEventListener('ade:sched-open-chat', open);
   }, []);
-  // A Command shown from a quick-run button's menu (scheduler/QuickRun.tsx): the scheduler screen with it.
+  // A workflow, an issue DB or an issue shown from elsewhere (a quick-run button's menu, a run's issue link) (scheduler/QuickRun.tsx): the scheduler screen with it.
   useEffect(() => {
     const show = (event: Event) => { const id = (event as CustomEvent<string>).detail; if (typeof id !== 'string' || !schedHere) return; selectSched(id); setMode('scheduler'); };
     addEventListener('ade:sched-show', show);
@@ -990,8 +988,8 @@ function Shell() {
           {schedHere && <button type="button" role="tab" aria-selected={scheduling} aria-label="스케줄러" data-tip="스케줄러" onClick={() => setMode('scheduler')}><span className="mode-ico"><Icon name="clock" size={14} />{schedNeeds > 0 && <em className="mode-count" aria-label={`확인 필요 ${schedNeeds}개`}>{schedNeeds > 99 ? '99+' : schedNeeds}</em>}</span>{(scheduling || !orchHere) && <span className="mode-label">스케줄러</span>}</button>}
         </div>)}
       <div className={`projects-head${scheduling ? ' sched-head' : ''}`}>
-        {!compact && <strong>{orchestrating ? '오케스트레이터' : scheduling ? 'Command' : '프로젝트'}</strong>}<span className="spacer" />
-        {!compact && (scheduling ? schedEditable && <IconButton icon="plus" label="새 Command" onClick={newCommand} /> : orchestrating
+        {!compact && <strong>{orchestrating ? '오케스트레이터' : scheduling ? '스케줄러' : '프로젝트'}</strong>}<span className="spacer" />
+        {!compact && (scheduling ? schedEditable && <IconButton icon="plus" label="새 워크플로" onClick={newWorkflow} /> : orchestrating
           ? can('orch/create') && <IconButton icon="plus" label="새 오케스트레이터" onClick={newOrchestrator} />
           : <IconButton icon="folderPlus" label="프로젝트 열기" keys={showAppKey(appKeysOf(settings), 'addProject')} onClick={onAddProject} />)}
         <IconButton icon={compact ? 'chevronsRight' : 'chevronsLeft'} label={`사이드바 ${compact ? '펼치기' : '접기'}`} keys={showAppKey(appKeysOf(settings), 'toggleProjects')} onClick={() => setCompact(value => !value)} />
@@ -1158,7 +1156,7 @@ function Shell() {
       {!orchestrating && !scheduling && !mobile && <QuickBar state={sched.state} where="sidebar" roots={entries.map(entry => entry.root)} iconOnly={compact} />}
       <AppUpdate compact={compact} />
       <div className="projects-foot">
-        {compact && (scheduling ? schedEditable && <IconButton icon="plus" label="새 Command" onClick={newCommand} /> : orchestrating ? can('orch/create') && <IconButton icon="plus" label="새 오케스트레이터" onClick={newOrchestrator} /> : <IconButton icon="folderPlus" label="프로젝트 열기" keys={showAppKey(appKeysOf(settings), 'addProject')} onClick={onAddProject} />)}
+        {compact && (scheduling ? schedEditable && <IconButton icon="plus" label="새 워크플로" onClick={newWorkflow} /> : orchestrating ? can('orch/create') && <IconButton icon="plus" label="새 오케스트레이터" onClick={newOrchestrator} /> : <IconButton icon="folderPlus" label="프로젝트 열기" keys={showAppKey(appKeysOf(settings), 'addProject')} onClick={onAddProject} />)}
         <IconButton icon="sparkles" label={changelogUnread ? '변경 내역 (읽지 않은 버전 있음)' : '변경 내역'} dot={changelogUnread} onClick={() => setChangelogOpen(true)} />
         <span className="spacer" /><AppVersion /><span className="spacer" />
         {closeRemote ? <IconButton icon="exit" label="나가기" onClick={() => void confirmExit()} />
@@ -1189,7 +1187,7 @@ function Shell() {
           <IconButton icon="chart" tip="header" label="사용 기록" className="bar-icon" onClick={openUsage} />
           <IconButton icon="settings" tip="header" label={pluginUpdates ? `설정 (플러그인 업데이트 ${pluginUpdates}개)` : '설정'} count={pluginUpdates} keys={showAppKey(appKeysOf(settings), 'settings')} className="bar-icon" onClick={onOpenSettings} />
         </div>} /></Suspense>}
-      {schedHere && (scheduling || schedSeen.current) && <SchedCacheSettings.Provider value={schedCache}><SchedulerView active={scheduling} state={sched.state} error={sched.error} selected={schedSelected} onSelect={selectSched} projects={entries.map(entry => entry.root)} settings={settings} onOpenFile={openFileFromOrch} /></SchedCacheSettings.Provider>}
+      {schedHere && (scheduling || schedSeen.current) && <SchedulerView active={scheduling} state={sched.state} error={sched.error} selected={schedSelected} onSelect={selectSched} projects={entries.map(entry => entry.root)} settings={settings} onOpenFile={openFileFromOrch} />}
       {schedHere && scheduling && <ErrorCorner scope="scheduler" />}
       <div id="worktree-merge-notices" className="wt-merge-notices" />
     </div>

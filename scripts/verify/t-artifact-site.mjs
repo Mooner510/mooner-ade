@@ -32,9 +32,9 @@ fs.writeFileSync(path.join(dir, 'bundle', 'UI개발', 'app.js'), "document.getEl
 fs.writeFileSync(path.join(dir, 'solo.html'), page.replace('로딩 전', '단독 로딩 전')); // nosemgrep: javascript.lang.security.audit.unknown-value-with-script-tag.unknown-value-with-script-tag -- dir is this script's own mkdtemp folder, the page is a fixed test string
 fs.writeFileSync(path.join(dir, 'app.js'), "document.getElementById('root').textContent = '단독 스크립트로 그려짐';");
 execFileSync('zip', ['-qr', path.join(dir, 'bundle.zip'), 'UI개발'], { cwd: path.join(dir, 'bundle') });
-const made = await call('sched/command/upsert', { command: { kind: 'shell', name, scope: { type: 'global' }, shell: { source: 'inline', script: 'echo ADE_ARTIFACT: bundle.zip\necho ADE_ARTIFACT: solo.html', cwd: dir }, once: { concurrent: true } } });
-if (!made?.command) throw new Error(JSON.stringify(made));
-const id = made.command.id, appMode = (await call('settings/get'))?.settings?.appMode ?? 'ade';
+const made = await call('sched/workflow/upsert', { workflow: { name, scope: { type: 'global' }, settings: { concurrent: true }, nodes: [{ id: 'start', type: 'start', x: 0, y: 0 }, { id: 's', type: 'shell', name: 'make', script: 'echo ADE_ARTIFACT: bundle.zip\necho ADE_ARTIFACT: solo.html', cwd: dir, x: 220, y: 0 }, { id: 'end', type: 'finish', status: 'success', x: 440, y: 0 }], edges: [{ id: 'e1', from: 'start', to: 's' }, { id: 'e2', from: 's', to: 'end' }] } });
+if (!made?.workflow) throw new Error(JSON.stringify(made));
+const id = made.workflow.id, appMode = (await call('settings/get'))?.settings?.appMode ?? 'ade';
 try {
   await call('sched/run', { id });
   let done = null;
@@ -46,6 +46,7 @@ try {
   if (await c.ev(`return !!document.querySelector('.shell.compact')`)) { await press('.projects-head button', '펼치기'); await sleep(300); }
   await waitFor(`[...document.querySelectorAll('.sched-list-name')].some(e => e.textContent === ${JSON.stringify(name)})`);
   await c.ev(`[...document.querySelectorAll('.sched-list-row')].find(e => e.title.startsWith(${JSON.stringify(name)})).click(); return true`);
+  await press('.sched-tabs [role=tab]', '기록');
   await waitFor(`document.querySelector('.sched-runs li button')`);
   await press('.sched-runs li button');
   check('S2 the artifacts are listed', await waitFor(`document.querySelectorAll('.sched-artifacts li').length === 2`));
@@ -72,7 +73,7 @@ try {
   check('S10 closing it (the row again) takes its server down', await (async () => { for (let i = 0; i < 20; i++) { if (await alive(soloUrl) === 0) return true; await sleep(200); } return false; })());
   check('S11 the window raised no error', c.problems.filter(item => !/favicon/.test(item)), []);
 } finally {
-  await call('sched/command/delete', { id }).catch(() => {});
+  await call('sched/workflow/delete', { id }).catch(() => {});
   await call('settings/set', { settings: { appMode } }).catch(() => {});
   fs.rmSync(dir, { recursive: true, force: true });
 }

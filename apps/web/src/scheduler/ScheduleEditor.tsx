@@ -1,4 +1,4 @@
-// Making or changing a schedule of a Command (docs/SCHEDULER.md "스케줄"): a cron expression with its next times and its meaning in Korean as it is
+// Making or changing a schedule of a workflow (docs/SCHEDULER.md "스케줄"): a cron expression with its next times and its meaning in Korean as it is
 // typed, the time zone, a start and an end, what to do with missed times, and how many times it may run.
 import { useEffect, useRef, useState } from 'react';
 import { api } from '../api';
@@ -6,7 +6,7 @@ import { errorText } from '../errors';
 import { Icon, IconButton } from '../Icon';
 import { Advanced, Group, Row } from '../settings-rows';
 import { Dropdown, Modal } from '../views';
-import { schedCall, STATUS_LABEL, type Command, type LimitWindow, type RunStatus, type Schedule } from './store';
+import { schedCall, STATUS_LABEL, type LimitWindow, type Workflow, type RunStatus, type Schedule } from './store';
 
 type Draft = Omit<Schedule, 'id' | 'createdBy' | 'createdAt' | 'updatedAt'> & { id?: string };
 const PRESETS = [{ cron: '0 9 * * *', label: '매일 9시' }, { cron: '0 9 * * 1-5', label: '평일 9시' }, { cron: '0 * * * *', label: '매시' }, { cron: '*/15 * * * *', label: '15분마다' }, { cron: '0 9 * * 1', label: '매주 월요일' }, { cron: '0 0 1 * *', label: '매월 1일' }];
@@ -32,12 +32,12 @@ export function useCronPreview(cron: string, zone: string) {
   return preview;
 }
 
-export function blankSchedule(command: Command): Draft {
-  return { commandId: command.id, name: '', enabled: true, cron: '', zone: '', start: null, end: null, missed: 'skip', ...(command.kind === 'service' && { action: 'on' as const }), limits: { total: 0, windows: [], count: ['done', 'failed', 'timeout'] } };
+export function blankSchedule(workflow: Workflow): Draft {
+  return { workflowId: workflow.id, name: '', enabled: true, cron: '', zone: '', start: null, end: null, missed: 'skip', limits: { total: 0, windows: [], count: ['done', 'failed', 'timeout'] } };
 }
 
-export function ScheduleEditor({ command, schedule, localZone, onClose }: { command: Command; schedule: Schedule | null; localZone: string; onClose(): void }) {
-  const [draft, setDraft] = useState<Draft>(() => schedule ? structuredClone(schedule) : blankSchedule(command));
+export function ScheduleEditor({ workflow, schedule, localZone, onClose }: { workflow: Workflow; schedule: Schedule | null; localZone: string; onClose(): void }) {
+  const [draft, setDraft] = useState<Draft>(() => schedule ? structuredClone(schedule) : blankSchedule(workflow));
   const [error, setError] = useState(''), [saving, setSaving] = useState(false), [reset, setReset] = useState(false), [onceAt, setOnceAt] = useState<string | null>(null);
   const set = (change: Partial<Draft>) => setDraft(previous => ({ ...previous, ...change }));
   const limits = draft.limits, setLimits = (change: Partial<Draft['limits']>) => set({ limits: { ...limits, ...change } });
@@ -55,12 +55,11 @@ export function ScheduleEditor({ command, schedule, localZone, onClose }: { comm
     finally { setSaving(false); }
   };
   return <Modal className="orch-modal orch-config sched-editor" labelledBy="sched-schedule-title" onClose={onClose}>
-    <header className="orch-config-head"><h2 id="sched-schedule-title">{schedule ? '스케줄 편집' : '새 스케줄'}</h2><small>{command.name}</small><IconButton icon="x" label="닫기" onClick={onClose} /></header>
+    <header className="orch-config-head"><h2 id="sched-schedule-title">{schedule ? '스케줄 편집' : '새 스케줄'}</h2><small>{workflow.name}</small><IconButton icon="x" label="닫기" onClick={onClose} /></header>
     <div className="orch-config-scroll">
       <Group>
         <Row title="켜기"><input type="checkbox" role="switch" aria-label="스케줄 켜기" checked={draft.enabled} onChange={event => set({ enabled: event.target.checked })} /></Row>
         <Row title="이름" hint="비워도 됩니다"><input type="text" aria-label="스케줄 이름" maxLength={60} value={draft.name} onChange={event => set({ name: event.target.value })} /></Row>
-        {command.kind === 'service' && <Row title="동작"><Dropdown label="동작" value={draft.action ?? 'on'} options={[{ value: 'on', label: '켜기' }, { value: 'off', label: '끄기', hint: '켜져 있는 것을 모두 끕니다' }]} onChange={action => set({ action: action as 'on' | 'off' })} /></Row>}
       </Group>
       <Group title="언제">
         <div className="sched-presets">{PRESETS.map((item, index) => <button key={item.cron} type="button" ref={index === 0 ? first : undefined} aria-pressed={onceAt === null && draft.cron === item.cron} onClick={() => pickPreset(item.cron)}>{item.label}</button>)}

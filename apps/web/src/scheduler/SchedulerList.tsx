@@ -1,15 +1,15 @@
-// The sidebar in the scheduler mode: every Command, what runs of it now and how its last run ended. Picking one opens it beside (SchedulerView).
-// Like the project tree: the arrow keys move between the rows, and a right click (or the menu key) gives a Command's run, open and edit.
+// The sidebar in the scheduler mode: home (what waits for the person), the issue DBs, the workflows. Picking one opens it beside (SchedulerView).
+// Like the project tree: the arrow keys move between the rows, and a right click (or the menu key) gives a workflow's run, open and edit.
 import { useState, type KeyboardEvent, type MouseEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { closeAll, PopupMenu, type MenuEntry } from '../GitMenu';
-import { Icon, type IconName } from '../Icon';
+import { Icon, IconButton, type IconName } from '../Icon';
 import { quickRun } from './QuickRun';
 import { schedReport } from './RunControl';
-import { editCommand } from './SchedulerView';
-import { KIND_ICON, KIND_LABEL, schedEditable, schedInboxable, schedRunnable, needsLook, runLabel, unseenOf, type Command, type SchedState } from './store';
+import { editWorkflow, newDb, newWorkflow } from './SchedulerView';
+import { needsOf, pageOf, schedEditable, schedRunnable, STATUS_LABEL, workflowIcon, type SchedState, type Workflow } from './store';
 
-const MARK: Record<string, { icon?: IconName; tone: string }> = { failed: { icon: 'error', tone: 'fail' }, timeout: { icon: 'error', tone: 'fail' }, done: { icon: 'check', tone: 'done' }, attention: { icon: 'alert', tone: 'warn' } };
+const MARK: Record<string, { icon?: IconName; tone: string }> = { failed: { icon: 'error', tone: 'fail' }, timeout: { icon: 'error', tone: 'fail' }, done: { icon: 'check', tone: 'done' }, asking: { icon: 'info', tone: 'warn' } };
 
 // Up and down (Home, End) move the focus along the rows.
 function moveFocus(event: KeyboardEvent<HTMLUListElement>) {
@@ -21,43 +21,44 @@ function moveFocus(event: KeyboardEvent<HTMLUListElement>) {
 }
 
 export function SchedulerList({ state, selected, compact, onSelect }: { state: SchedState | null; selected: string; compact: boolean; onSelect(id: string): void }) {
-  const commands = state?.commands ?? [], waiting = unseenOf(state);
+  const workflows = state?.workflows ?? [], dbs = state?.dbs ?? [], waiting = needsOf(state), page = pageOf(selected);
   const [menu, setMenu] = useState<{ x: number; y: number; items: MenuEntry[]; from: HTMLElement } | null>(null);
   // Closing the menu gives the focus back to the row it was opened from, so the keyboard can go on.
   const closeMenu = () => { const from = menu?.from; setMenu(null); if (from?.isConnected) requestAnimationFrame(() => from.focus()); };
-  const openMenu = (command: Command) => (event: MouseEvent | KeyboardEvent) => {
+  const openMenu = (workflow: Workflow) => (event: MouseEvent | KeyboardEvent) => {
     event.preventDefault();
-    const summary = state?.summary[command.id], running = summary?.running ?? 0;
-    const verb = command.kind === 'service' ? running ? '끄기' : '켜기' : running && !command.once?.concurrent ? '멈추기' : '실행';
+    const summary = state?.summary[workflow.id], running = summary?.running ?? 0;
     const box = (event.currentTarget as HTMLElement).getBoundingClientRect(), mouse = 'clientX' in event && event.clientX ? event : null;
     setMenu({ x: mouse ? mouse.clientX : box.left + 24, y: mouse ? mouse.clientY : box.bottom, from: event.currentTarget as HTMLElement, items: [
-      { header: command.name },
-      schedRunnable && { label: verb, icon: running && command.kind !== 'service' && !command.once?.concurrent ? 'stop' : 'play', run: () => void quickRun(command, summary).catch(schedReport) },
-      { label: '열기', icon: 'arrowRight', run: () => onSelect(command.id) },
-      schedEditable && { label: '편집', icon: 'edit', run: () => { onSelect(command.id); editCommand(command.id); } }
+      { header: workflow.name },
+      schedRunnable && { label: running && !workflow.settings.concurrent ? '멈추기' : '실행', icon: running && !workflow.settings.concurrent ? 'stop' : 'play', run: () => void quickRun(workflow, summary).catch(schedReport) },
+      { label: '열기', icon: 'arrowRight', run: () => onSelect(`wf:${workflow.id}`) },
+      schedEditable && { label: '편집', icon: 'edit', run: () => { onSelect(`wf:${workflow.id}`); editWorkflow(workflow.id); } }
     ] });
   };
-  return <ul className="sched-list" aria-label="Command" onKeyDown={moveFocus}>
-    <li><button type="button" className="sched-list-row sched-list-all" aria-current={!selected || undefined} title="모든 Command" onClick={() => onSelect('')}>
-      <Icon name="layers" size={14} />{!compact && <span>모든 Command</span>}{!compact && <small>{commands.length}</small>}
+  const head = (label: string, onAdd: () => void, addLabel: string) => <li className="sched-list-group">{!compact && <small>{label}</small>}{!compact && schedEditable && <IconButton icon="plus" label={addLabel} onClick={onAdd} />}</li>;
+  return <ul className="sched-list" aria-label="스케줄러" onKeyDown={moveFocus}>
+    <li><button type="button" className="sched-list-row sched-list-all" aria-current={page.kind === 'home' || undefined} title={`홈${waiting ? `, 할 일 ${waiting}개` : ''}`} onClick={() => onSelect('')}>
+      <span className="sched-icon-dot"><Icon name="layers" size={14} />{compact && waiting > 0 && <i className="sched-unseen" aria-label={`할 일 ${waiting}개`} />}</span>{!compact && <span className="sched-list-name">홈</span>}{!compact && waiting > 0 && <small>{waiting}</small>}
     </button></li>
-    {schedInboxable && <li><button type="button" className="sched-list-row sched-list-inbox" aria-current={selected === 'inbox' || selected.startsWith('report:') || undefined} title={`받은 보고${waiting ? `, 결정 기다림 ${waiting}건` : ''}`} onClick={() => onSelect('inbox')}>
-      <span className="sched-icon-dot"><Icon name="bell" size={14} />{waiting > 0 && <i className="sched-unseen" aria-label={`결정 기다림 ${waiting}건`} />}</span>{!compact && <span className="sched-list-name">받은 보고</span>}{!compact && waiting > 0 && <small>{waiting}</small>}
-    </button></li>}
-    {commands.map(command => {
-      const summary = state!.summary[command.id], running = summary?.running ?? 0, last = summary?.last?.status, look = last && needsLook(last, summary?.last?.outcome) && summary?.last?.pending, mark = running ? { tone: 'work' } as { icon?: IconName; tone: string } : look ? MARK.attention : last ? MARK[last] : undefined;
-      return <li key={command.id}><button type="button" className="sched-list-row" aria-current={command.id === selected || undefined} title={`${command.name}\n${KIND_LABEL[command.kind]}${summary?.unseen ? `, 결정 기다림 ${summary.unseen}건` : ''}${running ? `, 실행 중 ${running}개` : last ? `, 마지막: ${runLabel(last, summary?.last?.outcome, summary?.last?.ask !== undefined && !summary?.last?.pending)}` : ''}`}
-        onClick={() => onSelect(command.id)} onContextMenu={openMenu(command)} onKeyDown={event => { if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) openMenu(command)(event); }}>
-        <span className="sched-icon-dot"><Icon name={(command.icon || KIND_ICON[command.kind]) as IconName} size={14} />{(summary?.unseen ?? 0) > 0 && <i className="sched-unseen" aria-label={`확인 필요 ${summary!.unseen}개`} />}</span>
-        {!compact && <span className="sched-list-name">{command.name}</span>}
-        {!compact && (command.children?.length ?? 0) > 0 && <small>{command.children!.length}</small>}
+    {head('이슈 DB', newDb, '새 이슈 DB')}
+    {dbs.map(db => <li key={db.id}><button type="button" className="sched-list-row" aria-current={(page.kind === 'db' && page.id === db.id) || undefined} title={`${db.name}\n이슈 ${db.count}개${db.mine ? `, 내 차례 ${db.mine}개` : ''}`} onClick={() => onSelect(`db:${db.id}`)}>
+      <span className="sched-icon-dot">{db.icon ? <span className="sched-db-emoji" aria-hidden="true">{db.icon}</span> : <Icon name="tag" size={14} />}{db.failed > 0 && <i className="sched-unseen" aria-label={`실행 실패 ${db.failed}개`} />}</span>
+      {!compact && <span className="sched-list-name">{db.name}</span>}
+      {!compact && (db.mine > 0 ? <small className="sched-list-mine">{db.mine}</small> : <small>{db.count}</small>)}
+    </button></li>)}
+    {head('워크플로', newWorkflow, '새 워크플로')}
+    {workflows.map(workflow => {
+      const summary = state!.summary[workflow.id], running = summary?.running ?? 0, last = summary?.last?.status;
+      const mark = summary?.asking ? MARK.asking : running ? { tone: 'work' } as { icon?: IconName; tone: string } : last ? MARK[last] : undefined;
+      return <li key={workflow.id}><button type="button" className="sched-list-row" aria-current={(page.kind === 'workflow' && page.id === workflow.id) || undefined}
+        title={`${workflow.name}${summary?.asking ? `, 답 기다림 ${summary.asking}개` : ''}${running ? `, 실행 중 ${running}개` : last ? `, 마지막: ${STATUS_LABEL[last]}` : ''}`}
+        onClick={() => onSelect(`wf:${workflow.id}`)} onContextMenu={openMenu(workflow)} onKeyDown={event => { if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) openMenu(workflow)(event); }}>
+        <Icon name={workflowIcon(workflow) as IconName} size={14} />
+        {!compact && <span className="sched-list-name">{workflow.name}</span>}
         {mark && <span className="sched-list-mark" data-tone={mark.tone}>{mark.icon ? <Icon name={mark.icon} size={11} /> : <i className="sched-dot" data-tone="work" />}{running > 1 && !compact && <small>{running}</small>}</span>}
       </button></li>;
     })}
-    {(state?.inline ?? []).length > 0 && <li className="sched-list-group">{!compact && <small>인라인 플러그인</small>}</li>}
-    {(state?.inline ?? []).map(item => <li key={item.id}><button type="button" className="sched-list-row" aria-current={`inline:${item.id}` === selected || undefined} title={`${item.name}\n인라인 플러그인`} onClick={() => onSelect(`inline:${item.id}`)}>
-      <Icon name="code" size={14} />{!compact && <span className="sched-list-name">{item.name}</span>}
-    </button></li>)}
-    {menu && createPortal(<PopupMenu x={menu.x} y={menu.y} label="Command 메뉴" items={closeAll(menu.items, closeMenu)} onClose={closeMenu} />, document.body)}
+    {menu && createPortal(<PopupMenu x={menu.x} y={menu.y} label="워크플로 메뉴" items={closeAll(menu.items, closeMenu)} onClose={closeMenu} />, document.body)}
   </ul>;
 }
