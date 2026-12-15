@@ -1,7 +1,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { ATTRIBUTION_OFF } from './agent-signature.js';
-import { LEAN_SETTINGS } from './claude-lean.js';
+import { LEAN_SETTINGS, syncedOffSettings } from './claude-lean.js';
 import { chatPrompt } from './chat-prompt.js';
 import { guardSettings } from './orchestration/write-guard.js';
 import { preferSettings } from './scheduler/prefer-hook.js';
@@ -36,7 +36,8 @@ export const ORCHESTRATOR_DENY = Object.freeze(['Bash', 'PowerShell', 'BashOutpu
 
 // `schedHint(folders)`: the project's saved scheduler Commands as a few lines for the prompt (scheduler/hint.js), '' when it has none.
 // `schedRoot`: the scheduler's data folder; with it, a chat that has the scheduler tools gets the hook that sends a saved Command's line to sched_run (scheduler/prefer-hook.js).
-export function chatLaunchFiles(dataRoot, { schedHint = null, schedRoot = null } = {}) {
+// `syncedOff()`: whether the setting "계정 동기 플러그인·스킬" is off, read at every start (claude-lean.js syncedOffSettings).
+export function chatLaunchFiles(dataRoot, { schedHint = null, schedRoot = null, syncedOff = () => false } = {}) {
   const shared = path.join(dataRoot, 'launch');
   return async function prepare(root, context) {
     const servers = chatMcpServers(context);
@@ -58,7 +59,10 @@ export function chatLaunchFiles(dataRoot, { schedHint = null, schedRoot = null }
     const permissions = { ...(allowed.length && { allow: allowed }), ...(asked.length && { ask: asked }), ...(deny.length && { deny }) };
     // A runner has the write guard's hook, a chat with the scheduler the Bash one (a runner is left out: it runs many shells and has its own budget).
     const hooks = [guardSettings(context.guardRoots), schedRoot && schedChat && context.role !== 'runner' ? preferSettings(schedRoot) : {}].flatMap(part => part.hooks?.PreToolUse ?? []);
-    const settingsFile = await writeShared(shared, 'claude-settings', '.json', JSON.stringify({ ...ATTRIBUTION_OFF, ...(context.leanContext && LEAN_SETTINGS), ...(Object.keys(permissions).length && { permissions }), ...context.compactSettings, ...(hooks.length && { hooks: { PreToolUse: hooks } }), ...roleSettings(context.role) }));
+    const synced = syncedOff() ? await syncedOffSettings(context.configDir).catch(() => ({})) : {};
+    const lean = context.leanContext ? LEAN_SETTINGS : {};
+    const skillOverrides = { ...lean.skillOverrides, ...synced.skillOverrides };
+    const settingsFile = await writeShared(shared, 'claude-settings', '.json', JSON.stringify({ ...ATTRIBUTION_OFF, ...lean, ...(Object.keys(skillOverrides).length && { skillOverrides }), ...(synced.enabledPlugins && { enabledPlugins: synced.enabledPlugins }), ...(Object.keys(permissions).length && { permissions }), ...context.compactSettings, ...(hooks.length && { hooks: { PreToolUse: hooks } }), ...roleSettings(context.role) }));
     const strict = context.role === 'orchestrator' ? { strictMcp: true } : {};
     if (!servers.length) return { settingsFile, promptFile, ...strict };
     const mcpFile = path.join(root, 'claude-mcp.json');

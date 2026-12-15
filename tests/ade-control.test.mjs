@@ -141,8 +141,9 @@ test('settings an agent changes: only known keys of the same type, never the loc
   assert.throws(() => patchSettings(current, { terminalFontSize: '14' }), { code: 'INVALID_INPUT' });
   assert.throws(() => patchSettings(current, { agentsOff: 'cursor' }), { code: 'INVALID_INPUT' });
   assert.throws(() => patchSettings(current, {}), { code: 'INVALID_INPUT' });
-  assert.ok(['mcpTrust', 'terminalShell', 'feedbackAgentTool', 'wakatime', 'wakatimeAiSync', 'claudeAiConnectors'].every(key => SETTINGS_LOCKED.has(key)), 'an agent or a remote device cannot widen which outside accounts the agents reach');
+  assert.ok(['mcpTrust', 'terminalShell', 'feedbackAgentTool', 'wakatime', 'wakatimeAiSync', 'claudeAiConnectors', 'claudeSyncedPlugins'].every(key => SETTINGS_LOCKED.has(key)), 'an agent or a remote device cannot widen which outside accounts the agents reach');
   assert.throws(() => patchSettings(current, { claudeAiConnectors: true }), { code: 'SETTING_LOCKED' });
+  assert.throws(() => patchSettings(current, { claudeSyncedPlugins: true }), { code: 'SETTING_LOCKED' });
 });
 
 test('an agent may set the knowledge store inside the locked orchestration settings, and nothing else there', () => {
