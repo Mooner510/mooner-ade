@@ -23,7 +23,7 @@ export const SOURCE_TYPES = ['mail', 'teams', 'jira', 'confluence', 'calendar', 
 export const FIELD_TYPES = ['text', 'number', 'date', 'select', 'multi', 'link'];
 export const VIEW_KINDS = ['list', 'board'];
 export const DUE_FILTERS = ['overdue', 'today', 'week', 'none'];
-export const ISSUE_LIMITS = { dbs: 50, issues: 5000, statuses: 20, fields: 30, views: 20, workflows: 10, history: 200, moves: 50, sources: 20, options: 6, title: 500, body: 50_000, next: 500, note: 4000, question: 2000 };
+export const ISSUE_LIMITS = { dbs: 50, issues: 5000, statuses: 20, fields: 30, views: 20, workflows: 10, history: 200, moves: 50, tells: 10, sources: 20, options: 6, title: 500, body: 50_000, next: 500, note: 4000, question: 2000 };
 const ID = /^[A-Za-z0-9-]{8,64}$/, KEY_ID = /^[A-Za-z0-9_-]{1,40}$/;
 const SORTS = ['updatedAt', 'createdAt', 'due', 'priority', 'title', 'status', 'key'];
 
@@ -380,6 +380,16 @@ export function createIssues({ root, store, executor = null, host = {}, now = Da
     if (fired) later(fired.db, fired.issue, [{ on: 'answered', note: `답: ${clip(out.answered, 80)}` }], 'user');
     return out;
   }
+  // What the person tells the AI about one issue: kept until a run about this issue ends well (runEnded), and added to that run's instruction (promptExtra).
+  async function tell(dbId, issueId, text) {
+    const body = clip(String(text ?? '').trim(), ISSUE_LIMITS.note);
+    if (!body) throw bad('AI에게 할 말을 입력하세요.');
+    return update(dbId, issueId, issue => {
+      issue.tells = [...(issue.tells ?? []), { id: newId().slice(0, 12), at: now(), text: body }].slice(-ISSUE_LIMITS.tells);
+      historyAdd(issue, { by: 'user', kind: 'tell', text: body });
+      return { told: true };
+    });
+  }
   // An AI saw the person's moves: each one not acknowledged yet gets the note (why it agrees, what it found).
   async function ack(dbId, issueId, text, { by }) {
     return update(dbId, issueId, issue => {
@@ -502,6 +512,8 @@ export function createIssues({ root, store, executor = null, host = {}, now = Da
       out.push('[사용자가 직접 옮긴 이슈, 아직 확인 안 함]', ...lines.slice(0, 30), lines.length > 30 ? `- 그 밖에 ${lines.length - 30}개` : '',
         '각 이동을 살펴보세요. 타당하면 sched_issue_ack로 확인하고(왜 타당한지 한 줄), 아니면 왜 옮겼는지 메일, 메신저, 일감을 다시 조사하세요. 그래도 모르겠으면 sched_issue_ask로 어째서 옮겼는지, 실수인지 물어보세요. 확인하기 전에는 그 이슈의 상태를 바꿀 수 없습니다.');
     }
+    const told = context.issue?.id ? cache.get(context.issue.db)?.issues.find(item => item.id === context.issue.id)?.tells ?? [] : [];
+    if (told.length) out.push('[사용자가 이 이슈에 남긴 지시, 아직 처리 안 함]', ...told.map(item => `- ${new Date(item.at).toLocaleString('ko-KR')}: ${item.text}`), '지시를 이번 실행에서 처리하세요. 한 일이나 못 한 이유는 sched_issue_note로 이슈 기록에 남기고, 사용자가 정해야 하면 sched_issue_ask로 물으세요.');
     if (context.issue?.id) {
       out.push(`[이 실행의 이슈] ${context.issue.title} (db: ${context.issue.db}, id: ${context.issue.id})`,
         context.issue.allowAi ? '사용자가 이 이슈에서 Jira 등록과 댓글을 직접 해도 된다고 허락했습니다.' : 'Jira 등록과 댓글, Teams 답장, 메일 발송은 직접 하지 말고 sched_issue_draft로 초안을 남기세요. 메일 초안은 Outlook 임시 보관함에 넣어도 됩니다.');
@@ -514,6 +526,7 @@ export function createIssues({ root, store, executor = null, host = {}, now = Da
     const failed = run.status === 'failed' || run.status === 'timeout';
     if (!failed && run.status !== 'done') return;
     await update(run.issue.db, run.issue.id, issue => {
+      if (!failed && run.startedAt) issue.tells = (issue.tells ?? []).filter(item => item.at > run.startedAt);
       if (failed) issue.failed = { workflowId: workflow.id, name: workflow.name, runId: run.id, at: now(), error: clip(run.error ?? '', 300) };
       else if (issue.failed?.workflowId === workflow.id) issue.failed = null;
       historyAdd(issue, { by: `workflow:${workflow.id}`, kind: 'run', workflowId: workflow.id, name: workflow.name, runId: run.id, status: run.status, ...(run.error && { text: clip(run.error, 300) }) });
@@ -613,6 +626,7 @@ export function createIssues({ root, store, executor = null, host = {}, now = Da
       case 'sched/issue/move': { person(plugin); const { issue } = await saveIssue(idOf(input.db, '이슈 DB'), { id: idOf(input.id, '이슈'), status: input.status }, { by }); return { issue: brief((await needDb(input.db)).db, issue) }; }
       case 'sched/issue/remove': return { removed: (await removeIssue(idOf(input.db, '이슈 DB'), idOf(input.id, '이슈'))).id };
       case 'sched/issue/note': return note(idOf(input.db, '이슈 DB'), idOf(input.id, '이슈'), input.text, { by });
+      case 'sched/issue/tell': person(plugin); return tell(idOf(input.db, '이슈 DB'), idOf(input.id, '이슈'), input.text);
       case 'sched/issue/ask': return ask(idOf(input.db, '이슈 DB'), idOf(input.id, '이슈'), input, { by });
       case 'sched/issue/answer': person(plugin); return answer(idOf(input.db, '이슈 DB'), idOf(input.id, '이슈'), input);
       case 'sched/issue/ack': {
@@ -622,7 +636,15 @@ export function createIssues({ root, store, executor = null, host = {}, now = Da
       case 'sched/issue/allow-ai': {
         person(plugin);
         const allow = input.allow === true;
-        return update(idOf(input.db, '이슈 DB'), idOf(input.id, '이슈'), issue => { if (Boolean(issue.allowAi) !== allow) { issue.allowAi = allow; historyAdd(issue, { by: 'user', kind: 'allow-ai', allow }); } return { allowAi: allow }; });
+        return update(idOf(input.db, '이슈 DB'), idOf(input.id, '이슈'), issue => {
+          if (Boolean(issue.allowAi) === allow) return { allowAi: allow };
+          issue.allowAi = allow;
+          // Switching it back right after switching it is no change at all: the earlier record goes instead of a second one joining it.
+          const last = issue.history.at(-1);
+          if (last?.kind === 'allow-ai' && last.by === 'user') issue.history.pop();
+          else historyAdd(issue, { by: 'user', kind: 'allow-ai', allow });
+          return { allowAi: allow };
+        });
       }
       case 'sched/issue/clear-failed': person(plugin); return update(idOf(input.db, '이슈 DB'), idOf(input.id, '이슈'), issue => { issue.failed = null; return { cleared: true }; });
       default: throw fault('NOT_FOUND', '지원하지 않는 작업입니다.', 404);

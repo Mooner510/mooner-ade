@@ -93,6 +93,8 @@
 - 새 DB의 서식은 "빈 DB"와 "내 일감"입니다. "내 일감"은 8단계입니다: 아직 모름, 곧 하게 됨, 해야 하는 일, 진행 중, 확인 중, 조치 필요, 확인 필요, 완료. 내 차례는 해야 하는 일, 조치 필요, 확인 필요입니다. 질문이 열리면 확인 필요(`askStatus`)로, 초안을 실행하면 확인 중(`sentStatus`)으로 옮깁니다.
 - 이슈: `{ id, key?, title, body, status, priority, due?, next?, sources[], fields{}, drafts[], artifacts[], history[], moves[], ask?, allowAi, failed?, createdBy }`.
 - **사람이 옮긴 상태**는 `moves[]`에 남습니다. 그 DB를 쓰는 워크플로의 AI 노드 지시 끝에 서버가 확인 안 한 이동 목록과 할 일을 붙입니다(`promptExtra`). AI는 이동이 타당하면 확인(`sched_issue_ack`)하고, 아니면 다시 조사하고, 그래도 모르면 묻습니다(`sched_issue_ask`). 확인 안 한 이동이 있는 이슈의 상태는 AI가 바꿀 수 없습니다.
+- **AI에게 지시**(`sched/issue/tell`, 사람만): 이슈 상세의 "AI에게 지시" 입력에 쓰면 `tells[]`에 남고 기록에 `tell`로 보입니다. 그 이슈를 입력으로 도는 AI 노드의 지시 끝에 "아직 처리 안 함"으로 붙고(`promptExtra`), 그 이슈의 실행이 잘 끝나면 그때까지의 지시는 처리한 것으로 지웁니다(`runEnded`). 입력창의 "지시하고 실행"은 지시를 남긴 뒤 연결 워크플로를 바로 실행합니다.
+- 같은 사람이 "AI가 Jira에 직접 등록하고 댓글 달기"를 껐다 켜면 기록을 쌓지 않습니다. 직전 기록이 같은 스위치의 변경이면 그 기록을 지우고 끝냅니다.
 - 질문(`ask`)은 선택지와 직접 입력을 둡니다. 답은 사람만 하고, 기록에 남고, `answered` 이벤트를 깨웁니다.
 - 보기의 필터는 상태, 내 차례, 끝나지 않은 것, 중요도, 기한(지남/오늘/이번 주/없음), 출처, 필드 값입니다. 검색은 제목, 본문, 키를 찾습니다. 정렬과 그룹은 아무 필드로나 합니다.
 
@@ -131,7 +133,7 @@
 | 이슈 | `sched/issue/find|get|save|move|remove|note|ask|answer|ack|allow-ai|clear-failed` |
 | 초안 | `sched/draft/get|save|edit|revert|exec|sent|remove|outlook` |
 
-사람만 쓰는 요청: `sched/issue/move`, `sched/issue/answer`, `sched/issue/allow-ai`, `sched/issue/clear-failed`, `sched/draft/edit|revert|sent|outlook`, `sched/run/seen`, `sched/ask/answer`. AI만 쓰는 요청: `sched/issue/ack`. `sched/draft/exec`는 `allowAi`가 켜진 Jira 초안이 아니면 사람만 씁니다.
+사람만 쓰는 요청: `sched/issue/move`, `sched/issue/answer`, `sched/issue/allow-ai`, `sched/issue/tell`, `sched/issue/clear-failed`, `sched/draft/edit|revert|sent|outlook`, `sched/run/seen`, `sched/ask/answer`. AI만 쓰는 요청: `sched/issue/ack`. `sched/draft/exec`는 `allowAi`가 켜진 Jira 초안이 아니면 사람만 씁니다.
 
 에이전트에게는 `view`(`digest`, `tail`, `grep`)로 출력 일부와 요약(`digest.js`)을 줍니다.
 

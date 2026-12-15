@@ -210,3 +210,29 @@ test('who may do what: an installed plugin does not see issue DBs, the AI never 
   const [kept] = readdirSync(path.join(folder, 'db-trash'));
   assert.ok(kept.startsWith(db.id) && existsSync(path.join(folder, 'db-trash', kept, 'issues.json')));
 });
+
+test('toggling the AI Jira switch back and forth leaves no history, and a person\'s instruction waits for the next run about the issue', async t => {
+  const { route, issues } = setup(t);
+  const { db } = await route('sched/db/create', { template: 'mine', name: '내 일' });
+  const { issue } = await route('sched/issue/save', { db: db.id, issue: { title: '지시' } });
+  const count = async () => (await route('sched/issue/get', { db: db.id, id: issue.id })).issue.history.filter(item => item.kind === 'allow-ai').length;
+  await route('sched/issue/allow-ai', { db: db.id, id: issue.id, allow: true });
+  assert.equal(await count(), 1);
+  await route('sched/issue/allow-ai', { db: db.id, id: issue.id, allow: false });
+  assert.equal(await count(), 0, 'switching it back cancels the record instead of adding one');
+  for (let i = 0; i < 5; i++) { await route('sched/issue/allow-ai', { db: db.id, id: issue.id, allow: true }); await route('sched/issue/allow-ai', { db: db.id, id: issue.id, allow: false }); }
+  assert.equal(await count(), 0);
+  await route('sched/issue/allow-ai', { db: db.id, id: issue.id, allow: true });
+  assert.equal(await count(), 1);
+
+  await assert.rejects(route('sched/issue/tell', { db: db.id, id: issue.id, text: '해 줘' }, 'scheduler'), error => error.status === 404, 'an agent does not instruct itself');
+  await assert.rejects(route('sched/issue/tell', { db: db.id, id: issue.id, text: '  ' }), /입력/);
+  await route('sched/issue/tell', { db: db.id, id: issue.id, text: '12/22 가능한지 다시 조사해 줘' });
+  const got = (await route('sched/issue/get', { db: db.id, id: issue.id })).issue;
+  assert.equal(got.tells.length, 1);
+  assert.ok(got.history.some(item => item.kind === 'tell' && item.by === 'user'));
+  const extra = await issues.extension.promptExtra({ nodes: [], triggers: {} }, { issue: { db: db.id, id: issue.id, title: '지시' } });
+  assert.match(extra, /아직 처리 안 함[\s\S]*12\/22 가능한지/);
+  await issues.extension.runEnded({ id: 'wf', name: 'wf' }, { id: 'r1', status: 'done', startedAt: Date.now() + 1, issue: { db: db.id, id: issue.id } });
+  assert.equal((await route('sched/issue/get', { db: db.id, id: issue.id })).issue.tells.length, 0, 'a run that ended well took the instruction');
+});

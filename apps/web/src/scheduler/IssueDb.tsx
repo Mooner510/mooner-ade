@@ -166,16 +166,16 @@ export function DbPage({ dbId, issueId, state, onSelect }: { dbId: string; issue
 }
 
 // ---- an issue ----
-const HISTORY_ICON: Record<string, IconName> = { status: 'arrowRight', note: 'edit', ask: 'info', answer: 'check', run: 'play', draft: 'send', 'draft-edit': 'edit', 'draft-sent': 'check', created: 'plus', ack: 'check', 'allow-ai': 'shield', edit: 'edit' };
+const HISTORY_ICON: Record<string, IconName> = { status: 'arrowRight', note: 'edit', ask: 'info', answer: 'check', run: 'play', draft: 'send', 'draft-edit': 'edit', 'draft-sent': 'check', created: 'plus', ack: 'check', 'allow-ai': 'shield', edit: 'edit', tell: 'send' };
 function historyText(db: IssueDb, item: HistoryItem) {
   const name = (id?: string) => statusOf(db, id ?? '')?.name ?? id ?? '';
   if (item.kind === 'status') return `${name(item.from)}에서 ${name(item.to)}(으)로${item.why === 'answered' ? ' (답한 뒤)' : ''}`;
   if (item.kind === 'answer') return `"${item.question ?? ''}"에 답함: ${item.text ?? ''}`;
-  if (item.kind === 'allow-ai') return item.text ?? 'AI의 Jira 직접 실행 설정을 바꿈';
+  if (item.kind === 'allow-ai') return item.text ?? `AI가 Jira에 직접 등록하고 댓글 다는 것을 ${item.allow ? '허락함' : '막음'}`;
   if (item.kind === 'run') return `실행${item.status ? `: ${STATUS_LABEL[item.status as RunStatus] ?? item.status}` : ''}${item.text ? `, ${item.text}` : ''}`;
   return item.text ?? HISTORY_LABEL[item.kind] ?? item.kind;
 }
-const HISTORY_LABEL: Record<string, string> = { created: '만듦', edit: '고침', ask: '질문함', ack: '옮긴 것을 확인함', note: '기록', draft: '초안 씀', 'draft-edit': '초안 고침', 'draft-exec': '초안 실행', 'draft-remove': '초안 지움', 'draft-revert': '초안 되돌림', 'draft-sent': '보냈음' };
+const HISTORY_LABEL: Record<string, string> = { created: '만듦', edit: '고침', ask: '질문함', ack: '옮긴 것을 확인함', note: '기록', tell: 'AI에게 지시함', draft: '초안 씀', 'draft-edit': '초안 고침', 'draft-exec': '초안 실행', 'draft-remove': '초안 지움', 'draft-revert': '초안 되돌림', 'draft-sent': '보냈음' };
 function IssueDetail({ db, issueId, state, onClose }: { db: IssueDb; issueId: string; state: SchedState; onClose(): void }) {
   const [data, setData] = useState<{ issue: Issue; runs: { workflowId: string; runId: string; name: string }[]; workflows: { id: string; label: string; name: string }[] } | null>(null), [error, setError] = useState('');
   const load = useCallback(() => api<NonNullable<typeof data>>('sched/issue/get', { db: db.id, id: issueId }).then(value => { setData(value); setError(''); }, cause => setError(errorText(cause))), [db.id, issueId]);
@@ -214,7 +214,7 @@ function IssueDetail({ db, issueId, state, onClose }: { db: IssueDb; issueId: st
           {issue.ask.options.map(option => <button key={option.id} type="button" className="set-btn" onClick={() => void schedCall('sched/issue/answer', { db: db.id, id: issue.id, option: option.id }).then(load, schedReport)}>{option.label}</button>)}
           {issue.ask.input && <span className="sched-answer-text"><input type="text" aria-label="답" placeholder="직접 입력" value={answer} onChange={event => setAnswer(event.target.value)} /><button type="button" className="set-btn primary" disabled={!answer.trim()} onClick={() => void schedCall('sched/issue/answer', { db: db.id, id: issue.id, text: answer.trim() }).then(() => { setAnswer(''); void load(); }, schedReport)}>보내기</button></span>}
         </div>}</div>}
-      {issue.next && <p className="issue-next"><Icon name="arrowRight" size={12} />{issue.next}</p>}
+      {!issue.ask && <Guide db={db} issue={issue} hasDraft={issue.drafts.some(item => !item.sent)} />}
       {issue.sources.length > 0 && <ul className="issue-sources">{issue.sources.map((source, index) => <li key={index}><Icon name={SOURCE_ICON[source.type]} size={12} />{source.url ? <ExternalLink href={source.url}>{source.label}</ExternalLink> : <span>{source.label}</span>}</li>)}</ul>}
       {(data.workflows.length > 0 || running) && <div className="issue-workflows">
         {running && <span className="sched-status" data-tone="work">{data.runs.map(item => item.name).join(', ')} 실행 중</span>}
@@ -229,7 +229,7 @@ function IssueDetail({ db, issueId, state, onClose }: { db: IssueDb; issueId: st
         </div>
         {draftTab ? <DraftEditor key={draftTab.id} db={db} issue={issue} draft={draftTab} onChanged={load} /> : <p className="sched-empty">초안이 없습니다. AI가 만든 초안이나 직접 쓴 초안이 여기에 보입니다.</p>}
       </section>
-      {editable && issue.drafts.some(item => item.channel.startsWith('jira')) && <label className="sched-setting issue-allow"><span>AI가 Jira에 직접 등록하고 댓글 달기</span><input type="checkbox" role="switch" checked={issue.allowAi === true} onChange={event => void schedCall('sched/issue/allow-ai', { db: db.id, id: issue.id, allow: event.target.checked }).then(load, schedReport)} /></label>}
+      {editable && issue.drafts.some(item => item.channel.startsWith('jira')) && <label className="sched-setting issue-allow"><span>AI가 Jira에 직접 등록하고 댓글 달기<small>{issue.allowAi ? '켜져 있어요. AI가 초안을 확인 없이 Jira에 바로 올립니다.' : '꺼져 있어요. AI는 초안만 쓰고, 올리는 것은 위 초안의 버튼으로 직접 합니다.'}</small></span><input type="checkbox" role="switch" checked={issue.allowAi === true} onChange={event => void schedCall('sched/issue/allow-ai', { db: db.id, id: issue.id, allow: event.target.checked }).then(load, schedReport)} /></label>}
       {issue.artifacts?.length > 0 && <ul className="issue-artifacts">{issue.artifacts.map(file => <li key={file.path}><Icon name="file" size={12} /><span title={file.path}>{file.name}</span><IconButton icon="copy" label="경로 복사" onClick={() => copyText(file.path)} /></li>)}</ul>}
       <details className="issue-history" open>
         <summary>기록 <small>{issue.history.length}</small></summary>
@@ -241,6 +241,7 @@ function IssueDetail({ db, issueId, state, onClose }: { db: IssueDb; issueId: st
       </details>
       {editable && <NoteBox onNote={text => schedCall('sched/issue/note', { db: db.id, id: issue.id, text }).then(load)} />}
     </div>
+    {editable && <TellAi db={db} issue={issue} workflows={data.workflows} running={running} onTold={load} />}
   </aside>;
 }
 function EditableTitle({ value, editable, onSave }: { value: string; editable: boolean; onSave(value: string): void }) {
@@ -264,9 +265,39 @@ function FieldValue({ field, value, editable, onSave }: { field: DbField; value:
     : <input type={field.type === 'number' ? 'number' : field.type === 'date' ? 'date' : field.type === 'link' ? 'url' : 'text'} aria-label={field.name} readOnly={!editable} value={draft} onChange={event => setDraft(event.target.value)} onBlur={() => { if (draft !== text) onSave(field.type === 'number' && draft !== '' ? Number(draft) : draft); }} />;
   return <label className="issue-field"><span>{field.name}</span>{input}{field.type === 'link' && text && <ExternalLink href={text}><Icon name="externalLink" size={11} /></ExternalLink>}</label>;
 }
+// What this issue wants from the person now, in words: who's turn it is and what to do about it.
+function Guide({ db, issue, hasDraft }: { db: IssueDb; issue: Issue; hasDraft: boolean }) {
+  const mine = statusOf(db, issue.status)?.mine === true, done = statusOf(db, issue.status)?.done === true;
+  if (done) return issue.next ? <p className="issue-guide" data-turn="none"><Icon name="check" size={13} /><span>{issue.next}</span></p> : null;
+  const todo = issue.next || (mine ? (hasDraft ? '아래 초안을 읽고 고친 다음 보내세요.' : '내용을 확인하고, 필요한 일을 아래 입력창으로 AI에게 맡기세요.') : '지금은 AI가 처리할 차례예요. 바꾸고 싶은 것이 있으면 아래에 지시하세요.');
+  return <p className="issue-guide" data-turn={mine ? 'me' : 'ai'}><b>{mine ? '내 차례' : 'AI 차례'}</b><span>{todo}</span></p>;
+}
+// The place to talk to the AI about this issue: what is written here is read by the next run about the issue (server: sched/issue/tell, promptExtra).
+function TellAi({ db, issue, workflows, running, onTold }: { db: IssueDb; issue: Issue; workflows: { id: string; label: string; name: string }[]; running: boolean; onTold(): void }) {
+  const [text, setText] = useState(''), [busy, setBusy] = useState(false), [pick, setPick] = useState(workflows[0]?.id ?? '');
+  useEffect(() => { if (!workflows.some(item => item.id === pick)) setPick(workflows[0]?.id ?? ''); }, [workflows, pick]);
+  const waiting = issue.tells?.length ?? 0, chosen = workflows.find(item => item.id === pick);
+  const send = (start: boolean) => {
+    const body = text.trim(); if (!body || busy) return;
+    setBusy(true);
+    void schedCall('sched/issue/tell', { db: db.id, id: issue.id, text: body })
+      .then(() => { setText(''); onTold(); return start && chosen ? schedCall('sched/run', { id: chosen.id, issue: { db: db.id, id: issue.id } }).then(() => toast('play', `${chosen.label || chosen.name}을 시작했습니다`)) : undefined; })
+      .catch(schedReport).finally(() => setBusy(false));
+  };
+  return <form className="issue-tell" onSubmit={event => { event.preventDefault(); send(Boolean(chosen) && !running); }}>
+    {waiting > 0 && <small className="issue-tell-wait">AI가 다음 실행에서 읽을 지시 {waiting}개가 기다리고 있어요.</small>}
+    <textarea aria-label="AI에게 지시" rows={2} value={text} placeholder={chosen ? '이 이슈에서 AI가 할 일을 적어 주세요. 예: 12/22 가능 여부를 다시 조사해서 초안을 고쳐줘' : '이 이슈에서 AI가 할 일을 적어 주세요. 다음에 이 이슈를 처리할 때 AI가 읽어요.'} onChange={event => setText(event.target.value)} onKeyDown={event => { if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) { event.preventDefault(); send(Boolean(chosen) && !running); } }} />
+    <div className="issue-tell-bar">
+      {workflows.length > 1 && <Dropdown label="실행할 워크플로" value={pick} options={workflows.map(item => ({ value: item.id, label: item.label || item.name }))} onChange={setPick} />}
+      <span className="spacer" />
+      <button type="button" className="set-btn" disabled={!text.trim() || busy} onClick={() => send(false)}>지시만 남기기</button>
+      {chosen && <button type="submit" className="set-btn primary" disabled={!text.trim() || busy || running}><Icon name="play" size={12} />{running ? '실행 중' : '지시하고 실행'}</button>}
+    </div>
+  </form>;
+}
 function NoteBox({ onNote }: { onNote(text: string): Promise<unknown> }) {
   const [text, setText] = useState('');
-  return <div className="issue-note"><input type="text" aria-label="기록 남기기" placeholder="기록 남기기" value={text} onChange={event => setText(event.target.value)} onKeyDown={event => { if (event.key === 'Enter' && text.trim()) void onNote(text.trim()).then(() => setText(''), schedReport); }} /></div>;
+  return <div className="issue-note"><input type="text" aria-label="내 메모 남기기" placeholder="내 메모 남기기 (AI에게 보내지 않아요)" value={text} onChange={event => setText(event.target.value)} onKeyDown={event => { if (event.key === 'Enter' && text.trim()) void onNote(text.trim()).then(() => setText(''), schedReport); }} /></div>;
 }
 
 // ---- drafts ----

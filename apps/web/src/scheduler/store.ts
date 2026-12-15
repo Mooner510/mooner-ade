@@ -109,10 +109,10 @@ export type DraftMeta = {
   outlook?: { messageId?: string; webLink?: string; syncedAt?: number; modifiedAt?: string; conflict?: { at: number; outlookText: string } | null; error?: string | null; sentInOutlook?: number };
   versions: { n: number; at: number; by: string }[]; editedAt?: number; aiNewer?: number; sentAt?: number; sent?: { at: number; by: string; how: string; link?: string; result?: string };
 };
-export type HistoryItem = { at: number; by: string; who?: string; kind: string; text?: string; from?: string; to?: string; why?: string; question?: string; draft?: string; workflowId?: string; runId?: string; status?: string };
+export type HistoryItem = { at: number; by: string; who?: string; kind: string; text?: string; from?: string; to?: string; why?: string; question?: string; draft?: string; workflowId?: string; runId?: string; status?: string; allow?: boolean };
 export type Issue = Omit<IssueBrief, 'ask' | 'moved' | 'drafts'> & {
   body: string; ask?: { id: string; text: string; options: { id: string; label: string }[]; input: boolean; at: number; by: string }; drafts: DraftMeta[]; artifacts: Artifact[];
-  history: HistoryItem[]; moves: { at: number; from: string; to: string; acked?: boolean }[]; createdBy: string;
+  history: HistoryItem[]; moves: { at: number; from: string; to: string; acked?: boolean }[]; tells?: { id: string; at: number; text: string }[]; createdBy: string;
 };
 export type HomeAsk = { workflowId: string; name: string; runId: string; nodeId: string; label: string; issue?: IssueRef } & Asking;
 export type HomeAsked = IssueBrief & { dbName: string; ask: { id: string; text: string; options: { id: string; label: string }[]; input: boolean; at: number } };
