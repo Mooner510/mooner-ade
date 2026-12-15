@@ -1,6 +1,7 @@
 import { AppKeysContext, appKey, appKeysOf, keyBelongsToField, keyPlace, matches, showAppKey } from './shortcuts';
 import { QuickInput, type QuickRequest } from './QuickInput';
 import { installTooltips } from './tooltip';
+import { startFocusReturn } from './focus-return';
 import { dragStartsOnButton, notePress } from './drag-guard';
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from 'react';
 import { createRoot } from 'react-dom/client';
@@ -1211,6 +1212,7 @@ function Shell() {
 // The phone starts rendering while the fonts load so a relay download cannot hold up the first screen.
 const fontsReady = Promise.all([['Inter Variable', 'Aa'], ...(remoteClient === 'phone' ? [] : [['Noto Sans KR Variable', '가']]), ['JetBrains Mono Variable', 'Aa']].map(([font, sample]) => document.fonts.load(`13px "${font}"`, sample).catch(() => [])));
 installTooltips();
+startFocusReturn();
 const render = () => createRoot(document.getElementById('root')!).render(<ErrorBoundary><Shell /><RemoteUpdateLayer /></ErrorBoundary>);
 if (remoteClient === 'phone') render();
 else void Promise.race([fontsReady, new Promise(resolve => setTimeout(resolve, 1500))]).then(render);
