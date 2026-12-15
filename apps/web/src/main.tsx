@@ -485,12 +485,6 @@ function Shell() {
     addEventListener('ade:orch-open', open);
     return () => removeEventListener('ade:orch-open', open);
   }, [selectOrch, setMode]);
-  // A scheduler run's AI chat, opened from its log (scheduler/SchedulerView.tsx): like a runner, its project is opened and the chat gets a tab.
-  useEffect(() => {
-    const open = (event: Event) => { const chat = (event as CustomEvent).detail; if (chat?.root && chat.chatId) void openRunnerRef.current({ root: chat.root, chatId: chat.chatId, agent: chat.agent ?? 'claude', cwd: chat.cwd || chat.root }); };
-    addEventListener('ade:sched-open-chat', open);
-    return () => removeEventListener('ade:sched-open-chat', open);
-  }, []);
   // A workflow, an issue DB or an issue shown from elsewhere (a quick-run button's menu, a run's issue link) (scheduler/QuickRun.tsx): the scheduler screen with it.
   useEffect(() => {
     const show = (event: Event) => { const id = (event as CustomEvent<string>).detail; if (typeof id !== 'string' || !schedHere) return; selectSched(id); setMode('scheduler'); };
@@ -1188,7 +1182,7 @@ function Shell() {
           <IconButton icon="chart" tip="header" label="사용 기록" className="bar-icon" onClick={openUsage} />
           <IconButton icon="settings" tip="header" label={pluginUpdates ? `설정 (플러그인 업데이트 ${pluginUpdates}개)` : '설정'} count={pluginUpdates} keys={showAppKey(appKeysOf(settings), 'settings')} className="bar-icon" onClick={onOpenSettings} />
         </div>} /></Suspense>}
-      {schedHere && (scheduling || schedSeen.current) && <SchedulerView active={scheduling} state={sched.state} error={sched.error} selected={schedSelected} onSelect={selectSched} projects={entries.map(entry => entry.root)} settings={settings} onOpenFile={openFileFromOrch} />}
+      {schedHere && (scheduling || schedSeen.current) && <SchedulerView active={scheduling} state={sched.state} error={sched.error} selected={schedSelected} onSelect={selectSched} projects={entries.map(entry => entry.root)} settings={settings} hub={hub} setSettings={setSettings} onOpenSettings={onOpenSettings} onOpenFile={openFileFromOrch} />}
       {schedHere && scheduling && <ErrorCorner scope="scheduler" />}
       <div id="worktree-merge-notices" className="wt-merge-notices" />
     </div>

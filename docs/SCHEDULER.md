@@ -110,7 +110,8 @@
 - 홈(`SchedulerView.tsx`): 답 기다림(묻기 노드와 이슈 질문, 그 자리에서 답함), 내 차례(모든 DB), 최근 실패(24시간 안, 열어 보면 사라짐), 버튼 보드.
 - DB 화면(`IssueDb.tsx`): 보기 탭(두 번 눌러 이름 바꾸기, 더하기, 지우기), 찾기, 보기 방식, 필터, 정렬, 그룹, 목록(묶음 접기, 완료와 아직 모름은 접혀서 시작) 또는 보드(끌어 놓으면 상태 이동)가 있습니다. 보기 방식 버튼은 같은 방식의 보기 탭이 있으면 그 탭으로 갑니다. 이슈 상세는 오른쪽 창에 열리고, 좁으면 전체 화면입니다.
 - 이슈 상세: 제목, 상태, 중요도, 기한, 실행 실패 표시, 질문 답하기, 다음 행동, 출처, 연결 워크플로 버튼, 본문, 필드, 초안 탭과 편집기, AI Jira 스위치, 산출물, 기록, 기록 남기기가 있습니다.
-- 워크플로 화면: 그래프(마지막 실행 겹침), 기록과 실행 상세(노드 시간순, 노드 출력, AI 노드는 대화를 읽기 전용 Markdown으로 보이고 "대화 열기"), 설정(실행 규칙, 스케줄, 이슈 이벤트, 버튼 위치, 이어 쓰는 세션, 저장한 값, 지우기), 켜 둔 프로세스가 있습니다.
+- 워크플로 화면: 그래프(마지막 실행 겹침), 기록과 실행 상세(노드 시간순, 노드 출력, AI 노드는 답을 Markdown으로 보이고 "대화 보기"로 그 자리에서 대화 전체를 읽기 전용으로 봅니다), 설정(실행 규칙, 스케줄, 이슈 이벤트, 버튼 위치, 이어 쓰는 세션, 저장한 값, 지우기), 켜 둔 프로세스가 있습니다.
+- **대화 읽기**: 스케줄러에서 ADE 모드로 넘어가거나 프로젝트 탭으로 채팅을 열지 않습니다. 탭을 닫으면 그 안에서 일하던 AI가 멈추기 때문입니다. "대화 보기"는 오케스트레이션의 러너 서랍과 같은 채팅 pane(`embed="reader"`, 입력창 없음)을 노드 아래에 펼칩니다(`scheduler/ChatReader.tsx`). 서버는 `sched/chat/view`로 그 실행 노드가 가진 채팅의 프로젝트를 창 없이 열어 주고, `sched/chat/rest`로 읽기를 마칩니다. 읽으려고 직접 연 채팅만 닫고, 실행이 열어 둔 채팅이나 일하는 중(`working`, `attention`)인 채팅은 두어서 읽기를 닫아도 AI가 멈추지 않습니다. 끝난 실행의 대화는 디스크의 기록에서 열립니다.
 - 편집기(`WorkflowEditor.tsx`): React Flow 모달입니다. 팔레트 묶음은 이벤트, 동작, 제어, AI, 이슈이고, 검사기는 노드 종류별 폼입니다. 닿지 않는 노드는 한 번 경고하고, 다시 저장하면 저장합니다.
 - 빠른 실행(`QuickRun.tsx`, 서버 `placements.js`): 상단, 상태 줄, 사이드바, 채팅 입력부, pane 머리, 버튼 보드, 떠 있는 위젯에 워크플로 실행 버튼을 놓습니다.
 
@@ -122,6 +123,7 @@
 | 워크플로 | `sched/workflow/get|upsert|patch|delete|reorder` |
 | 실행 | `sched/run { id, issue?, wait?, view? }`, `sched/wait`, `sched/stop`, `sched/runs`, `sched/run-log { id, runId, node?, view? }`(`view: 'run'`은 출력 없이 실행만), `sched/run/seen`, `sched/ask/answer { id, runId, node, option|text }` |
 | 값과 세션 | `sched/state`, `sched/state/clear`, `sched/sessions`, `sched/session/reset` |
+| 대화 읽기 | `sched/chat/view`, `sched/chat/rest` (`{ id, runId, node }`. 사람만, 에이전트·플러그인은 쓸 수 없음) |
 | 프로세스 | `sched/procs`, `sched/proc/stop`, `sched/proc-log` |
 | 스케줄 | `sched/schedules`, `sched/schedule/upsert|delete`, `sched/cron/preview` |
 | 버튼 | `sched/placements`, `sched/placement/upsert|delete|reorder` |

@@ -1096,7 +1096,30 @@ schedExecutor.extend(schedIssues.extension);
 const schedDrafts = createDrafts({ issues: schedIssues, callTool: ({ server, tool, args }) => schedCallTool({ server, tool, args, workflow: { scope: { type: 'global' } }, caller: 'sched-drafts' }) });
 schedIssues.useDrafts(schedDrafts.route);
 schedExecutor.extend({ actions: schedDrafts.actions });
-const schedRoute = createSchedRoutes({ store: schedStore, executor: schedExecutor, engine: schedEngine, site: schedSites, issues: schedIssues, host: { changed: schedChanged, tools: schedTools } });
+// A scheduler run's chat read in the scheduler's own page (sched/chat/view): the chat's project is opened without a window, and a chat only this look
+// opened is let go when the last reader is done. A chat the run has open stays, and so does one at work: closing a chat ends the AI answering in it.
+const schedReaders = new Map();
+const schedChatKey = chat => `${chat.projectId}\0${chat.chatId}`;
+const schedChatReading = {
+  async chatView(chat) {
+    const project = projects.get(chat.projectId) ?? await openProject(chat.root, { headless: true }), key = schedChatKey(chat), reading = schedReaders.get(key);
+    if (reading) reading.count++; else schedReaders.set(key, { count: 1, owned: !project.chats.has(chat.chatId) });
+    return { projectId: project.id, chatId: chat.chatId };
+  },
+  async chatRest(chat, { running = false } = {}) {
+    const key = schedChatKey(chat), reading = schedReaders.get(key);
+    if (!reading || --reading.count > 0) return {};
+    schedReaders.delete(key);
+    const project = projects.get(chat.projectId), open = project?.chats.get(chat.chatId);
+    if (!project || !open || !reading.owned || running || ['working', 'attention'].includes(open.state().status)) return {};
+    await project.chatOpen(async () => {
+      if (project.chats.get(chat.chatId) === open) { project.chats.delete(chat.chatId); await open.close(); }
+      if (project.headless && !project.chats.size && !project.terminals.size) await closeProject(project, { force: true }).catch(() => {});
+    });
+    return {};
+  }
+};
+const schedRoute = createSchedRoutes({ store: schedStore, executor: schedExecutor, engine: schedEngine, site: schedSites, issues: schedIssues, host: { changed: schedChanged, tools: schedTools, ...schedChatReading } });
 // A runner that works without any output is reported to its orchestrator (runners.js tick), and the spending rules are looked at again (limits.js tick:
 // only for orchestrators with live runners or a stop). The queue keeps its own timer.
 setInterval(() => { if (orchRunners.live()) void orchRunners.tick().catch(() => {}); void orchRunners.thinSessions().catch(() => {}); void orchLimits.tick().catch(() => {}); }, 60_000).unref();
