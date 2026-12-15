@@ -20,23 +20,24 @@ export const ReaderEnvContext = createContext<ReaderEnv | null>(null);
 const noop = () => {};
 
 // `at`: which run and node the chat belongs to (the server finds the chat from them, so only a run's own chats can be read).
+// `talk`: the composer is there (an issue's conversation: the person goes on with the AI that worked on it); `title` and `onClose` are the head's.
 export type ReaderAt = { id: string; runId: string; node: string };
-export function ChatReader({ at, chat, agent, folder, onClose }: { at: ReaderAt; chat: ChatRef; agent: ChatAgent; folder?: string; onClose(): void }) {
+export function ChatReader({ at, chat, agent, folder, onClose, talk = false, title = '대화', note }: { at: ReaderAt; chat: ChatRef; agent: ChatAgent; folder?: string; onClose?(): void; talk?: boolean; title?: string; note?: string }) {
   const env = useContext(ReaderEnvContext)!;
   const [projectId, setProjectId] = useState('');
   // The chat's project is opened on the server before the pane asks for the chat (a finished run's project is closed), and let go after.
   useEffect(() => {
     let live = true;
     setProjectId('');
-    void api<{ projectId: string }>('sched/chat/view', at).then(value => { if (live) setProjectId(value.projectId); }, cause => { if (live) { schedReport(cause); onClose(); } });
+    void api<{ projectId: string }>('sched/chat/view', at).then(value => { if (live) setProjectId(value.projectId); }, cause => { if (live) { schedReport(cause); onClose?.(); } });
     return () => { live = false; void api('sched/chat/rest', at).catch(noop); };
   }, [at.id, at.runId, at.node]);
   const ctx = useChatCtx({ hub: env.hub, projectId, root: chat.root, settings: env.settings, onSettingsChange: env.onSettingsChange, onOpenSettings: env.onOpenSettings, pick: env.pick, report: schedReport });
-  return <div className="sched-chat-reader" role="region" aria-label="AI 대화">
-    <header className="sched-chat-head"><Icon name={agent} size={14} /><b>대화</b><small>읽기 전용</small><span className="spacer" /><IconButton icon="x" label="대화 닫기" onClick={onClose} /></header>
+  return <div className="sched-chat-reader" data-talk={talk || undefined} role="region" aria-label="AI 대화">
+    <header className="sched-chat-head"><Icon name={agent} size={14} /><b>{title}</b><small>{note ?? (talk ? '' : '읽기 전용')}</small><span className="spacer" />{onClose && <IconButton icon="x" label="대화 닫기" onClick={onClose} />}</header>
     <div className="sched-chat-body">
       {!projectId && <p className="sched-empty" role="status">대화를 불러오는 중…</p>}
-      {projectId && <ChatPane embed="reader" leaf={{ id: chat.chatId, kind: 'chat', agent, ...(folder && { cwd: folder }) }} focused={false} zoomed={false} visible ctx={ctx} onFocus={noop} onZoom={noop} onSplit={noop} />}
+      {projectId && <ChatPane embed={talk ? 'issue' : 'reader'} leaf={{ id: chat.chatId, kind: 'chat', agent, ...(folder && { cwd: folder }) }} focused={false} zoomed={false} visible ctx={ctx} onFocus={noop} onZoom={noop} onSplit={noop} />}
     </div>
   </div>;
 }

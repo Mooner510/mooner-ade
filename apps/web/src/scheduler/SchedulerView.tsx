@@ -221,10 +221,10 @@ function Runs({ workflow, onOpen }: { workflow: Workflow; onOpen(runId: string):
     <span className="sched-run-took">{run.endedAt ? took(run.endedAt - run.startedAt) : ''}</span>
   </button></li>)}</ul>;
 }
-function Num({ label, value, onChange, max, unit }: { label: string; value: number; onChange(value: number): void; max: number; unit: string }) {
+function Num({ label, hint, value, onChange, max, unit }: { label: string; hint?: string; value: number; onChange(value: number): void; max: number; unit: string }) {
   const [draft, setDraft] = useState(String(value));
   useEffect(() => { setDraft(String(value)); }, [value]);
-  return <label className="sched-setting"><span>{label}</span><span className="sched-num"><input type="number" aria-label={label} min={0} max={max} value={draft} onChange={event => setDraft(event.target.value)} onBlur={() => { const n = Number(draft); if (Number.isFinite(n) && n >= 0 && n <= max && n !== value) onChange(Math.round(n)); else setDraft(String(value)); }} /><small>{unit}</small></span></label>;
+  return <label className="sched-setting"><span className="sched-setting-name">{label}{hint && <small>{hint}</small>}</span><span className="sched-num"><input type="number" aria-label={label} min={0} max={max} value={draft} onChange={event => setDraft(event.target.value)} onBlur={() => { const n = Number(draft); if (Number.isFinite(n) && n >= 0 && n <= max && n !== value) onChange(Math.round(n)); else setDraft(String(value)); }} /><small>{unit}</small></span></label>;
 }
 function WorkflowSettings({ workflow, state }: { workflow: Workflow; state: SchedState }) {
   const [editing, setEditing] = useState<Schedule | null | false>(false), [sessions, setSessions] = useState<Record<string, unknown>>({}), [kept, setKept] = useState<Record<string, string>>({});
@@ -237,7 +237,7 @@ function WorkflowSettings({ workflow, state }: { workflow: Workflow; state: Sche
   return <div className="sched-settings">
     <section className="sched-section"><h3>실행 규칙</h3>
       <Num label="쿨다운" value={workflow.settings.cooldownSec} max={2592000} unit="초" onChange={cooldownSec => patch({ settings: { cooldownSec } })} />
-      <Num label="전체 제한 시간" value={Math.round(workflow.settings.timeoutSec / 60)} max={10080} unit="분, 0은 없음" onChange={minutes => patch({ settings: { timeoutSec: minutes * 60 } })} />
+      <Num label="전체 제한 시간" value={Math.round(workflow.settings.timeoutSec / 60)} max={10080} unit="분" hint="0이면 제한 없음" onChange={minutes => patch({ settings: { timeoutSec: minutes * 60 } })} />
       <label className="sched-setting"><span>동시에 여러 번 실행</span><input type="checkbox" role="switch" checked={workflow.settings.concurrent} onChange={event => patch({ settings: { concurrent: event.target.checked } })} /></label>
       <label className="sched-setting"><span>실패하면 알림</span><input type="checkbox" role="switch" checked={workflow.settings.notifyFailure} onChange={event => patch({ settings: { notifyFailure: event.target.checked } })} /></label>
     </section>
@@ -259,6 +259,7 @@ function WorkflowSettings({ workflow, state }: { workflow: Workflow; state: Sche
           <IconButton icon="x" label="빼기" onClick={() => putTriggers(triggers.filter((_, at) => at !== index))} />
         </div>)}
         <button type="button" className="set-btn" onClick={() => putTriggers([...triggers, { db: dbs[0].id, on: 'created' }])}><Icon name="plus" size={13} />이벤트</button>
+        {triggers.length > 0 && <Num label="같은 이슈 다시 실행 간격" hint="이 시간 안에는 같은 이슈로 다시 시작하지 않습니다" value={workflow.settings.issueCooldownMin ?? 30} max={10080} unit="분" onChange={issueCooldownMin => patch({ settings: { issueCooldownMin } })} />}
         <p className="sched-empty">DB 설정에서 이 워크플로를 연결하면 이슈 상세에 실행 버튼으로도 보입니다.</p>
       </>}
     </section>

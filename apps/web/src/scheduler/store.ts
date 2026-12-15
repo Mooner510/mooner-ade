@@ -43,7 +43,7 @@ export type IssueTrigger = { db: string; on: 'created' | 'status' | 'answered'; 
 export type Scope = { type: 'global' } | { type: 'project'; root: string };
 export type Workflow = {
   id: string; name: string; scope: Scope; icon?: string; color?: string; description: string; notes?: string;
-  settings: { concurrent: boolean; cooldownSec: number; timeoutSec: number; notifyFailure: boolean };
+  settings: { concurrent: boolean; cooldownSec: number; timeoutSec: number; notifyFailure: boolean; issueCooldownMin?: number };
   triggers: { issue: IssueTrigger[] };
   nodes: WfNode[]; edges: WfEdge[]; vars: { name: string; value: string }[];
   createdBy: 'user' | 'agent'; createdAt: number; updatedAt: number; order: number;
@@ -65,9 +65,13 @@ export type Run = {
 };
 // A file a run made (server artifacts.js) and what the window is shown of it (`sched/artifact`).
 export type Artifact = { path: string; name: string; size: number; kind: 'image' | 'markdown' | 'html' | 'zip' | 'text' | 'other' | 'dir'; mime: string };
+// A file linked to an issue (server issues.js attach, a run's files, a DB's folder rule): who linked it and from where.
+export type IssueFile = Artifact & { at?: number; by?: string; from?: { workflowId?: string; runId?: string; rule?: boolean } };
+// Where the server finds a kept file: a run's ({ id, runId }) or an issue's ({ db, issue }).
+export type FileSource = { id: string; runId: string } | { db: string; issue: string };
 export type Preview =
   | { type: 'image'; name: string; mime: string; data: string } | { type: 'markdown' | 'text'; name: string; text: string } | { type: 'page'; name: string; html: string }
-  | { type: 'zip'; name: string; entries: { name: string; size: number }[]; total: number; page: string | null } | { type: 'dir' | 'none'; name: string; size?: number; reason?: string };
+  | { type: 'zip'; name: string; entries: { name: string; size: number }[]; total: number; page: string | null } | { type: 'dir'; name: string; entries: { name: string; size: number; at?: number }[]; total: number; page: string | null } | { type: 'none'; name: string; size?: number; reason?: string };
 export type Summary = { running: number; last?: { id: string; status: RunStatus; startedAt: number; endedAt?: number; error?: string }; asking?: number; procs?: number; cooldownUntil?: number };
 export type Proc = { id: string; workflowId: string; runId: string; nodeId: string; name: string; pid?: number; startedAt: number; cwd?: string; lastLine: string };
 export type LimitWindow = { count: number; unit: 'minute' | 'hour' | 'day' | 'week' | 'month'; mode: 'calendar' | 'sliding'; size?: number };
@@ -91,7 +95,7 @@ export type IssueSort = { field: string; dir: 'asc' | 'desc' };
 export type DbView = { id: string; name: string; kind: 'list' | 'board'; filter: IssueFilter; search: string; sort: IssueSort; group: string };
 export type IssueDb = {
   id: string; name: string; icon: string; description: string; statuses: DbStatus[]; fields: DbField[]; views: DbView[]; workflows: { id: string; label: string }[];
-  askStatus?: string; sentStatus?: string; order: number; createdBy: 'user' | 'agent'; createdAt: number; updatedAt: number;
+  askStatus?: string; sentStatus?: string; folders?: string[]; order: number; createdBy: 'user' | 'agent'; createdAt: number; updatedAt: number;
 };
 // What the list (`sched/list`, `sched/db/list`) says of each DB: how many issues, how many are the person's turn, asked or failed.
 export type DbBrief = { id: string; name: string; icon: string; order: number; count: number; mine: number; asked: number; failed: number };
@@ -107,13 +111,19 @@ export type IssueBrief = {
 export type DraftMeta = {
   id: string; channel: DraftChannel; title: string; to?: string; subject?: string; target?: { server: string; tool: string; args: Record<string, unknown>; bodyArg: string };
   outlook?: { messageId?: string; webLink?: string; syncedAt?: number; modifiedAt?: string; conflict?: { at: number; outlookText: string } | null; error?: string | null; sentInOutlook?: number };
-  versions: { n: number; at: number; by: string }[]; editedAt?: number; aiNewer?: number; sentAt?: number; sent?: { at: number; by: string; how: string; link?: string; result?: string };
+  versions: { n: number; at: number; by: string }[]; blanks?: string[]; checks?: number; filledAt?: number; editedAt?: number; aiNewer?: number; sentAt?: number; sent?: { at: number; by: string; how: string; link?: string; result?: string };
 };
 export type HistoryItem = { at: number; by: string; who?: string; kind: string; text?: string; from?: string; to?: string; why?: string; question?: string; draft?: string; workflowId?: string; runId?: string; status?: string; allow?: boolean };
 export type Issue = Omit<IssueBrief, 'ask' | 'moved' | 'drafts'> & {
-  body: string; ask?: { id: string; text: string; options: { id: string; label: string }[]; input: boolean; at: number; by: string }; drafts: DraftMeta[]; artifacts: Artifact[];
+  body: string; ask?: { id: string; text: string; options: { id: string; label: string }[]; input: boolean; at: number; by: string }; drafts: DraftMeta[]; artifacts: IssueFile[]; result?: IssueResult;
   history: HistoryItem[]; moves: { at: number; from: string; to: string; acked?: boolean }[]; tells?: { id: string; at: number; text: string }[]; createdBy: string;
 };
+// What an AI concluded about an issue (sched_issue_result): read first, with the buttons of the moment and the blanks the drafts wait on.
+export type ResultAction = { kind: 'open'; label: string; url: string } | { kind: 'draft'; label: string; draft: string } | { kind: 'ask'; label: string; text: string } | { kind: 'status'; label: string; to: string } | { kind: 'run'; label: string; workflow: string; note?: string };
+export type Blank = { id: string; question: string; options?: string[]; suggest?: string; why?: string; answer?: { text: string; at: number } };
+export type IssueResult = { summary: string; todo: string[]; done: string[]; actions: ResultAction[]; blanks: Blank[]; at: number; by: string };
+// The AI conversation of an issue (the newest run about it that kept one), read and continued in the issue's detail.
+export type IssueChat = { at: { id: string; runId: string; node: string }; chat: ChatRef; agent: string; folder: string; workflowName: string; running: boolean };
 export type HomeAsk = { workflowId: string; name: string; runId: string; nodeId: string; label: string; issue?: IssueRef } & Asking;
 export type HomeAsked = IssueBrief & { dbName: string; ask: { id: string; text: string; options: { id: string; label: string }[]; input: boolean; at: number } };
 export type HomeMine = IssueBrief & { dbName: string; statusColor?: DbColor };
