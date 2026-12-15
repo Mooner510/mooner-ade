@@ -141,7 +141,7 @@ export function DbPage({ dbId, issueId, state, onSelect }: { dbId: string; issue
   if (!db || !view) return loading;
   const detail = issueId ? <IssueDetail key={issueId} db={db} issueId={issueId} state={state} onClose={() => onSelect(`db:${dbId}`)} /> : null;
   return <div className="issue-db" data-detail={Boolean(detail) || undefined}>
-    {!(mobile && detail) && <div className="issue-main">
+    {!(mobile && detail) && <div className="issue-main" data-kind={view.kind}>
       <header className="sched-detail-head issue-db-head">
         <span className="sched-detail-icon">{db.icon ? <span aria-hidden="true">{db.icon}</span> : <Icon name="tag" size={18} />}</span>
         <span className="sched-detail-title"><h2>{db.name}</h2>{db.description && <span className="sched-detail-desc">{db.description}</span>}</span>
