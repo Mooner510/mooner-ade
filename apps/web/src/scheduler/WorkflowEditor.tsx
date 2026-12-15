@@ -87,7 +87,7 @@ function summary(node: WfNode, look: Lookups) {
     default: return '';
   }
 }
-const nodeTitle = (node: WfNode) => node.label || node.name || META[node.type].label;
+export const nodeTitle = (node: WfNode) => node.label || node.name || META[node.type].label;
 
 // ---- the canvas ----
 type Data = { node: WfNode; run?: NodeRun };

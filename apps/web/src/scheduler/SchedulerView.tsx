@@ -21,7 +21,7 @@ import {
   dueText, pageOf, schedAsk, schedCall, schedEditable, schedRunnable, STATUS_LABEL, took, TRIGGER_LABEL, useCoalesced, useSchedChanges, when, workflowIcon,
   type ChatRef, type Home, type HomeAsk, type HomeAsked, type IssueTrigger, type NodeRun, type Run, type RunStatus, type SchedState, type Schedule, type Workflow, type WfNode
 } from './store';
-import { blankWorkflow } from './WorkflowEditor';
+import { blankWorkflow, nodeTitle } from './WorkflowEditor';
 
 const WorkflowGraph = lazy(() => import('./WorkflowEditor').then(module => ({ default: module.WorkflowGraph })));
 const WorkflowEditor = lazy(() => import('./WorkflowEditor').then(module => ({ default: module.WorkflowEditor })));
@@ -129,7 +129,7 @@ function HomePage({ state, projects, onSelect }: { state: SchedState; projects: 
 }
 
 // ---- a run, node by node ----
-const nodeName = (node?: WfNode) => node ? node.label || node.name || node.type : '';
+const nodeName = (node?: WfNode) => node ? nodeTitle(node) : '';
 function NodeOutput({ workflow, run, node, settings }: { workflow: Workflow; run: Run; node: WfNode; settings: SurfaceSettings }) {
   const state = run.nodes?.[node.id], [output, setOutput] = useState<string | null>(null);
   const running = state?.status === 'running';
@@ -153,6 +153,12 @@ function NodeOutput({ workflow, run, node, settings }: { workflow: Workflow; run
       : ai ? <div className="sched-output sched-answer"><Surface chat={chat} settings={settings}><Markdown text={output} assistantReply /></Surface></div>
       : <pre className="sched-output"><LogText text={output} /></pre>}
   </div>;
+}
+// What a step printed, in one line: a session's chat id and an issue node's JSON are not for reading.
+function stepLine(node: WfNode, output?: string) {
+  if (!output || node.type === 'session') return '';
+  if (node.type.startsWith('issue.')) { try { const value = JSON.parse(output) as unknown; if (Array.isArray(value)) return `이슈 ${value.length}개`; const title = (value as { title?: unknown } | null)?.title; if (typeof title === 'string') return title; } catch { /* plain text */ } }
+  return output.split('\n').filter(Boolean).pop() ?? '';
 }
 function RunDetail({ workflow, runId, onBack, settings }: { workflow: Workflow; runId: string; onBack(): void; settings: SurfaceSettings }) {
   const [run, setRun] = useState<Run | null>(null), [error, setError] = useState(''), [picked, setPicked] = useState(''), [whole, setWhole] = useState<string | null>(null);
@@ -186,7 +192,7 @@ function RunDetail({ workflow, runId, onBack, settings }: { workflow: Workflow; 
         <button type="button" className="sched-step" data-tone={tone} aria-expanded={open === id} onClick={() => setPicked(open === id ? '-' : id)}>
           <span className="sched-dot" data-tone={tone} /><b>{nodeName(node)}</b>
           <small>{item.waiting ? '답을 기다리는 중' : item.status ? STATUS_LABEL[item.status as RunStatus] ?? item.status : ''}{(item.count ?? 0) > 1 ? `, ${item.count}회` : ''}{item.endedAt && item.startedAt ? `, ${took(item.endedAt - item.startedAt)}` : ''}</small>
-          <span className="sched-step-line">{item.error ?? item.output?.split('\n').filter(Boolean).pop() ?? ''}</span>
+          <span className="sched-step-line">{item.error ?? stepLine(node, item.output)}</span>
         </button>
         {open === id && <NodeOutput workflow={workflow} run={run} node={node} settings={settings} />}
       </li>;

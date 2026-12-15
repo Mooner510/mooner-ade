@@ -59,7 +59,7 @@ export function runGraph({ workflow, run, actions, store, host, write, nodeLog, 
   const fail = (phase, node, error, output = '') => {
     if (phase.halted) return;
     phase.failedId = node.id;
-    phase.failure = { node: nodeLabel(node), type: node.type, error: clip(error, 2000), output: clip(String(output ?? '').slice(-4000), 4000), at: String(now()) };
+    phase.failure = { node: nodeLabel(node), nodeId: node.id, type: node.type, error: clip(error, 2000), output: clip(String(output ?? '').slice(-4000), 4000), at: String(now()) };
     phase.error = `"${nodeLabel(node)}": ${clip(error, 300)}`;
     halt(phase, 'failed');
   };

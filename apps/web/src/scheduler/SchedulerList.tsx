@@ -39,7 +39,7 @@ export function SchedulerList({ state, selected, compact, onSelect }: { state: S
   const head = (label: string, onAdd: () => void, addLabel: string) => <li className="sched-list-group">{!compact && <small>{label}</small>}{!compact && schedEditable && <IconButton icon="plus" label={addLabel} onClick={onAdd} />}</li>;
   return <ul className="sched-list" aria-label="스케줄러" onKeyDown={moveFocus}>
     <li><button type="button" className="sched-list-row sched-list-all" aria-current={page.kind === 'home' || undefined} title={`홈${waiting ? `, 할 일 ${waiting}개` : ''}`} onClick={() => onSelect('')}>
-      <span className="sched-icon-dot"><Icon name="layers" size={14} />{waiting > 0 && <i className="sched-unseen" aria-label={`할 일 ${waiting}개`} />}</span>{!compact && <span className="sched-list-name">홈</span>}{!compact && waiting > 0 && <small>{waiting}</small>}
+      <span className="sched-icon-dot"><Icon name="layers" size={14} />{compact && waiting > 0 && <i className="sched-unseen" aria-label={`할 일 ${waiting}개`} />}</span>{!compact && <span className="sched-list-name">홈</span>}{!compact && waiting > 0 && <small>{waiting}</small>}
     </button></li>
     {head('이슈 DB', newDb, '새 이슈 DB')}
     {dbs.map(db => <li key={db.id}><button type="button" className="sched-list-row" aria-current={(page.kind === 'db' && page.id === db.id) || undefined} title={`${db.name}\n이슈 ${db.count}개${db.mine ? `, 내 차례 ${db.mine}개` : ''}`} onClick={() => onSelect(`db:${db.id}`)}>

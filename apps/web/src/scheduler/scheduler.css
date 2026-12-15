@@ -141,7 +141,7 @@
 .sched-list-row .icon { flex: none; color: var(--muted); }
 .sched-list-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sched-list-all { color: var(--muted); }
-.sched-list-all span { flex: 1; }
+.sched-list-all .sched-list-name { flex: 1; }
 .sched-list-all small, .sched-list-row > small, .sched-list-mark small { color: var(--faint); font-size: 11px; }
 .sched-list-mark { display: inline-flex; align-items: center; gap: 4px; margin-left: auto; }
 .sched-list-mark[data-tone=done] .icon { color: var(--add); }
@@ -601,7 +601,7 @@ html.quick-dragging iframe { pointer-events: none !important; }
 .sched-node-out { padding: 6px 0 10px 24px; display: flex; flex-direction: column; gap: 8px; }
 .sched-node-out .sched-output { max-height: 420px; }
 .sched-settings { display: flex; flex-direction: column; gap: 6px; max-width: 720px; }
-.sched-setting { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 34px; font-size: 13px; }
+.sched-setting { display: flex; flex-direction: row; align-items: center; justify-content: space-between; gap: 12px; min-height: 34px; font-size: 13px; }
 .sched-num { display: inline-flex; align-items: center; gap: 6px; }
 .sched-num input { width: 90px; }
 .sched-num small { color: var(--muted); }
@@ -664,7 +664,10 @@ html.quick-dragging iframe { pointer-events: none !important; }
 .issue-col-head small { color: var(--faint); font-size: 11px; }
 .issue-col[data-mine] .issue-col-head small { color: var(--warn); font-weight: 650; }
 .issue-col-body { display: flex; flex-direction: column; gap: 6px; min-height: 40px; overflow-y: auto; }
-.issue-col .issue-row { flex-wrap: wrap; }
+.issue-col .issue-row { flex-wrap: wrap; align-items: flex-start; }
+.issue-col .issue-row-main { flex: 1 1 100%; }
+.issue-col .issue-row-main b { white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.issue-col .issue-row-side { margin-left: auto; }
 .issue-detail { flex: 0 0 min(520px, 46%); min-width: 320px; border-left: 1px solid var(--border); background: var(--surface); display: flex; flex-direction: column; min-height: 0; }
 .issue-detail-head { display: flex; align-items: center; gap: 6px; padding: 8px 12px; border-bottom: 1px solid var(--border); }
 .issue-detail-head code { color: var(--muted); font-size: 12px; }
@@ -724,3 +727,6 @@ html.quick-dragging iframe { pointer-events: none !important; }
   .issue-search input { width: 110px; }
   .sched-home-where { display: none; }
 }
+
+/* A node's output in a run sits in the step list: as tall as what it printed, up to a screen. */
+.sched-node-out .sched-output { flex: none; min-height: 0; max-height: 60vh; }

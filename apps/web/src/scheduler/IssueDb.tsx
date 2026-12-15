@@ -11,8 +11,8 @@ import { copyText, toast } from '../toast';
 import { Dropdown, Modal } from '../views';
 import { askConfirm, schedReport } from './RunControl';
 import {
-  CHANNEL_LABEL, COLORS, dueText, FIELD_LABEL, PRIORITY, priorityName, schedAsk, schedCall, schedEditable, schedRunnable, SOURCE_ICON, SOURCE_LABEL, useCoalesced, useSchedChanges, when,
-  type DbColor, type DbField, type DbStatus, type DbView, type DraftChannel, type DraftMeta, type FieldType, type HistoryItem, type Issue, type IssueBrief, type IssueDb, type IssueFilter, type Priority, type SchedState, type SourceType
+  CHANNEL_LABEL, COLORS, dueText, FIELD_LABEL, PRIORITY, priorityName, schedAsk, schedCall, schedEditable, schedRunnable, SOURCE_ICON, SOURCE_LABEL, STATUS_LABEL, useCoalesced, useSchedChanges, when,
+  type DbColor, type DbField, type DbStatus, type DbView, type DraftChannel, type DraftMeta, type FieldType, type HistoryItem, type Issue, type IssueBrief, type IssueDb, type IssueFilter, type Priority, type RunStatus, type SchedState, type SourceType
 } from './store';
 
 const loading = <p className="sched-empty" role="status">불러오는 중…</p>;
@@ -68,11 +68,11 @@ function groupsOf(db: IssueDb, issues: IssueBrief[], by: string): Group[] {
 function IssueRow({ db, issue, open, onOpen }: { db: IssueDb; issue: IssueBrief; open: boolean; onOpen(): void }) {
   return <button type="button" className="issue-row" aria-current={open || undefined} draggable={schedEditable || undefined} onDragStart={event => { event.dataTransfer.setData('text/x-issue', issue.id); event.dataTransfer.effectAllowed = 'move'; }} onClick={onOpen}>
     <PriorityMark value={issue.priority} />
-    <span className="issue-row-main"><b>{issue.key && <code>{issue.key}</code>}{issue.title}</b>{(issue.next || issue.ask) && <small>{issue.ask ? <><Icon name="info" size={11} />{issue.ask.text}</> : issue.next}</small>}</span>
+    <span className="issue-row-main"><b>{issue.key && !issue.title.includes(issue.key) && <code>{issue.key}</code>}<span>{issue.title}</span></b>{(issue.next || issue.ask) && <small>{issue.ask ? <><Icon name="info" size={11} />{issue.ask.text}</> : issue.next}</small>}</span>
     <span className="issue-row-side">
       {issue.failed && <span className="issue-failed" title={issue.failed.error}><Icon name="error" size={11} />실행 실패</span>}
       {issue.moved && <span className="issue-moved" title="직접 옮겼습니다. AI가 다음에 확인합니다."><Icon name="person" size={11} /></span>}
-      {issue.drafts > 0 && <span className="issue-drafts" title={`초안 ${issue.drafts}개`}><Icon name="send" size={11} />{issue.drafts}</span>}
+      {issue.drafts > 0 && <span className="issue-drafts" title={`초안 ${issue.drafts}개`}><Icon name="edit" size={11} />{issue.drafts}</span>}
       {issue.sources.slice(0, 2).map((source, index) => <Icon key={index} name={SOURCE_ICON[source.type]} size={11} />)}
       <Due due={issue.due} />
     </span>
@@ -80,7 +80,7 @@ function IssueRow({ db, issue, open, onOpen }: { db: IssueDb; issue: IssueBrief;
 }
 function ListView({ db, groups, openId, onOpen }: { db: IssueDb; groups: Group[]; openId?: string; onOpen(id: string): void }) {
   const [folded, setFolded] = useState<Set<string>>(() => new Set(db.statuses.filter(item => item.done || item.id === 'unknown').map(item => item.id)));
-  const visible = groups.filter(group => group.issues.length || group.status?.mine);
+  const visible = groups.filter(group => group.issues.length);
   if (!visible.some(group => group.issues.length)) return <p className="sched-empty">이 보기에 맞는 이슈가 없습니다.</p>;
   return <div className="issue-list">{visible.map(group => {
     const closed = folded.has(group.key) && group.key !== '';
@@ -102,13 +102,13 @@ function BoardView({ db, groups, openId, onOpen, onMove }: { db: IssueDb; groups
   </section>)}</div>;
 }
 const SORT_FIELDS = [{ value: 'updatedAt', label: '고친 때' }, { value: 'createdAt', label: '만든 때' }, { value: 'due', label: '기한' }, { value: 'priority', label: '중요도' }, { value: 'title', label: '제목' }, { value: 'status', label: '상태' }, { value: 'key', label: '바깥 키' }];
-function ViewBar({ db, view, search, setSearch, onChange }: { db: IssueDb; view: DbView; search: string; setSearch(value: string): void; onChange(view: DbView): void }) {
+function ViewBar({ db, view, search, setSearch, onChange, onPick }: { db: IssueDb; view: DbView; search: string; setSearch(value: string): void; onChange(view: DbView): void; onPick(id: string): void }) {
   const set = (change: Partial<DbView>) => onChange({ ...view, ...change }), filter = view.filter;
   const setFilter = (change: Partial<IssueFilter>) => set({ filter: Object.fromEntries(Object.entries({ ...filter, ...change }).filter(([, value]) => value !== undefined && !(Array.isArray(value) && !value.length))) as IssueFilter });
   const groups = [{ value: '', label: '묶지 않음' }, { value: 'status', label: '상태' }, { value: 'priority', label: '중요도' }, ...db.fields.filter(item => item.type === 'select' || item.type === 'multi').map(item => ({ value: item.id, label: item.name }))];
   return <div className="issue-toolbar">
     <span className="issue-search"><Icon name="search" size={13} /><input type="search" aria-label="이슈 찾기" placeholder="찾기" value={search} onChange={event => setSearch(event.target.value)} /></span>
-    <div className="sched-presets" role="group" aria-label="보기 방식">{(['list', 'board'] as const).map(kind => <button key={kind} type="button" aria-pressed={view.kind === kind} onClick={() => set({ kind, ...(kind === 'board' && !view.group && { group: 'status' }) })}>{kind === 'list' ? '목록' : '보드'}</button>)}</div>
+    <div className="sched-presets" role="group" aria-label="보기 방식">{(['list', 'board'] as const).map(kind => <button key={kind} type="button" aria-pressed={view.kind === kind} onClick={() => { if (view.kind === kind) return; const other = db.views.find(item => item.kind === kind); if (other) onPick(other.id); else set({ kind, ...(kind === 'board' && !view.group && { group: 'status' }) }); }}>{kind === 'list' ? '목록' : '보드'}</button>)}</div>
     <Dropdown label="상태" value={filter.mine ? 'mine' : filter.open ? 'open' : filter.status?.length === 1 ? filter.status[0] : ''} options={[{ value: '', label: '모든 상태' }, { value: 'mine', label: '내 차례' }, { value: 'open', label: '끝나지 않은 것' }, ...db.statuses.map(item => ({ value: item.id, label: item.name }))]} onChange={value => setFilter({ mine: value === 'mine' || undefined, open: value === 'open' || undefined, status: value && value !== 'mine' && value !== 'open' ? [value] : undefined })} />
     <Dropdown label="기한" value={filter.due ?? ''} options={[{ value: '', label: '모든 기한' }, { value: 'overdue', label: '지남' }, { value: 'today', label: '오늘' }, { value: 'week', label: '이번 주' }, { value: 'none', label: '기한 없음' }]} onChange={due => setFilter({ due: (due || undefined) as IssueFilter['due'] })} />
     <Dropdown label="중요도" value={filter.priority?.[0] ?? ''} options={[{ value: '', label: '모든 중요도' }, ...PRIORITY.filter(item => item.id !== 'none').map(item => ({ value: item.id, label: item.name }))]} onChange={value => setFilter({ priority: value ? [value] : undefined })} />
@@ -157,7 +157,7 @@ export function DbPage({ dbId, issueId, state, onSelect }: { dbId: string; issue
         {schedEditable && <IconButton icon="plus" label="보기 더하기" onClick={addView} />}
         {schedEditable && db.views.length > 1 && <IconButton icon="x" label="이 보기 지우기" onClick={() => void askConfirm('보기 지우기', `"${view.name}" 보기를 지울까요? 이슈는 그대로 둡니다.`, '지우기').then(async yes => { if (yes) await schedCall('sched/db/view/delete', { db: dbId, id: view.id }).then(() => { pickView(''); void reload(); }); }).catch(schedReport)} />}
       </div>
-      <ViewBar db={db} view={view} search={search} setSearch={setSearch} onChange={changeView} />
+      <ViewBar db={db} view={view} search={search} setSearch={setSearch} onChange={changeView} onPick={pickView} />
       {!issues ? loading : view.kind === 'board' ? <BoardView db={db} groups={groups} openId={issueId} onOpen={open} onMove={move} /> : <ListView db={db} groups={groups} openId={issueId} onOpen={open} />}
     </div>}
     {detail}
@@ -172,8 +172,10 @@ function historyText(db: IssueDb, item: HistoryItem) {
   if (item.kind === 'status') return `${name(item.from)}에서 ${name(item.to)}(으)로${item.why === 'answered' ? ' (답한 뒤)' : ''}`;
   if (item.kind === 'answer') return `"${item.question ?? ''}"에 답함: ${item.text ?? ''}`;
   if (item.kind === 'allow-ai') return item.text ?? 'AI의 Jira 직접 실행 설정을 바꿈';
-  return item.text ?? item.kind;
+  if (item.kind === 'run') return `실행${item.status ? `: ${STATUS_LABEL[item.status as RunStatus] ?? item.status}` : ''}${item.text ? `, ${item.text}` : ''}`;
+  return item.text ?? HISTORY_LABEL[item.kind] ?? item.kind;
 }
+const HISTORY_LABEL: Record<string, string> = { created: '만듦', edit: '고침', ask: '질문함', ack: '옮긴 것을 확인함', note: '기록', draft: '초안 씀', 'draft-edit': '초안 고침', 'draft-exec': '초안 실행', 'draft-remove': '초안 지움', 'draft-revert': '초안 되돌림', 'draft-sent': '보냈음' };
 function IssueDetail({ db, issueId, state, onClose }: { db: IssueDb; issueId: string; state: SchedState; onClose(): void }) {
   const [data, setData] = useState<{ issue: Issue; runs: { workflowId: string; runId: string; name: string }[]; workflows: { id: string; label: string; name: string }[] } | null>(null), [error, setError] = useState('');
   const load = useCallback(() => api<NonNullable<typeof data>>('sched/issue/get', { db: db.id, id: issueId }).then(value => { setData(value); setError(''); }, cause => setError(errorText(cause))), [db.id, issueId]);
@@ -199,7 +201,7 @@ function IssueDetail({ db, issueId, state, onClose }: { db: IssueDb; issueId: st
       <div className="issue-props">
         <Dropdown label="상태" value={issue.status} locked={editable ? undefined : '읽기 전용'} options={db.statuses.map(item => ({ value: item.id, label: item.name }))} onChange={status => void schedCall('sched/issue/move', { db: db.id, id: issue.id, status }).then(load, schedReport)} />
         <Dropdown label="중요도" value={issue.priority} locked={editable ? undefined : '읽기 전용'} options={PRIORITY.map(item => ({ value: item.id, label: `중요도 ${item.name}` }))} onChange={priority => save({ priority: priority as Priority })} />
-        <label className="issue-due-pick"><Icon name="calendar" size={12} /><input type="date" aria-label="기한" disabled={!editable} value={(issue.due ?? '').slice(0, 10)} onChange={event => save({ due: event.target.value })} /></label>
+        <label className="issue-due-pick"><input type="date" aria-label="기한" disabled={!editable} value={(issue.due ?? '').slice(0, 10)} onChange={event => save({ due: event.target.value })} /></label>
       </div>
       {issue.failed && <div className="sched-result" data-tone="fail"><span className="sched-result-head"><Icon name="error" size={14} /><b>{issue.failed.name ?? '워크플로'} 실행 실패</b></span>{issue.failed.error && <small className="sched-result-note">{issue.failed.error}</small>}
         <div className="sched-answer-bar">
@@ -319,7 +321,7 @@ function DraftEditor({ db, issue, draft, onChanged }: { db: IssueDb; issue: Issu
     <textarea className="issue-draft-text" aria-label="초안" rows={12} readOnly={!schedEditable || Boolean(draft.sent)} value={body} onChange={event => type(event.target.value)} onBlur={flush} />
     {slots.length > 0 && <p className="issue-slots"><Icon name="link" size={12} />보내기 전에 파일 링크를 넣을 자리: {slots.map(slot => <span key={slot} className="issue-slot">{slot}</span>)}</p>}
     <div className="issue-draft-actions">
-      {draft.versions.length > 0 && schedEditable && <Dropdown label="원본" value="" options={[{ value: '', label: changed ? '원본으로 되돌리기' : '원본' }, ...[...draft.versions].reverse().map(item => ({ value: String(item.n), label: `${item.n}판, ${when(item.at)}` }))]} onChange={value => { if (value) run(schedCall('sched/draft/revert', { ...ref, version: Number(value) })); }} />}
+      {draft.versions.length > 1 && schedEditable && <Dropdown label="이전 판" value="" options={[{ value: '', label: '이전 판' }, ...[...draft.versions].reverse().map(item => ({ value: String(item.n), label: `${item.n}판, ${when(item.at)}` }))]} onChange={value => { if (value) run(schedCall('sched/draft/revert', { ...ref, version: Number(value) })); }} />}
       {changed && schedEditable && <button type="button" className="set-btn" onClick={() => run(schedCall('sched/draft/revert', { ...ref }))}><Icon name="undo" size={12} />원본으로</button>}
       <span className="spacer" />
       {schedEditable && !draft.sent && <IconButton icon="trash" label="초안 지우기" onClick={() => void askConfirm('초안 지우기', '이 초안을 지울까요?', '지우기').then(async yes => { if (yes) run(schedCall('sched/draft/remove', ref)); }).catch(schedReport)} />}
@@ -331,7 +333,7 @@ function DraftEditor({ db, issue, draft, onChanged }: { db: IssueDb; issue: Issu
       {mail && !draft.sent && schedEditable && <button type="button" className="set-btn" onClick={() => run(schedCall('sched/draft/sent', ref))}><Icon name="check" size={12} />보냈음</button>}
       {executable && !draft.sent && schedEditable && <button type="button" className="set-btn primary" onClick={() => void exec()}><Icon name="send" size={12} />{EXEC_LABEL[draft.channel]}</button>}
     </div>
-    {mail && draft.outlook?.error && <p className="sched-field-error">{draft.outlook.error}</p>}
+    {mail && draft.outlook?.error && <p className="sched-field-error">{draft.outlook.messageId ? '임시 보관함에 반영하지 못했습니다' : '임시 보관함에 넣지 못했습니다'}: {draft.outlook.error}</p>}
   </div>;
 }
 
