@@ -75,6 +75,27 @@ test('a lean chat lists fewer skills; a chat started before keeps the settings i
   assert.deepEqual(JSON.parse(await readFile(old.settingsFile, 'utf8')), ATTRIBUTION_OFF);
 });
 
+test('synced off: the account\'s plugins and skills are turned off in the settings file, on top of a lean chat; on, or without a config folder, nothing is added', async t => {
+  const { dataRoot, chatRoot } = await setup(t, []);
+  const cfg = join(dataRoot, 'cfg');
+  await mkdir(join(cfg, 'plugins', 'synced', 'acct', 'p1', '.claude-plugin'), { recursive: true });
+  await writeFile(join(cfg, 'plugins', 'synced', 'acct', 'p1', '.claude-plugin', 'plugin.json'), JSON.stringify({ name: 'engineering' }));
+  await mkdir(join(cfg, 'skills', 'synced', 'acct'), { recursive: true });
+  await writeFile(join(cfg, 'skills', 'synced', 'acct', 'manifest.json'), JSON.stringify({ skills: [{ skillId: 'docs' }, { skillId: 'android-widget-builder' }] }));
+  let off = true;
+  const prepare = chatLaunchFiles(dataRoot, { syncedOff: () => off });
+  const read = async files => JSON.parse(await readFile(files.settingsFile, 'utf8'));
+  const base = { chatId: 'a', projectId: 'p', agent: 'claude', configDir: cfg };
+  const lean = await read(await prepare(await chatRoot('a'), { ...base, leanContext: true }));
+  assert.deepEqual(lean.enabledPlugins, { 'engineering@synced': false });
+  assert.deepEqual(lean.skillOverrides, { ...LEAN_SETTINGS.skillOverrides, docs: 'off', 'android-widget-builder': 'off' }, 'the lean list stays; a synced skill the lean list names as name-only goes off');
+  const plain = await read(await prepare(await chatRoot('b'), { ...base, chatId: 'b' }));
+  assert.deepEqual(plain, { ...ATTRIBUTION_OFF, enabledPlugins: { 'engineering@synced': false }, skillOverrides: { 'android-widget-builder': 'off', docs: 'off' } });
+  assert.deepEqual(await read(await prepare(await chatRoot('c'), { chatId: 'c', projectId: 'p', agent: 'claude' })), ATTRIBUTION_OFF, 'no config folder known: nothing to read');
+  off = false;
+  assert.deepEqual(await read(await prepare(await chatRoot('d'), { ...base, chatId: 'd', leanContext: true })), { ...ATTRIBUTION_OFF, ...LEAN_SETTINGS }, 'on: as before');
+});
+
 test('a chat with its own auto compact window carries it in its settings file', async t => {
   const { prepare, chatRoot } = await setup(t, []);
   const own = await prepare(await chatRoot('a'), { chatId: 'a', projectId: 'p', agent: 'claude', compactSettings: { autoCompactEnabled: true, autoCompactWindow: 388000 } });

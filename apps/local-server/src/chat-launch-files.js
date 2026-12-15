@@ -1,7 +1,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { ATTRIBUTION_OFF } from './agent-signature.js';
-import { LEAN_SETTINGS } from './claude-lean.js';
+import { LEAN_SETTINGS, syncedOffSettings } from './claude-lean.js';
 import { chatPrompt } from './chat-prompt.js';
 import { guardSettings } from './orchestration/write-guard.js';
 import { writeIfChanged, writeShared } from './file-util.js';
@@ -33,7 +33,8 @@ export const ORCHESTRATOR_DENY = Object.freeze(['Bash', 'PowerShell', 'BashOutpu
   // Outward actions a real run still showed it (CLI 2.1.335): cloud agents, publishing a plugin or a guide.
   'RemoteTrigger', 'PublishPlugin', 'ShareOnboardingGuide']);
 
-export function chatLaunchFiles(dataRoot) {
+// `syncedOff()`: whether the setting "계정 동기 플러그인·스킬" is off, read at every start (claude-lean.js syncedOffSettings).
+export function chatLaunchFiles(dataRoot, { syncedOff = () => false } = {}) {
   const shared = path.join(dataRoot, 'launch');
   return async function prepare(root, context) {
     const servers = chatMcpServers(context);
@@ -51,7 +52,10 @@ export function chatLaunchFiles(dataRoot) {
     const permissions = { ...(allowed.length && { allow: allowed }), ...(asked.length && { ask: asked }), ...(deny.length && { deny }) };
     // A runner has the write guard's hook.
     const hooks = guardSettings(context.guardRoots).hooks?.PreToolUse ?? [];
-    const settingsFile = await writeShared(shared, 'claude-settings', '.json', JSON.stringify({ ...ATTRIBUTION_OFF, ...(context.leanContext && LEAN_SETTINGS), ...(Object.keys(permissions).length && { permissions }), ...context.compactSettings, ...(hooks.length && { hooks: { PreToolUse: hooks } }), ...roleSettings(context.role) }));
+    const synced = syncedOff() ? await syncedOffSettings(context.configDir).catch(() => ({})) : {};
+    const lean = context.leanContext ? LEAN_SETTINGS : {};
+    const skillOverrides = { ...lean.skillOverrides, ...synced.skillOverrides };
+    const settingsFile = await writeShared(shared, 'claude-settings', '.json', JSON.stringify({ ...ATTRIBUTION_OFF, ...lean, ...(Object.keys(skillOverrides).length && { skillOverrides }), ...(synced.enabledPlugins && { enabledPlugins: synced.enabledPlugins }), ...(Object.keys(permissions).length && { permissions }), ...context.compactSettings, ...(hooks.length && { hooks: { PreToolUse: hooks } }), ...roleSettings(context.role) }));
     const strict = context.role === 'orchestrator' ? { strictMcp: true } : {};
     if (!servers.length) return { settingsFile, promptFile, ...strict };
     const mcpFile = path.join(root, 'claude-mcp.json');

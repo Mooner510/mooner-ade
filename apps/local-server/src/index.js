@@ -340,7 +340,7 @@ const usage = createUsage({ version: appVersion, account: accounts, accountLogin
 } });
 const ledger = createUsageLedger({ root: path.join(dataRoot, 'usage-ledger'), deviceId: installationUUID, keyOf: (provider, key) => apiSpend.idOf(provider, key) });
 // The window's active project (app-state.json), for what runs with no project of its own (a global Command's terminal, its tool list and `ade` steps).
-let activeProjectId = '', terminalShell = '', feedbackAgentTool = true, claudeAiConnectors = true, mcpTrust = {}, idleCompactSetting = { enabled: false, minK: DEFAULT_K };
+let activeProjectId = '', terminalShell = '', feedbackAgentTool = true, claudeAiConnectors = true, claudeSyncedPlugins = true, mcpTrust = {}, idleCompactSetting = { enabled: false, minK: DEFAULT_K };
 // The orchestration mode's app-wide defaults (docs/ORCHESTRATOR.md), as saved in the app settings.
 let orchSettings = orchestrationSettings();
 // How much run history the scheduler keeps (docs/SCHEDULER.md "보관"): the store reads this object on each write, so a change applies at once.
@@ -349,6 +349,7 @@ function applyAppState(state) {
   activeProjectId = typeof state?.activeProjectId === 'string' ? state.activeProjectId : '';
   if (feedbackAgentTool !== (state?.settings?.feedbackAgentTool !== false)) { feedbackAgentTool = !feedbackAgentTool; applyMcpServers(); }
   claudeAiConnectors = state?.settings?.claudeAiConnectors !== false; // read when a Claude child starts (chatEnv): a running chat takes it at its next start
+  claudeSyncedPlugins = state?.settings?.claudeSyncedPlugins !== false; // read at every start too (chatLaunchFiles `syncedOff`)
   terminalShell = typeof state?.settings?.terminalShell === 'string' ? state.settings.terminalShell : '';
   mcpTrust = state?.settings?.mcpTrust ?? {};
   const keptDays = orchSettings.tasks.keepDays;
@@ -630,7 +631,7 @@ async function openChat(project, id, { cwd, agent, defaults }) {
     onEvent: event => { if (event.kind === 'tool_result' || event.kind === 'result') wakatime.markAiActivity(); chatEventOut(project, id, event); orchRunners.onChatEvent(project.id, id, event); schedExecutor.onChatEvent(project.id, id, event); orchInbox.onChatEvent(project.id, id, event); orchAutopost.onChatEvent(project.id, id, event); orchArtifacts.onChatEvent(project.id, id, event); if (!project.internal) orchClaims.onChatEvent(project.id, id, event); }, onState: (state, patch) => { broadcast(project, { type: 'chat/state', id, state }, patch && { type: 'chat/state', id, state: patch, patch: true }); if ((state.role === 'runner' || state.role === 'orchestrator') && state.orch) orchGroup.touch(state.orch); if (state.role === 'orchestrator' && state.orch) void orchAutoName.touch(state.orch, { chatTitle: project.chats.get(id)?.ownTitle?.() ?? state.chatTitle }); },
     // A runner takes no message while a spending rule of its orchestrator covers it (orchestration/limits.js).
     guard: () => { const chat = project.chats.get(id); return chat?.role?.() === 'runner' ? orchLimits.guard(chat.orch(), id) : undefined; },
-    prepare: chatLaunchFiles(dataRoot), recover: () => checkAgents({ force: true }), defaults, chatText, onPlanHandoff: input => handOffPlan(project, id, input),
+    prepare: chatLaunchFiles(dataRoot, { syncedOff: () => !claudeSyncedPlugins }), recover: () => checkAgents({ force: true }), defaults, chatText, onPlanHandoff: input => handOffPlan(project, id, input),
     onWindows: (report, account, dir) => {
       if (!usage.observe(agent, account, report, dir)) return;
       tellUsage(agent, account);
