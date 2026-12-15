@@ -17,6 +17,10 @@ const tag = Date.now().toString(36);
 await c.waitFor(`!!(document.querySelector('.mode-switch') || [...document.querySelectorAll('button, [role=button]')].some(e => e.textContent.trim().startsWith('repo')))`, 60000);
 if (!await c.ev(`return !!document.querySelector('.mode-switch')`)) await c.ev(`[...document.querySelectorAll('button, [role=button]')].find(e => e.textContent.trim().startsWith('repo')).click(); return 1`);
 await c.waitFor(`!!document.querySelector('.mode-switch')`, 60000);
+// and the welcome dialog a fresh profile shows over it
+await sleep(1500);
+await c.ev(`[...document.querySelectorAll('button')].find(e => e.textContent.trim() === '건너뛰기')?.click(); return 1`);
+await sleep(500);
 // ---- what the checks read: a DB in eight steps, issues, three workflows ----
 const db = (await ok('sched/db/create', { db: { name: `일감 ${tag}`, template: 'mine' } })).db;
 const issue = async (set) => (await ok('sched/issue/save', { db: db.id, issue: set })).issue;
@@ -78,6 +82,7 @@ try {
   // ---- the board: a drag moves an issue ----
   await c.clickSel('.issue-toolbar [aria-label="보기 방식"] button', '보드');
   check('D4 보드 goes to the board view: a column per status', await waitFor(`document.querySelectorAll('.issue-col').length === 8 && document.querySelector('.issue-views [aria-selected=true]')?.textContent === '보드'`));
+  check('D4b the board fills the pane: every column runs to the bottom and the pane itself does not scroll', await c.ev(`const main = document.querySelector('.issue-main').getBoundingClientRect(), cols = [...document.querySelectorAll('.issue-col')].map(e => e.getBoundingClientRect()); return cols.every(r => main.bottom - r.bottom < 48) && cols[0].height > main.height / 2`));
   await c.ev(`const row = [...document.querySelectorAll('.issue-row')].find(e => e.textContent.includes('Figma')); const col = [...document.querySelectorAll('.issue-col')].find(e => e.textContent.includes('확인 중')); const data = new DataTransfer(); row.dispatchEvent(new DragEvent('dragstart', { bubbles: true, dataTransfer: data })); col.dispatchEvent(new DragEvent('dragover', { bubbles: true, cancelable: true, dataTransfer: data })); col.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: data })); return 1`);
   await sleep(800);
   const moved = (await ok('sched/issue/get', { db: db.id, id: b.id })).issue;
