@@ -47,9 +47,18 @@ export function draftDiv(html) {
   while ((tag = tags.exec(html))) { depth += tag[1] ? -1 : 1; if (!depth) return { start: open.index, inner: open.index + open[0].length, innerEnd: tag.index, end: tag.index + tag[0].length }; }
   return null;
 }
+// The font the writer used (font-size, font-family) in the first styled tag of a body part, as one style value, or ''.
+export function fontOf(html) {
+  const value = [...String(html ?? '').matchAll(/\bstyle\s*=\s*(?:"([^"]*)"|'([^']*)')/gi)].map(match => match[1] ?? match[2]).find(item => /font-(?:size|family)\s*:/i.test(item));
+  if (!value) return '';
+  return value.replace(/&quot;|&#39;|&#34;/g, "'").split(';').map(item => item.trim()).filter(item => /^font-(?:size|family)\s*:/i.test(item)).join(';').replace(/["<>]/g, "'");
+}
+const ourDiv = (text, font) => `<div id="ade-draft"${font ? ` style="${font}"` : ''}>${textToHtml(text)}</div>`;
 export function withDraft(html, text) {
-  const part = `<div id="ade-draft">${textToHtml(text)}</div>`, found = draftDiv(html ?? '');
-  if (found) return html.slice(0, found.start) + part + html.slice(found.end);
+  const found = draftDiv(html ?? '');
+  // Our div keeps its own attributes (the writer's font taken in once) when its text changes.
+  if (found) return html.slice(0, found.start) + html.slice(found.start, found.inner) + textToHtml(text) + '</div>' + html.slice(found.end);
+  const part = ourDiv(text, '');
   const body = /<body\b[^>]*>/i.exec(html ?? '');
   return body ? html.slice(0, body.index + body[0].length) + part + html.slice(body.index + body[0].length) : part + (html ?? '');
 }
@@ -58,7 +67,7 @@ export const draftText = html => { const found = draftDiv(html ?? ''); return fo
 const QUOTE = /<div\b[^>]*\bid\s*=\s*["']?(?:x_)?(?:appendonsend|divRplyFwdMsg|mail-editor-reference-message-container)\b|<hr\b|<div\b[^>]*\bstyle\s*=\s*["'][^"']*border-top\s*:\s*solid/i;
 const ownPart = html => { const text = String(html ?? ''), body = /<body\b[^>]*>/i.exec(text), start = body ? body.index + body[0].length : 0, rest = text.slice(start), quote = QUOTE.exec(rest), close = rest.search(/<\/body>/i); return { start, end: start + (quote ? quote.index : close >= 0 ? close : rest.length) }; };
 // A draft made outside ADE (no div of ours yet): what its writer wrote above the quoted mail becomes our div, the quote stays.
-export function adoptBody(html, text) { const source = String(html ?? ''), { start, end } = ownPart(source); return source.slice(0, start) + `<div id="ade-draft">${textToHtml(text)}</div>` + source.slice(end); }
+export function adoptBody(html, text) { const source = String(html ?? ''), { start, end } = ownPart(source); return source.slice(0, start) + ourDiv(text, fontOf(source.slice(start, end))) + source.slice(end); }
 export const ownText = html => { const source = String(html ?? ''), { start, end } = ownPart(source); return htmlToText(source.slice(start, end)); };
 // The blanks a draft still waits on ({{빈칸:id}}), and the old [확인 필요: …] marks a person has to fill by hand.
 export const blanksIn = text => [...new Set([...String(text ?? '').matchAll(/\{\{빈칸:([A-Za-z0-9_-]{1,40})\}\}/g)].map(match => match[1]))];

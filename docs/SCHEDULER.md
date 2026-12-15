@@ -106,7 +106,7 @@
 
 - 메타는 `{ id, channel, title, to?, subject?, target?{ server, tool, bodyArg, args }, outlook?, versions[], blanks?, checks?, filledAt?, editedAt?, sent? }`입니다. 글은 `drafts/<issueId>/<draftId>.md`에 있고, AI가 쓴 판은 `<draftId>.v<n>.md`로 남아 바뀌지 않습니다.
 - 사람이 고치면 화면이 0.4초 뒤와 떠날 때 저장합니다(`sched/draft/edit`). "원본으로"는 마지막 AI 판으로, "이전 판"은 고른 판으로 돌립니다. 사람이 고친 글이 있으면 AI의 새 판이 덮지 않고 "AI 새 초안"으로 알립니다.
-- **메일**은 사람이 보냅니다. 화면에는 "Outlook에서 열기", "복사", "보냈음"만 있습니다. AI가 쓴 메일 초안은 임시 보관함에 바로 넣습니다(`onestore` `msgraph_api`). 사람이 고치면 3초 뒤 임시 보관함 초안에도 반영하고, Outlook에서 따로 고쳤으면 덮지 않고 묻습니다. 본문의 `[[파일 링크: 이름]]`은 보내기 전에 링크를 넣을 자리로 표시합니다. AI가 이미 Graph로 임시 보관함에 만든 초안은 `target.messageId`로 넘기면 새로 만들지 않고 그 초안을 카드에 등록합니다.
+- **메일**은 사람이 보냅니다. 화면에는 "Outlook에서 열기", "복사", "보냈음"만 있습니다. AI가 쓴 메일 초안은 임시 보관함에 바로 넣습니다(`onestore` `msgraph_api`). 사람이 고치면 3초 뒤 임시 보관함 초안에도 반영하고, Outlook에서 따로 고쳤으면 덮지 않고 묻습니다. 본문의 `[[파일 링크: 이름]]`은 보내기 전에 링크를 넣을 자리로 표시합니다. AI가 이미 Graph로 임시 보관함에 만든 초안은 `target.messageId`로 넘기면 새로 만들지 않고 그 초안을 카드에 등록합니다. 이을 때 쓴 사람의 글자 크기와 글꼴(`font-size`, `font-family`)을 ADE 본문 div로 옮기고, 이후 고쳐도 그대로 둡니다.
 - **Teams**는 "복사"와 "보내기", **Jira**는 "댓글 달기" 또는 "Jira에 등록"입니다(`CHANNEL_TOOLS`). 실행 버튼은 대상과 본문을 확인 창으로 한 번 보인 뒤 `sched/draft/exec { confirm: true }`로 실행합니다. 대상 인자는 `target.args`입니다(예: `{ "args": { "issue_key": "OPS-1" } }`).
 - 초안 실행은 사람만 합니다. 예외는 하나입니다. 사람이 이슈 상세에서 "AI가 Jira에 직접 등록하고 댓글 달기"(`allowAi`)를 켠 이슈는 AI도 Jira 초안을 실행할 수 있습니다. 이 스위치는 사람만 바꿉니다.
 
