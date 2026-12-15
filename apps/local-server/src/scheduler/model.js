@@ -363,6 +363,7 @@ export function cleanWorkflow(input, { by = 'user', previous = null, newId, now 
     settings: {
       concurrent: bool(settings.concurrent),
       cooldownSec: int(settings.cooldownSec, { max: 30 * 86_400, fallback: 0, name: '쿨다운' }),
+      issueCooldownMin: int(settings.issueCooldownMin, { max: 7 * 1440, fallback: 30, name: '같은 이슈 다시 실행 간격' }),
       timeoutSec: int(settings.timeoutSec, { max: 7 * 86_400, fallback: 0, name: '전체 제한 시간' }),
       notifyFailure: bool(settings.notifyFailure, true)
     },

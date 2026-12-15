@@ -120,10 +120,46 @@ async function view(name, bytes, load) {
   if (kind === 'text') return { type: 'text', name, text: textOf(bytes) };
   return { type: 'none', name, size: bytes.length };
 }
+// The files of a kept folder, two levels deep (no dot files, no node_modules), newest first: { entries: [{ name (relative, /), size, at }], total }.
+async function listFolder(root) {
+  const out = [];
+  const walk = async (dir, depth) => {
+    for (const item of await fs.readdir(dir, { withFileTypes: true }).catch(() => [])) {
+      if (item.name.startsWith('.') || item.name === 'node_modules' || out.length >= 2000) continue;
+      const full = path.join(dir, item.name);
+      if (item.isDirectory()) { if (depth < 2) await walk(full, depth + 1); continue; }
+      if (!item.isFile()) continue;
+      const stat = await fs.stat(full).catch(() => null);
+      if (stat) out.push({ name: path.relative(root, full).split(path.sep).join('/'), size: stat.size, at: stat.mtimeMs });
+    }
+  };
+  await walk(root, 0);
+  out.sort((a, b) => b.at - a.at);
+  return { entries: out.slice(0, 500), total: out.length, page: pageOf(out) };
+}
+// A file inside a kept folder, by its relative name: its real path, or null (outside the folder, behind a dot, not a file).
+export async function entryPath(artifact, entry) {
+  const clean = String(entry ?? '').replace(/\\/g, '/');
+  if (!clean || clean.includes('\0') || clean.split('/').some(part => part === '..' || part.startsWith('.'))) return null;
+  const real = await realOr(path.join(artifact.path, ...clean.split('/')));
+  if (!real || !inside(artifact.path, real) || !plain(artifact.path, real)) return null;
+  const stat = await fs.stat(real).catch(() => null);
+  return stat?.isFile() ? real : null;
+}
 // `artifact`: a kept one; `entry`: a file inside it when it is a zip. Answers what the window draws: { type: 'image' | 'markdown' | 'text' | 'page' | 'zip' | 'dir' | 'none', ... }.
 export async function previewArtifact(artifact, { entry } = {}) {
   if (!await sameFile(artifact)) return { type: 'none', name: artifact.name, reason: '파일이 바뀌었거나 없어졌습니다.' };
-  if (artifact.kind === 'dir') return { type: 'dir', name: artifact.name };
+  if (artifact.kind === 'dir') {
+    if (entry === undefined) return { type: 'dir', name: artifact.name, ...(await listFolder(artifact.path)) };
+    const target = await entryPath(artifact, entry);
+    if (!target) return { type: 'none', name: entry, reason: '읽을 수 없는 파일입니다.' };
+    const stat = await fs.stat(target);
+    const kind = kindOf(target);
+    if (kind === 'zip') return previewArtifact({ path: target, name: path.basename(target), kind: 'zip', base: artifact.base });
+    if (stat.size > (kind === 'image' ? ARTIFACT_LIMITS.previewBytes : ARTIFACT_LIMITS.textChars * 4)) return { type: 'none', name: entry, size: stat.size, reason: '크기가 커서 미리 볼 수 없습니다.' };
+    const dir = path.dirname(target);
+    return view(entry, await fs.readFile(target), async ref => { const full = path.join(dir, ref), real = await realOr(full); if (!real || !inside(artifact.path, real) || !plain(artifact.path, real)) return null; const info = await fs.stat(real).catch(() => null); return info?.isFile() && info.size <= ARTIFACT_LIMITS.assetBytes ? fs.readFile(real).catch(() => null) : null; });
+  }
   if (artifact.kind === 'zip') {
     const stat = await fs.stat(artifact.path);
     if (stat.size > ARTIFACT_LIMITS.zipBytes) return { type: 'none', name: artifact.name, size: stat.size, reason: '크기가 커서 미리 볼 수 없습니다.' };
