@@ -1,6 +1,6 @@
 // Runs workflows (docs/SCHEDULER.md) and keeps what each run did. A run is { id, workflowId, trigger, status, startedAt, endedAt?, nodes, issue?, ... }:
 //   status   running | done | failed | timeout | stopped | skipped | interrupted
-//   trigger  button (the window, a remote device, a placed button) | schedule | agent (an MCP tool) | plugin | issue (an issue event or its button) | resume
+//   trigger  button (the window, a remote device, a placed button) | schedule | agent (an MCP tool) | plugin | event (an issue event, issues.js) | resume; a run about an issue also has `issue`
 // The rules of a workflow's runs: a second run while one still runs only when it allows it, none before the cooldown from the last start is over
 // (a run that was stopped or skipped starts none), and never two runs of one workflow on the same issue at once. A schedule that meets one is recorded
 // as skipped; a person or an agent is told why instead.
@@ -359,7 +359,7 @@ export function createExecutor({ store, host, now = Date.now, newId = randomUUID
   async function begin(workflow, { trigger, scheduleId, note, issue = null, why = '', from, resume }) {
     const base = { id: newId(), workflowId: workflow.id, trigger, ...(scheduleId && { scheduleId }), ...(note && { note: clip(note, 120) }), ...(from && { resumedFrom: from }), ...(issue && { issue: { db: issue.db, id: issue.id, title: clip(issue.title, 120) } }), startedAt: now() };
     if (why) {
-      if (trigger === 'schedule' || trigger === 'issue' || trigger === 'resume') { const run = await record(workflow, { ...base, status: 'skipped', endedAt: now(), reason: why }); ended(workflow, run); return run; }
+      if (trigger === 'schedule' || trigger === 'event' || trigger === 'resume') { const run = await record(workflow, { ...base, status: 'skipped', endedAt: now(), reason: why }); ended(workflow, run); return run; }
       throw fault('SCHED_BLOCKED', why, 409);
     }
     const run = await store.record(workflow.id, { ...base, status: 'running', nodes: {} });

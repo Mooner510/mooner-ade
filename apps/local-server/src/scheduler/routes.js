@@ -95,7 +95,7 @@ export function createSchedRoutes({ store, executor, engine = null, site = null,
       // `issue`: { db, id } of the issue the run is about (its button on the issue detail).
       case 'sched/run': {
         const workflowId = id(input.id), ref = object(input.issue);
-        const run = await executor.start(workflowId, { trigger: ref.id ? (plugin === AGENT ? 'agent' : 'issue') : triggerOf(plugin), note: typeof input.note === 'string' ? input.note : undefined, ...(ref.id && { issue: { db: id(ref.db, '이슈 DB'), id: id(ref.id, '이슈') } }) });
+        const run = await executor.start(workflowId, { trigger: triggerOf(plugin), note: typeof input.note === 'string' ? input.note : undefined, ...(ref.id && { issue: { db: id(ref.db, '이슈 DB'), id: id(ref.id, '이슈') } }) });
         return input.wait === undefined ? run : awaitRun(workflowId, run.id, input);
       }
       case 'sched/wait': return awaitRun(id(input.id), id(input.runId, '실행'), input);
