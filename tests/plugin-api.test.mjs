@@ -223,24 +223,25 @@ test('v3 adds chat commands, the supported API list in init, and feedback propos
   assert.equal(pluginPrompt('plugin-maker', slash), undefined);
 });
 
-test('v4 adds the scheduler: read and run requests, a narrowed change event, and Commands without their scripts', () => {
+test('v4 adds the scheduler: read and run requests, a narrowed change event, and workflows shown as the Commands it was published with', () => {
   const v4 = pluginApi.get(4), v3 = pluginApi.get(3);
   assert.equal(validManifest(manifest(4)).apiVersion, 4);
   assert.ok(v4.host.encode({ type: 'init' }, { apiVersions: [1, 2, 3, 4] }).features.includes('scheduler'));
   assert.ok(!v3.host.encode({ type: 'init' }).features.includes('scheduler'));
   for (const action of ['sched/list', 'sched/run', 'sched/stop', 'sched/runs', 'sched/instances', 'sched/run-log']) assert.ok(v4.workspace.request(action, { id: 'x' }), action);
-  for (const action of ['sched/command/upsert', 'sched/command/delete', 'sched/schedule/upsert', 'sched/placement/upsert', 'sched/inline/upsert', 'sched/inline/get'])
+  for (const action of ['sched/workflow/upsert', 'sched/workflow/delete', 'sched/schedule/upsert', 'sched/placement/upsert', 'sched/db/list', 'sched/issue/find', 'sched/draft/get'])
     assert.equal(v4.workspace.request(action, {}), null, `${action} stays out of v4`);
   assert.deepEqual(v4.workspace.request('sched/run', { id: 'c1', note: 'n', trigger: 'button' }), { id: 'c1', note: 'n' });
   // The remote plugin (on v1) carries the whole surface; the server refuses it to other plugins before v4 (index.js pluginApi).
-  assert.deepEqual(pluginApi.get(1).workspace.request('sched/command/upsert', { command: { name: 'a' } }), { command: { name: 'a' } });
-  const listed = v4.workspace.result('sched/list', { commands: [{ id: 'c1', name: '빌드', kind: 'shell', scope: { type: 'global' }, shell: { script: 'echo secret', env: { TOKEN: 'x' } }, chat: { prompt: 'p' } }],
-    summary: { c1: { running: 1, last: { id: 'r', status: 'done' }, extra: 1 } }, schedules: [{}] });
-  assert.deepEqual(listed, { commands: [{ id: 'c1', name: '빌드', kind: 'shell', scope: { type: 'global' } }], summary: { c1: { running: 1, last: { id: 'r', status: 'done' } } } });
-  assert.deepEqual(v4.workspace.result('sched/run-log', { run: { id: 'r', status: 'done', chat: { root: '/x' } }, output: 'hi' }), { run: { id: 'r', status: 'done' }, output: 'hi' });
-  assert.deepEqual(v4.workspace.event({ type: 'sched/changed', commandId: 'c1', events: [{ kind: 'failed', title: 't' }] }), { type: 'sched/changed', commandId: 'c1' });
-  assert.equal(v4.workspace.event({ type: 'sched/changed', placements: true }), null, 'only a Command change reaches a plugin');
-  assert.deepEqual(pluginApi.get(1).workspace.event({ type: 'sched/changed', commandId: 'c1', events: [{ kind: 'failed', title: 't', secret: 1 }] }), { type: 'sched/changed', commandId: 'c1', events: [{ kind: 'failed', title: 't' }] });
+  assert.deepEqual(pluginApi.get(1).workspace.request('sched/workflow/upsert', { workflow: { name: 'a' } }), { workflow: { name: 'a' } });
+  const listed = v4.workspace.result('sched/list', { workflows: [{ id: 'c1', name: '빌드', scope: { type: 'global' }, nodes: [{ id: 's', type: 'shell', script: 'echo secret', env: { TOKEN: 'x' } }], vars: [] }],
+    summary: { c1: { running: 1, last: { id: 'r', workflowId: 'c1', status: 'done', vars: { a: 1 } }, extra: 1 } }, schedules: [{}], dbs: [{}] });
+  assert.deepEqual(listed, { commands: [{ id: 'c1', name: '빌드', kind: 'workflow', scope: { type: 'global' } }], summary: { c1: { running: 1, last: { id: 'r', commandId: 'c1', kind: 'workflow', status: 'done' } } } });
+  assert.deepEqual(v4.workspace.result('sched/run-log', { run: { id: 'r', workflowId: 'c1', status: 'done', nodes: {}, chat: { root: '/x' } }, output: 'hi' }), { run: { id: 'r', commandId: 'c1', kind: 'workflow', status: 'done' }, output: 'hi' });
+  assert.deepEqual(v4.workspace.event({ type: 'sched/changed', workflowId: 'c1', events: [{ kind: 'failed', title: 't' }] }), { type: 'sched/changed', commandId: 'c1' });
+  assert.equal(v4.workspace.event({ type: 'sched/changed', placements: true }), null, 'only a workflow change reaches a plugin');
+  assert.equal(v4.workspace.event({ type: 'sched/changed', db: 'd1', issueId: 'i1' }), null, 'issue DBs never reach a plugin');
+  assert.deepEqual(pluginApi.get(1).workspace.event({ type: 'sched/changed', workflowId: 'c1', events: [{ kind: 'failed', title: 't', secret: 1 }] }), { type: 'sched/changed', workflowId: 'c1', events: [{ kind: 'failed', title: 't' }] });
 });
 
 test('the contract lets a remote device undo a turn, read a turn file, work a chat worktree and read the tree git colours', async () => {
@@ -287,17 +288,15 @@ test('v5 adds an orchestration screen: ui.orchestration, main optional, and v4 w
 
 test('remote scheduler requests retain their required fields while plugin v4 stays read-and-run only', () => {
   const remote = v1.workspace, v4 = pluginApi.get(4);
-  assert.deepEqual(remote.request('sched/confirm', { id: 'c', runId: 'r', node: 'n', decision: 'approve', extra: true }),
-    { id: 'c', runId: 'r', node: 'n', decision: 'approve' });
-  assert.deepEqual(remote.request('sched/artifact', { id: 'c', runId: 'r', index: 1, entry: 'a', extra: true }),
-    { id: 'c', runId: 'r', index: 1, entry: 'a' });
-  assert.deepEqual(remote.request('sched/job/start', { id: 'c', taskId: 't', sourceId: 's', force: true, extra: true }),
-    { id: 'c', taskId: 't', sourceId: 's', force: true });
-  assert.deepEqual(remote.request('sched/session/reset', { id: 'c', extra: true }), { id: 'c' });
-  assert.deepEqual(remote.request('sched/jobs', { id: 'c', hidden: true, extra: true }), { id: 'c', hidden: true });
-  assert.deepEqual(remote.request('sched/job/mark', { id: 'c', taskId: 't', mark: 'hidden', sourceId: 's', extra: true }), { id: 'c', taskId: 't', mark: 'hidden', sourceId: 's' });
-  assert.deepEqual(remote.request('sched/job/remove', { id: 'c', taskIds: ['t'], stale: false, sourceId: 's', extra: true }), { id: 'c', taskIds: ['t'], stale: false, sourceId: 's' });
-  for (const action of ['sched/confirm', 'sched/artifact', 'sched/jobs', 'sched/job/start', 'sched/job/mark', 'sched/job/remove', 'sched/session/reset']) {
+  assert.deepEqual(remote.request('sched/ask/answer', { id: 'w', runId: 'r', node: 'n', option: 'o1', text: 't', extra: true }), { id: 'w', runId: 'r', node: 'n', option: 'o1', text: 't' });
+  assert.deepEqual(remote.request('sched/artifact', { id: 'c', runId: 'r', index: 1, entry: 'a', extra: true }), { id: 'c', runId: 'r', index: 1, entry: 'a' });
+  assert.deepEqual(remote.request('sched/session/reset', { id: 'c', tag: 'main', extra: true }), { id: 'c', tag: 'main' });
+  assert.deepEqual(remote.request('sched/issue/find', { db: 'd', view: 'v', filter: {}, search: 's', sort: {}, limit: 5, extra: true }), { db: 'd', view: 'v', filter: {}, search: 's', sort: {}, limit: 5 });
+  assert.deepEqual(remote.request('sched/issue/move', { db: 'd', id: 'i', status: 'done', extra: true }), { db: 'd', id: 'i', status: 'done' });
+  assert.deepEqual(remote.request('sched/draft/edit', { db: 'd', issue: 'i', id: 'x', body: 'b', extra: true }), { db: 'd', issue: 'i', id: 'x', body: 'b' });
+  assert.deepEqual(remote.request('sched/draft/exec', { db: 'd', issue: 'i', id: 'x', confirm: true }), { db: 'd', issue: 'i', id: 'x', confirm: true });
+  for (const action of ['sched/ask/answer', 'sched/artifact', 'sched/home', 'sched/issue/find', 'sched/draft/exec', 'sched/session/reset']) {
     assert.equal(v4.workspace.request(action, { id: 'c' }), null, action);
   }
+  for (const gone of ['sched/command/upsert', 'sched/jobs', 'sched/confirm', 'sched/inline/list']) assert.equal(remote.request(gone, {}), null, `${gone} is gone`);
 });

@@ -37,11 +37,8 @@ test('the orchestration context mode, the worktree guide and the usage turn pair
   assert.deepEqual(workspace.request('usage/k', { key: 'k', usd: 1, dUtil: 2, id: 'c', from: 1, to: 2 }), { key: 'k', usd: 1, dUtil: 2, id: 'c', from: 1, to: 2 });
 });
 
-test('the scheduler result actions are open to the remote plugin only', () => {
-  assert.deepEqual(builtinWorkspaceRequest('mooner-remote', 'sched/act', { projectId: 'p', id: 'c', runId: 'r', index: 0, junk: 1 }), { projectId: 'p', id: 'c', runId: 'r', index: 0 });
-  assert.deepEqual(builtinWorkspaceRequest('mooner-remote', 'sched/seen', { id: 'c' }), { id: 'c' });
-  assert.deepEqual(builtinWorkspaceRequest('mooner-remote', 'sched/suggest/check', { root: '/r', commands: ['x'] }), { root: '/r', commands: ['x'] });
-  assert.equal(builtinWorkspaceRequest('some-other-plugin', 'sched/act', { id: 'c' }), null);
+test('the scheduler\'s old result actions are gone for the remote plugin too', () => {
+  for (const action of ['sched/act', 'sched/seen', 'sched/suggest/check', 'sched/suggest/dismiss']) assert.equal(builtinWorkspaceRequest('mooner-remote', action, { id: 'c' }), null, action);
 });
 
 test('the settings the chat and the file tree read reach a device from the PC', () => {

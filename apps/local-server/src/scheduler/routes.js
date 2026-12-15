@@ -15,7 +15,7 @@ export const MAX_WAIT_SEC = 600;
 const VIEWS = ['digest', 'tail', 'grep'];
 const object = value => value && typeof value === 'object' && !Array.isArray(value) ? value : {};
 // What a plugin the user installed may do (plugin API v4 workspace requests): read and run, never change a workflow.
-export const PLUGIN_ACTIONS = new Set(['sched/list', 'sched/run', 'sched/stop', 'sched/runs', 'sched/run-log']);
+export const PLUGIN_ACTIONS = new Set(['sched/list', 'sched/run', 'sched/stop', 'sched/runs', 'sched/run-log', 'sched/instances']);
 // How far back the home looks for failed runs nobody looked at.
 export const FAILURE_WINDOW_MS = 24 * 3600_000;
 // Who asked: 'user' (the window, a remote device), 'agent' (an agent's MCP tool), 'plugin' (an installed plugin).
@@ -146,6 +146,8 @@ export function createSchedRoutes({ store, executor, engine = null, site = null,
       }
       // Processes shell nodes left running ("keep running"): the list, turning one off, what it printed.
       case 'sched/procs': return { procs: executor.procs(input.id === undefined ? undefined : id(input.id)) };
+      // Plugin API v4's name for them (a "Command"'s instances), kept as it was published.
+      case 'sched/instances': return { instances: executor.procs(id(input.id)).map(item => ({ id: item.id, startedAt: item.startedAt, trigger: 'workflow', pid: item.pid, restarts: 0, lastLine: item.lastLine })) };
       case 'sched/proc/stop': return executor.stopProc(id(input.id), id(input.procId, '프로세스'));
       case 'sched/proc-log': {
         const workflowId = id(input.id), procId = id(input.procId, '프로세스');

@@ -147,9 +147,9 @@ const events = new Map(Object.entries({
   // The orchestration mode changed (its list, a board, what waits on the user); `events` are what a device may notify about.
   'orch/changed': 'events',
   'plugin/chat': 'id agent cwd',
-  // The scheduler changed (docs/SCHEDULER.md): which Command, schedule or inline plugin, or the buttons; `events` are runs a device may notify about.
+  // The scheduler changed (docs/SCHEDULER.md): which workflow or schedule, the buttons, an issue DB or one of its issues; `events` are runs a device may notify about.
   // The server sends it to the remote plugin and to API v4 plugins only (v4/workspace.js narrows it further).
-  'sched/changed': 'commandId scheduleId removed placements inline events',
+  'sched/changed': 'workflowId scheduleId removed placements db issueId events',
   // A setting changed on the PC or on another device: only the settings a device may see (the server sends it to the remote plugin alone).
   'settings/changed': 'settings',
   snapshot: 'snapshot',
