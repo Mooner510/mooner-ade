@@ -6,7 +6,8 @@ import { fault, text } from '../files.js';
 import { describeCron, localZone, nextRuns, validZone } from './cron.js';
 import { josa } from './josa.js';
 import { briefRun, digestOutput } from './digest.js';
-import { previewArtifact } from './artifacts.js';
+import { previewArtifact, sameFile, entryPath } from './artifacts.js';
+import { openPath } from '../ide.js';
 import { mergePatch } from './model.js';
 
 export const REMOTE = 'mooner-remote', AGENT = 'scheduler';
@@ -27,6 +28,14 @@ export function createSchedRoutes({ store, executor, engine = null, site = null,
   const triggerOf = plugin => plugin === AGENT ? 'agent' : plugin === REMOTE ? 'remote' : plugin ? 'plugin' : 'button';
   const id = (value, name = '워크플로') => text(value, `${name} ID`, 64);
   const viewOf = input => ({ view: input.view ?? 'digest', lines: input.lines, grep: typeof input.grep === 'string' ? input.grep.slice(0, 200) : '', context: input.context, chars: input.chars });
+  // A kept file: of a run ({ id, runId, index }) or of an issue ({ db, issue, index }); the issue's own copy of the list is the one the window drew.
+  const artifactOf = async input => {
+    let file = null;
+    if (typeof input.db === 'string' && issues) file = (await issues.issue(id(input.db, '이슈 DB'), id(input.issue, '이슈'))).artifacts?.[Number(input.index)] ?? null;
+    else file = (await store.run(id(input.id), id(input.runId, '실행')))?.artifacts?.[Number(input.index)] ?? null;
+    if (!file) throw fault('NOT_FOUND', '산출물을 찾을 수 없습니다.', 404);
+    return file;
+  };
   const need = async workflowId => { const found = await store.get(workflowId); if (!found) throw fault('NOT_FOUND', '워크플로를 찾을 수 없습니다.', 404); return found; };
   const dbs = async () => issues ? new Set((await issues.dbIds())) : null;
   // Waits up to `wait` seconds for a run to end. Ended: how, and a digest of what it printed. Still running: that, its last line, and to wait again.
@@ -113,6 +122,15 @@ export function createSchedRoutes({ store, executor, engine = null, site = null,
         if (!VIEWS.includes(input.view)) throw fault('INVALID_INPUT', `view는 ${VIEWS.join(', ')}, full 중 하나입니다.`);
         return { run: briefRun(run), output: digestOutput(output, { ...viewOf(input), status: run.status }) };
       }
+      // The window reads an AI node's conversation inside the scheduler (SchedulerView's ChatReader), never as a tab: a tab closed ends the AI that is working in it.
+      // `view` opens the chat's project without a window so a chat pane can ask for the chat; `rest` is done reading (a chat that was already open, or one at work, stays).
+      case 'sched/chat/view': case 'sched/chat/rest': {
+        personOnly(plugin);
+        const workflow = await need(id(input.id)), run = await store.run(workflow.id, id(input.runId, '실행')), chat = run?.nodes?.[text(input.node, '노드', 128)]?.chat;
+        if (!chat?.projectId || !chat.chatId) throw fault('NOT_FOUND', '이 실행에는 읽을 대화가 없습니다.', 404);
+        if (action === 'sched/chat/view') return host.chatView(chat);
+        return host.chatRest(chat, { running: executor.isRunning(workflow.id) });
+      }
       // A failed run the person looked at leaves the home's 최근 실패.
       case 'sched/run/seen': {
         personOnly(plugin);
@@ -197,15 +215,22 @@ export function createSchedRoutes({ store, executor, engine = null, site = null,
       case 'sched/tools': return { servers: await host.tools?.({ root: typeof input.root === 'string' ? input.root : '' }) ?? [] };
       // One kept file of a run (artifacts.js) as the window draws it; `entry`: a file inside a zip.
       case 'sched/artifact': {
-        const run = await store.run(id(input.id), id(input.runId, '실행')), file = run?.artifacts?.[Number(input.index)];
-        if (!file) throw fault('NOT_FOUND', '산출물을 찾을 수 없습니다.', 404);
+        const file = await artifactOf(input);
         return await previewArtifact(file, { entry: typeof input.entry === 'string' && input.entry ? input.entry : undefined });
+      }
+      // A kept file (or a file inside a kept folder) shown in the Finder, or opened with its program: only on this computer.
+      case 'sched/artifact/reveal': {
+        if (plugin) throw fault('NOT_SUPPORTED', '이 컴퓨터에서만 열 수 있습니다.', 400);
+        const file = await artifactOf(input);
+        if (!await sameFile(file)) throw fault('NOT_FOUND', '파일이 바뀌었거나 없어졌습니다.', 404);
+        const target = typeof input.entry === 'string' && input.entry && file.kind === 'dir' ? await entryPath(file, input.entry) : file.path;
+        if (!target) throw fault('NOT_FOUND', '파일을 찾을 수 없습니다.', 404);
+        return openPath({ ide: input.how === 'open' ? 'default' : 'files', root: file.base, target });
       }
       // A kept page opened on a real server of its own (site.js): only on this computer.
       case 'sched/artifact/serve': {
         if (plugin || !site) throw fault('NOT_SUPPORTED', '이 화면은 ADE가 실행 중인 컴퓨터에서만 열 수 있습니다.', 400);
-        const run = await store.run(id(input.id), id(input.runId, '실행')), file = run?.artifacts?.[Number(input.index)];
-        if (!file) throw fault('NOT_FOUND', '산출물을 찾을 수 없습니다.', 404);
+        const file = await artifactOf(input);
         try { return await site.open(file, { entry: typeof input.entry === 'string' && input.entry ? input.entry : undefined }); } catch (error) { throw fault('SITE_FAILED', error.message, 400); }
       }
       case 'sched/artifact/keep': return { alive: Boolean(site?.keep(text(input.token, '화면', 64))) };

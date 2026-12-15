@@ -54,6 +54,16 @@ export function withDraft(html, text) {
   return body ? html.slice(0, body.index + body[0].length) + part + html.slice(body.index + body[0].length) : part + (html ?? '');
 }
 export const draftText = html => { const found = draftDiv(html ?? ''); return found ? htmlToText(html.slice(found.inner, found.innerEnd)) : null; };
+// Where a reply's quoted mail starts in an Outlook body (what Outlook and OWA put before it), or -1.
+const QUOTE = /<div\b[^>]*\bid\s*=\s*["']?(?:x_)?(?:appendonsend|divRplyFwdMsg|mail-editor-reference-message-container)\b|<hr\b|<div\b[^>]*\bstyle\s*=\s*["'][^"']*border-top\s*:\s*solid/i;
+const ownPart = html => { const text = String(html ?? ''), body = /<body\b[^>]*>/i.exec(text), start = body ? body.index + body[0].length : 0, rest = text.slice(start), quote = QUOTE.exec(rest), close = rest.search(/<\/body>/i); return { start, end: start + (quote ? quote.index : close >= 0 ? close : rest.length) }; };
+// A draft made outside ADE (no div of ours yet): what its writer wrote above the quoted mail becomes our div, the quote stays.
+export function adoptBody(html, text) { const source = String(html ?? ''), { start, end } = ownPart(source); return source.slice(0, start) + `<div id="ade-draft">${textToHtml(text)}</div>` + source.slice(end); }
+export const ownText = html => { const source = String(html ?? ''), { start, end } = ownPart(source); return htmlToText(source.slice(start, end)); };
+// The blanks a draft still waits on ({{빈칸:id}}), and the old [확인 필요: …] marks a person has to fill by hand.
+export const blanksIn = text => [...new Set([...String(text ?? '').matchAll(/\{\{빈칸:([A-Za-z0-9_-]{1,40})\}\}/g)].map(match => match[1]))];
+const marksOf = text => { const blanks = blanksIn(text), checks = (String(text ?? '').match(/\[확인 필요/g) ?? []).length; return { blanks: blanks.length ? blanks : undefined, checks: checks || undefined }; };
+const setMarks = (draft, text) => { const marks = marksOf(text); if (marks.blanks) draft.blanks = marks.blanks; else delete draft.blanks; if (marks.checks) draft.checks = marks.checks; else delete draft.checks; };
 
 // A target: which tool runs it and with what (JSON from an AI). Defaults by channel; the text goes to the tool's body argument.
 export function cleanTarget(channel, input) {
@@ -101,9 +111,15 @@ export function createDrafts({ issues, callTool = null, now = Date.now, newId = 
   async function fromAi(dbId, issueId, input, { by }) {
     const value = object(input);
     if (!DRAFT_CHANNELS.includes(value.channel)) throw bad(`초안 종류는 ${DRAFT_CHANNELS.join(', ')} 중 하나입니다.`);
-    const body = clip(String(value.body ?? ''), DRAFT_LIMITS.body);
-    if (!body.trim()) throw bad('초안 내용을 입력하세요.');
     const target = cleanTarget(value.channel, value.target);
+    let body = clip(String(value.body ?? ''), DRAFT_LIMITS.body), adopted = null;
+    // An Outlook draft made outside ADE (the AI used Graph itself, the person wrote one): its text is taken in when no body is given.
+    if (value.channel === 'mail' && target.messageId && callTool) {
+      adopted = await graph('GET', `/me/messages/${encodeURIComponent(target.messageId)}?$select=subject,body,toRecipients,webLink,isDraft,lastModifiedDateTime`).catch(() => null);
+      if (adopted && adopted.isDraft === false) throw bad('이미 보낸 메일입니다. 임시 보관함의 초안만 이을 수 있습니다.');
+      if (!body.trim() && adopted?.body?.content) body = clip(draftText(adopted.body.content) ?? ownText(adopted.body.content), DRAFT_LIMITS.body);
+    }
+    if (!body.trim()) throw bad('초안 내용을 입력하세요.');
     let outlookNeeded = null;
     const out = await issues.update(dbId, issueId, async (issue, db) => {
       issue.drafts ??= [];
@@ -114,17 +130,19 @@ export function createDrafts({ issues, callTool = null, now = Date.now, newId = 
         draft = { id: newId(), channel: value.channel, title, versions: [], createdAt: now() };
         issue.drafts.push(draft);
       }
+      const to = value.to ?? (adopted?.toRecipients?.length ? adopted.toRecipients.map(item => item.emailAddress?.address).filter(Boolean).join(', ') : undefined), subject = value.subject ?? adopted?.subject;
       Object.assign(draft, {
-        ...(value.to !== undefined && { to: line(value.to, 1000) }), ...(value.subject !== undefined && { subject: line(value.subject, 500) }),
+        ...(to !== undefined && { to: line(to, 1000) }), ...(subject !== undefined && { subject: line(subject, 500) }),
         ...(Object.keys(target).length && { target: { ...draft.target, ...target } }), updatedAt: now()
       });
+      if (adopted && !draft.outlook?.messageId) draft.outlook = { messageId: target.messageId, ...(adopted.webLink && { webLink: adopted.webLink }) };
       const version = (draft.versions.at(-1)?.n ?? 0) + 1;
       await write(fileOf(dbId, issueId, draft.id, version), body);
       draft.versions.push({ n: version, at: now(), by });
       for (const old of draft.versions.splice(0, Math.max(0, draft.versions.length - DRAFT_LIMITS.versions))) await fs.unlink(fileOf(dbId, issueId, draft.id, old.n)).catch(() => {});
       const edited = draft.editedAt && draft.editedAt > (draft.versions.at(-2)?.at ?? 0);
       if (edited) draft.aiNewer = version;
-      else { await write(fileOf(dbId, issueId, draft.id), body); delete draft.aiNewer; delete draft.editedAt; }
+      else { await write(fileOf(dbId, issueId, draft.id), body); delete draft.aiNewer; delete draft.editedAt; setMarks(draft, body); }
       issues.historyAdd(issue, { by, kind: 'draft', draft: draft.id, text: `${draft.title || draft.channel} 초안 ${version}판` });
       settle(issue, db, db.askStatus, 'draft');
       if (draft.channel === 'mail' && !edited) outlookNeeded = draft.id;
@@ -150,6 +168,7 @@ export function createDrafts({ issues, callTool = null, now = Date.now, newId = 
       const last = issue.history.at(-1);
       if (!(last?.kind === 'draft-edit' && last.draft === draftId && now() - last.at < 10 * 60_000)) issues.historyAdd(issue, { by: 'user', kind: 'draft-edit', draft: draftId, text: `${draft.title || draft.channel} 초안 고침` });
       draft.editedAt = now();
+      setMarks(draft, text);
       return { saved: true, editedAt: draft.editedAt, channel: draft.channel, outlook: Boolean(draft.outlook?.messageId) };
     }, { announceIt: false });
     if (out.channel === 'mail' && out.outlook && callTool) {
@@ -169,7 +188,7 @@ export function createDrafts({ issues, callTool = null, now = Date.now, newId = 
       if (!n || !draft.versions.some(item => item.n === n)) throw fault('NOT_FOUND', '되돌릴 AI 원본이 없습니다.', 404);
       const text = await readText(fileOf(dbId, issueId, draftId, n));
       await write(fileOf(dbId, issueId, draftId), text);
-      delete draft.editedAt; delete draft.aiNewer;
+      delete draft.editedAt; delete draft.aiNewer; setMarks(draft, text);
       issues.historyAdd(issue, { by: 'user', kind: 'draft-revert', draft: draftId, text: `${draft.title || draft.channel} 초안을 ${n}판으로 되돌림` });
       mail = draft.channel === 'mail' && Boolean(draft.outlook?.messageId);
       return { body: text, version: n };
@@ -203,7 +222,8 @@ export function createDrafts({ issues, callTool = null, now = Date.now, newId = 
       if (!force && known && current.lastModifiedDateTime && current.lastModifiedDateTime !== known && draftText(current.body?.content) !== text) {
         return save({ conflict: { at: now(), outlookText: clip(draftText(current.body?.content) ?? htmlToText(current.body?.content), DRAFT_LIMITS.body) } });
       }
-      const patched = await graph('PATCH', `/me/messages/${encodeURIComponent(messageId)}`, { body: { contentType: 'HTML', content: withDraft(current.body?.content ?? '', text) } });
+      const html = current.body?.content ?? '', content = draftDiv(html) ? withDraft(html, text) : adoptBody(html, text);
+      const patched = await graph('PATCH', `/me/messages/${encodeURIComponent(messageId)}`, { body: { contentType: 'HTML', content } });
       return save({ messageId, webLink: patched.webLink ?? current.webLink, modifiedAt: patched.lastModifiedDateTime ?? current.lastModifiedDateTime, syncedAt: now(), conflict: null, error: null });
     } catch (error) {
       await save({ error: clip(error.message, 300), errorAt: now() }).catch(() => {});
@@ -220,10 +240,36 @@ export function createDrafts({ issues, callTool = null, now = Date.now, newId = 
     return issues.update(dbId, issueId, async held => {
       const found = needDraft(held, draftId);
       await write(fileOf(dbId, issueId, draftId), text);
-      found.editedAt = now();
+      found.editedAt = now(); setMarks(found, text);
       found.outlook = { ...found.outlook, modifiedAt: current.lastModifiedDateTime, conflict: null, syncedAt: now() };
       return { body: text };
     });
+  }
+
+  // The person's answers to the AI's blanks: { blankId: text }. Every draft not sent yet gets them in place of {{빈칸:id}} (a new edit of the person, the
+  // Outlook copy follows), and the result's blank keeps the answer.
+  async function fill(dbId, issueId, answers) {
+    const given = Object.entries(object(answers)).filter(([key, value]) => /^[A-Za-z0-9_-]{1,40}$/.test(key) && String(value ?? '').trim()).map(([key, value]) => [key, clip(String(value).trim(), 2000)]);
+    if (!given.length) throw bad('채울 답을 하나 이상 넣으세요.');
+    const mails = [];
+    const out = await issues.update(dbId, issueId, async issue => {
+      let changed = 0;
+      for (const draft of (issue.drafts ?? []).filter(item => !item.sent)) {
+        const text = await readText(fileOf(dbId, issueId, draft.id));
+        let next = text;
+        for (const [key, value] of given) next = next.replaceAll(`{{빈칸:${key}}}`, value);
+        if (next === text) continue;
+        await write(fileOf(dbId, issueId, draft.id), next);
+        draft.editedAt = now(); draft.filledAt = now(); setMarks(draft, next); changed += 1;
+        if (draft.channel === 'mail' && draft.outlook?.messageId) mails.push(draft.id);
+      }
+      if (issue.result?.blanks) issue.result.blanks = issue.result.blanks.map(item => { const hit = given.find(([key]) => key === item.id); return hit ? { ...item, answer: { text: hit[1], at: now() } } : item; });
+      const named = given.map(([key, value]) => `${issue.result?.blanks?.find(item => item.id === key)?.question ?? key}: ${value}`);
+      issues.historyAdd(issue, { by: 'user', kind: 'fill', text: named.join(' / ').slice(0, 1000) });
+      return { drafts: changed };
+    });
+    if (callTool) for (const draftId of mails) await syncOutlook(dbId, issueId, draftId).catch(() => {});
+    return out;
   }
 
   // ---- what leaves ADE ----
@@ -298,6 +344,7 @@ export function createDrafts({ issues, callTool = null, now = Date.now, newId = 
       case 'sched/draft/exec': return exec(db, issue, draft(), { by, confirm: input.confirm === true });
       case 'sched/draft/sent': person(plugin); return markSent(db, issue, draft());
       case 'sched/draft/remove': return remove(db, issue, draft(), { by });
+      case 'sched/draft/fill': person(plugin); return fill(db, issue, input.answers);
       case 'sched/draft/outlook': person(plugin); return input.use ? resolveOutlook(db, issue, draft(), input.use) : syncOutlook(db, issue, draft(), { create: true });
       default: throw fault('NOT_FOUND', '지원하지 않는 작업입니다.', 404);
     }
@@ -311,12 +358,14 @@ export function createDrafts({ issues, callTool = null, now = Date.now, newId = 
       issue.drafts ??= [];
       if (issue.drafts.length >= DRAFT_LIMITS.drafts) throw fault('SCHED_LIMIT', `초안은 이슈 하나에 ${DRAFT_LIMITS.drafts}개까지입니다.`, 409);
       const draft = { id: newId(), channel: value.channel, title: line(value.title, 200), ...(value.to && { to: line(value.to, 1000) }), ...(value.subject && { subject: line(value.subject, 500) }), ...(Object.keys(target).length && { target }), versions: [], createdAt: now(), updatedAt: now(), editedAt: now() };
-      await write(fileOf(dbId, issueId, draft.id), clip(String(value.body ?? ''), DRAFT_LIMITS.body));
+      const text = clip(String(value.body ?? ''), DRAFT_LIMITS.body);
+      await write(fileOf(dbId, issueId, draft.id), text);
+      setMarks(draft, text);
       issue.drafts.push(draft);
       issues.historyAdd(issue, { by: 'user', kind: 'draft', draft: draft.id, text: `${draft.title || draft.channel} 초안 만듦` });
       return { draft: { ...draft }, version: 0, kept: false };
     });
   }
 
-  return { fromAi, get, edit, revert, exec, markSent, remove, syncOutlook, resolveOutlook, route, actions: action, flush: () => { for (const timer of timers.values()) clearTimer(timer); timers.clear(); } };
+  return { fromAi, get, edit, revert, exec, markSent, remove, syncOutlook, resolveOutlook, fill, route, actions: action, flush: () => { for (const timer of timers.values()) clearTimer(timer); timers.clear(); } };
 }

@@ -100,9 +100,10 @@ export type ChatCtx = {
 };
 // `embed`: the pane is part of another screen instead of a tab (the orchestration mode, docs/ORCHESTRATOR.md). 'orchestrator': the user talks to the
 // orchestrator here, every turn in full; the tab's own tools (split, close, terminal) are not offered. 'reader': a runner's conversation, read in a
-// drawer of that screen: the whole of it, and nothing to type into (the user talks to a runner in a tab).
+// drawer of that screen: the whole of it, and nothing to type into (the user talks to a runner in a tab). 'issue': the conversation of an issue in the
+// scheduler, with its composer (the person goes on talking to the AI that worked on the issue).
 // `dockTop`: what the embedding screen puts right above the composer (the orchestration mode's "확인 필요" cards).
-type Props = { leaf: Leaf; focused: boolean; zoomed: boolean; visible: boolean; ctx: ChatCtx; onFocus(id: string): void; onZoom(id: string): void; onSplit(id: string, direction: 'row' | 'column'): void; embed?: 'orchestrator' | 'reader'; dockTop?: ReactNode; orchDock?: OrchDock };
+type Props = { leaf: Leaf; focused: boolean; zoomed: boolean; visible: boolean; ctx: ChatCtx; onFocus(id: string): void; onZoom(id: string): void; onSplit(id: string, direction: 'row' | 'column'): void; embed?: 'orchestrator' | 'reader' | 'issue'; dockTop?: ReactNode; orchDock?: OrchDock };
 // `orchDock` (the orchestrator only, 7차 시안 입력 영역): its chips on the status line, the topic the screen shows (named in the placeholder), and what
 // the screen hears: each message sent (the receipt line) and the conversation's last message (the one line that opens the conversation).
 export type { OrchLast } from './chat-last';
@@ -2148,7 +2149,7 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
     const cache = view.state.cache, warning = agent === 'claude' && !busy && !queue.length && !queueSending && !message.startsWith('/') && shown.length && cache ? cacheSendWarning(cache, Date.now(), { cold: ctx.settings.cacheColdWarn, enabled: ctx.settings.cacheSendWarn, minutes: ctx.settings.cacheSendWarnMinutes, working: false }) : undefined;
     if (warning?.tokens) {
       // Right when a cold cache costs something, the question also offers what avoids it next time (only while that is off for this chat).
-      const offer = idleCompactOffer({ agent, tips: ctx.settings.tips && !isRemote, idleCompactOn: view.state.idleCompact?.on });
+      const offer = idleCompactOffer({ agent, tips: ctx.settings.tips && !isRemote && embed !== 'issue', idleCompactOn: view.state.idleCompact?.on });
       const choice = await ctx.pick(cacheSendWarningText(warning), [{ id: 'no', label: '취소' }, { id: 'yes', label: '그래도 보내기', icon: 'send' }, ...(offer ? [{ id: 'idle', label: '보내고, 다음부터 자동 압축', icon: 'compress' as const, detail: '/idlecompact on: 캐시가 식기 전에 이 채팅을 압축해 둡니다' }] : [])]);
       if (choice === 'idle') void ctx.call<IdleCompactInfo>('chat/idlecompact', { id, value: true }).then(result => note(idleCompactNote(result, ctx.settings.idleCompactMinK)), ctx.fail);
       else if (choice !== 'yes') return false;
@@ -2595,7 +2596,7 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
         <div className="chat-input-row">
         <div className={`chat-input-field${commandHead ? ' has-command' : ''}`}>
         {commandHead && <div className="chat-input-mirror" aria-hidden ref={inputMirror}><span className="chat-input-command">{commandHead}</span>{`${text.slice(commandHead.length)} `}</div>}
-        <textarea ref={box} rows={1} value={shownDraft(text)} onScroll={event => { if (inputMirror.current) inputMirror.current.scrollTop = event.currentTarget.scrollTop; }} placeholder={composerPlaceholder({ oneLine, busy, stash: Boolean(stash || stashImages.length), foldIn, agent, modSend: ctx.settings.chatSendKey === 'mod-enter', tips: ctx.settings.tips && !isRemote, turns: turns.length, noKeyboard: noKeyboard(), orchestrator: embed === 'orchestrator', topic: orchDock?.topic }, keyName)} aria-label="메시지 입력" disabled={!view.ready && !openError}
+        <textarea ref={box} rows={1} value={shownDraft(text)} onScroll={event => { if (inputMirror.current) inputMirror.current.scrollTop = event.currentTarget.scrollTop; }} placeholder={composerPlaceholder({ oneLine, busy, stash: Boolean(stash || stashImages.length), foldIn, agent, modSend: ctx.settings.chatSendKey === 'mod-enter', tips: ctx.settings.tips && !isRemote && embed !== 'issue', turns: turns.length, noKeyboard: noKeyboard(), orchestrator: embed === 'orchestrator', topic: orchDock?.topic }, keyName)} aria-label="메시지 입력" disabled={!view.ready && !openError}
           onFocus={() => { if (!autoFocus.current) setCompact(false); }} onBlur={compactLater} onPointerDown={() => setCompact(false)}
           onChange={event => { ctx.keepChatAfterMerge?.(id); const next = shellBang(text) + event.target.value; if (!stash && text.trim().length >= 20 && !event.target.value.trim()) setPicked('keystash'); setText(next); setCaret(event.target.selectionStart + shellBang(next).length); }} onSelect={event => setCaret(event.currentTarget.selectionStart + shellBang(text).length)}
           onPaste={event => { const files = clipboardFiles(event.clipboardData); if (files.some(file => file.type.startsWith('image/'))) { event.preventDefault(); void attach(files); } pasteRefs.onPaste(event); }}

@@ -9,12 +9,14 @@
 //   - What a workflow changes does not start that same workflow again (no loop), and one issue runs one workflow at a time (executor.js).
 //   - Only a person answers an issue's question and gives an AI leave to write to Jira (allowAi).
 import fs from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { fault } from '../files.js';
 import { josa } from './josa.js';
 import { substitute } from './template.js';
 import { workflowDbs } from './model.js';
+import { collectArtifacts } from './artifacts.js';
 
 export const PRIORITIES = [
   { id: 'none', name: '없음', rank: 0 }, { id: 'low', name: '낮음', rank: 1 }, { id: 'normal', name: '보통', rank: 2 }, { id: 'high', name: '높음', rank: 3 }, { id: 'urgent', name: '긴급', rank: 4 }
@@ -23,7 +25,7 @@ export const SOURCE_TYPES = ['mail', 'teams', 'jira', 'confluence', 'calendar', 
 export const FIELD_TYPES = ['text', 'number', 'date', 'select', 'multi', 'link'];
 export const VIEW_KINDS = ['list', 'board'];
 export const DUE_FILTERS = ['overdue', 'today', 'week', 'none'];
-export const ISSUE_LIMITS = { dbs: 50, issues: 5000, statuses: 20, fields: 30, views: 20, workflows: 10, history: 200, moves: 50, sources: 20, options: 6, title: 500, body: 50_000, next: 500, note: 4000, question: 2000 };
+export const ISSUE_LIMITS = { dbs: 50, issues: 5000, statuses: 20, fields: 30, views: 20, workflows: 10, history: 200, moves: 50, tells: 10, sources: 20, options: 6, artifacts: 60, folders: 5, todo: 5, actions: 6, blanks: 5, title: 500, body: 50_000, next: 500, note: 4000, question: 2000 };
 const ID = /^[A-Za-z0-9-]{8,64}$/, KEY_ID = /^[A-Za-z0-9_-]{1,40}$/;
 const SORTS = ['updatedAt', 'createdAt', 'due', 'priority', 'title', 'status', 'key'];
 
@@ -117,9 +119,11 @@ export function cleanDb(input, { previous = null, newId = randomUUID, now = Date
   const statusRef = (key, name) => { if (value[key] === undefined || value[key] === null || value[key] === '') return {}; if (!ids.has(value[key])) throw bad(`${name}에 없는 상태 "${line(value[key], 40)}"를 골랐습니다.`); return { [key]: value[key] }; };
   const workflows = (Array.isArray(value.workflows) ? value.workflows : []).map(object).filter(item => ID.test(item.id ?? '')).slice(0, ISSUE_LIMITS.workflows)
     .map(item => { if (workflowIds && !workflowIds.has(item.id)) throw bad('연결할 워크플로를 찾을 수 없습니다.'); return { id: item.id, label: line(item.label, 30) }; });
+  // Where the work of an issue lives on disk: a path whose last part may have * and ${key} (그 이슈의 키), e.g. ~/작업/*-${key}. Matching folders are linked.
+  const folders = [...new Set((Array.isArray(value.folders) ? value.folders : typeof value.folders === 'string' ? value.folders.split('\n') : []).map(item => line(item, 500)).filter(Boolean))].slice(0, ISSUE_LIMITS.folders);
   return {
     id: previous?.id ?? (ID.test(value.id ?? '') ? value.id : newId()), name, icon: line(value.icon, 8), description: clip(value.description, 2000),
-    statuses, fields, views, workflows, ...statusRef('askStatus', '질문 상태'), ...statusRef('sentStatus', '보낸 뒤 상태'),
+    statuses, fields, views, workflows, ...(folders.length && { folders }), ...statusRef('askStatus', '질문 상태'), ...statusRef('sentStatus', '보낸 뒤 상태'),
     order: Number.isFinite(value.order) ? value.order : previous?.order ?? now, createdBy: previous?.createdBy ?? (value.createdBy === 'agent' ? 'agent' : 'user'), createdAt: previous?.createdAt ?? now, updatedAt: now
   };
 }
@@ -152,6 +156,38 @@ function cleanFieldValue(field, value) {
     default: return clip(value, 5000);
   }
 }
+
+// An AI's result on an issue (sched_issue_result): what the person reads first. `todo`: what is left for them, `done`: what the AI did, `actions`: the
+// buttons of the moment, `blanks`: the decisions only the person can make, each a question the drafts wait on ({{빈칸:id}} in a draft's text).
+export const ACTION_KINDS = ['open', 'draft', 'ask', 'status', 'run'];
+export const BLANK_MARK = /\{\{빈칸:([A-Za-z0-9_-]{1,40})\}\}/g;
+export function cleanResult(input) {
+  const value = object(input), list = (items, max, size) => (Array.isArray(items) ? items : []).map(item => line(item, size)).filter(Boolean).slice(0, max);
+  const summary = line(value.summary, 200);
+  if (!summary) throw bad('결론(summary)을 한 문장으로 쓰세요.');
+  const actions = (Array.isArray(value.actions) ? value.actions : []).map(object).filter(item => ACTION_KINDS.includes(item.kind)).slice(0, ISSUE_LIMITS.actions).map(item => {
+    const label = line(item.label, 40);
+    if (!label) throw bad('버튼마다 이름(label)이 필요합니다.');
+    switch (item.kind) {
+      case 'open': { const url = String(item.url ?? '').trim(); if (!/^(https?:|mailto:|msteams:|outlook:)/i.test(url)) throw bad(`버튼 "${label}": 열 주소(url)는 http(s) 링크입니다.`); return { kind: 'open', label, url: url.slice(0, 2000) }; }
+      case 'draft': return { kind: 'draft', label, draft: line(item.draft, 64) };
+      case 'ask': { const text = clip(String(item.text ?? '').trim(), 2000); if (!text) throw bad(`버튼 "${label}": AI에게 보낼 말(text)이 필요합니다.`); return { kind: 'ask', label, text }; }
+      case 'status': return { kind: 'status', label, to: line(item.to, 40) };
+      default: return { kind: 'run', label, workflow: line(item.workflow, 64), ...(item.note && { note: line(item.note, 500) }) };
+    }
+  });
+  const blanks = (Array.isArray(value.blanks) ? value.blanks : []).map(object).slice(0, ISSUE_LIMITS.blanks).map((item, index) => {
+    if (!KEY_ID.test(item.id ?? '')) throw bad(`빈칸 ${index + 1}: id는 영문, 숫자, _, - 40자까지입니다(초안에는 {{빈칸:id}}로 씁니다).`);
+    const question = line(item.question, 200);
+    if (!question) throw bad(`빈칸 "${item.id}": 묻는 말(question)이 필요합니다.`);
+    return { id: item.id, question, ...(list(item.options, 4, 60).length && { options: list(item.options, 4, 60) }), ...(line(item.suggest, 200) && { suggest: line(item.suggest, 200) }), ...(line(item.why, 200) && { why: line(item.why, 200) }) };
+  });
+  return { summary, todo: list(value.todo, ISSUE_LIMITS.todo, 200), done: list(value.done, ISSUE_LIMITS.todo, 200), actions, blanks };
+}
+// Local paths a text names (~/…, /Users/…, /home/…), for "link this to the issue" suggestions.
+// A Korean particle written right after a path (~/a.zip에, ~/작업/폴더로) is tried both with and without it: the one that exists wins.
+export const pathsIn = text => [...new Set([...String(text ?? '').matchAll(/(?:^|[\s(`'"“‘:])((?:~|\/Users\/[^/\s]+|\/home\/[^/\s]+)\/[^\s`'"”’<>()\[\]]+)/g)]
+  .flatMap(match => { const value = match[1].replace(/[.,;:]+$/, ''), bare = value.replace(/[가-힣]{1,3}$/, ''); return bare !== value && !bare.endsWith('/') ? [value, bare] : [value]; }))].slice(0, 40);
 
 // ---- reading issues: the filter, search and sort a view, an issue node and an agent's find share ----
 export function matches(db, issue, { filter = {}, search = '', today = localDay() } = {}) {
@@ -195,8 +231,20 @@ export function sortIssues(db, list, sort = { field: 'updatedAt', dir: 'desc' })
   return [...list].sort((a, b) => { const x = valueOf(a), y = valueOf(b); return x < y ? -sign : x > y ? sign : b.updatedAt - a.updatedAt; });
 }
 
+// What every AI that works on an issue is told (promptExtra): how its result reaches the person in a form they can act on at once.
+export const RESULT_GUIDE = [
+  '[이슈에 결과 남기는 법]',
+  '- 메일 초안: sched_issue_draft(channel mail, target {"replyTo": "<원본 메일 id>"} 또는 새 메일이면 to·subject)로 남기면 ADE가 Outlook 임시 보관함에 넣고 이슈 카드와 이어 줍니다. Graph로 임시 보관함에 직접 만들지 마세요. 이미 직접 만든 임시 보관함 초안은 target {"messageId": "<그 초안 id>"}로 등록하세요.',
+  '- 빈칸을 남기기 전에 스스로 찾으세요(메일·채팅 원문, 일정, Figma, Jira, 작업 폴더). 그래도 사용자만 정할 수 있는 결정만 빈칸으로 둡니다(최대 3개). 초안 본문에는 [확인 필요] 대신 {{빈칸:id}}를 쓰고, 같은 질문은 모든 초안에서 같은 id를 씁니다.',
+  '- 마지막에 sched_issue_result를 한 번 부르세요: summary(지금 사용자가 할 일을 한 문장), todo(사용자가 할 일, 최대 3개), done(AI가 한 일), blanks(빈칸마다 question, 고를 수 있으면 options, 제안 suggest와 이유 why), actions(지금 누를 버튼: open은 열 주소, ask는 AI에게 이어서 시킬 말, status는 옮길 상태).',
+  '- 같은 대화로 이어 받은 요청("다시 써 줘" 같은 것)으로 초안이나 상황이 바뀌면 sched_issue_result를 다시 불러 결과를 지금 상태로 바꾸세요. 사용자가 정했거나 초안에 이미 넣은 빈칸은 blanks에서 뺍니다.',
+  '- blanks의 options에는 고를 값만 넣습니다("직접 입력" 같은 선택지는 넣지 마세요. 입력칸은 화면에 따로 있습니다).',
+  '- 만든 파일(zip, HTML, 문서, 이미지)은 답에 `ADE_ARTIFACT: <경로>` 줄로 적고(만든 파일이 없으면 이 줄을 쓰지 않습니다), 예전에 만든 관련 파일이나 작업 폴더는 sched_issue_attach로 이슈에 연결하세요.',
+  '- sched_issue_note는 짧은 경위 한두 줄에만 씁니다. 긴 분석을 노트에 늘어놓지 마세요.'
+].join('\n');
+
 // ---- the module ----
-export function createIssues({ root, store, executor = null, host = {}, now = Date.now, newId = randomUUID }) {
+export function createIssues({ root, store, executor = null, host = {}, now = Date.now, newId = randomUUID, home = os.homedir() }) {
   const base = path.join(root, 'db');
   const cache = new Map(); // dbId -> { db, issues }
   let loaded = null, queue = Promise.resolve();
@@ -380,6 +428,16 @@ export function createIssues({ root, store, executor = null, host = {}, now = Da
     if (fired) later(fired.db, fired.issue, [{ on: 'answered', note: `답: ${clip(out.answered, 80)}` }], 'user');
     return out;
   }
+  // What the person tells the AI about one issue: kept until a run about this issue ends well (runEnded), and added to that run's instruction (promptExtra).
+  async function tell(dbId, issueId, text) {
+    const body = clip(String(text ?? '').trim(), ISSUE_LIMITS.note);
+    if (!body) throw bad('AI에게 할 말을 입력하세요.');
+    return update(dbId, issueId, issue => {
+      issue.tells = [...(issue.tells ?? []), { id: newId().slice(0, 12), at: now(), text: body }].slice(-ISSUE_LIMITS.tells);
+      historyAdd(issue, { by: 'user', kind: 'tell', text: body });
+      return { told: true };
+    });
+  }
   // An AI saw the person's moves: each one not acknowledged yet gets the note (why it agrees, what it found).
   async function ack(dbId, issueId, text, { by }) {
     return update(dbId, issueId, issue => {
@@ -390,6 +448,94 @@ export function createIssues({ root, store, executor = null, host = {}, now = Da
       historyAdd(issue, { by, kind: 'ack', text: said });
       return { acked: open.length };
     });
+  }
+
+  // ---- what the AI concluded, and the files of the issue ----
+  async function setResult(dbId, issueId, input, { by }) {
+    const cleaned = cleanResult(input);
+    return update(dbId, issueId, issue => {
+      // A blank the person already answered keeps its answer when the AI asks the same thing again.
+      const answered = new Map((issue.result?.blanks ?? []).filter(item => item.answer).map(item => [item.id, item.answer]));
+      issue.result = { ...cleaned, blanks: cleaned.blanks.map(item => answered.has(item.id) ? { ...item, answer: answered.get(item.id) } : item), at: now(), by };
+      historyAdd(issue, { by, kind: 'result', text: cleaned.summary });
+      return { saved: true };
+    });
+  }
+  // Paths become the issue's files where they are (never copied): only inside the home folder and never behind a dot folder (artifacts.js).
+  const known = (issue, file) => (issue.artifacts ??= []).some(item => item.path === file.path);
+  const addFiles = (issue, files, extra) => { let added = 0; for (const file of files) { if (issue.artifacts.length >= ISSUE_LIMITS.artifacts || known(issue, file)) continue; issue.artifacts.push({ ...file, at: now(), ...extra }); added += 1; } return added; };
+  async function attach(dbId, issueId, paths, { by }) {
+    const wanted = (Array.isArray(paths) ? paths : [paths]).filter(item => typeof item === 'string' && item.trim()).map(item => item.trim()).slice(0, ISSUE_LIMITS.artifacts);
+    if (!wanted.length) throw bad('연결할 파일이나 폴더의 경로를 넣으세요.');
+    const files = await collectArtifacts(wanted, { home, cwd: home });
+    if (!files.length) throw bad('연결할 수 있는 파일이 없습니다. 홈 폴더 안의 있는 경로만 연결합니다(점으로 시작하는 폴더 제외).');
+    return update(dbId, issueId, issue => {
+      const added = addFiles(issue, files, { by });
+      if (added) historyAdd(issue, { by, kind: 'attach', text: files.map(item => item.name).slice(0, 5).join(', ') + (files.length > 5 ? ` 외 ${files.length - 5}개` : '') });
+      return { added, skipped: wanted.length - added };
+    });
+  }
+  async function detach(dbId, issueId, filePath, { by }) {
+    return update(dbId, issueId, issue => {
+      const found = (issue.artifacts ?? []).find(item => item.path === filePath);
+      if (!found) throw fault('NOT_FOUND', '연결된 파일이 아닙니다.', 404);
+      issue.artifacts = issue.artifacts.filter(item => item !== found);
+      // A file a rule or a run linked would come back at once: it is remembered as let go.
+      if (found.from) issue.unlinked = [...new Set([...(issue.unlinked ?? []), found.path])].slice(-100);
+      historyAdd(issue, { by, kind: 'detach', text: found.name });
+      return { removed: found.path };
+    });
+  }
+  // What was made for an issue before, linked when it is opened: the files of every run about it, and the folders of the DB's folder rules.
+  const ruleTargets = async (db, issue) => {
+    const out = [];
+    for (const rule of db.folders ?? []) {
+      if (rule.includes('${key}') && !issue.key) continue;
+      const filled = rule.replaceAll('${key}', issue.key ?? '').replace(/^~(?=\/|$)/, home), parent = path.dirname(filled), last = path.basename(filled);
+      if (parent.includes('*')) continue;
+      if (!last.includes('*')) { out.push(filled); continue; }
+      const pattern = new RegExp(`^${last.split('*').map(part => part.replace(/[.+?^${}()|[\]\\]/g, '\\$&')).join('.*')}$`);
+      for (const name of await fs.readdir(parent).catch(() => [])) if (pattern.test(name) && !name.startsWith('.')) out.push(path.join(parent, name));
+    }
+    return out.slice(0, 20);
+  };
+  async function linkKnown(held, issue) {
+    const fromRuns = [], scanned = new Set(issue.scannedRuns ?? []);
+    for (const item of issue.history.filter(entry => entry.kind === 'run' && entry.runId && entry.workflowId && !scanned.has(entry.runId)).slice(-30)) {
+      const run = await store.run?.(item.workflowId, item.runId).catch(() => null);
+      scanned.add(item.runId);
+      for (const file of run?.artifacts ?? []) fromRuns.push({ file, from: { workflowId: item.workflowId, runId: item.runId } });
+    }
+    const ruled = await collectArtifacts(await ruleTargets(held.db, issue), { home, cwd: home }).catch(() => []);
+    const gone = new Set(issue.unlinked ?? []);
+    const fresh = [...fromRuns.filter(item => !gone.has(item.file.path) && !known(issue, item.file)), ...ruled.filter(file => !gone.has(file.path) && !known(issue, file)).map(file => ({ file, from: { rule: true } }))];
+    const newScan = [...scanned].slice(-200);
+    if (!fresh.length && newScan.length === (issue.scannedRuns ?? []).length) return;
+    await update(held.db.id, issue.id, current => {
+      current.scannedRuns = newScan;
+      for (const item of fresh) addFiles(current, [item.file], { by: 'ade', from: item.from });
+    }, { announceIt: false });
+  }
+  // Paths the issue's text names that are not linked yet (the window offers them).
+  async function candidates(issue) {
+    const texts = [issue.body, issue.next, ...issue.history.filter(item => item.kind === 'note' || item.kind === 'result').map(item => item.text), ...(issue.result?.done ?? []), ...(issue.result?.todo ?? [])];
+    const found = await collectArtifacts(pathsIn(texts.join('\n')), { home, cwd: home }).catch(() => []);
+    return found.filter(file => !known(issue, file)).slice(0, 10).map(({ path: where, name, kind }) => ({ path: where, name, kind }));
+  }
+  // The AI conversation of the issue: the newest run about it (going now, or in its history) whose AI node kept a chat. The window shows it with its composer.
+  async function chatOf(issue, liveRuns) {
+    const refs = [...liveRuns.map(item => ({ workflowId: item.workflowId, runId: item.runId, running: true })), ...issue.history.filter(item => item.kind === 'run' && item.runId && item.workflowId).reverse().slice(0, 10).map(item => ({ workflowId: item.workflowId, runId: item.runId }))];
+    for (const ref of refs) {
+      const run = await store.run?.(ref.workflowId, ref.runId).catch(() => null), workflow = run && await store.get?.(ref.workflowId).catch(() => null);
+      if (!run || !workflow) continue;
+      const nodes = Object.entries(run.nodes ?? {}).filter(([, item]) => item?.chat?.chatId);
+      if (!nodes.length) continue;
+      const [nodeId, item] = nodes.sort((a, b) => (b[1].startedAt ?? 0) - (a[1].startedAt ?? 0))[0];
+      const node = workflow.nodes.find(entry => entry.id === nodeId);
+      const opener = node?.type === 'ai' && node.target === 'session' ? workflow.nodes.find(entry => entry.type === 'session' && entry.tag === node.tag) : node;
+      return { at: { id: workflow.id, runId: run.id, node: nodeId }, chat: item.chat, agent: opener?.agent ?? 'claude', folder: opener?.folder ?? '', workflowName: workflow.name, running: Boolean(ref.running) };
+    }
+    return null;
   }
 
   // ---- DBs ----
@@ -502,9 +648,12 @@ export function createIssues({ root, store, executor = null, host = {}, now = Da
       out.push('[사용자가 직접 옮긴 이슈, 아직 확인 안 함]', ...lines.slice(0, 30), lines.length > 30 ? `- 그 밖에 ${lines.length - 30}개` : '',
         '각 이동을 살펴보세요. 타당하면 sched_issue_ack로 확인하고(왜 타당한지 한 줄), 아니면 왜 옮겼는지 메일, 메신저, 일감을 다시 조사하세요. 그래도 모르겠으면 sched_issue_ask로 어째서 옮겼는지, 실수인지 물어보세요. 확인하기 전에는 그 이슈의 상태를 바꿀 수 없습니다.');
     }
+    const told = context.issue?.id ? cache.get(context.issue.db)?.issues.find(item => item.id === context.issue.id)?.tells ?? [] : [];
+    if (told.length) out.push('[사용자가 이 이슈에 남긴 지시, 아직 처리 안 함]', ...told.map(item => `- ${new Date(item.at).toLocaleString('ko-KR')}: ${item.text}`), '지시를 이번 실행에서 처리하세요. 한 일이나 못 한 이유는 sched_issue_note로 이슈 기록에 남기고, 사용자가 정해야 하면 sched_issue_ask로 물으세요.');
     if (context.issue?.id) {
       out.push(`[이 실행의 이슈] ${context.issue.title} (db: ${context.issue.db}, id: ${context.issue.id})`,
-        context.issue.allowAi ? '사용자가 이 이슈에서 Jira 등록과 댓글을 직접 해도 된다고 허락했습니다.' : 'Jira 등록과 댓글, Teams 답장, 메일 발송은 직접 하지 말고 sched_issue_draft로 초안을 남기세요. 메일 초안은 Outlook 임시 보관함에 넣어도 됩니다.');
+        context.issue.allowAi ? '사용자가 이 이슈에서 Jira 등록과 댓글을 직접 해도 된다고 허락했습니다.' : 'Jira 등록과 댓글, Teams 답장, 메일 발송은 직접 하지 말고 sched_issue_draft로 초안을 남기세요.',
+        RESULT_GUIDE);
     }
     return out.filter(Boolean).join('\n');
   }
@@ -514,9 +663,14 @@ export function createIssues({ root, store, executor = null, host = {}, now = Da
     const failed = run.status === 'failed' || run.status === 'timeout';
     if (!failed && run.status !== 'done') return;
     await update(run.issue.db, run.issue.id, issue => {
+      if (!failed && run.startedAt) issue.tells = (issue.tells ?? []).filter(item => item.at > run.startedAt);
       if (failed) issue.failed = { workflowId: workflow.id, name: workflow.name, runId: run.id, at: now(), error: clip(run.error ?? '', 300) };
       else if (issue.failed?.workflowId === workflow.id) issue.failed = null;
       historyAdd(issue, { by: `workflow:${workflow.id}`, kind: 'run', workflowId: workflow.id, name: workflow.name, runId: run.id, status: run.status, ...(run.error && { text: clip(run.error, 300) }) });
+      // What the run made is the issue's too (예전 실행의 산출물은 이슈를 열 때 linkKnown이 붙인다).
+      const gone = new Set(issue.unlinked ?? []);
+      addFiles(issue, (run.artifacts ?? []).filter(file => !gone.has(file.path)), { by: `workflow:${workflow.id}`, from: { workflowId: workflow.id, runId: run.id } });
+      issue.scannedRuns = [...(issue.scannedRuns ?? []), run.id].slice(-200);
     }).catch(() => {});
   }
 
@@ -600,10 +754,22 @@ export function createIssues({ root, store, executor = null, host = {}, now = Da
       }
       case 'sched/issue/find': return find(idOf(input.db, '이슈 DB'), { filter: input.filter, search: typeof input.search === 'string' ? input.search : '', sort: input.sort, limit: input.limit, view: typeof input.view === 'string' ? input.view : '' });
       case 'sched/issue/get': {
-        const held = await needDb(idOf(input.db, '이슈 DB')), issue = needIssue(held, idOf(input.id, '이슈'));
-        const names = await workflowNames();
-        return { issue: { ...issue, db: held.db.id, history: issue.history.map(item => ({ ...item, who: byName(item.by, names) })) }, runs: executor?.runsOfIssue(held.db.id, issue.id) ?? [], workflows: held.db.workflows.filter(item => names[item.id]).map(item => ({ ...item, name: names[item.id] })) };
+        const held = await needDb(idOf(input.db, '이슈 DB'));
+        await linkKnown(held, needIssue(held, idOf(input.id, '이슈'))).catch(error => console.warn(`[scheduler] 이슈 산출물을 잇지 못했습니다: ${error.message}`));
+        const issue = needIssue(held, input.id), names = await workflowNames(), runs = executor?.runsOfIssue(held.db.id, issue.id) ?? [];
+        const { scannedRuns: _scanned, unlinked: _unlinked, ...shown } = issue;
+        return {
+          issue: { ...shown, db: held.db.id, history: issue.history.map(item => ({ ...item, who: byName(item.by, names) })) }, runs,
+          workflows: held.db.workflows.filter(item => names[item.id]).map(item => ({ ...item, name: names[item.id] })),
+          chat: by === 'user' ? await chatOf(issue, runs).catch(() => null) : null, candidates: by === 'user' ? await candidates(issue) : []
+        };
       }
+      case 'sched/issue/result': {
+        if (by === 'user') throw fault('NOT_FOUND', '지원하지 않는 작업입니다.', 404);
+        return setResult(idOf(input.db, '이슈 DB'), idOf(input.id, '이슈'), input.result ?? input, { by });
+      }
+      case 'sched/issue/attach': return attach(idOf(input.db, '이슈 DB'), idOf(input.id, '이슈'), input.paths ?? input.path, { by });
+      case 'sched/issue/detach': person(plugin); return detach(idOf(input.db, '이슈 DB'), idOf(input.id, '이슈'), typeof input.path === 'string' ? input.path : '', { by });
       case 'sched/issue/save': {
         const value = object(input.issue);
         if (by !== 'user' && value.allowAi !== undefined) throw fault('FORBIDDEN', 'AI의 Jira 허락은 사용자만 바꿀 수 있습니다.', 403);
@@ -613,6 +779,7 @@ export function createIssues({ root, store, executor = null, host = {}, now = Da
       case 'sched/issue/move': { person(plugin); const { issue } = await saveIssue(idOf(input.db, '이슈 DB'), { id: idOf(input.id, '이슈'), status: input.status }, { by }); return { issue: brief((await needDb(input.db)).db, issue) }; }
       case 'sched/issue/remove': return { removed: (await removeIssue(idOf(input.db, '이슈 DB'), idOf(input.id, '이슈'))).id };
       case 'sched/issue/note': return note(idOf(input.db, '이슈 DB'), idOf(input.id, '이슈'), input.text, { by });
+      case 'sched/issue/tell': person(plugin); return tell(idOf(input.db, '이슈 DB'), idOf(input.id, '이슈'), input.text);
       case 'sched/issue/ask': return ask(idOf(input.db, '이슈 DB'), idOf(input.id, '이슈'), input, { by });
       case 'sched/issue/answer': person(plugin); return answer(idOf(input.db, '이슈 DB'), idOf(input.id, '이슈'), input);
       case 'sched/issue/ack': {
@@ -622,7 +789,15 @@ export function createIssues({ root, store, executor = null, host = {}, now = Da
       case 'sched/issue/allow-ai': {
         person(plugin);
         const allow = input.allow === true;
-        return update(idOf(input.db, '이슈 DB'), idOf(input.id, '이슈'), issue => { if (Boolean(issue.allowAi) !== allow) { issue.allowAi = allow; historyAdd(issue, { by: 'user', kind: 'allow-ai', allow }); } return { allowAi: allow }; });
+        return update(idOf(input.db, '이슈 DB'), idOf(input.id, '이슈'), issue => {
+          if (Boolean(issue.allowAi) === allow) return { allowAi: allow };
+          issue.allowAi = allow;
+          // Switching it back right after switching it is no change at all: the earlier record goes instead of a second one joining it.
+          const last = issue.history.at(-1);
+          if (last?.kind === 'allow-ai' && last.by === 'user') issue.history.pop();
+          else historyAdd(issue, { by: 'user', kind: 'allow-ai', allow });
+          return { allowAi: allow };
+        });
       }
       case 'sched/issue/clear-failed': person(plugin); return update(idOf(input.db, '이슈 DB'), idOf(input.id, '이슈'), issue => { issue.failed = null; return { cleared: true }; });
       default: throw fault('NOT_FOUND', '지원하지 않는 작업입니다.', 404);
@@ -631,7 +806,7 @@ export function createIssues({ root, store, executor = null, host = {}, now = Da
 
   return {
     ready: load, dbIds: async () => { await load(); return [...cache.keys()]; }, list: listDbs, asked, mine, route, find,
-    createDb, updateDb, removeDb, saveIssue, removeIssue, update, note, ask, answer, ack, issueOf,
+    createDb, updateDb, removeDb, saveIssue, removeIssue, update, note, ask, answer, ack, issueOf, setResult, attach, detach,
     db: async dbId => (await needDb(dbId)).db, issue: async (dbId, issueId) => needIssue(await needDb(dbId), issueId), folder: dbId => path.join(base, dbId),
     historyAdd, brief, contextOf, later,
     // drafts.js adds its requests and its node.

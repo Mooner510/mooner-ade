@@ -197,6 +197,7 @@
     "sched/issue/note": "db id text",
     "sched/issue/remove": "db id",
     "sched/issue/save": "db issue",
+    "sched/issue/tell": "db id text",
     "sched/list": "",
     "sched/placement/delete": "id",
     "sched/placement/reorder": "where ids",

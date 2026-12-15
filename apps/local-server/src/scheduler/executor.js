@@ -70,9 +70,15 @@ export function createExecutor({ store, host, now = Date.now, newId = randomUUID
   const runningOf = workflowId => [...live.values()].filter(item => item.workflow.id === workflowId && !item.ended);
 
   // Whether a run may start now; a reason (Korean, shown as it is) when not.
-  async function blocked(workflow, { issue = null } = {}) {
+  async function blocked(workflow, { issue = null, trigger = '' } = {}) {
     const running = runningOf(workflow.id);
     if (issue && running.some(item => item.run.issue?.id === issue.id)) return '이 이슈로 이미 실행 중입니다.';
+    // An issue event does not start the same workflow on the same issue again soon after (a status that goes back and forth would run it every time).
+    const quiet = workflow.settings.issueCooldownMin ?? 30;
+    if (issue && trigger === 'event' && quiet) {
+      const last = (await store.runs(workflow.id, { limit: 50 })).find(run => run.issue?.id === issue.id && run.status !== 'skipped');
+      if (last && last.startedAt + quiet * 60_000 > now()) return `이 이슈로 ${Math.max(1, Math.round((now() - last.startedAt) / 60_000))}분 전에 실행해 건너뜁니다(같은 이슈 다시 실행 간격 ${quiet}분).`;
+    }
     if (!workflow.settings.concurrent && running.length) return '이전 실행이 아직 끝나지 않았습니다.';
     if (workflow.settings.cooldownSec) {
       const last = (await store.runs(workflow.id, { limit: 20 })).find(coolsDown);
@@ -400,7 +406,7 @@ export function createExecutor({ store, host, now = Date.now, newId = randomUUID
       if (!workflow) throw fault('NOT_FOUND', '워크플로를 찾을 수 없습니다.', 404);
       const issue = ref ? await extensions.issueOf(ref.db, ref.id) : null;
       if (ref && !issue) throw fault('NOT_FOUND', '이슈를 찾을 수 없습니다.', 404);
-      return begin(workflow, { trigger, scheduleId, note, issue, why: await blocked(workflow, { issue }) });
+      return begin(workflow, { trigger, scheduleId, note, issue, why: await blocked(workflow, { issue, trigger }) });
     },
     // Stops one run, or every run of a workflow (`runId` omitted).
     async stop(workflowId, runId, { why = 'user' } = {}) {

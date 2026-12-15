@@ -1,6 +1,6 @@
 // An issue DB (docs/SCHEDULER.md "이슈 DB", server issues.js and drafts.js): its named views (a list or a board, each with its filter, search, sort and
 // group), the issue detail beside them, the drafts of an issue (saved as they are typed, the AI's originals kept), and the DB's settings.
-import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import { api } from '../api';
 import { errorText } from '../errors';
 import { ExternalLink } from '../ExternalLink';
@@ -10,12 +10,14 @@ import { useMobile } from '../mobile';
 import { copyText, toast } from '../toast';
 import { Dropdown, Modal } from '../views';
 import { askConfirm, schedReport } from './RunControl';
+import { BlankCard, ExtraBox, HistoryList, IssueFiles, IssueTalk, NowCard, SourceChips } from './IssueParts';
 import {
   CHANNEL_LABEL, COLORS, dueText, FIELD_LABEL, PRIORITY, priorityName, schedAsk, schedCall, schedEditable, schedRunnable, SOURCE_ICON, SOURCE_LABEL, STATUS_LABEL, useCoalesced, useSchedChanges, when,
-  type DbColor, type DbField, type DbStatus, type DbView, type DraftChannel, type DraftMeta, type FieldType, type HistoryItem, type Issue, type IssueBrief, type IssueDb, type IssueFilter, type Priority, type RunStatus, type SchedState, type SourceType
+  type DbColor, type DbField, type DbStatus, type DbView, type DraftChannel, type DraftMeta, type FieldType, type Issue, type IssueBrief, type IssueChat, type IssueDb, type IssueFilter, type Priority, type RunStatus, type SchedState, type SourceType
 } from './store';
 
 const loading = <p className="sched-empty" role="status">불러오는 중…</p>;
+const DETAIL_W = 560;
 const statusOf = (db: IssueDb, id: string) => db.statuses.find(item => item.id === id);
 const StatusChip = ({ db, id }: { db: IssueDb; id: string }) => { const status = statusOf(db, id); return <span className="issue-status" data-color={status?.color ?? 'gray'}>{status?.name ?? id}</span>; };
 const PRIORITY_ICON: Partial<Record<Priority, IconName>> = { urgent: 'flame', high: 'arrowUp', low: 'arrowDown' };
@@ -120,6 +122,19 @@ function ViewBar({ db, view, search, setSearch, onChange, onPick }: { db: IssueD
 }
 export function DbPage({ dbId, issueId, state, onSelect }: { dbId: string; issueId?: string; state: SchedState; onSelect(id: string): void }) {
   const { db, error, reload } = useDb(dbId), mobile = useMobile();
+  // The detail's width (dragged on the line between, kept) and the wide view (the list hidden, the issue across the whole screen).
+  const box = useRef<HTMLDivElement>(null);
+  const [width, setWidthNow] = useState(() => { const saved = Number(localStorage.getItem('ade-issue-detail-w')); return saved >= 360 ? saved : DETAIL_W; });
+  const [wide, setWideNow] = useState(() => localStorage.getItem('ade-issue-wide') === '1');
+  const setWidth = (value: number) => { setWidthNow(value); try { localStorage.setItem('ade-issue-detail-w', String(Math.round(value))); } catch { /* private mode */ } };
+  const setWide = (value: boolean) => { setWideNow(value); try { localStorage.setItem('ade-issue-wide', value ? '1' : '0'); } catch { /* private mode */ } };
+  const startResize = (event: ReactPointerEvent) => {
+    const total = box.current?.getBoundingClientRect(); if (!total) return;
+    event.preventDefault();
+    const move = (moved: PointerEvent) => setWidthNow(Math.min(Math.max(360, total.right - moved.clientX), Math.max(360, total.width - 280)));
+    const up = (ended: PointerEvent) => { removeEventListener('pointermove', move); removeEventListener('pointerup', up); setWidth(Math.min(Math.max(360, total.right - ended.clientX), Math.max(360, total.width - 280))); };
+    addEventListener('pointermove', move); addEventListener('pointerup', up);
+  };
   const [viewId, setViewId] = useState(() => { try { return localStorage.getItem(`ade-sched-view:${dbId}`) ?? ''; } catch { return ''; } });
   const [search, setSearch] = useState(''), [settingsOpen, setSettingsOpen] = useState(false), [draftView, setDraftView] = useState<DbView | null>(null), [renaming, setRenaming] = useState('');
   useSchedChanges(useCallback(change => { if (change.db === dbId && !change.issueId) void reload(); }, [dbId, reload]));
@@ -139,8 +154,8 @@ export function DbPage({ dbId, issueId, state, onSelect }: { dbId: string; issue
   const groups = useMemo(() => db && issues ? groupsOf(db, issues, view?.kind === 'board' ? view.group || 'status' : view?.group ?? '') : [], [db, issues, view?.kind, view?.group]);
   if (error) return <p className="setting-note orch-set-error">{error}</p>;
   if (!db || !view) return loading;
-  const detail = issueId ? <IssueDetail key={issueId} db={db} issueId={issueId} state={state} onClose={() => onSelect(`db:${dbId}`)} /> : null;
-  return <div className="issue-db" data-detail={Boolean(detail) || undefined}>
+  const detail = issueId ? <IssueDetail key={issueId} db={db} issueId={issueId} state={state} wide={wide} onWide={() => setWide(!wide)} onClose={() => onSelect(`db:${dbId}`)} /> : null;
+  return <div ref={box} className="issue-db" data-detail={Boolean(detail) || undefined} data-wide={(detail && wide) || undefined} style={{ '--issue-detail-w': `${width}px` } as CSSProperties}>
     {!(mobile && detail) && <div className="issue-main" data-kind={view.kind}>
       <header className="sched-detail-head issue-db-head">
         <span className="sched-detail-icon">{db.icon ? <span aria-hidden="true">{db.icon}</span> : <Icon name="tag" size={18} />}</span>
@@ -160,39 +175,57 @@ export function DbPage({ dbId, issueId, state, onSelect }: { dbId: string; issue
       <ViewBar db={db} view={view} search={search} setSearch={setSearch} onChange={changeView} onPick={pickView} />
       {!issues ? loading : view.kind === 'board' ? <BoardView db={db} groups={groups} openId={issueId} onOpen={open} onMove={move} /> : <ListView db={db} groups={groups} openId={issueId} onOpen={open} />}
     </div>}
+    {detail && !mobile && !wide && <div className="issue-split" role="separator" aria-orientation="vertical" aria-label="목록과 이슈 사이 폭" title="끌어서 폭 바꾸기" onPointerDown={startResize} onDoubleClick={() => setWidth(DETAIL_W)} />}
     {detail}
     {settingsOpen && <DbSettings db={db} state={state} onClose={() => setSettingsOpen(false)} onSaved={() => { void reload(); }} onDeleted={() => onSelect('')} />}
   </div>;
 }
 
 // ---- an issue ----
-const HISTORY_ICON: Record<string, IconName> = { status: 'arrowRight', note: 'edit', ask: 'info', answer: 'check', run: 'play', draft: 'send', 'draft-edit': 'edit', 'draft-sent': 'check', created: 'plus', ack: 'check', 'allow-ai': 'shield', edit: 'edit' };
-function historyText(db: IssueDb, item: HistoryItem) {
-  const name = (id?: string) => statusOf(db, id ?? '')?.name ?? id ?? '';
-  if (item.kind === 'status') return `${name(item.from)}에서 ${name(item.to)}(으)로${item.why === 'answered' ? ' (답한 뒤)' : ''}`;
-  if (item.kind === 'answer') return `"${item.question ?? ''}"에 답함: ${item.text ?? ''}`;
-  if (item.kind === 'allow-ai') return item.text ?? 'AI의 Jira 직접 실행 설정을 바꿈';
-  if (item.kind === 'run') return `실행${item.status ? `: ${STATUS_LABEL[item.status as RunStatus] ?? item.status}` : ''}${item.text ? `, ${item.text}` : ''}`;
-  return item.text ?? HISTORY_LABEL[item.kind] ?? item.kind;
+type IssueData = { issue: Issue; runs: { workflowId: string; runId: string; name: string }[]; workflows: { id: string; label: string; name: string }[]; chat: IssueChat | null; candidates: { path: string; name: string; kind: string }[] };
+// What to say to the AI of the issue: put in its composer (send: false) or sent at once. The chat pane listens once it is open (ChatPane ade:ui-prefill).
+function sayToChat(chatId: string, text: string, send: boolean) {
+  let tries = 0;
+  const attempt = () => {
+    // The pane may be there before its chat is ready (just opened): it then refuses at once (sent false), and the words go again a moment later.
+    // A refusal that took a while is the person cancelling the send confirmation: that is left alone.
+    const retry = () => { if (++tries < 40) setTimeout(attempt, 250); }, at = Date.now();
+    const detail: { chatId: string; text: string; replace: boolean; claimed?: boolean; sent?(ok: boolean): void } = { chatId, text, replace: true, sent: ok => { if (!ok && Date.now() - at < 200) retry(); } };
+    dispatchEvent(new CustomEvent(send ? 'ade:ui-send' : 'ade:ui-prefill', { detail }));
+    if (!detail.claimed) retry();
+  };
+  attempt();
 }
-const HISTORY_LABEL: Record<string, string> = { created: '만듦', edit: '고침', ask: '질문함', ack: '옮긴 것을 확인함', note: '기록', draft: '초안 씀', 'draft-edit': '초안 고침', 'draft-exec': '초안 실행', 'draft-remove': '초안 지움', 'draft-revert': '초안 되돌림', 'draft-sent': '보냈음' };
-function IssueDetail({ db, issueId, state, onClose }: { db: IssueDb; issueId: string; state: SchedState; onClose(): void }) {
-  const [data, setData] = useState<{ issue: Issue; runs: { workflowId: string; runId: string; name: string }[]; workflows: { id: string; label: string; name: string }[] } | null>(null), [error, setError] = useState('');
-  const load = useCallback(() => api<NonNullable<typeof data>>('sched/issue/get', { db: db.id, id: issueId }).then(value => { setData(value); setError(''); }, cause => setError(errorText(cause))), [db.id, issueId]);
+function IssueDetail({ db, issueId, state, wide, onWide, onClose }: { db: IssueDb; issueId: string; state: SchedState; wide: boolean; onWide(): void; onClose(): void }) {
+  const [data, setData] = useState<IssueData | null>(null), [error, setError] = useState('');
+  const load = useCallback(() => api<IssueData>('sched/issue/get', { db: db.id, id: issueId }).then(value => { setData(value); setError(''); }, cause => setError(errorText(cause))), [db.id, issueId]);
   useEffect(() => { void load(); }, [load]);
   const later = useCoalesced(load, 250);
-  useSchedChanges(useCallback(change => { if (change.db === db.id && (!change.issueId || change.issueId === issueId)) later(); }, [db.id, issueId, later]));
-  const [tab, setTab] = useState(''), [answer, setAnswer] = useState('');
+  // A run that starts or ends comes with its issue but not with `db` (executor.js changed): the running mark follows it too.
+  useSchedChanges(useCallback(change => { if ((change.db === db.id && (!change.issueId || change.issueId === issueId)) || (change.run?.issue?.db === db.id && change.run.issue.id === issueId)) later(); }, [db.id, issueId, later]));
+  const [tab, setTab] = useState(''), [answer, setAnswer] = useState(''), [talking, setTalking] = useState(false), [tell, setTell] = useState(''), [retryNote, setRetryNote] = useState('');
+  const drafts = useRef<HTMLElement>(null);
   if (error) return <aside className="issue-detail"><header className="issue-detail-head"><IconButton icon="x" label="닫기" onClick={onClose} /></header><p className="setting-note orch-set-error">{error}</p></aside>;
   if (!data) return <aside className="issue-detail">{loading}</aside>;
-  const { issue } = data, editable = schedEditable;
+  const { issue, chat } = data, editable = schedEditable;
   const save = (set: Partial<Issue>) => void schedCall('sched/issue/save', { db: db.id, issue: { id: issue.id, ...set } }).then(load, schedReport);
-  const drafts = issue.drafts, draftTab = drafts.find(item => item.id === tab) ?? drafts.find(item => !item.sent) ?? drafts[0];
+  const draftList = issue.drafts, draftTab = draftList.find(item => item.id === tab) ?? draftList.find(item => !item.sent) ?? draftList[0];
   const running = data.runs.length > 0;
-  return <aside className="issue-detail" aria-label="이슈">
+  // What a button or a blank asks of the AI: its conversation when there is one, else an instruction for the next run.
+  const ask = (text: string, send: boolean) => {
+    if (chat) { setTalking(true); sayToChat(chat.chat.chatId, text, send); return; }
+    setTell(text);
+  };
+  const runWorkflow = (workflowId: string, label: string, note: string) => void schedCall('sched/run', { id: workflowId, issue: { db: db.id, id: issue.id }, ...(note && { note }) }).then(() => { toast('play_arrow', `${label}을 시작했습니다`); void load(); }, schedReport);
+  const showDraft = (id: string) => { setTab(id); drafts.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }); };
+  const open = draftList.filter(item => !item.sent), waits = open.reduce((sum, item) => sum + (item.blanks?.length ?? 0) + (item.checks ?? 0), 0);
+  return <aside className="issue-detail" aria-label="이슈" data-wide={wide || undefined}>
     <header className="issue-detail-head">
       {issue.key && <code>{issue.key}</code>}
+      <StatusChip db={db} id={issue.status} />
+      {running && <span className="sched-status" data-tone="work">{data.runs.map(item => item.name).join(', ')} 실행 중</span>}
       <span className="spacer" />
+      <IconButton icon={wide ? 'minimize' : 'maximize'} label={wide ? '목록과 함께 보기' : '넓게 보기'} onClick={onWide} />
       {editable && <IconButton icon="trash" label="이슈 지우기" onClick={() => void askConfirm('이슈 지우기', `"${issue.title}"을 지울까요? 초안도 함께 지웁니다.`, '지우기').then(async yes => { if (yes) await schedCall('sched/issue/remove', { db: db.id, id: issue.id }).then(onClose); }).catch(schedReport)} />}
       <IconButton icon="x" label="닫기" onClick={onClose} />
     </header>
@@ -206,41 +239,40 @@ function IssueDetail({ db, issueId, state, onClose }: { db: IssueDb; issueId: st
       {issue.failed && <div className="sched-result" data-tone="fail"><span className="sched-result-head"><Icon name="error" size={14} /><b>{issue.failed.name ?? '워크플로'} 실행 실패</b></span>{issue.failed.error && <small className="sched-result-note">{issue.failed.error}</small>}
         <div className="sched-answer-bar">
           <button type="button" className="sched-link" onClick={() => dispatchEvent(new CustomEvent('ade:sched-show', { detail: `wf:${issue.failed!.workflowId}:${issue.failed!.runId}` }))}>실행 보기</button>
-          {schedRunnable && <button type="button" className="set-btn" onClick={() => void schedCall('sched/run', { id: issue.failed!.workflowId, issue: { db: db.id, id: issue.id } }).catch(schedReport)}><Icon name="refresh" size={12} />다시 실행</button>}
+          {schedRunnable && <button type="button" className="set-btn" onClick={() => { runWorkflow(issue.failed!.workflowId, issue.failed!.name ?? '워크플로', retryNote.trim()); setRetryNote(''); }}><Icon name="refresh" size={12} />다시 실행</button>}
           {editable && <button type="button" className="set-btn" onClick={() => void schedCall('sched/issue/clear-failed', { db: db.id, id: issue.id }).then(load, schedReport)}>지우기</button>}
-        </div></div>}
+        </div>
+        {schedRunnable && <ExtraBox value={retryNote} onChange={setRetryNote} />}</div>}
       {issue.ask && <div className="sched-result issue-ask" data-tone="warn"><span className="sched-result-head"><Icon name="info" size={14} /><b>{issue.ask.text}</b></span>
         {editable && <div className="sched-answer-bar">
           {issue.ask.options.map(option => <button key={option.id} type="button" className="set-btn" onClick={() => void schedCall('sched/issue/answer', { db: db.id, id: issue.id, option: option.id }).then(load, schedReport)}>{option.label}</button>)}
           {issue.ask.input && <span className="sched-answer-text"><input type="text" aria-label="답" placeholder="직접 입력" value={answer} onChange={event => setAnswer(event.target.value)} /><button type="button" className="set-btn primary" disabled={!answer.trim()} onClick={() => void schedCall('sched/issue/answer', { db: db.id, id: issue.id, text: answer.trim() }).then(() => { setAnswer(''); void load(); }, schedReport)}>보내기</button></span>}
         </div>}</div>}
-      {issue.next && <p className="issue-next"><Icon name="arrowRight" size={12} />{issue.next}</p>}
-      {issue.sources.length > 0 && <ul className="issue-sources">{issue.sources.map((source, index) => <li key={index}><Icon name={SOURCE_ICON[source.type]} size={12} />{source.url ? <ExternalLink href={source.url}>{source.label}</ExternalLink> : <span>{source.label}</span>}</li>)}</ul>}
-      {(data.workflows.length > 0 || running) && <div className="issue-workflows">
-        {running && <span className="sched-status" data-tone="work">{data.runs.map(item => item.name).join(', ')} 실행 중</span>}
-        {schedRunnable && data.workflows.map(item => <button key={item.id} type="button" className="set-btn" disabled={data.runs.some(run => run.workflowId === item.id)} onClick={() => void schedCall('sched/run', { id: item.id, issue: { db: db.id, id: issue.id } }).then(() => toast('play', `${item.label || item.name}을 시작했습니다`), schedReport)}><Icon name="play" size={12} />{item.label || item.name}</button>)}
-      </div>}
-      <IssueBody value={issue.body} editable={editable} onSave={body => save({ body })} />
-      {db.fields.length > 0 && <div className="issue-fields">{db.fields.map(field => <FieldValue key={field.id} field={field} value={issue.fields[field.id]} editable={editable} onSave={value => save({ fields: { ...issue.fields, [field.id]: value } })} />)}</div>}
-      <section className="issue-drafts-box">
-        <div className="sched-tabs" role="tablist" aria-label="초안">
-          {drafts.map(draft => <button key={draft.id} type="button" role="tab" aria-selected={draft.id === draftTab?.id} onClick={() => setTab(draft.id)}>{draft.sent ? <Icon name="check" size={11} /> : null}{draft.title || CHANNEL_LABEL[draft.channel]}</button>)}
+      <NowCard db={db} issue={issue} chat={chat} workflows={data.workflows} busyWorkflows={data.runs.map(run => run.workflowId)} onAsk={ask} onDraft={showDraft} onRun={runWorkflow} onChanged={load} />
+      {!issue.result && !issue.ask && !issue.next && <Guide db={db} issue={issue} hasDraft={open.length > 0} />}
+      <BlankCard db={db} issue={issue} onAsk={ask} onChanged={load} />
+      <section ref={drafts} className="issue-drafts-box" aria-label="보낼 것">
+        <header className="issue-section-head"><Icon name="send" size={13} /><b>보낼 것</b>{open.length > 0 && <small>{open.length}개</small>}{waits > 0 && <small className="issue-wait-count">채울 곳 {waits}</small>}
+          {!draftList.length && editable && <><span className="spacer" /><NewDraftButton db={db} issue={issue} onMade={id => { setTab(id); void load(); }} /></>}</header>
+        {draftList.length > 0 && <div className="sched-tabs" role="tablist" aria-label="초안">
+          {draftList.map(draft => { const left = (draft.blanks?.length ?? 0) + (draft.checks ?? 0); return <button key={draft.id} type="button" role="tab" aria-selected={draft.id === draftTab?.id} onClick={() => setTab(draft.id)}>{draft.sent ? <Icon name="check" size={11} /> : null}{draft.title || CHANNEL_LABEL[draft.channel]}{!draft.sent && left > 0 && <span className="issue-tab-wait" title={`채울 곳 ${left}개`}>{left}</span>}</button>; })}
           {editable && <NewDraftButton db={db} issue={issue} onMade={id => { setTab(id); void load(); }} />}
-        </div>
-        {draftTab ? <DraftEditor key={draftTab.id} db={db} issue={issue} draft={draftTab} onChanged={load} /> : <p className="sched-empty">초안이 없습니다. AI가 만든 초안이나 직접 쓴 초안이 여기에 보입니다.</p>}
+        </div>}
+        {draftTab ? <DraftEditor key={draftTab.id} db={db} issue={issue} draft={draftTab} onChanged={load} /> : <p className="sched-empty">아직 보낼 초안이 없습니다.</p>}
       </section>
-      {editable && issue.drafts.some(item => item.channel.startsWith('jira')) && <label className="sched-setting issue-allow"><span>AI가 Jira에 직접 등록하고 댓글 달기</span><input type="checkbox" role="switch" checked={issue.allowAi === true} onChange={event => void schedCall('sched/issue/allow-ai', { db: db.id, id: issue.id, allow: event.target.checked }).then(load, schedReport)} /></label>}
-      {issue.artifacts?.length > 0 && <ul className="issue-artifacts">{issue.artifacts.map(file => <li key={file.path}><Icon name="file" size={12} /><span title={file.path}>{file.name}</span><IconButton icon="copy" label="경로 복사" onClick={() => copyText(file.path)} /></li>)}</ul>}
-      <details className="issue-history" open>
-        <summary>기록 <small>{issue.history.length}</small></summary>
-        <ol>{[...issue.history].reverse().map((item, index) => <li key={index} data-kind={item.kind}>
-          <Icon name={HISTORY_ICON[item.kind] ?? 'info'} size={11} /><span className="issue-history-who">{item.who ?? item.by}</span><span className="issue-history-text">{historyText(db, item)}</span>
-          {item.runId && item.workflowId && <button type="button" className="sched-link" onClick={() => dispatchEvent(new CustomEvent('ade:sched-show', { detail: `wf:${item.workflowId}:${item.runId}` }))}>실행</button>}
-          <small>{when(item.at)}</small>
-        </li>)}</ol>
+      {editable && issue.drafts.some(item => item.channel.startsWith('jira')) && <label className="sched-setting issue-allow"><span>AI가 Jira에 직접 등록하고 댓글 달기<small>{issue.allowAi ? '켜져 있어요. AI가 초안을 확인 없이 Jira에 바로 올립니다.' : '꺼져 있어요. AI는 초안만 쓰고, 올리는 것은 위 초안의 버튼으로 직접 합니다.'}</small></span><input type="checkbox" role="switch" checked={issue.allowAi === true} onChange={event => void schedCall('sched/issue/allow-ai', { db: db.id, id: issue.id, allow: event.target.checked }).then(load, schedReport)} /></label>}
+      <IssueFiles db={db} issue={issue} candidates={data.candidates ?? []} onChanged={load} />
+      <details className="issue-more" open={!issue.result && !issue.history.some(item => item.kind === 'note' && item.by !== 'user') ? true : undefined}>
+        <summary><Icon name="chevronRight" size={13} />조사 내용과 출처</summary>
+        <SourceChips sources={issue.sources} />
+        <IssueBody value={issue.body} editable={editable} onSave={body => save({ body })} />
+        {db.fields.length > 0 && <div className="issue-fields">{db.fields.map(field => <FieldValue key={field.id} field={field} value={issue.fields[field.id]} editable={editable} onSave={value => save({ fields: { ...issue.fields, [field.id]: value } })} />)}</div>}
       </details>
+      <HistoryList db={db} issue={issue} />
       {editable && <NoteBox onNote={text => schedCall('sched/issue/note', { db: db.id, id: issue.id, text }).then(load)} />}
     </div>
+    {chat ? <IssueTalk key={chat.at.runId} chat={chat} open={talking} onOpen={() => setTalking(true)} onClose={() => setTalking(false)} />
+      : editable && <TellAi db={db} issue={issue} workflows={data.workflows} running={running} text={tell} setText={setTell} onTold={load} />}
   </aside>;
 }
 function EditableTitle({ value, editable, onSave }: { value: string; editable: boolean; onSave(value: string): void }) {
@@ -264,9 +296,40 @@ function FieldValue({ field, value, editable, onSave }: { field: DbField; value:
     : <input type={field.type === 'number' ? 'number' : field.type === 'date' ? 'date' : field.type === 'link' ? 'url' : 'text'} aria-label={field.name} readOnly={!editable} value={draft} onChange={event => setDraft(event.target.value)} onBlur={() => { if (draft !== text) onSave(field.type === 'number' && draft !== '' ? Number(draft) : draft); }} />;
   return <label className="issue-field"><span>{field.name}</span>{input}{field.type === 'link' && text && <ExternalLink href={text}><Icon name="externalLink" size={11} /></ExternalLink>}</label>;
 }
+// What this issue wants from the person now, in words: who's turn it is and what to do about it.
+function Guide({ db, issue, hasDraft }: { db: IssueDb; issue: Issue; hasDraft: boolean }) {
+  const mine = statusOf(db, issue.status)?.mine === true, done = statusOf(db, issue.status)?.done === true;
+  if (done) return issue.next ? <p className="issue-guide" data-turn="none"><Icon name="check" size={13} /><span>{issue.next}</span></p> : null;
+  const todo = issue.next || (mine ? (hasDraft ? '아래 초안을 읽고 고친 다음 보내세요.' : '내용을 확인하고, 필요한 일을 아래 입력창으로 AI에게 맡기세요.') : '지금은 AI가 처리할 차례예요. 바꾸고 싶은 것이 있으면 아래에 지시하세요.');
+  return <p className="issue-guide" data-turn={mine ? 'me' : 'ai'}><b>{mine ? '내 차례' : 'AI 차례'}</b><span>{todo}</span></p>;
+}
+// The place to talk to the AI about this issue: what is written here is read by the next run about the issue (server: sched/issue/tell, promptExtra).
+function TellAi({ db, issue, workflows, running, text, setText, onTold }: { db: IssueDb; issue: Issue; workflows: { id: string; label: string; name: string }[]; running: boolean; text: string; setText(value: string): void; onTold(): void }) {
+  const [busy, setBusy] = useState(false), [pick, setPick] = useState(workflows[0]?.id ?? '');
+  useEffect(() => { if (!workflows.some(item => item.id === pick)) setPick(workflows[0]?.id ?? ''); }, [workflows, pick]);
+  const waiting = issue.tells?.length ?? 0, chosen = workflows.find(item => item.id === pick);
+  const send = (start: boolean) => {
+    const body = text.trim(); if (!body || busy) return;
+    setBusy(true);
+    void schedCall('sched/issue/tell', { db: db.id, id: issue.id, text: body })
+      .then(() => { setText(''); onTold(); return start && chosen ? schedCall('sched/run', { id: chosen.id, issue: { db: db.id, id: issue.id } }).then(() => toast('play_arrow', `${chosen.label || chosen.name}을 시작했습니다`)) : undefined; })
+      .catch(schedReport).finally(() => setBusy(false));
+  };
+  return <form className="issue-tell" onSubmit={event => { event.preventDefault(); send(Boolean(chosen) && !running); }}>
+    {waiting > 0 && <small className="issue-tell-wait">AI가 다음 실행에서 읽을 지시 {waiting}개가 기다리고 있어요.</small>}
+    <textarea aria-label="AI에게 지시" rows={2} value={text} placeholder={chosen ? '이 이슈에서 AI가 할 일을 적어 주세요. 예: 12/22 가능 여부를 다시 조사해서 초안을 고쳐줘' : '이 이슈에서 AI가 할 일을 적어 주세요. 다음에 이 이슈를 처리할 때 AI가 읽어요.'} onChange={event => setText(event.target.value)} onKeyDown={event => { if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) { event.preventDefault(); send(Boolean(chosen) && !running); } }} />
+    <div className="issue-tell-bar">
+      {workflows.length > 1 && <Dropdown label="실행할 워크플로" value={pick} options={workflows.map(item => ({ value: item.id, label: item.label || item.name }))} onChange={setPick} />}
+      <span className="spacer" />
+      <button type="button" className="set-btn" disabled={!text.trim() || busy} onClick={() => send(false)}>지시만 남기기</button>
+      {chosen && <button type="submit" className="set-btn primary" disabled={!text.trim() || busy || running}><Icon name="play" size={12} />{running ? '실행 중' : '지시하고 실행'}</button>}
+    </div>
+  </form>;
+}
+// A line of the person's own for the record (the AI does not act on it).
 function NoteBox({ onNote }: { onNote(text: string): Promise<unknown> }) {
   const [text, setText] = useState('');
-  return <div className="issue-note"><input type="text" aria-label="기록 남기기" placeholder="기록 남기기" value={text} onChange={event => setText(event.target.value)} onKeyDown={event => { if (event.key === 'Enter' && text.trim()) void onNote(text.trim()).then(() => setText(''), schedReport); }} /></div>;
+  return <div className="issue-note"><input type="text" aria-label="내 메모 남기기" placeholder="내 메모 남기기 (AI에게 보내지 않아요)" value={text} onChange={event => setText(event.target.value)} onKeyDown={event => { if (event.key === 'Enter' && text.trim()) void onNote(text.trim()).then(() => setText(''), schedReport); }} /></div>;
 }
 
 // ---- drafts ----
@@ -284,7 +347,7 @@ function DraftEditor({ db, issue, draft, onChanged }: { db: IssueDb; issue: Issu
   const [body, setBody] = useState<string | null>(null), [original, setOriginal] = useState(''), [saved, setSaved] = useState<'saved' | 'saving' | 'error'>('saved');
   const ref = { db: db.id, issue: issue.id, id: draft.id };
   const load = useCallback(() => api<{ body: string; original?: string }>('sched/draft/get', ref).then(value => { setBody(value.body); setOriginal(value.original ?? ''); }, schedReport), [draft.id]); // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => { void load(); }, [load, draft.aiNewer, draft.versions.length]);
+  useEffect(() => { void load(); }, [load, draft.aiNewer, draft.versions.length, draft.filledAt]);
   // Saved 0.4 s after the typing stops, and when the editor goes away (another tab, another issue, the window closing).
   const pending = useRef<string | null>(null), timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const flush = useCallback(() => {
@@ -302,7 +365,8 @@ function DraftEditor({ db, issue, draft, onChanged }: { db: IssueDb; issue: Issu
   const exec = async () => {
     flush();
     const where = draft.channel === 'teams' ? 'Teams 채팅' : draft.channel === 'jira-comment' ? `${String(draft.target?.args.issue_key ?? '')} 댓글` : `${String(draft.target?.args.project_key ?? '')} 새 이슈`;
-    if (!await askConfirm(`${EXEC_LABEL[draft.channel]}`, `${where}\n\n${body.slice(0, 1200)}${body.length > 1200 ? '…' : ''}`, EXEC_LABEL[draft.channel])) return;
+    const left = (draft.blanks?.length ?? 0) + (draft.checks ?? 0);
+    if (!await askConfirm(`${EXEC_LABEL[draft.channel]}`, `${left ? `아직 채우지 않은 곳이 ${left}개 있습니다.\n\n` : ''}${where}\n\n${body.slice(0, 1200)}${body.length > 1200 ? '…' : ''}`, EXEC_LABEL[draft.channel])) return;
     run(schedCall('sched/draft/exec', { ...ref, confirm: true }));
   };
   const conflict = draft.outlook?.conflict;
@@ -318,14 +382,15 @@ function DraftEditor({ db, issue, draft, onChanged }: { db: IssueDb; issue: Issu
     {conflict && <div className="sched-result" data-tone="warn"><span className="sched-result-head"><Icon name="alert" size={13} /><b>Outlook에서 따로 고쳤습니다</b></span>
       <div className="sched-answer-bar"><button type="button" className="set-btn" onClick={() => run(schedCall('sched/draft/outlook', { ...ref, use: 'ade' }))}>ADE 글로 덮어쓰기</button><button type="button" className="set-btn" onClick={() => run(schedCall('sched/draft/outlook', { ...ref, use: 'outlook' }))}>Outlook 글 가져오기</button></div></div>}
     {draft.sent && <p className="issue-draft-sent"><Icon name="check" size={12} />{when(draft.sent.at)}에 {draft.sent.how === 'exec' ? '실행했습니다' : '보냈다고 표시했습니다'}{draft.sent.link && <> <ExternalLink href={draft.sent.link}>결과 보기</ExternalLink></>}</p>}
-    <textarea className="issue-draft-text" aria-label="초안" rows={12} readOnly={!schedEditable || Boolean(draft.sent)} value={body} onChange={event => type(event.target.value)} onBlur={flush} />
+    <textarea className="issue-draft-text" aria-label="초안" rows={Math.min(24, Math.max(4, body.split('\n').length + 1))} readOnly={!schedEditable || Boolean(draft.sent)} value={body} onChange={event => type(event.target.value)} onBlur={flush} />
+    {!draft.sent && ((draft.blanks?.length ?? 0) > 0 || (draft.checks ?? 0) > 0) && <p className="issue-slots"><Icon name="info" size={12} />채울 곳: {(draft.blanks ?? []).map(id => <span key={id} className="issue-slot">{issue.result?.blanks.find(item => item.id === id)?.question ?? id}</span>)}{(draft.checks ?? 0) > 0 && <span className="issue-slot">[확인 필요] {draft.checks}곳</span>}</p>}
     {slots.length > 0 && <p className="issue-slots"><Icon name="link" size={12} />보내기 전에 파일 링크를 넣을 자리: {slots.map(slot => <span key={slot} className="issue-slot">{slot}</span>)}</p>}
     <div className="issue-draft-actions">
       {draft.versions.length > 1 && schedEditable && <Dropdown label="이전 판" value="" options={[{ value: '', label: '이전 판' }, ...[...draft.versions].reverse().map(item => ({ value: String(item.n), label: `${item.n}판, ${when(item.at)}` }))]} onChange={value => { if (value) run(schedCall('sched/draft/revert', { ...ref, version: Number(value) })); }} />}
       {changed && schedEditable && <button type="button" className="set-btn" onClick={() => run(schedCall('sched/draft/revert', { ...ref }))}><Icon name="undo" size={12} />원본으로</button>}
       <span className="spacer" />
       {schedEditable && !draft.sent && <IconButton icon="trash" label="초안 지우기" onClick={() => void askConfirm('초안 지우기', '이 초안을 지울까요?', '지우기').then(async yes => { if (yes) run(schedCall('sched/draft/remove', ref)); }).catch(schedReport)} />}
-      {mail && draft.outlook?.webLink && <ExternalLink href={draft.outlook.webLink} className="set-btn"><Icon name="externalLink" size={12} />Outlook에서 열기</ExternalLink>}
+      {mail && draft.outlook?.webLink && <ExternalLink href={draft.outlook.webLink} className="set-btn primary"><Icon name="externalLink" size={12} />Outlook에서 열어 보내기</ExternalLink>}
       {mail && !draft.outlook?.messageId && schedEditable && <button type="button" className="set-btn" onClick={() => run(schedCall('sched/draft/outlook', ref))}>임시 보관함에 넣기</button>}
       {!executable && <button type="button" className="set-btn" onClick={() => copyText(body)}><Icon name="copy" size={12} />복사</button>}
       {draft.channel === 'teams' && executable && <button type="button" className="set-btn" onClick={() => copyText(body)}><Icon name="copy" size={12} />복사</button>}
@@ -347,7 +412,7 @@ function DbSettings({ db, state, onClose, onSaved, onDeleted }: { db: IssueDb; s
   const save = () => {
     const gone = db.statuses.filter(item => !draft.statuses.some(entry => entry.id === item.id));
     setBusy(true); setError('');
-    void schedCall('sched/db/update', { id: db.id, set: { name: draft.name, icon: draft.icon, description: draft.description, statuses: draft.statuses, fields: draft.fields, workflows: draft.workflows, askStatus: draft.askStatus ?? '', sentStatus: draft.sentStatus ?? '' }, ...(gone.length && { moveTo: draft.statuses[0]?.id }) })
+    void schedCall('sched/db/update', { id: db.id, set: { name: draft.name, icon: draft.icon, description: draft.description, statuses: draft.statuses, fields: draft.fields, workflows: draft.workflows, folders: draft.folders ?? [], askStatus: draft.askStatus ?? '', sentStatus: draft.sentStatus ?? '' }, ...(gone.length && { moveTo: draft.statuses[0]?.id }) })
       .then(() => { onSaved(); onClose(); }, cause => setError(errorText(cause))).finally(() => setBusy(false));
   };
   const slug = (name: string, taken: string[]) => { let base = name.toLowerCase().replace(/[^a-z0-9_-]+/g, '-').replace(/^-|-$/g, '') || 's'; let id = base, n = 2; while (taken.includes(id)) id = `${base}${n++}`; return id.slice(0, 40); };
@@ -386,6 +451,9 @@ function DbSettings({ db, state, onClose, onSaved, onDeleted }: { db: IssueDb; s
         <IconButton icon="x" label="빼기" onClick={() => set({ workflows: draft.workflows.filter((_, at) => at !== index) })} />
       </li>)}</ul>
       {state.workflows.length > 0 && <button type="button" className="set-btn" disabled={draft.workflows.length >= 10} onClick={() => set({ workflows: [...draft.workflows, { id: state.workflows[0].id, label: '' }] })}><Icon name="plus" size={13} />워크플로</button>}
+      <h3>작업 폴더</h3>
+      <p className="setting-note">이슈마다 만든 폴더를 찾아 이슈의 파일로 이어 줍니다. 한 줄에 하나씩, 마지막 부분에 *와 {'${key}'}(이슈 키)를 쓸 수 있습니다.</p>
+      <textarea className="sched-db-folders" aria-label="작업 폴더 규칙" rows={2} placeholder={'~/Documents/작업/*-${key}'} value={(draft.folders ?? []).join('\n')} onChange={event => set({ folders: event.target.value.split('\n') })} onBlur={() => set({ folders: (draft.folders ?? []).map(item => item.trim()).filter(Boolean).slice(0, 5) })} />
       {error && <p className="sched-field-error" role="alert">{error}</p>}
     </div>
     <div className="sched-confirm-actions">

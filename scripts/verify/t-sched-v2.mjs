@@ -96,7 +96,7 @@ try {
   await c.clickSel('.issue-row', 'Figma');
   check('I1 the detail opens beside the list with the AI draft', await waitFor(`document.querySelector('.issue-detail .issue-draft-text')?.value.includes('결과를 보내 드립니다')`));
   check('I2 the file link spot is shown', await text(`document.querySelector('.issue-slots .issue-slot')`), '보고서');
-  check('I3 the linked workflow is a button', await waitFor(`[...document.querySelectorAll('.issue-workflows .set-btn')].some(e => e.textContent.includes('초안 다시 쓰기'))`));
+  check('I3 the linked workflow is a button', await waitFor(`[...document.querySelectorAll('.issue-now-actions .set-btn')].some(e => e.textContent.includes('초안 다시 쓰기'))`));
   await c.clickSel('.issue-draft-text');
   await c.ev(`const t = document.querySelector('.issue-draft-text'); t.setSelectionRange(t.value.length, t.value.length); return 1`);
   await c.type('\n추가로 확인 부탁드립니다.');
@@ -160,6 +160,8 @@ try {
   await c.shot('v2-7-phone-list');
   await c.ev(`dispatchEvent(new CustomEvent('ade:sched-show', { detail: ${JSON.stringify(`db:${db.id}:${b.id}`)} })); return 1`);
   check('M2 the detail takes the whole screen', await waitFor(`document.querySelector('.issue-detail') && !document.querySelector('.issue-main') && document.querySelector('.issue-detail').getBoundingClientRect().width >= innerWidth - 2`));
+  await waitFor(`document.querySelector('.issue-detail-body')`);
+  await sleep(300);
   await c.shot('v2-8-phone-detail');
   await c.ev(`dispatchEvent(new CustomEvent('ade:sched-show', { detail: '' })); return 1`);
   await sleep(500);
