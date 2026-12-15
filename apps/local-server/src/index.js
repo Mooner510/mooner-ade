@@ -84,6 +84,7 @@ import { createSchedulerStore, RETENTION } from './scheduler/store.js';
 import { createExecutor } from './scheduler/executor.js';
 import { createSchedRoutes } from './scheduler/routes.js';
 import { createIssues } from './scheduler/issues.js';
+import { createDrafts } from './scheduler/drafts.js';
 import { createSiteServer } from './scheduler/site.js';
 import { josa } from './scheduler/josa.js';
 import { createEngine } from './scheduler/engine.js';
@@ -1091,6 +1092,10 @@ const schedSites = createSiteServer();
 // Issue DBs (scheduler/issues.js): their issues are read and written by workflow nodes, and an issue event may start a workflow.
 const schedIssues = createIssues({ root: path.join(dataRoot, 'scheduler'), store: schedStore, executor: schedExecutor, host: { changed: schedChanged } });
 schedExecutor.extend(schedIssues.extension);
+// Drafts on issues (scheduler/drafts.js): a person runs a Teams or Jira one, a mail one is copied into Outlook's Drafts and never sent from here.
+const schedDrafts = createDrafts({ issues: schedIssues, callTool: ({ server, tool, args }) => schedCallTool({ server, tool, args, workflow: { scope: { type: 'global' } }, caller: 'sched-drafts' }) });
+schedIssues.useDrafts(schedDrafts.route);
+schedExecutor.extend({ actions: schedDrafts.actions });
 const schedRoute = createSchedRoutes({ store: schedStore, executor: schedExecutor, engine: schedEngine, site: schedSites, issues: schedIssues, host: { changed: schedChanged, tools: schedTools } });
 // A runner that works without any output is reported to its orchestrator (runners.js tick), and the spending rules are looked at again (limits.js tick:
 // only for orchestrators with live runners or a stop). The queue keeps its own timer.
