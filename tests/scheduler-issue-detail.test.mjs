@@ -6,7 +6,7 @@ import path from 'node:path';
 import { createSchedulerStore } from '../apps/local-server/src/scheduler/store.js';
 import { createExecutor } from '../apps/local-server/src/scheduler/executor.js';
 import { cleanResult, createIssues, pathsIn } from '../apps/local-server/src/scheduler/issues.js';
-import { adoptBody, blanksIn, createDrafts, ownText } from '../apps/local-server/src/scheduler/drafts.js';
+import { adoptBody, blanksIn, createDrafts, fontOf, ownText, withDraft } from '../apps/local-server/src/scheduler/drafts.js';
 import { createSchedRoutes } from '../apps/local-server/src/scheduler/routes.js';
 
 // The issue detail a person acts on (docs/SCHEDULER.md "이슈 상세"): the AI's result first, blanks one answer fills in every draft, the files of the
@@ -114,6 +114,17 @@ test('an Outlook draft the AI made itself is linked by its id: its text comes in
   assert.match(html, /원문 메일/);
   assert.equal(ownText('<body><p>위</p><hr><p>아래</p></body>'), '위');
   assert.equal(adoptBody('<body>새 글</body>', 'x'), '<body><div id="ade-draft">x</div></body>');
+});
+
+test("a taken-in Outlook draft keeps its writer's font, and keeps it through later edits", () => {
+  const html = '<html><body><p style="font-size:10pt;margin:0">안녕하세요</p><p style="font-size:10pt;margin:0">&nbsp;</p><div id="appendonsend"></div><hr><p>원문 메일</p></body></html>';
+  const taken = adoptBody(html, '안녕하세요\n12.22까지 가능합니다.');
+  assert.match(taken, /<body><div id="ade-draft" style="font-size:10pt">안녕하세요<br>12\.22까지 가능합니다\.<\/div><div id="appendonsend">/);
+  assert.match(taken, /원문 메일/, 'the quoted mail stays');
+  const edited = withDraft(taken, '12.29까지 가능합니다.');
+  assert.match(edited, /<div id="ade-draft" style="font-size:10pt">12\.29까지 가능합니다\.<\/div>/, 'an edit keeps the div and its font');
+  assert.equal(fontOf('<p style="font-family:&quot;Aptos&quot;,sans-serif; font-size:11pt; color:red">a</p>'), "font-family:'Aptos',sans-serif;font-size:11pt", 'only the font, entities made safe');
+  assert.equal(fontOf('<p style="color:red">a</p><p>b</p>'), '');
 });
 
 test('files are linked where they are: dropped ones inside the home, the DB folder rule finds the work folder, a let-go file stays gone', async t => {
