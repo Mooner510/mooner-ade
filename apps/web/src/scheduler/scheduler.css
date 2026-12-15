@@ -385,48 +385,18 @@ html.quick-dragging iframe { pointer-events: none !important; }
 .wf-cond-group > .wf-cond { flex: 1; }
 .wf-cond-add { display: flex; gap: 6px; }
 
-/* ---- inline plugins (Inline.tsx): a sandboxed page in a bar, a tile, a widget, its own page and the editor ---- */
-.inline-frame { display: block; border: 0; background: transparent; color-scheme: normal; }
-.inline-bar { height: 24px; max-width: 360px; }
-.quick-inline { display: inline-flex; align-items: center; flex: none; }
-.quick-status .inline-bar { height: 20px; }
-.quick-top .inline-bar { height: 24px; }
-.inline-panel { width: 100%; height: 100%; min-height: 0; flex: 1; }
 .quick-tile[data-inline] { padding: 8px 4px 4px; }
-.quick-tile-inline { gap: 2px; }
 .quick-tile-inline > .quick-tile-name { padding: 0 8px; }
 .quick-widget[data-inline] > .inline-panel { flex: 1; }
-.inline-detail-frame { height: 260px; border: 1px solid var(--border); border-radius: 10px; background: var(--raised); overflow: hidden; }
 .sched-list-group small { display: block; padding: 12px 10px 2px; font-size: 11px; color: var(--muted); }
-.inline-name { width: 240px; margin-left: 8px; }
-.inline-edit { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); flex: 1; min-height: 0; }
-.inline-code { height: 100%; resize: none; border: 0; border-radius: 0; border-right: 1px solid var(--border); padding: 12px 14px; background: var(--input); color: var(--fg); font: 12.5px/1.55 var(--mono, monospace); tab-size: 2; white-space: pre-wrap; overflow-wrap: anywhere; overflow: auto; }
-.inline-code:focus { outline: none; box-shadow: none; }
-.inline-preview { display: flex; flex-direction: column; gap: 12px; padding: 12px 14px; overflow: auto; min-height: 0; }
-.inline-preview h3 { margin: 0; font-size: 13px; }
-.inline-preview small { color: var(--muted); font-size: 11.5px; }
-.inline-preview-bar { display: flex; align-items: center; gap: 10px; min-height: 36px; padding: 4px 8px; border: 1px solid var(--border); border-radius: 8px; background: var(--raised); }
-.inline-preview-panel { display: flex; flex-direction: column; gap: 6px; }
-.inline-preview-panel > .inline-panel { height: 240px; flex: none; border: 1px solid var(--border); border-radius: 8px; background: var(--raised); }
 .sched-cards + .sched-overview-head, .sched-cards + .sched-empty { margin-top: 18px; }
-
-/* ---- the repeat card at the end of a chat (RepeatCard.tsx): the hand-over card's look, the name and the buttons on one row ---- */
-.sched-repeat-name { display: flex; flex-direction: row; align-items: center; gap: 6px; margin: 0 auto 0 0; font-size: 12px; }
-.sched-repeat-name input { width: 180px; height: 28px; padding: 0 10px; border: 1px solid var(--border); border-radius: 14px; background: var(--surface); color: inherit; font: inherit; }
 .orch-suggest.sched-repeat-done { flex-direction: row; align-items: center; justify-content: space-between; }
 .orch-suggest.sched-repeat-done .orch-suggest-text { flex: 1; align-items: center; text-align: start; }
 .orch-suggest.sched-repeat-done button { flex: none; height: 30px; padding: 0 14px; }
-
-/* A run whose AI asked for a look and nobody opened yet: a red dot on what leads to it (the mode tab shows the count). */
 .sched-icon-dot { position: relative; display: inline-flex; flex: none; }
 .sched-unseen { position: absolute; top: -3px; right: -3px; width: 7px; height: 7px; border-radius: 50%; background: var(--error); box-shadow: 0 0 0 2px var(--bg); }
 .sched-card-icon.sched-icon-dot { display: inline-grid; }
-
-/* A workflow waiting for a person: the question with approve and skip. */
-.sched-confirms { display: flex; flex-direction: column; gap: 8px; margin-bottom: 10px; }
-.sched-confirm-meta { flex-basis: 100%; color: var(--muted); font-size: 11.5px; }
 .sched-result-actions .set-btn.primary { background: var(--accent); color: var(--bg); border-color: var(--accent); }
-
 /* The files a run made and the preview of the one picked. */
 .sched-artifacts { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
 .sched-artifacts-title { font-size: 12.5px; }
@@ -453,122 +423,30 @@ html.quick-dragging iframe { pointer-events: none !important; }
 .sched-page-bar .set-btn[aria-pressed=true] { border-color: var(--accent); color: var(--accent); }
 .sched-page-stage { display: flex; justify-content: center; overflow: auto; padding: 8px; border-radius: 6px; background: color-mix(in srgb, var(--fg) 6%, var(--bg)); }
 .sched-page-stage iframe { max-width: 100%; height: 520px; border: 1px solid var(--border); border-radius: 6px; background: #fff; }
-
-/* Job cards. */
-.sched-jobs { display: flex; flex-direction: column; gap: 8px; margin: 0; padding: 0; list-style: none; }
-.sched-job { display: flex; flex-direction: column; gap: 4px; padding: 9px 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--raised); min-width: 0; }
-.sched-job[data-dim] { opacity: .65; }
-.sched-job-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-width: 0; }
-.sched-job-head b { min-width: 0; overflow-wrap: anywhere; }
-.sched-job-id { margin-left: auto; color: var(--faint); font-family: var(--mono); }
-.sched-badge { display: inline-flex; align-items: center; height: 18px; padding: 0 7px; border-radius: 9px; font-size: 11px; background: color-mix(in srgb, var(--fg) 8%, transparent); color: var(--muted); }
-.sched-job-action { margin: 0; font-size: 12.5px; color: var(--muted); overflow-wrap: anywhere; }
-.sched-job-sources { display: flex; flex-wrap: wrap; gap: 4px 10px; margin: 0; font-size: 12px; }
-.sched-job-sources a { color: var(--accent); overflow-wrap: anywhere; }
-.sched-job-note, .sched-job-runs { color: var(--muted); font-size: 11.5px; }
-.sched-job-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin-top: 2px; }
 .sched-job-foot .set-btn { height: 26px; gap: 5px; }
 .sched-job-foot .set-btn small { color: var(--faint); font-size: 11px; }
-.sched-jobs-head { display: flex; align-items: baseline; gap: 12px; }
-.sched-jobs-head h3 { margin-right: auto; }
-.sched-job-tools { display: inline-flex; gap: 2px; margin-left: auto; }
 .sched-job-tools .icon-btn { width: 24px; height: 24px; }
 .sched-link { border: 0; background: none; padding: 0; color: var(--accent); font-size: 11.5px; cursor: pointer; }
-.sched-session { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; }
-.sched-session small { color: var(--muted); }
-
-/* ---- 받은 보고서 (Inbox.tsx): the inbox, a report page, the bar that answers a run ---- */
 .sched-status[data-tone=rest] { color: var(--muted); }
-.sched-inbox { margin-bottom: 22px; }
-.sched-inbox h2 small { margin-left: 4px; color: var(--warn); font-size: 13px; }
-.sched-inbox ul { list-style: none; margin: 0; padding: 0; border: 1px solid color-mix(in srgb, var(--warn) 35%, var(--border)); border-radius: 10px; background: color-mix(in srgb, var(--warn) 5%, var(--surface)); overflow: hidden; }
-.sched-inbox-row { display: flex; align-items: center; gap: 10px; padding: 0 14px 0 0; min-width: 0; color: var(--faint); }
-.sched-inbox-row + .sched-inbox-row { border-top: 1px solid var(--border); }
-.sched-inbox-row:hover { background: var(--hover); }
-.sched-inbox-open { flex: 1; display: flex; align-items: center; gap: 12px; min-width: 0; padding: 10px 0 10px 14px; border: 0; background: none; color: inherit; text-align: left; cursor: pointer; }
-.sched-inbox-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
-.sched-inbox-text b { color: var(--fg); font-size: 13.5px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.sched-inbox-text small { font-size: 11.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sched-inbox > .sched-link { margin-top: 8px; }
-.sched-card-ask { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--fg); }
-
 .sched-view { --agent: var(--accent); --chat-font: 13px; --chat-width: 780px; }
-/* A report page is laid out like a chat (style.css .chat-scroll, .chat-thread, .chat-dock): the head and the dock stay, only the thread scrolls,
-   and all three share the chat's column. */
-.sched-report { flex: 1 1 auto; display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; --col: max(20px, calc((100% - var(--chat-width)) / 2 + 20px)); }
-.sched-report-head { flex: none; display: flex; align-items: flex-start; gap: 10px; min-width: 0; padding: 14px var(--col) 12px; border-bottom: 1px solid var(--border); }
-.sched-report-title { flex: 1; display: flex; flex-direction: column; gap: 4px; min-width: 0; }
-.sched-report-title h2 { margin: 2px 0 0; font-size: 18px; line-height: 1.35; overflow-wrap: anywhere; }
-.sched-report-title small { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 6px; font-size: 12px; }
 .sched-report-title .sched-link { font-size: 12px; }
-.sched-report-scroll { flex: 1 0 96px; min-height: 0; overflow-y: auto; scrollbar-gutter: stable both-edges; }
-/* The thread fades out over the dock, as a chat's does (an overlay in the background colour, not a mask: docs/perf/FRAME_COST.md). */
-.sched-report-scroll::after { content: ''; display: block; position: sticky; bottom: 0; height: 28px; margin-top: -28px; pointer-events: none; background: linear-gradient(transparent, var(--surface)); }
-.sched-report-thread { box-sizing: border-box; width: 100%; max-width: var(--chat-width); margin: 0 auto; padding: 20px 20px 32px; display: flex; flex-direction: column; gap: 18px; font-size: var(--chat-font); }
-.sched-report-section { display: flex; flex-direction: column; gap: 12px; min-width: 0; scroll-margin-top: 12px; }
-.sched-report-step { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin: 0; font-size: 12.5px; color: var(--muted); }
-.sched-report-part { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
 .sched-report-part > .chat-msg-actions { margin-top: -6px; }
-.sched-report-summary { margin: 0; padding: 12px 14px; border-radius: 10px; background: var(--raised); border: 1px solid var(--border); font-size: 1.04em; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; }
-.sched-report-answer { min-width: 0; line-height: 1.6; overflow-wrap: anywhere; }
-.sched-report-end { display: flex; align-items: center; gap: 8px; margin: 0; color: var(--muted); font-size: 12.5px; }
 .sched-art-copy { display: inline-flex; align-items: center; gap: 4px; float: right; margin: 0 0 6px 8px; }
-/* A short window (a phone with its keyboard up) keeps the thread and the composer: the dock gives way, and the question card scrolls inside it. */
-.sched-report-dock { flex: 0 1 auto; min-height: 0; display: flex; flex-direction: column; box-sizing: border-box; width: 100%; max-width: var(--chat-width); margin: 0 auto; padding: 0 16px 12px; }
-.sched-report-dock > .sched-decide { flex: 0 1 auto; min-height: 0; }
-.sched-report-dock .sched-decide-card { flex: 0 1 auto; min-height: 44px; overflow-y: auto; }
-.sched-report-dock .sched-decide-compose textarea { max-height: min(220px, 22vh); }
-.sched-report-working { display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 8px 0 16px; border: 1px solid var(--border-strong); border-radius: 18px; background: var(--input); color: var(--muted); font-size: 13px; }
-.sched-report-working > span { flex: 1; min-width: 0; }
 .sched-report-working .set-btn { height: 28px; gap: 5px; border-radius: 14px; }
-
-/* What answers a run: the question with its options as a card (the look of a chat's question card), and under it the chat's composer. */
-.sched-decide { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
-.sched-decide-card { display: flex; flex-direction: column; gap: 10px; padding: 12px 14px; border: 1px solid color-mix(in srgb, var(--warn) 45%, var(--border)); border-radius: 12px; background: color-mix(in srgb, var(--warn) 6%, var(--raised)); }
-.sched-decide-ask { display: flex; align-items: flex-start; gap: 7px; margin: 0; font-size: 13.5px; font-weight: 600; line-height: 1.45; }
-.sched-decide-ask > span { min-width: 0; overflow-wrap: anywhere; }
 .sched-decide-ask .icon { flex: none; margin-top: 2px; color: var(--warn); }
-.sched-decide-head { display: flex; align-items: flex-start; gap: 10px; min-width: 0; }
-.sched-decide-head > .sched-decide-ask { flex: 1; min-width: 0; }
 .sched-decide-head .cache-timer { flex: none; margin-left: auto; }
-.sched-decide-options { display: flex; flex-wrap: wrap; gap: 8px; }
 .sched-decide-options .set-btn { height: 30px; padding: 0 14px; gap: 6px; font-size: 13px; }
 .sched-decide-options .set-btn.primary { background: var(--accent); color: var(--accent-fg); border-color: var(--accent); font-weight: 600; }
 .sched-decide-options .set-btn.primary small { color: inherit; opacity: .75; font-size: 11px; }
-.sched-decide-skip { color: var(--muted); }
-.sched-decide-compose { flex: none; margin: 0; }
-.sched-decide-compose textarea { field-sizing: content; min-height: 24px; max-height: 220px; }
 .sched-decide-compose .chat-send:not(:disabled) { color: var(--accent-fg); }
-.sched-decide-compose[data-dropping] { border-color: var(--accent); }
-.sched-decide-who { display: inline-flex; align-items: center; gap: 10px; min-width: 0; white-space: nowrap; overflow: hidden; }
-.sched-decide-who > span { display: inline-flex; align-items: center; gap: 5px; }
-/* A request in progress, or an empty one nobody is in, is the composer's one line (the chat's own folded form): only the agent stays of the model note. */
-.sched-decide-compose[data-compact] .sched-decide-who > span:nth-child(n+2) { display: none; }
-.sched-decide-compose[data-compact] .sched-decide-who { align-self: center; height: 28px; }
-.sched-decide-compose[data-compact] textarea { field-sizing: fixed; height: 24px; }
-.sched-decide-who > span:first-child { color: var(--fg); }
 .sched-decide-who [data-agent=claude] .icon { color: var(--brand-claude); } .sched-decide-who [data-agent=codex] .icon { color: var(--brand-codex); } .sched-decide-who [data-agent=cursor] .icon { color: var(--brand-cursor); }
-.sched-result-wrap { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
-.sched-result-title { display: flex; align-items: center; gap: 10px; margin: 0; font-size: 13px; }
 .sched-result-note { color: var(--muted); font-size: 12px; }
 .sched-result .sched-link { margin-left: auto; }
 @container sched (max-width: 560px) {
   .sched-report { --col: 12px; }
-  .sched-report-head { align-items: center; padding-top: 8px; padding-bottom: 8px; }
-  .sched-report-title h2 { margin: 0; font-size: 15px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .sched-report-open { width: 32px; padding: 0; justify-content: center; }
-  .sched-report-open-label { display: none; }
-  .sched-decide-who > span:nth-child(n+3) { display: none; }
-  .sched-report-thread { padding: 14px 12px 24px; }
-  .sched-report-dock { padding: 0 8px calc(6px + env(safe-area-inset-bottom, 0px)); }
 }
-.sched-list-inbox { color: var(--muted); }
-.sched-list-inbox > small { color: var(--warn); font-size: 11px; font-weight: 600; }
 .sched-result-wrap > .sched-link { align-self: flex-start; }
-
-/* What an AI agent set (result rules, Job rules): shown, not edited here. */
-.sched-readonly { color: var(--muted); font-size: 12px; line-height: 1.5; margin: 0; padding-left: 0; list-style: none; }
-
 /* ---- v2: home, run steps, workflow settings (SchedulerView.tsx) ---- */
 .sched-count { font-style: normal; font-size: 11px; font-weight: 650; padding: 0 6px; border-radius: 9px; background: color-mix(in srgb, var(--warn) 18%, transparent); color: var(--warn); }
 .sched-count[data-tone=fail] { background: color-mix(in srgb, var(--error) 16%, transparent); color: var(--error); }
