@@ -797,7 +797,7 @@ export function SettingsModal({ settings, onChange, onClose, initialSection, ini
   const number = (key: 'fontSize' | 'terminalFontSize' | 'scrollback' | 'sidebarWidth' | 'diffRefresh' | 'lineHeight' | 'cacheWarn' | 'cacheSendWarnMinutes' | 'idleCompactMinK' | 'usageRefresh' | 'letterSpacing' | 'scrollSensitivity' | 'minimumContrast' | 'diffContextLines' | 'systemRefresh' | 'reviewWidth' | 'chatFontSize' | 'chatComposerMax' | 'uiZoom' | 'diffComputeMs' | 'schedKeepRuns' | 'schedKeepOutputKB', min: number, max: number, step = 1) =>
     <input type="number" min={min} max={max} step={step} value={settings[key]} onChange={event => { const value = Number(event.target.value); if (Number.isFinite(value) && value >= min && value <= max && (step < 1 || Number.isInteger(value))) set(key, value as never); }} />;
   const swipeOpen = useSwipeOpenChoice();
-  const toggle = (key: 'dimInactivePanes' | 'cursorBlink' | 'copyOnSelect' | 'notifyDone' | 'notifyApproval' | 'notifySound' | 'notifyLooking' | 'cacheTimer' | 'schedRepeatSuggest' | 'cacheColdWarn' | 'cacheSendWarn' | 'idleCompact' | 'tips' | 'followUpQueue' | 'interactiveUi' | 'worktreeGuide' | 'artifactAlways' | 'claudeAiConnectors' | 'usageColors' | 'claudeSession' | 'claudeSimpleModes' | 'codexSimpleModes' | 'rightClickPaste' | 'optionAsMeta' | 'confirmClose' | 'boldBright' | 'terminalGpu' | 'diffIgnoreWhitespace' | 'diffFoldUnchanged' | 'clock12h' | 'clockSeconds' | 'chatToolsOpen' | 'chatAutoScroll' | 'chatSmoothStream' | 'sidebarCompact' | 'animateInBackground' | 'confirmCloseChat' | 'confirmCloseProject' | 'treeGitColors' | 'feedbackAgentTool' | 'feedbackAiContext' | 'chatDarker') =>
+  const toggle = (key: 'dimInactivePanes' | 'cursorBlink' | 'copyOnSelect' | 'notifyDone' | 'notifyApproval' | 'notifySound' | 'notifyLooking' | 'cacheTimer' | 'cacheColdWarn' | 'cacheSendWarn' | 'idleCompact' | 'tips' | 'followUpQueue' | 'interactiveUi' | 'worktreeGuide' | 'artifactAlways' | 'claudeAiConnectors' | 'usageColors' | 'claudeSession' | 'claudeSimpleModes' | 'codexSimpleModes' | 'rightClickPaste' | 'optionAsMeta' | 'confirmClose' | 'boldBright' | 'terminalGpu' | 'diffIgnoreWhitespace' | 'diffFoldUnchanged' | 'clock12h' | 'clockSeconds' | 'chatToolsOpen' | 'chatAutoScroll' | 'chatSmoothStream' | 'sidebarCompact' | 'animateInBackground' | 'confirmCloseChat' | 'confirmCloseProject' | 'treeGitColors' | 'feedbackAgentTool' | 'feedbackAiContext' | 'chatDarker') =>
     <input type="checkbox" role="switch" checked={settings[key]} onChange={event => set(key, event.target.checked as never)} />;
   // Switch on = the agent is not in the list (shown / alerting).
   const inList = (key: 'agentsOff' | 'agentsMuted', agent: string, label: string) =>
@@ -1168,9 +1168,6 @@ export function SettingsModal({ settings, onChange, onClose, initialSection, ini
         </SectionFrame>}
         {shown('orchestration') && <SectionFrame label="오케스트레이션" searching={searching}><OrchestrationSection settings={settings} onChange={onChange} /></SectionFrame>}
         {shown('scheduler') && <SectionFrame label="스케줄러" searching={searching}>
-          <Group title="제안">
-            <Row title="반복 명령 등록 제안" hint="채팅에서 오래 걸리는 같은 명령을 세 번 이상 돌렸을 때 대화 끝에 Command로 등록할지 묻는 카드를 보입니다. 기본은 꺼짐입니다.">{toggle('schedRepeatSuggest')}</Row>
-          </Group>
           <Group title="알림">
             <Row title="방해 금지" hint="이 시간에는 스케줄러 알림을 울리지 않고 모아 두었다가, 끝나는 시각에 몇 건이 왔는지 한 번 알립니다. 받은 보고에는 바로 쌓입니다.">
               <input type="checkbox" role="switch" aria-label="방해 금지" checked={settings.schedQuiet.on} onChange={event => set('schedQuiet', { ...settings.schedQuiet, on: event.target.checked })} /></Row>

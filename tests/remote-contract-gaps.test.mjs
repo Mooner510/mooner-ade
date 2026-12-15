@@ -43,5 +43,5 @@ test('the scheduler\'s old result actions are gone for the remote plugin too', (
 
 test('the settings the chat and the file tree read reach a device from the PC', () => {
   const settings = workspace.result('app/state', { version: 1, openProjects: [], settings: { worktreeGuide: true, treeGitColors: false, chatKoreanSlash: true, chatPasteRefs: true, chatFileChipLabel: 'name', schedRepeatSuggest: false, tmuxPrefix: 'x' } }).settings;
-  assert.deepEqual(settings, { worktreeGuide: true, treeGitColors: false, chatKoreanSlash: true, chatPasteRefs: true, chatFileChipLabel: 'name', schedRepeatSuggest: false });
+  assert.deepEqual(settings, { worktreeGuide: true, treeGitColors: false, chatKoreanSlash: true, chatPasteRefs: true, chatFileChipLabel: 'name' });
 });

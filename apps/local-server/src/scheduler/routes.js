@@ -106,6 +106,8 @@ export function createSchedRoutes({ store, executor, engine = null, site = null,
         const workflowId = id(input.id), runId = id(input.runId, '실행'), nodeId = typeof input.node === 'string' && input.node ? input.node : undefined;
         const run = await store.run(workflowId, runId);
         if (!run) throw fault('NOT_FOUND', '실행 기록을 찾을 수 없습니다.', 404);
+        // `view: 'run'`: the run as it is (every node's state), without what it printed (a window's run detail reads each node's own output).
+        if (input.view === 'run') return { run };
         const output = await store.readOutput(workflowId, runId, nodeId ? null : executor.liveOutput(runId), nodeId);
         if (input.view === undefined || input.view === 'full') return { run, output };
         if (!VIEWS.includes(input.view)) throw fault('INVALID_INPUT', `view는 ${VIEWS.join(', ')}, full 중 하나입니다.`);

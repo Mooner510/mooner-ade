@@ -1,99 +1,124 @@
-// A workflow's graph (docs/SCHEDULER.md "워크플로", server workflow.js): the editor (node palette, canvas, the picked node's form) and the
-// read-only view that a Command's page and a run's log show, with each node's state of that run drawn on it.
+// A workflow's graph (docs/SCHEDULER.md "워크플로", server model.js and graph.js): the editor (node palette, canvas, the picked node's form) and
+// the read-only view that a workflow's page and a run show, with each node's state of that run drawn on it.
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   addEdge, Background, Controls, Handle, MarkerType, MiniMap, Position, ReactFlow, ReactFlowProvider, useEdgesState, useNodesState, useReactFlow,
   type Connection, type Edge as FlowEdge, type Node as FlowNode, type NodeProps
 } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
+import { api, chooseFolder } from '../api';
+import type { AgentAccounts } from '../ChatStatus';
+import { efforts } from '../chat-model';
+import { agentNames } from '../Editor';
+import { errorText } from '../errors';
 import { Icon, IconButton, type IconName } from '../Icon';
+import { EffortSelect, fitEffort, ModelSelect } from '../ModelSelect';
 import { Dropdown, Modal } from '../views';
-import { KIND_ICON, STATUS_LABEL, type AssignOp, type Command, type CondItem, type Condition, type NodeRun, type RunStatus, type WfEdge, type WfNode, type WfType, type Workflow } from './store';
+import {
+  CHANNEL_LABEL, PRIORITY, schedCall, STATUS_LABEL, useScheduler,
+  type AssignOp, type CondItem, type Condition, type DraftChannel, type NodeRun, type RunStatus, type SchedAgent, type Scope, type WfEdge, type WfNode, type WfType, type Workflow
+} from './store';
 
-// ---- what each node is ----
-const TYPES: { type: WfType; label: string; icon: IconName; hint: string }[] = [
-  { type: 'command', label: 'Command', icon: 'play', hint: '다른 Command를 실행하고 끝나기를 기다립니다' },
-  { type: 'wait', label: '대기', icon: 'clock', hint: '시간, 시각, 조건을 기다립니다' },
-  { type: 'branch', label: '분기', icon: 'branch', hint: '조건에 맞는 갈래로 갑니다' },
-  { type: 'parallel', label: '병렬', icon: 'splitV', hint: '나가는 연결을 모두 동시에 실행합니다' },
-  { type: 'join', label: '합류', icon: 'merge', hint: '여러 갈래를 기다렸다가 이어 갑니다' },
-  { type: 'notify', label: '알림', icon: 'bell', hint: 'OS 알림(과 폰 알림)을 보냅니다' },
-  { type: 'set', label: '값 설정', icon: 'tag', hint: '변수에 값을 넣거나 더합니다' },
-  { type: 'confirm', label: '확인', icon: 'shield', hint: '사람이 승인하거나 건너뛸 때까지 기다립니다' },
-  { type: 'check', label: '도구 점검', icon: 'tool', hint: 'AI를 돌리기 전에 MCP 서버의 도구가 있는지 확인합니다' },
-  { type: 'end', label: '완료', icon: 'check', hint: '성공이나 실패로 끝냅니다' },
-  { type: 'failure', label: '실패 처리', icon: 'alert', hint: '어느 단계든 실패하면 여기서 이어 갑니다' },
-  { type: 'finally', label: '마무리', icon: 'archive', hint: '성공, 실패, 중지 뒤에 마지막으로 실행합니다' }
-];
-const META: Record<WfType, { label: string; icon: IconName }> = { start: { label: '시작', icon: 'play' }, ...Object.fromEntries(TYPES.map(item => [item.type, item])) } as Record<WfType, { label: string; icon: IconName }>;
-const ENTRIES: WfType[] = ['start', 'failure', 'finally'];
+// ---- what each node is (the palette's groups) ----
+type Meta = { label: string; icon: IconName; hint: string; group: '이벤트' | '동작' | '제어' | 'AI' | '이슈' };
+const META: Record<WfType, Meta> = {
+  start: { label: '시작', icon: 'play', hint: '어떤 방법으로 시작해도 여기서 출발합니다', group: '이벤트' },
+  failure: { label: '실패하면', icon: 'alert', hint: '어느 노드에서든 오류가 나면 여기서 다시 시작합니다', group: '이벤트' },
+  ai: { label: 'AI 지시', icon: 'bot', hint: 'AI 에이전트에게 지시하고 답을 기다립니다', group: '동작' },
+  shell: { label: '셸 실행', icon: 'terminal', hint: '명령이나 스크립트를 실행합니다', group: '동작' },
+  ade: { label: 'ADE 조작', icon: 'tool', hint: 'MCP 도구 하나를 부릅니다', group: '동작' },
+  branch: { label: '분기', icon: 'branch', hint: '조건에 맞는 갈래로 갑니다', group: '제어' },
+  loop: { label: '반복', icon: 'refresh', hint: '목록 각각, n번, 조건이 참인 동안 반복합니다', group: '제어' },
+  wait: { label: '기다림', icon: 'clock', hint: '시간, 시각, 조건을 기다립니다', group: '제어' },
+  ask: { label: '묻기', icon: 'info', hint: '실행을 멈추고 사람의 답을 기다립니다', group: '제어' },
+  notify: { label: '알림', icon: 'bell', hint: 'OS와 폰에 알립니다', group: '제어' },
+  set: { label: '값 저장', icon: 'tag', hint: '변수에 값을 넣거나 더합니다', group: '제어' },
+  join: { label: '합류', icon: 'merge', hint: '여러 갈래를 기다렸다가 이어 갑니다', group: '제어' },
+  finish: { label: '완료', icon: 'check', hint: '성공이나 실패로 끝냅니다', group: '제어' },
+  session: { label: 'AI 세션 열기', icon: 'chat', hint: '태그를 단 AI 대화를 엽니다', group: 'AI' },
+  'issue.find': { label: '이슈 찾기', icon: 'search', hint: 'DB에서 이슈를 찾습니다', group: '이슈' },
+  'issue.save': { label: '이슈 저장', icon: 'save', hint: '이슈를 만들거나 고칩니다', group: '이슈' },
+  'issue.remove': { label: '이슈 지우기', icon: 'trash', hint: '이슈를 지웁니다', group: '이슈' },
+  'issue.note': { label: '이슈 기록', icon: 'edit', hint: '이슈 기록에 한 줄 남깁니다', group: '이슈' },
+  'issue.ask': { label: '이슈 질문', icon: 'info', hint: '이슈에 질문을 답니다', group: '이슈' },
+  'issue.draft': { label: '초안 넣기', icon: 'send', hint: '이슈에 회신 초안을 넣습니다', group: '이슈' }
+};
+const GROUPS: Meta['group'][] = ['이벤트', '동작', '제어', 'AI', '이슈'];
+const ENTRIES: WfType[] = ['start', 'failure'];
+const WORKING: WfType[] = ['ai', 'shell', 'ade', 'session', 'issue.find', 'issue.save', 'issue.remove', 'issue.note', 'issue.ask', 'issue.draft'];
+const NAMED: WfType[] = [...WORKING, 'ask'];
 export function handlesOf(node: WfNode): string[] {
-  if (node.type === 'end') return [];
-  if (node.type === 'command' || node.type === 'check' || (node.type === 'wait' && node.mode === 'condition')) return ['ok', 'fail'];
-  if (node.type === 'confirm') return ['approve', 'skip'];
-  if (node.type === 'wait') return ['ok'];
+  if (node.type === 'finish') return [];
   if (node.type === 'branch') return [...(node.branches ?? []).map(item => item.id), 'else'];
+  if (node.type === 'loop') return ['body', 'done'];
+  if (node.type === 'wait') return node.mode === 'condition' ? ['out', 'timeout'] : ['out'];
+  if (node.type === 'ask') return [...(node.options ?? []).map(item => item.id), ...(node.input ? ['text'] : []), ...(node.timeoutSec ? ['timeout'] : [])];
   return ['out'];
 }
-const handleLabel = (node: WfNode, handle: string) => handle === 'approve' ? '승인' : handle === 'skip' ? '건너뜀' : node.type === 'check' && handle === 'ok' ? '있음' : node.type === 'check' && handle === 'fail' ? '없음' : handle === 'ok' ? (node.type === 'wait' ? '다음' : '성공') : handle === 'fail' ? (node.type === 'wait' ? '제한 시간' : '실패') : handle === 'else' ? '그 외' : handle === 'out' ? '' : node.branches?.find(item => item.id === handle)?.label ?? handle;
-const SUBJECTS: { value: string; label: string }[] = [
-  { value: 'step.status', label: '단계 결과' }, { value: 'step.exit', label: '종료 코드' }, { value: 'step.output', label: '출력' }, { value: 'step.answer', label: 'AI 마지막 답' },
-  { value: 'step.json', label: '출력 JSON 값' }, { value: 'var', label: '변수' }, { value: 'service.on', label: '지속 실행 켜짐' }, { value: 'port.open', label: '포트 열림' },
-  { value: 'file.exists', label: '파일 있음' }, { value: 'time', label: '현재 시각' }, { value: 'weekday', label: '요일' }
+const handleLabel = (node: WfNode, handle: string) => handle === 'out' ? '' : handle === 'else' ? '그 외' : handle === 'body' ? '한 번' : handle === 'done' ? '끝' : handle === 'timeout' ? '시간 초과' : handle === 'text' ? '직접 입력'
+  : node.branches?.find(item => item.id === handle)?.label ?? node.options?.find(item => item.id === handle)?.label ?? handle;
+const SUBJECTS = [
+  { value: 'node.status', label: '노드 결과' }, { value: 'node.exit', label: '종료 코드' }, { value: 'node.output', label: '출력' }, { value: 'node.answer', label: 'AI 마지막 답' },
+  { value: 'node.json', label: '출력 JSON 값' }, { value: 'var', label: '변수' }, { value: 'text', label: '값(템플릿)' }, { value: 'proc.on', label: '켜 둔 프로세스' },
+  { value: 'port.open', label: '포트 열림' }, { value: 'file.exists', label: '파일 있음' }, { value: 'time', label: '현재 시각' }, { value: 'weekday', label: '요일' }
 ];
 const OPS = [{ value: 'eq', label: '같음' }, { value: 'ne', label: '다름' }, { value: 'contains', label: '포함' }, { value: 'regex', label: '정규식' }, { value: 'gt', label: '보다 큼' }, { value: 'gte', label: '이상' }, { value: 'lt', label: '보다 작음' }, { value: 'lte', label: '이하' }, { value: 'in', label: '다음 중 하나' }];
-const YES_NO = ['service.on', 'port.open', 'file.exists'];
-const STEP_STATUSES: RunStatus[] = ['done', 'failed', 'timeout', 'stopped', 'skipped'];
-
+const YES_NO = ['proc.on', 'port.open', 'file.exists'];
+const NODE_STATUSES = ['done', 'failed'];
 const OP_MARK: Record<AssignOp, string> = { set: '=', add: '+=', append: '목록에 넣기', remove: '목록에서 빼기' };
-function summary(node: WfNode, commands: Map<string, Command>) {
+const SHELLS = [{ value: '', label: '자동' }, { value: 'bash', label: 'bash' }, { value: 'zsh', label: 'zsh' }, { value: 'sh', label: 'sh' }, { value: 'pwsh', label: 'PowerShell 7' }, { value: 'powershell', label: 'Windows PowerShell' }, { value: 'cmd', label: 'cmd' }];
+
+type Lookups = { dbs: Map<string, string> };
+function summary(node: WfNode, look: Lookups) {
+  const db = node.db ? look.dbs.get(node.db) ?? 'DB 없음' : '';
   switch (node.type) {
-    case 'command': { const target = commands.get(node.commandId ?? ''); return target ? `${target.name}${target.kind === 'service' ? (node.action === 'off' ? ' 끄기' : ' 켜기') : ''}${node.retry?.count ? `, 재시도 ${node.retry.count}회` : ''}` : 'Command를 고르세요'; }
-    case 'wait': return node.mode === 'until' ? `${node.at ?? '--:--'}까지` : node.mode === 'condition' ? `조건이 맞을 때까지, ${node.intervalSec ?? 10}초마다` : `${node.delaySec ?? 60}초`;
+    case 'ai': return node.target === 'new' ? `새 세션, ${agentNames[node.agent ?? 'claude']}` : `세션 ${node.tag ?? ''}`;
+    case 'session': return `${node.tag ?? ''}, ${agentNames[node.agent ?? 'claude']}${node.keep ? ', 이어 쓰기' : ''}`;
+    case 'shell': return (node.script ?? '').split('\n')[0].slice(0, 40) + (node.keep ? ' (켜 두기)' : '');
+    case 'ade': return `${node.server ?? ''} ${node.tool ?? ''}`;
+    case 'loop': return node.mode === 'count' ? `${node.count ?? ''}번` : node.mode === 'while' ? '조건이 참인 동안' : '목록 각각';
+    case 'wait': return node.mode === 'until' ? `${node.at ?? '--:--'}까지` : node.mode === 'condition' ? '조건이 맞을 때까지' : `${node.delaySec ?? 60}초`;
+    case 'ask': case 'notify': return node.text ?? '';
     case 'join': return node.mode === 'any' ? '하나가 오면' : '모두 오면';
-    case 'notify': return node.text ?? '';
     case 'set': return (node.assign ?? []).map(item => `${item.var} ${OP_MARK[item.op] ?? '='} ${item.value}`).join(', ');
-    case 'end': return node.status === 'failure' ? '실패로 끝냄' : '성공으로 끝냄';
-    case 'confirm': return node.text ?? '';
-    case 'check': return `${node.server ?? ''}: ${(node.tools ?? []).join(', ') || '서버만 확인'}`;
+    case 'finish': return node.status === 'failure' ? '실패로 끝냄' : '성공으로 끝냄';
+    case 'issue.draft': return `${db}, ${CHANNEL_LABEL[node.channel ?? 'other']}`;
+    case 'issue.find': case 'issue.save': case 'issue.remove': case 'issue.note': case 'issue.ask': return db;
     default: return '';
   }
 }
+const nodeTitle = (node: WfNode) => node.label || node.name || META[node.type].label;
 
 // ---- the canvas ----
 type Data = { node: WfNode; run?: NodeRun };
 type FlowNodeT = FlowNode<Data, 'wf'>;
-const Lookup = createContext<{ commands: Map<string, Command>; readOnly: boolean }>({ commands: new Map(), readOnly: true });
-const RUN_TONE: Record<string, string> = { waiting: 'warn', running: 'work', done: 'done', failed: 'fail', stopped: 'rest', timeout: 'fail' };
-
+const Lookup = createContext<Lookups & { readOnly: boolean }>({ dbs: new Map(), readOnly: true });
+const RUN_TONE: Record<string, string> = { running: 'work', done: 'done', failed: 'fail', stopped: 'rest', timeout: 'fail', skipped: 'rest' };
 function NodeView({ data, selected }: NodeProps<FlowNodeT>) {
-  const { commands, readOnly } = useContext(Lookup), { node, run } = data, meta = META[node.type];
-  const target = node.type === 'command' ? commands.get(node.commandId ?? '') : undefined;
-  const handles = handlesOf(node), text = summary(node, commands), waiting = Boolean(run?.waiting);
+  const look = useContext(Lookup), { node, run } = data, meta = META[node.type];
+  const handles = handlesOf(node), text = summary(node, look), waiting = Boolean(run?.waiting);
   return <div className="wf-node" data-type={node.type} data-tone={waiting ? 'warn' : run?.status ? RUN_TONE[run.status] : undefined} data-selected={selected || undefined}>
-    {!ENTRIES.includes(node.type) && <Handle type="target" position={Position.Left} isConnectable={!readOnly} />}
-    <div className="wf-node-head"><Icon name={target ? (target.icon || KIND_ICON[target.kind]) as IconName : meta.icon} size={13} /><b>{node.label || (node.type === 'command' ? node.name : meta.label)}</b></div>
+    {!ENTRIES.includes(node.type) && <Handle type="target" position={Position.Left} isConnectable={!look.readOnly} />}
+    <div className="wf-node-head"><Icon name={meta.icon} size={13} /><b>{nodeTitle(node)}</b></div>
     {text && <small className="wf-node-text">{text}</small>}
     {run?.status && <small className="wf-node-run">{waiting ? '답을 기다리는 중' : STATUS_LABEL[run.status as RunStatus] ?? run.status}{(run.count ?? 0) > 1 ? `, ${run.count}회` : ''}{(run.attempts ?? 0) > 1 ? `, 시도 ${run.attempts}` : ''}</small>}
-    {handles.length === 1 && handles[0] === 'out' ? <Handle type="source" id="out" position={Position.Right} isConnectable={!readOnly} />
-      : handles.length > 0 && <div className="wf-outs">{handles.map(handle => <div key={handle} className="wf-out" data-handle={handle}><span>{handleLabel(node, handle)}</span><Handle type="source" id={handle} position={Position.Right} isConnectable={!readOnly} /></div>)}</div>}
+    {handles.length === 1 && handles[0] === 'out' ? <Handle type="source" id="out" position={Position.Right} isConnectable={!look.readOnly} />
+      : handles.length > 0 && <div className="wf-outs">{handles.map(handle => <div key={handle} className="wf-out" data-handle={handle}><span>{handleLabel(node, handle)}</span><Handle type="source" id={handle} position={Position.Right} isConnectable={!look.readOnly} /></div>)}</div>}
   </div>;
 }
 const NODE_TYPES = { wf: NodeView };
-
-const edgeOf = (edge: WfEdge): FlowEdge => ({ id: edge.id, source: edge.from, sourceHandle: edge.handle, target: edge.to, data: { max: edge.max }, label: edge.max ? `최대 ${edge.max}회` : undefined, className: `wf-edge wf-edge-${edge.handle === 'fail' ? 'fail' : 'ok'}`, markerEnd: { type: MarkerType.ArrowClosed } });
+const edgeOf = (edge: WfEdge): FlowEdge => ({ id: edge.id, source: edge.from, sourceHandle: edge.handle, target: edge.to, data: { max: edge.max }, label: edge.max ? `최대 ${edge.max}회` : undefined, className: `wf-edge wf-edge-${edge.handle === 'timeout' ? 'fail' : 'ok'}`, markerEnd: { type: MarkerType.ArrowClosed } });
 const nodeOf = (node: WfNode, run?: NodeRun): FlowNodeT => ({ id: node.id, type: 'wf', position: { x: node.x, y: node.y }, data: { node, ...(run && { run }) }, deletable: node.type !== 'start' });
-function toWorkflow(nodes: FlowNodeT[], edges: FlowEdge[], rest: Pick<Workflow, 'vars' | 'timeoutSec'>): Workflow {
-  return {
-    ...rest,
-    nodes: nodes.map(item => ({ ...item.data.node, x: Math.round(item.position.x), y: Math.round(item.position.y) })),
-    edges: edges.map(item => ({ id: item.id, from: item.source, handle: item.sourceHandle ?? 'out', to: item.target, ...((item.data as { max?: number } | undefined)?.max && { max: (item.data as { max: number }).max }) }))
-  };
-}
+const graphOf = (nodes: FlowNodeT[], edges: FlowEdge[]) => ({
+  nodes: nodes.map(item => ({ ...item.data.node, x: Math.round(item.position.x), y: Math.round(item.position.y) })),
+  edges: edges.map(item => ({ id: item.id, from: item.source, handle: item.sourceHandle ?? 'out', to: item.target, ...((item.data as { max?: number } | undefined)?.max && { max: (item.data as { max: number }).max }) }))
+});
+const useLookups = (readOnly: boolean) => {
+  const dbs = useScheduler(false).state?.dbs ?? [];
+  return useMemo(() => ({ dbs: new Map(dbs.map(item => [item.id, item.name])), readOnly }), [dbs, readOnly]);
+};
 
-// A canvas fits its graph once, when it first measures its box. In a dialog that is still opening that box is 0 wide (or not yet its own
-// size) and the graph stays tiny in a corner or runs off the edges, so a canvas waits until its box has a size. A box that already has a size
-// when the effect runs is measured immediately: a resize observer can miss that first size, and the graph then stays blank.
+// A canvas fits its graph once, when it first has a size (a dialog that is still opening is 0 wide).
 function useSized() {
   const box = useRef<HTMLDivElement>(null), [sized, setSized] = useState(false);
   useEffect(() => {
@@ -107,178 +132,316 @@ function useSized() {
   return [box, sized] as const;
 }
 
-// The graph as it is, with a run's node states on it. `fill` takes the height its tab leaves, with zoom controls, so a wide flow is not a short strip.
-export function WorkflowGraph({ workflow, run, commands, height = 300, fill = false }: { workflow: Workflow; run?: Record<string, NodeRun>; commands: Command[]; height?: number; fill?: boolean }) {
-  const lookup = useMemo(() => ({ commands: new Map(commands.map(item => [item.id, item])), readOnly: true }), [commands]);
+// The graph as it is, with a run's node states on it. `fill` takes the height its tab leaves, with zoom controls. `onPick`: a node clicked.
+export function WorkflowGraph({ workflow, run, height = 300, fill = false, onPick }: { workflow: Pick<Workflow, 'nodes' | 'edges'>; run?: Record<string, NodeRun>; height?: number; fill?: boolean; onPick?(nodeId: string): void }) {
+  const lookup = useLookups(true);
   const nodes = useMemo(() => workflow.nodes.map(node => nodeOf(node, run?.[node.id])), [workflow, run]), edges = useMemo(() => workflow.edges.map(edgeOf), [workflow]);
   const [box, sized] = useSized();
   return <Lookup.Provider value={lookup}><div className={`wf-graph${fill ? ' fill' : ''}`} style={fill ? undefined : { height }} ref={box}>
-    {sized && <ReactFlow nodes={nodes} edges={edges} nodeTypes={NODE_TYPES} fitView fitViewOptions={{ padding: '8%', maxZoom: 1 }} nodesDraggable={false} nodesConnectable={false} elementsSelectable={false} proOptions={{ hideAttribution: true }} minZoom={0.2}>
+    {sized && <ReactFlow nodes={nodes} edges={edges} nodeTypes={NODE_TYPES} fitView fitViewOptions={{ padding: '8%', maxZoom: 1 }} nodesDraggable={false} nodesConnectable={false} elementsSelectable={Boolean(onPick)}
+      onNodeClick={onPick ? (_, node) => onPick(node.id) : undefined} proOptions={{ hideAttribution: true }} minZoom={0.2}>
       <Background gap={16} size={1} />
       {fill && <Controls showInteractive={false} />}
     </ReactFlow>}
   </div></Lookup.Provider>;
 }
 
-// What the server accepts but is likely a slip: nodes no entry reaches (they never run), and conditions with nothing to check.
+// What the server accepts but is likely a slip: nodes neither event reaches, conditions with nothing to check.
 const emptyCondition = (condition?: Condition): boolean => !condition || !condition.items.length || condition.items.every(item => 'items' in item && emptyCondition(item));
-export function workflowWarnings(flow: Workflow): string[] {
+export function workflowWarnings(flow: Pick<Workflow, 'nodes' | 'edges'>): string[] {
   const reached = new Set<string>(), queue = flow.nodes.filter(node => ENTRIES.includes(node.type)).map(node => node.id);
   while (queue.length) { const id = queue.pop()!; if (reached.has(id)) continue; reached.add(id); for (const edge of flow.edges) if (edge.from === id) queue.push(edge.to); }
-  const name = (node: WfNode) => `"${node.label || (node.type === 'command' ? node.name : META[node.type].label)}"`;
-  const out: string[] = [];
+  const name = (node: WfNode) => `"${nodeTitle(node)}"`, out: string[] = [];
   const lone = flow.nodes.filter(node => !reached.has(node.id));
   if (lone.length) out.push(`${lone.map(name).join(', ')} 노드는 시작에서 이어지지 않아 실행되지 않습니다.`);
-  const empty = flow.nodes.filter(node => (node.type === 'wait' && node.mode === 'condition' && emptyCondition(node.condition)) || (node.type === 'branch' && node.branches?.some(branch => emptyCondition(branch.condition))));
+  const empty = flow.nodes.filter(node => ((node.type === 'wait' || node.type === 'loop') && node.mode === (node.type === 'wait' ? 'condition' : 'while') && emptyCondition(node.condition)) || (node.type === 'branch' && node.branches?.some(branch => emptyCondition(branch.condition))));
   if (empty.length) out.push(`${empty.map(name).join(', ')} 노드의 조건이 비어 있습니다.`);
   return out;
 }
 
-// ---- conditions, as a form ----
-function ConditionEditor({ value, onChange, steps, commands, callable, depth = 0 }: { value: Condition; onChange(value: Condition): void; steps: string[]; commands: Command[]; callable?: ReadonlySet<string>; depth?: number }) {
+// ---- small form parts ----
+function Field({ label, children, hint }: { label: string; children: ReactNode; hint?: ReactNode }) { return <label className="wf-field"><span>{label}</span>{children}{hint && <small className="wf-hint">{hint}</small>}</label>; }
+function NumberField({ label, value, onChange, min = 0, max }: { label: string; value: number | undefined; onChange(value: number): void; min?: number; max: number }) {
+  return <Field label={label}><input type="number" aria-label={label} min={min} max={max} value={value ?? ''} onChange={event => onChange(Math.min(max, Math.max(min, Number(event.target.value) || 0)))} /></Field>;
+}
+const Text = ({ label, value, onChange, placeholder, max = 300 }: { label: string; value?: string; onChange(value: string): void; placeholder?: string; max?: number }) =>
+  <Field label={label}><input type="text" aria-label={label} maxLength={max} value={value ?? ''} placeholder={placeholder} onChange={event => onChange(event.target.value)} /></Field>;
+const Area = ({ label, value, onChange, placeholder, rows = 4, code = false, hint }: { label: string; value?: string; onChange(value: string): void; placeholder?: string; rows?: number; code?: boolean; hint?: ReactNode }) =>
+  <Field label={label} hint={hint}><textarea aria-label={label} rows={rows} className={code ? 'sched-code' : undefined} spellCheck={!code} value={value ?? ''} placeholder={placeholder} onChange={event => onChange(event.target.value)} /></Field>;
+const Check = ({ label, checked, onChange }: { label: string; checked: boolean; onChange(value: boolean): void }) => <label className="wf-check"><input type="checkbox" checked={checked} onChange={event => onChange(event.target.checked)} />{label}</label>;
+function FolderField({ label, value, onChange, placeholder }: { label: string; value?: string; onChange(value: string): void; placeholder: string }) {
+  return <Field label={label}><span className="sched-folder">
+    <input type="text" aria-label={label} value={value ?? ''} placeholder={placeholder} spellCheck={false} onChange={event => onChange(event.target.value)} />
+    <IconButton icon="folderOpen" label={`${label} 고르기`} onClick={() => void chooseFolder(label, value ?? '').then(path => { if (path) onChange(path); })} />
+  </span></Field>;
+}
+const envText = (env: Record<string, string> = {}) => Object.entries(env).map(([key, value]) => `${key}=${value}`).join('\n');
+const envOf = (text: string) => Object.fromEntries(text.split('\n').map(line => [line.slice(0, line.indexOf('=')).trim(), line.slice(line.indexOf('=') + 1)]).filter(([key]) => key));
+
+// ---- conditions ----
+type Names = { nodes: string[]; procs: string[] };
+function ConditionEditor({ value, onChange, names, depth = 0 }: { value: Condition; onChange(value: Condition): void; names: Names; depth?: number }) {
   const put = (index: number, item: CondItem | Condition) => onChange({ ...value, items: value.items.map((entry, at) => at === index ? item : entry) });
   const drop = (index: number) => onChange({ ...value, items: value.items.filter((_, at) => at !== index) });
   return <div className="wf-cond" data-depth={depth}>
-    <div className="wf-cond-mode">
-      <div className="sched-presets" role="group" aria-label="조건 묶음 방식">{(['and', 'or'] as const).map(mode => <button key={mode} type="button" aria-pressed={value.mode === mode} onClick={() => onChange({ ...value, mode })}>{mode === 'and' ? '모두 맞으면' : '하나라도 맞으면'}</button>)}</div>
-    </div>
+    <div className="wf-cond-mode"><div className="sched-presets" role="group" aria-label="조건 묶음 방식">{(['and', 'or'] as const).map(mode => <button key={mode} type="button" aria-pressed={value.mode === mode} onClick={() => onChange({ ...value, mode })}>{mode === 'and' ? '모두 맞으면' : '하나라도 맞으면'}</button>)}</div></div>
     {value.items.map((item, index) => 'items' in item
-      ? <div key={index} className="wf-cond-group"><ConditionEditor value={item} onChange={next => put(index, next)} steps={steps} commands={commands} callable={callable} depth={depth + 1} /><IconButton icon="trash" label="묶음 빼기" onClick={() => drop(index)} /></div>
-      : <CondRow key={index} item={item} onChange={next => put(index, next)} onRemove={() => drop(index)} steps={steps} commands={commands} callable={callable} />)}
+      ? <div key={index} className="wf-cond-group"><ConditionEditor value={item} onChange={next => put(index, next)} names={names} depth={depth + 1} /><IconButton icon="trash" label="묶음 빼기" onClick={() => drop(index)} /></div>
+      : <CondRow key={index} item={item} onChange={next => put(index, next)} onRemove={() => drop(index)} names={names} />)}
     <div className="wf-cond-add">
-      <button type="button" className="set-btn" onClick={() => onChange({ ...value, items: [...value.items, { subject: steps.length ? 'step.status' : 'var', op: 'eq', ...(steps.length ? { step: steps[steps.length - 1], value: 'done' } : { var: '', value: '' }) }] })}><Icon name="plus" size={13} />조건</button>
+      <button type="button" className="set-btn" onClick={() => onChange({ ...value, items: [...value.items, names.nodes.length ? { subject: 'node.status', op: 'eq', node: names.nodes[names.nodes.length - 1], value: 'done' } : { subject: 'text', op: 'eq', text: '', value: '' }] })}><Icon name="plus" size={13} />조건</button>
       {depth < 2 && <button type="button" className="set-btn" onClick={() => onChange({ ...value, items: [...value.items, { mode: value.mode === 'and' ? 'or' : 'and', items: [] }] })}><Icon name="plus" size={13} />묶음</button>}
     </div>
   </div>;
 }
-function CondRow({ item, onChange, onRemove, steps, commands, callable }: { item: CondItem; onChange(item: CondItem): void; onRemove(): void; steps: string[]; commands: Command[]; callable?: ReadonlySet<string> }) {
-  const set = (change: Partial<CondItem>) => onChange({ ...item, ...change });
-  const yesNo = YES_NO.includes(item.subject);
+function CondRow({ item, onChange, onRemove, names }: { item: CondItem; onChange(item: CondItem): void; onRemove(): void; names: Names }) {
+  const set = (change: Partial<CondItem>) => onChange({ ...item, ...change }), yesNo = YES_NO.includes(item.subject);
   const subject = (next: string) => {
     const base: CondItem = { subject: next, op: YES_NO.includes(next) ? 'true' : 'eq' };
-    if (next.startsWith('step.')) base.step = item.step ?? steps[steps.length - 1] ?? '';
-    if (next === 'step.status') base.value = 'done';
+    if (next.startsWith('node.')) base.node = item.node ?? names.nodes[names.nodes.length - 1] ?? '';
+    if (next === 'proc.on') base.node = names.procs[0] ?? '';
+    if (next === 'node.status') base.value = 'done';
     if (next === 'port.open') { base.port = 22; base.host = '127.0.0.1'; }
     if (next === 'time') base.value = '09:00';
+    if (next === 'text') base.text = '';
     onChange(base);
   };
+  const pick = (list: string[]) => <Dropdown label="노드" value={item.node ?? ''} options={list.length ? list.map(name => ({ value: name, label: name })) : [{ value: '', label: '이름 붙은 노드 없음' }]} onChange={node => set({ node })} />;
   return <div className="wf-cond-row">
     <Dropdown label="조건 대상" value={item.subject} options={SUBJECTS} onChange={subject} />
-    {item.subject.startsWith('step.') && <Dropdown label="단계" value={item.step ?? ''} options={steps.length ? steps.map(name => ({ value: name, label: name })) : [{ value: '', label: '단계 없음' }]} onChange={step => set({ step })} />}
-    {item.subject === 'step.json' && <input type="text" aria-label="JSON 경로" placeholder="data.items[0].id" value={item.path ?? ''} onChange={event => set({ path: event.target.value })} />}
+    {item.subject.startsWith('node.') && pick(names.nodes)}
+    {item.subject === 'proc.on' && pick(names.procs)}
+    {item.subject === 'node.json' && <input type="text" aria-label="JSON 경로" placeholder="data.items[0].id" value={item.path ?? ''} onChange={event => set({ path: event.target.value })} />}
     {item.subject === 'var' && <input type="text" aria-label="변수 이름" placeholder="변수 또는 state.이름" value={item.var ?? ''} onChange={event => set({ var: event.target.value })} />}
-    {item.subject === 'service.on' && <Dropdown label="지속 실행" value={item.commandId ?? ''} options={[{ value: '', label: '고르세요' }, ...commands.filter(command => command.kind === 'service' && (!callable || callable.has(command.id) || command.id === item.commandId)).map(command => ({ value: command.id, label: command.name }))]} onChange={commandId => set({ commandId })} />}
+    {item.subject === 'text' && <input type="text" aria-label="읽을 값" placeholder="${issue.status}" value={item.text ?? ''} onChange={event => set({ text: event.target.value })} />}
     {item.subject === 'port.open' && <><input type="text" aria-label="호스트" className="wf-short" value={item.host ?? '127.0.0.1'} onChange={event => set({ host: event.target.value })} /><input type="number" aria-label="포트" className="wf-short" min={1} max={65535} value={item.port ?? ''} onChange={event => set({ port: Number(event.target.value) })} /></>}
     {item.subject === 'file.exists' && <input type="text" aria-label="파일 경로" placeholder="/절대/경로" value={item.file ?? ''} onChange={event => set({ file: event.target.value })} />}
     {yesNo ? <Dropdown label="비교" value={item.op} options={[{ value: 'true', label: '예' }, { value: 'false', label: '아니오' }]} onChange={op => set({ op })} />
       : <Dropdown label="비교" value={item.op} options={item.subject === 'time' ? OPS.filter(op => ['eq', 'ne', 'gt', 'gte', 'lt', 'lte'].includes(op.value)) : OPS} onChange={op => set({ op })} />}
-    {!yesNo && (item.subject === 'step.status' && (item.op === 'eq' || item.op === 'ne')
-      ? <Dropdown label="결과" value={item.value ?? 'done'} options={STEP_STATUSES.map(status => ({ value: status, label: STATUS_LABEL[status] }))} onChange={value => set({ value })} />
+    {!yesNo && (item.subject === 'node.status' && (item.op === 'eq' || item.op === 'ne')
+      ? <Dropdown label="결과" value={item.value ?? 'done'} options={NODE_STATUSES.map(status => ({ value: status, label: STATUS_LABEL[status as RunStatus] }))} onChange={value => set({ value })} />
       : item.subject === 'time' ? <input type="time" aria-label="시각" value={item.value ?? ''} onChange={event => set({ value: event.target.value })} />
       : <input type="text" aria-label="값" placeholder={item.subject === 'weekday' ? '1,2,3,4,5 (0은 일요일)' : '값'} value={item.value ?? ''} onChange={event => set({ value: event.target.value })} />)}
     <IconButton icon="x" label="조건 빼기" onClick={onRemove} />
   </div>;
 }
 
-// ---- the picked node's form ----
-const STEP_NAME = /^[A-Za-z][A-Za-z0-9_]{0,39}$/;
-function Field({ label, children }: { label: string; children: ReactNode }) { return <label className="wf-field"><span>{label}</span>{children}</label>; }
-function NumberField({ label, value, onChange, min = 0, max }: { label: string; value: number | undefined; onChange(value: number): void; min?: number; max: number }) {
-  return <Field label={label}><input type="number" aria-label={label} min={min} max={max} value={value ?? ''} onChange={event => onChange(Math.min(max, Math.max(min, Number(event.target.value) || 0)))} /></Field>;
+// ---- the AI a node opens ----
+function useTools(root: string) {
+  const [servers, setServers] = useState<{ server: string; tools: { name: string; description: string }[] }[]>([]);
+  useEffect(() => { let live = true; void api<{ servers: typeof servers }>('sched/tools', { root }).then(answer => { if (live) setServers(answer.servers); }, () => {}); return () => { live = false; }; }, [root]);
+  return servers;
 }
-function NodeForm({ node, onChange, steps, commands, callable, self }: { node: WfNode; onChange(node: WfNode): void; steps: string[]; commands: Command[]; callable?: ReadonlySet<string>; self?: string }) {
+function AiSpec({ node, set, global }: { node: WfNode; set(change: Partial<WfNode>): void; global: boolean }) {
+  const [accounts, setAccounts] = useState<AgentAccounts | null>(null);
+  useEffect(() => { void api<AgentAccounts>('agent-accounts/status').then(setAccounts, () => setAccounts(null)); }, []);
+  const agent = (node.agent ?? 'claude') as SchedAgent, list = accounts?.agents[agent]?.accounts ?? [];
+  const modes = [{ value: 'plan', label: '계획' }, ...(agent === 'cursor' ? [{ value: 'ask', label: '질문' }] : []), { value: 'auto', label: '자동' }, { value: 'bypass', label: 'Bypass' }];
+  return <>
+    <Field label="AI 에이전트"><Dropdown label="AI 에이전트" value={agent} options={(['claude', 'codex', 'cursor'] as SchedAgent[]).map(item => ({ value: item, label: agentNames[item], icon: item }))} onChange={next => set({ agent: next as SchedAgent, model: '', effort: next === 'cursor' ? '' : node.effort, mode: node.mode === 'ask' && next !== 'cursor' ? 'auto' : node.mode, account: '' })} /></Field>
+    <Field label="모델"><ModelSelect agent={agent} call={api} defaultLabel="기본 모델" value={node.model ?? ''} onChange={(model, models) => set({ model, effort: fitEffort(agent, models, model, node.effort ?? '', efforts, '') })} /></Field>
+    {agent !== 'cursor' && <Field label="Effort"><EffortSelect agent={agent} call={api} model={node.model ?? ''} only={efforts} defaultLabel="기본" value={node.effort ?? ''} onChange={effort => set({ effort })} /></Field>}
+    <Field label="권한 모드"><Dropdown label="권한 모드" value={node.mode ?? 'auto'} options={modes} onChange={mode => set({ mode })} /></Field>
+    <Field label="계정"><Dropdown label="계정" value={node.account ?? ''} options={[{ value: '', label: '기본 계정' }, ...list.map(account => ({ value: account.id, label: account.label || account.id }))]} onChange={account => set({ account })} /></Field>
+    <FolderField label="작업 폴더" value={node.folder} placeholder={global ? '필수: 폴더를 고르세요' : '비우면 프로젝트 폴더'} onChange={folder => set({ folder })} />
+    <Check label="워크트리에서 실행" checked={node.worktree === true} onChange={worktree => set({ worktree })} />
+  </>;
+}
+
+// ---- the picked node's form ----
+const NAME = /^[A-Za-z][A-Za-z0-9_]{0,39}$/;
+type FormProps = { node: WfNode; onChange(node: WfNode): void; names: Names; tags: string[]; global: boolean; root: string };
+function NodeForm({ node, onChange, names, tags, global, root }: FormProps) {
   const set = (change: Partial<WfNode>) => onChange({ ...node, ...change });
-  const target = commands.find(item => item.id === node.commandId);
+  const dbs = useScheduler(false).state?.dbs ?? [], servers = useTools(root);
+  const dbPick = <Field label="이슈 DB"><Dropdown label="이슈 DB" value={node.db ?? ''} options={[{ value: '', label: dbs.length ? '고르세요' : '이슈 DB가 없습니다' }, ...dbs.map(db => ({ value: db.id, label: db.name }))]} onChange={db => set({ db })} /></Field>;
+  const issuePick = <Text label="이슈" value={node.issue} placeholder="${issue.id}" onChange={issue => set({ issue })} />;
   return <div className="wf-form">
-    <Field label="표시 이름"><input type="text" aria-label="표시 이름" maxLength={60} value={node.label} placeholder={node.type === 'command' ? node.name : META[node.type].label} onChange={event => set({ label: event.target.value })} /></Field>
-    {node.type === 'command' && <>
-      <Field label="실행할 Command"><Dropdown label="실행할 Command" value={node.commandId ?? ''} options={[{ value: '', label: '고르세요' }, ...commands.filter(item => item.id !== self && (!callable || callable.has(item.id) || item.id === node.commandId)).map(item => ({ value: item.id, label: item.name, icon: KIND_ICON[item.kind] }))]} onChange={commandId => set({ commandId })} /></Field>
-      <Field label="단계 이름 (값 전달용)"><input type="text" aria-label="단계 이름" maxLength={40} value={node.name ?? ''} aria-invalid={!STEP_NAME.test(node.name ?? '') || undefined} onChange={event => set({ name: event.target.value })} /></Field>
-      <small className="wf-hint">다음 단계에서 <code>{`\${steps.${node.name || '이름'}.output}`}</code>, 셸에서는 <code>{`ADE_STEP_${(node.name || '이름').toUpperCase()}_OUTPUT`}</code>로 읽습니다.</small>
-      {target?.kind === 'service' && <Field label="동작"><Dropdown label="동작" value={node.action ?? 'on'} options={[{ value: 'on', label: '켜기' }, { value: 'off', label: '끄기' }]} onChange={action => set({ action: action as 'on' | 'off' })} /></Field>}
-      <div className="wf-pair"><NumberField label="실패 시 재시도" value={node.retry?.count} max={20} onChange={count => set({ retry: { delaySec: node.retry?.delaySec ?? 5, count } })} /><NumberField label="재시도 간격(초)" value={node.retry?.delaySec} max={86400} onChange={delaySec => set({ retry: { count: node.retry?.count ?? 0, delaySec } })} /></div>
+    <Text label="표시 이름" value={node.label} max={60} placeholder={META[node.type].label} onChange={label => set({ label })} />
+    {NAMED.includes(node.type) && <Field label="노드 이름 (값 전달용)" hint={node.name ? <>다음 노드에서 <code>{`\${nodes.${node.name}.${node.type === 'ai' || node.type === 'ask' ? 'answer' : 'output'}}`}</code>로 읽습니다.</> : '비우면 다른 노드가 이 노드의 결과를 읽을 수 없습니다.'}>
+      <input type="text" aria-label="노드 이름" maxLength={40} value={node.name ?? ''} aria-invalid={(node.name && !NAME.test(node.name)) || undefined} placeholder="예: draft" onChange={event => set({ name: event.target.value })} />
+    </Field>}
+    {node.type === 'ai' && <>
+      <Field label="보낼 곳"><Dropdown label="보낼 곳" value={node.target ?? 'session'} options={[{ value: 'session', label: '열린 세션(태그)' }, { value: 'new', label: '이 노드만 쓰는 새 세션' }]} onChange={target => set(target === 'new' ? { target: 'new', agent: node.agent ?? 'claude', mode: node.mode ?? 'auto' } : { target: 'session', tag: tags[0] ?? '' })} /></Field>
+      {(node.target ?? 'session') === 'session' ? <Field label="세션 태그" hint={tags.length ? undefined : '먼저 "AI 세션 열기" 노드를 두고 태그를 다세요.'}><Dropdown label="세션 태그" value={node.tag ?? ''} options={tags.length ? tags.map(tag => ({ value: tag, label: tag })) : [{ value: '', label: '세션 없음' }]} onChange={tag => set({ tag })} /></Field>
+        : <AiSpec node={node} set={set} global={global} />}
+      <Area label="지시" value={node.prompt} rows={8} placeholder="예: ${issue.title} 메일에 대한 회신 초안을 써 줘" onChange={prompt => set({ prompt })} hint="답 끝에 ade-result 블록으로 done/failed를 알리면 failed는 오류로 봅니다. 만든 파일은 ADE_ARTIFACT: 경로 로 적으면 산출물로 붙습니다." />
+      <div className="wf-pair"><NumberField label="제한 시간(분, 0은 없음)" value={node.timeoutMin} max={1440} onChange={timeoutMin => set({ timeoutMin })} /><NumberField label="응답 대기(분)" value={node.waitMin} min={1} max={1440} onChange={waitMin => set({ waitMin })} /></div>
+      <Check label="하위 에이전트 금지" checked={node.noSubagents === true} onChange={noSubagents => set({ noSubagents })} />
+    </>}
+    {node.type === 'session' && <>
+      <Text label="태그" value={node.tag} max={40} placeholder="예: writer" onChange={tag => set({ tag })} />
+      <AiSpec node={node} set={set} global={global} />
+      <Check label="다음 실행에도 이어 쓰기" checked={node.keep === true} onChange={keep => set({ keep })} />
+    </>}
+    {node.type === 'shell' && <>
+      <Field label="셸"><Dropdown label="셸" value={node.shell ?? ''} options={SHELLS} onChange={shell => set({ shell })} /></Field>
+      <Area label="명령" code rows={8} value={node.script} placeholder={'npm test\n# 여러 줄 그대로 실행합니다'} onChange={script => set({ script })} hint={<>앞 노드 출력은 <code>ADE_NODE_이름_OUTPUT</code> 환경 변수로도 읽습니다.</>} />
+      <FolderField label="작업 폴더" value={node.cwd} placeholder={global ? '비우면 홈 폴더' : '비우면 프로젝트 폴더'} onChange={cwd => set({ cwd })} />
+      <Area label="환경 변수 (한 줄에 이름=값)" code rows={3} value={envText(node.env)} onChange={text => set({ env: envOf(text) })} />
+      {!node.keep && <NumberField label="제한 시간(초, 0은 없음)" value={node.timeoutSec} max={604800} onChange={timeoutSec => set({ timeoutSec })} />}
+      {!node.keep && <Check label="터미널에서 실행" checked={node.terminal === true} onChange={terminal => set({ terminal })} />}
+      {!node.terminal && <Check label="끝날 때까지 기다리지 않고 켜 두기" checked={node.keep === true} onChange={keep => set({ keep })} />}
+    </>}
+    {node.type === 'ade' && <>
+      <Field label="MCP 서버"><input type="text" aria-label="MCP 서버" list="wf-servers" value={node.server ?? ''} placeholder="ade_control" onChange={event => set({ server: event.target.value })} /></Field>
+      <Field label="도구"><input type="text" aria-label="도구" list="wf-tools" value={node.tool ?? ''} placeholder="ade_notify" onChange={event => set({ tool: event.target.value })} /></Field>
+      <datalist id="wf-servers">{servers.map(item => <option key={item.server} value={item.server} />)}</datalist>
+      <datalist id="wf-tools">{(servers.find(item => item.server === node.server)?.tools ?? []).map(tool => <option key={tool.name} value={tool.name}>{tool.description.slice(0, 80)}</option>)}</datalist>
+      <ArgsField key={node.id} value={node.args ?? {}} onChange={args => set({ args })} />
+      {global && <FolderField label="대상 프로젝트" value={node.project} placeholder="비우면 창의 프로젝트" onChange={project => set({ project })} />}
+    </>}
+    {node.type === 'branch' && <>
+      {(node.branches ?? []).map(branch => <div key={branch.id} className="wf-branch">
+        <div className="wf-branch-head"><input type="text" aria-label="갈래 이름" maxLength={40} value={branch.label} onChange={event => set({ branches: node.branches!.map(item => item.id === branch.id ? { ...item, label: event.target.value } : item) })} />
+          {node.branches!.length > 1 && <IconButton icon="trash" label="갈래 빼기" onClick={() => set({ branches: node.branches!.filter(item => item.id !== branch.id) })} />}</div>
+        <ConditionEditor value={branch.condition} onChange={condition => set({ branches: node.branches!.map(item => item.id === branch.id ? { ...item, condition } : item) })} names={names} />
+      </div>)}
+      <button type="button" className="set-btn" disabled={(node.branches?.length ?? 0) >= 10} onClick={() => { const used = new Set(node.branches?.map(item => item.id)); let n = 1; while (used.has(`b${n}`)) n++; set({ branches: [...(node.branches ?? []), { id: `b${n}`, label: `갈래 ${n}`, condition: { mode: 'and', items: [] } }] }); }}><Icon name="plus" size={13} />갈래</button>
+      <small className="wf-hint">위에서부터 처음 맞는 갈래로 가고, 맞는 것이 없으면 "그 외"로 갑니다.</small>
+    </>}
+    {node.type === 'loop' && <>
+      <Field label="방식"><Dropdown label="방식" value={node.mode ?? 'each'} options={[{ value: 'each', label: '목록 각각' }, { value: 'count', label: 'n번' }, { value: 'while', label: '조건이 참인 동안' }]} onChange={mode => set({ mode, ...(mode === 'while' && !node.condition && { condition: { mode: 'and', items: [] } }) })} /></Field>
+      {(node.mode ?? 'each') === 'each' && <Text label="목록 (JSON 배열)" value={node.list} max={2000} placeholder="${nodes.find.output}" onChange={list => set({ list })} />}
+      {node.mode === 'count' && <Text label="횟수" value={node.count} max={200} placeholder="3" onChange={count => set({ count })} />}
+      {node.mode === 'while' && <ConditionEditor value={node.condition ?? { mode: 'and', items: [] }} onChange={condition => set({ condition })} names={names} />}
+      <NumberField label="최대 반복 횟수" value={node.max ?? 100} min={1} max={1000} onChange={max => set({ max })} />
+      <small className="wf-hint">"한 번"에 몸통을 잇고, 몸통 끝을 이 노드로 다시 이으면 다음 차례가 됩니다. <code>{'${loop.item}'}</code>, <code>{'${loop.index}'}</code>로 읽습니다.</small>
     </>}
     {node.type === 'wait' && <>
       <Field label="기다릴 것"><Dropdown label="기다릴 것" value={node.mode ?? 'delay'} options={[{ value: 'delay', label: '정한 시간' }, { value: 'until', label: '특정 시각까지' }, { value: 'condition', label: '조건이 맞을 때까지' }]} onChange={mode => set({ mode, ...(mode === 'condition' && !node.condition && { condition: { mode: 'and', items: [] }, intervalSec: 10, timeoutSec: 600 }), ...(mode === 'until' && !node.at && { at: '09:00' }) })} /></Field>
       {(node.mode ?? 'delay') === 'delay' && <NumberField label="대기 시간(초)" value={node.delaySec ?? 60} min={1} max={604800} onChange={delaySec => set({ delaySec })} />}
       {node.mode === 'until' && <Field label="시각"><input type="time" aria-label="시각" value={node.at ?? ''} onChange={event => set({ at: event.target.value })} /></Field>}
       {node.mode === 'condition' && <>
-        <ConditionEditor value={node.condition ?? { mode: 'and', items: [] }} onChange={condition => set({ condition })} steps={steps} commands={commands} callable={callable} />
+        <ConditionEditor value={node.condition ?? { mode: 'and', items: [] }} onChange={condition => set({ condition })} names={names} />
         <div className="wf-pair"><NumberField label="확인 간격(초)" value={node.intervalSec ?? 10} min={1} max={3600} onChange={intervalSec => set({ intervalSec })} /><NumberField label="제한 시간(초, 0은 없음)" value={node.timeoutSec ?? 600} max={604800} onChange={timeoutSec => set({ timeoutSec })} /></div>
       </>}
     </>}
-    {node.type === 'branch' && <>
-      {(node.branches ?? []).map((branch, index) => <div key={branch.id} className="wf-branch">
-        <div className="wf-branch-head"><input type="text" aria-label="갈래 이름" maxLength={40} value={branch.label} onChange={event => set({ branches: node.branches!.map(item => item.id === branch.id ? { ...item, label: event.target.value } : item) })} />
-          {node.branches!.length > 1 && <IconButton icon="trash" label="갈래 빼기" onClick={() => set({ branches: node.branches!.filter(item => item.id !== branch.id) })} />}</div>
-        <ConditionEditor value={branch.condition} onChange={condition => set({ branches: node.branches!.map(item => item.id === branch.id ? { ...item, condition } : item) })} steps={steps} commands={commands} callable={callable} />
-        {index === node.branches!.length - 1 && null}
-      </div>)}
-      <button type="button" className="set-btn" disabled={(node.branches?.length ?? 0) >= 10} onClick={() => { const used = new Set(node.branches?.map(item => item.id)); let n = 1; while (used.has(`b${n}`)) n++; set({ branches: [...(node.branches ?? []), { id: `b${n}`, label: `갈래 ${n}`, condition: { mode: 'and', items: [] } }] }); }}><Icon name="plus" size={13} />갈래</button>
-      <small className="wf-hint">위에서부터 처음 맞는 갈래로 가고, 맞는 것이 없으면 "그 외"로 갑니다.</small>
+    {node.type === 'ask' && <>
+      <Area label="질문" value={node.text} rows={3} placeholder="예: 이 초안을 보낼까요?" onChange={text => set({ text })} />
+      <OptionList value={node.options ?? []} onChange={options => set({ options })} />
+      <Check label="직접 입력도 받기" checked={node.input === true} onChange={input => set({ input })} />
+      <NumberField label="기다리는 시간(초, 0은 답할 때까지)" value={node.timeoutSec ?? 0} max={2592000} onChange={timeoutSec => set({ timeoutSec })} />
+      <Check label="폰에도 알림" checked={node.phone !== false} onChange={phone => set({ phone })} />
+      <p className="setting-note">스케줄러 홈의 "답 기다림"과 폰에서 답합니다. AI 에이전트는 대신 답할 수 없습니다.</p>
     </>}
-    {node.type === 'join' && <Field label="이어 갈 때"><Dropdown label="이어 갈 때" value={node.mode ?? 'all'} options={[{ value: 'all', label: '들어오는 갈래가 모두 오면' }, { value: 'any', label: '하나가 오면' }]} onChange={mode => set({ mode })} /></Field>}
     {node.type === 'notify' && <>
-      <Field label="알림 문구"><input type="text" aria-label="알림 문구" maxLength={300} value={node.text ?? ''} onChange={event => set({ text: event.target.value })} /></Field>
-      <label className="wf-check"><input type="checkbox" checked={node.phone === true} onChange={event => set({ phone: event.target.checked })} />폰에도 알림</label>
+      <Text label="제목" value={node.title} max={120} onChange={title => set({ title })} />
+      <Area label="내용" value={node.text} rows={3} onChange={text => set({ text })} />
+      <Check label="폰에도 알림" checked={node.phone === true} onChange={phone => set({ phone })} />
     </>}
     {node.type === 'set' && <>
       {(node.assign ?? []).map((item, index) => <div key={index} className="wf-assign">
         <input type="text" aria-label="변수 이름" placeholder="변수 또는 state.이름" value={item.var} onChange={event => set({ assign: node.assign!.map((entry, at) => at === index ? { ...entry, var: event.target.value } : entry) })} />
         <Dropdown label="방식" value={item.op} options={[{ value: 'set', label: '= 넣기' }, { value: 'add', label: '+= 숫자 더하기' }, { value: 'append', label: '목록에 넣기' }, { value: 'remove', label: '목록에서 빼기' }]} onChange={op => set({ assign: node.assign!.map((entry, at) => at === index ? { ...entry, op: op as AssignOp } : entry) })} />
-        <input type="text" aria-label="값" placeholder="값 (${steps.x.output|lastline} 가능)" value={item.value} onChange={event => set({ assign: node.assign!.map((entry, at) => at === index ? { ...entry, value: event.target.value } : entry) })} />
+        <input type="text" aria-label="값" placeholder="값" value={item.value} onChange={event => set({ assign: node.assign!.map((entry, at) => at === index ? { ...entry, value: event.target.value } : entry) })} />
         <IconButton icon="x" label="빼기" onClick={() => set({ assign: node.assign!.filter((_, at) => at !== index) })} />
       </div>)}
       <button type="button" className="set-btn" onClick={() => set({ assign: [...(node.assign ?? []), { var: '', op: 'set', value: '' }] })}><Icon name="plus" size={13} />변수</button>
     </>}
-    {node.type === 'confirm' && <>
-      <Field label="물을 내용"><input type="text" aria-label="물을 내용" maxLength={300} value={node.text ?? ''} placeholder="예: 회신 초안을 보낼까요?" onChange={event => set({ text: event.target.value })} /></Field>
-      <div className="wf-pair"><NumberField label="기다리는 시간(초, 0은 계속)" value={node.timeoutSec ?? 3600} max={604800} onChange={timeoutSec => set({ timeoutSec })} />
-        <Field label="답이 없으면"><Dropdown label="답이 없으면" value={node.onTimeout ?? 'skip'} options={[{ value: 'skip', label: '건너뜀 쪽으로' }, { value: 'fail', label: '실행 실패' }]} onChange={onTimeout => set({ onTimeout: onTimeout as 'skip' | 'fail' })} /></Field></div>
-      <label className="wf-check"><input type="checkbox" checked={node.phone !== false} onChange={event => set({ phone: event.target.checked })} />폰에도 알림</label>
-      <p className="setting-note">승인은 스케줄러 화면의 기록과 폰에서 누릅니다. AI 에이전트는 대신 답할 수 없습니다.</p>
+    {node.type === 'join' && <Field label="이어 갈 때"><Dropdown label="이어 갈 때" value={node.mode ?? 'all'} options={[{ value: 'all', label: '들어오는 갈래가 모두 오면' }, { value: 'any', label: '하나가 오면' }]} onChange={mode => set({ mode })} /></Field>}
+    {node.type === 'finish' && <>
+      <Field label="끝낼 결과"><Dropdown label="끝낼 결과" value={node.status ?? 'success'} options={[{ value: 'success', label: '성공' }, { value: 'failure', label: '실패' }]} onChange={status => set({ status: status as 'success' | 'failure' })} /></Field>
+      <Text label="메시지" value={node.message} onChange={message => set({ message })} />
     </>}
-    {node.type === 'check' && <>
-      <Field label="MCP 서버 이름"><input type="text" aria-label="MCP 서버 이름" maxLength={60} value={node.server ?? ''} placeholder="예: onestore" onChange={event => set({ server: event.target.value })} /></Field>
-      <Field label="필요한 도구 (쉼표로 나눔)"><input key={node.id} type="text" aria-label="필요한 도구" defaultValue={(node.tools ?? []).join(', ')} placeholder="예: jira_search, teams_get_chats" onBlur={event => set({ tools: event.target.value.split(',').map(item => item.trim()).filter(Boolean) })} /></Field>
-      <p className="setting-note">없으면 "없음" 쪽으로 갑니다. 그 연결이 없으면 실행이 실패합니다.</p>
+    {node.type === 'failure' && <p className="setting-note">오류가 난 노드는 <code>{'${failure.node}'}</code>, 오류는 <code>{'${failure.error}'}</code>, 그 출력의 끝은 <code>{'${failure.output}'}</code>로 읽습니다.</p>}
+    {node.type === 'start' && <p className="setting-note">시작한 방법은 <code>{'${trigger}'}</code>, 이슈에서 시작했으면 그 이슈는 <code>{'${issue.title}'}</code> 등으로 읽습니다.</p>}
+    {node.type === 'issue.find' && <>
+      {dbPick}
+      <Text label="상태 id (쉼표로 나눔)" value={(node.query?.status ?? []).join(', ')} onChange={text => set({ query: { ...(node.query ?? { status: [], text: '', key: '' }), status: text.split(',').map(item => item.trim()).filter(Boolean) } })} />
+      <Text label="찾을 글" value={node.query?.text} onChange={text => set({ query: { ...(node.query ?? { status: [], text: '', key: '' }), text } })} />
+      <Text label="바깥 키" value={node.query?.key} onChange={key => set({ query: { ...(node.query ?? { status: [], text: '', key: '' }), key } })} />
+      <Check label="내 차례만" checked={node.query?.mine === true} onChange={mine => set({ query: { ...(node.query ?? { status: [], text: '', key: '' }), mine: mine || undefined } })} />
+      <Check label="끝나지 않은 것만" checked={node.query?.open === true} onChange={open => set({ query: { ...(node.query ?? { status: [], text: '', key: '' }), open: open || undefined } })} />
+      <NumberField label="개수" value={node.limit ?? 50} min={1} max={200} onChange={limit => set({ limit })} />
     </>}
-    {node.type === 'end' && <Field label="끝낼 결과"><Dropdown label="끝낼 결과" value={node.status ?? 'success'} options={[{ value: 'success', label: '성공' }, { value: 'failure', label: '실패' }]} onChange={status => set({ status: status as 'success' | 'failure' })} /></Field>}
+    {node.type === 'issue.save' && <>
+      {dbPick}
+      <Field label="어느 이슈"><Dropdown label="어느 이슈" value={node.match ?? 'key'} options={[{ value: 'key', label: '바깥 키가 같은 이슈 (없으면 만듦)' }, { value: 'issue', label: '이 실행의 이슈' }, { value: 'new', label: '늘 새로 만듦' }]} onChange={match => set({ match: match as WfNode['match'] })} /></Field>
+      {(node.match ?? 'key') === 'key' && <Text label="바깥 키" value={node.key} placeholder="${loop.item|json:key}" onChange={key => set({ key })} />}
+      {(['title', 'status', 'priority', 'due', 'next'] as const).map(key => <Text key={key} label={{ title: '제목', status: '상태 id', priority: `중요도 (${PRIORITY.map(item => item.id).join(', ')})`, due: '기한', next: '다음 행동' }[key]} value={String(node.set?.[key] ?? '')} onChange={value => set({ set: { ...(node.set ?? {}), [key]: value } })} />)}
+      <Area label="본문" value={String(node.set?.body ?? '')} onChange={value => set({ set: { ...(node.set ?? {}), body: value } })} />
+      <Area label="출처 (JSON 배열)" code rows={2} value={String(node.set?.sources ?? '')} placeholder='[{"type":"mail","label":"원문","url":"..."}]' onChange={value => set({ set: { ...(node.set ?? {}), sources: value } })} />
+    </>}
+    {node.type === 'issue.remove' && <>{dbPick}{issuePick}</>}
+    {node.type === 'issue.note' && <>{dbPick}{issuePick}<Area label="기록" value={node.text} rows={2} onChange={text => set({ text })} /></>}
+    {node.type === 'issue.ask' && <>{dbPick}{issuePick}
+      <Area label="질문" value={node.text} rows={3} onChange={text => set({ text })} />
+      <Text label="선택지 (쉼표로 나눔)" value={(node.options ?? []).map(item => item.label ?? item).join(', ')} onChange={text => set({ options: text.split(',').map(item => item.trim()).filter(Boolean) as unknown as WfNode['options'] })} />
+      <Check label="직접 입력도 받기" checked={node.input !== false} onChange={input => set({ input })} />
+    </>}
+    {node.type === 'issue.draft' && <>{dbPick}{issuePick}
+      <Field label="초안 종류"><Dropdown label="초안 종류" value={node.channel ?? 'mail'} options={(Object.keys(CHANNEL_LABEL) as DraftChannel[]).map(channel => ({ value: channel, label: CHANNEL_LABEL[channel] }))} onChange={channel => set({ channel: channel as DraftChannel })} /></Field>
+      <Text label="제목" value={node.title} onChange={title => set({ title })} />
+      {(node.channel ?? 'mail') === 'mail' && <><Text label="받는 사람" value={node.to} onChange={to => set({ to })} /><Text label="메일 제목" value={node.subject} onChange={subject => set({ subject })} /></>}
+      <Area label="초안" value={node.body} rows={6} placeholder="${nodes.draft.answer}" onChange={body => set({ body })} />
+      {node.channel !== 'mail' && node.channel !== 'other' && <Area label="대상 (JSON)" code rows={2} value={node.target} placeholder={node.channel === 'teams' ? '{"chat_id":"..."}' : node.channel === 'jira-comment' ? '{"issue_key":"OPS-1"}' : '{"project_key":"OPS","issue_type":"Task","summary":"..."}'} onChange={target => set({ target })} />}
+    </>}
+    {WORKING.includes(node.type) && <div className="wf-pair"><NumberField label="실패 시 재시도" value={node.retry?.count} max={20} onChange={count => set({ retry: { delaySec: node.retry?.delaySec ?? 5, count } })} /><NumberField label="재시도 간격(초)" value={node.retry?.delaySec} max={86400} onChange={delaySec => set({ retry: { count: node.retry?.count ?? 0, delaySec } })} /></div>}
+    <Area label="메모" value={node.memo} rows={2} onChange={memo => set({ memo })} />
+  </div>;
+}
+function ArgsField({ value, onChange }: { value: Record<string, unknown>; onChange(value: Record<string, unknown>): void }) {
+  const [text, setText] = useState(() => JSON.stringify(value, null, 2)), [bad, setBad] = useState(false);
+  return <Field label="인자 (JSON)" hint={bad ? 'JSON 객체가 아닙니다.' : undefined}><textarea aria-label="인자" className="sched-code" rows={4} spellCheck={false} value={text} aria-invalid={bad || undefined}
+    onChange={event => { setText(event.target.value); try { const parsed = JSON.parse(event.target.value || '{}'); if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) { setBad(false); onChange(parsed); } else setBad(true); } catch { setBad(true); } }} /></Field>;
+}
+function OptionList({ value, onChange }: { value: { id: string; label: string }[]; onChange(value: { id: string; label: string }[]): void }) {
+  return <div className="wf-form-list"><span className="wf-sub">선택지</span>
+    {value.map(option => <div key={option.id} className="wf-assign"><input type="text" aria-label="선택지" maxLength={40} value={option.label} onChange={event => onChange(value.map(item => item.id === option.id ? { ...item, label: event.target.value } : item))} /><IconButton icon="x" label="빼기" onClick={() => onChange(value.filter(item => item.id !== option.id))} /></div>)}
+    <button type="button" className="set-btn" disabled={value.length >= 6} onClick={() => { const used = new Set(value.map(item => item.id)); let n = 1; while (used.has(`o${n}`)) n++; onChange([...value, { id: `o${n}`, label: '' }]); }}><Icon name="plus" size={13} />선택지</button>
   </div>;
 }
 
 // ---- the editor ----
 const ID_CHARS = 'abcdefghijklmnopqrstuvwxyz0123456789';
 const shortId = () => Array.from({ length: 6 }, () => ID_CHARS[Math.floor(Math.random() * ID_CHARS.length)]).join('');
-export function blankWorkflow(): Workflow {
-  return { vars: [], timeoutSec: 0, nodes: [{ id: 'start', type: 'start', x: 0, y: 80, label: '' }, { id: 'done', type: 'end', x: 420, y: 80, label: '', status: 'success' }], edges: [{ id: 'e-start', from: 'start', handle: 'out', to: 'done' }] };
+export function blankWorkflow(scope: Scope): Workflow {
+  return {
+    id: '', name: '', scope, description: '', settings: { concurrent: false, cooldownSec: 0, timeoutSec: 0, notifyFailure: true }, triggers: { issue: [] }, vars: [],
+    nodes: [{ id: 'start', type: 'start', x: 0, y: 80, label: '' }, { id: 'done', type: 'finish', x: 420, y: 80, label: '', status: 'success', message: '' }],
+    edges: [{ id: 'e-start', from: 'start', handle: 'out', to: 'done' }], createdBy: 'user', createdAt: 0, updatedAt: 0, order: 0
+  };
 }
-function blankNode(type: WfType, at: { x: number; y: number }, steps: string[]): WfNode {
-  const node: WfNode = { id: `${type}-${shortId()}`, type, x: Math.round(at.x), y: Math.round(at.y), label: '' };
-  if (type === 'command') { let n = steps.length + 1; while (steps.includes(`step${n}`)) n++; Object.assign(node, { name: `step${n}`, commandId: '', action: 'on', retry: { count: 0, delaySec: 5 } }); }
+function blankNode(type: WfType, at: { x: number; y: number }, taken: string[], tags: string[]): WfNode {
+  const node: WfNode = { id: `${type.replace('.', '-')}-${shortId()}`, type, x: Math.round(at.x), y: Math.round(at.y), label: '' };
+  const base = type.replace('issue.', ''); let n = 1; while (taken.includes(`${base}${n}`)) n++;
+  if (NAMED.includes(type)) node.name = `${base}${n}`;
+  if (WORKING.includes(type)) node.retry = { count: 0, delaySec: 5 };
+  if (type === 'ai') Object.assign(node, tags.length ? { target: 'session' as const, tag: tags[0] } : { target: 'new' as const, agent: 'claude' as const, mode: 'auto' }, { prompt: '', timeoutMin: 30, waitMin: 30 });
+  if (type === 'session') Object.assign(node, { tag: `ai${tags.length + 1}`, agent: 'claude', mode: 'auto', keep: false });
+  if (type === 'shell') Object.assign(node, { shell: '', script: '', env: {}, timeoutSec: 600 });
+  if (type === 'ade') Object.assign(node, { server: 'ade_control', tool: '', args: {} });
+  if (type === 'loop') Object.assign(node, { mode: 'each', list: '', max: 100 });
   if (type === 'wait') Object.assign(node, { mode: 'delay', delaySec: 60 });
   if (type === 'branch') node.branches = [{ id: 'b1', label: '갈래 1', condition: { mode: 'and', items: [] } }];
+  if (type === 'ask') Object.assign(node, { text: '', options: [{ id: 'o1', label: '예' }, { id: 'o2', label: '아니오' }], input: false, timeoutSec: 0, phone: true });
   if (type === 'join') node.mode = 'all';
-  if (type === 'notify') Object.assign(node, { text: '', phone: false });
+  if (type === 'notify') Object.assign(node, { title: '', text: '', phone: false });
   if (type === 'set') node.assign = [{ var: '', op: 'set', value: '' }];
-  if (type === 'confirm') Object.assign(node, { text: '', phone: true, timeoutSec: 3600, onTimeout: 'skip' });
-  if (type === 'check') Object.assign(node, { server: '', tools: [] });
-  if (type === 'end') node.status = 'success';
+  if (type === 'finish') Object.assign(node, { status: 'success', message: '' });
+  if (type === 'issue.find') Object.assign(node, { query: { status: [], text: '', key: '' }, sort: { field: 'updatedAt', dir: 'desc' }, limit: 50 });
+  if (type === 'issue.save') Object.assign(node, { match: 'key', key: '', set: { title: '' } });
+  if (type === 'issue.remove' || type === 'issue.note') node.issue = '${issue.id}';
+  if (type === 'issue.ask') Object.assign(node, { issue: '${issue.id}', text: '', options: [], input: true });
+  if (type === 'issue.draft') Object.assign(node, { issue: '${issue.id}', channel: 'mail', title: '', body: '' });
   return node;
 }
 
-type EditorProps = { workflow: Workflow; commands: Command[]; callable?: ReadonlySet<string>; self?: string; name: string; onDone(workflow: Workflow): void; onClose(): void };
+type EditorProps = { workflow: Workflow; onSaved(workflow: Workflow): void; onClose(): void };
 export function WorkflowEditor(props: EditorProps) {
   return <Modal className="wf-modal" labelledBy="wf-title" onClose={props.onClose}><ReactFlowProvider><Editor {...props} /></ReactFlowProvider></Modal>;
 }
-function Editor({ workflow, commands, callable, self, name, onDone, onClose }: EditorProps) {
+function Editor({ workflow, onSaved, onClose }: EditorProps) {
   const [nodes, setNodes, onNodesChange] = useNodesState<FlowNodeT>(workflow.nodes.map(node => nodeOf(node)));
   const [edges, setEdges, onEdgesChange] = useEdgesState<FlowEdge>(workflow.edges.map(edgeOf));
-  const [vars, setVars] = useState(workflow.vars), [timeoutSec, setTimeoutSec] = useState(workflow.timeoutSec);
-  const [note, setNote] = useState(''), flow = useReactFlow(), [box, sized] = useSized();
-  const lookup = useMemo(() => ({ commands: new Map(commands.map(item => [item.id, item])), readOnly: false }), [commands]);
+  const [name, setName] = useState(workflow.name), [description, setDescription] = useState(workflow.description), [vars, setVars] = useState(workflow.vars);
+  const [note, setNote] = useState(''), [error, setError] = useState(''), [saving, setSaving] = useState(false), flow = useReactFlow(), [box, sized] = useSized();
+  const lookup = useLookups(false), global = workflow.scope.type === 'global', root = workflow.scope.type === 'project' ? workflow.scope.root : '';
   const selectedNode = nodes.find(item => item.selected), selectedEdge = !selectedNode ? edges.find(item => item.selected) : undefined;
-  const steps = nodes.map(item => item.data.node).filter(node => node.type === 'command' && node.name).map(node => node.name!);
+  const all = nodes.map(item => item.data.node);
+  const names: Names = { nodes: all.filter(node => node.name).map(node => node.name!), procs: all.filter(node => node.type === 'shell' && node.keep && node.name).map(node => node.name!) };
+  const tags = all.filter(node => node.type === 'session' && node.tag).map(node => node.tag!);
   // A node that loses an exit (a branch removed, a wait no longer on a condition) loses the edges that left by it.
   const putNode = (next: WfNode) => {
     setNodes(list => list.map(item => item.id === next.id ? { ...item, data: { ...item.data, node: next } } : item));
@@ -287,42 +450,46 @@ function Editor({ workflow, commands, callable, self, name, onDone, onClose }: E
   };
   useEffect(() => { if (!note) return; const timer = setTimeout(() => setNote(''), note.length > 60 ? 10000 : 4000); return () => clearTimeout(timer); }, [note]);
 
-  // A new edge: none into an entry, and one that goes back (its target already reaches its source) gets a limit at once.
+  // A new edge: none into an event, and one that goes back (its target already reaches its source) gets a limit at once unless it ends at a loop.
   const connect = useCallback((connection: Connection) => {
     const target = nodes.find(item => item.id === connection.target)?.data.node;
     if (!target || ENTRIES.includes(target.type) || connection.source === connection.target) return;
     const reaches = (from: string, to: string, seen = new Set<string>()): boolean => from === to || (!seen.has(from) && (seen.add(from), edges.some(edge => edge.source === from && !(edge.data as { max?: number })?.max && reaches(edge.target, to, seen))));
-    const back = reaches(connection.target, connection.source);
+    const back = target.type !== 'loop' && reaches(connection.target, connection.source);
     if (back) setNote('되돌아가는 연결이라 최대 3회로 정했습니다. 연결을 눌러 바꿀 수 있습니다.');
-    const made = edgeOf({ id: `e-${shortId()}`, from: connection.source, handle: connection.sourceHandle ?? 'out', to: connection.target, ...(back && { max: 3 }) });
-    setEdges(list => addEdge(made, list));
+    setEdges(list => addEdge(edgeOf({ id: `e-${shortId()}`, from: connection.source, handle: connection.sourceHandle ?? 'out', to: connection.target, ...(back && { max: 3 }) }), list));
   }, [nodes, edges, setEdges]);
   const add = (type: WfType) => {
-    if ((type === 'failure' || type === 'finally') && nodes.some(item => item.data.node.type === type)) { setNote(`${META[type].label} 노드는 하나만 둘 수 있습니다.`); return; }
+    if (type === 'failure' && all.some(node => node.type === 'failure')) { setNote('실패 노드는 하나만 둘 수 있습니다.'); return; }
     const area = box.current?.getBoundingClientRect();
     const at = area ? flow.screenToFlowPosition({ x: area.left + area.width / 2 - 80, y: area.top + area.height / 2 - 30 }) : { x: 0, y: 0 };
-    // The middle of the view, or the nearest place below or above it (then a column to the right) where it covers no node.
     const free = (x: number, y: number) => !nodes.some(item => Math.abs(item.position.x - x) < 180 && Math.abs(item.position.y - y) < 100);
     const spots = Array.from({ length: 40 }, (_, index) => ({ x: at.x + Math.floor(index / 8) * 200, y: at.y + (index % 8 % 2 ? -1 : 1) * Math.ceil(index % 8 / 2) * 104 }));
     const spot = spots.find(item => free(item.x, item.y)) ?? { x: at.x + nodes.length % 5 * 24, y: at.y + nodes.length % 5 * 24 };
-    const node = blankNode(type, spot, steps);
+    const node = blankNode(type, spot, names.nodes, tags);
     setNodes(list => [...list.map(item => ({ ...item, selected: false })), { ...nodeOf(node), selected: true }]);
   };
   const setEdgeMax = (id: string, max: number | undefined) => setEdges(list => list.map(item => item.id === id ? { ...item, data: { ...item.data, max }, label: max ? `최대 ${max}회` : undefined } : item));
-  // What saves but likely is not meant: a node no path reaches, a condition with nothing in it. Said once; a second 적용 applies anyway.
+  // What saves but likely is not meant is said once; a second 저장 saves anyway.
   const [warned, setWarned] = useState('');
-  const done = () => {
-    const flow = toWorkflow(nodes, edges, { vars: vars.filter(item => item.name.trim()), timeoutSec }), problems = workflowWarnings(flow);
-    const key = problems.join('\n');
-    if (problems.length && warned !== key) { setWarned(key); setNote(`${problems.join(' ')} 그래도 적용하려면 한 번 더 누르세요.`); return; }
-    onDone(flow);
+  const save = () => {
+    if (!name.trim()) { setError('이름을 입력하세요.'); return; }
+    const graph = graphOf(nodes, edges), problems = workflowWarnings(graph), key = problems.join('\n');
+    if (problems.length && warned !== key) { setWarned(key); setNote(`${problems.join(' ')} 그래도 저장하려면 한 번 더 누르세요.`); return; }
+    setSaving(true); setError('');
+    const { id, ...rest } = workflow;
+    void schedCall<{ workflow: Workflow }>('sched/workflow/upsert', { workflow: { ...rest, ...(id && { id }), name: name.trim(), description, vars: vars.filter(item => item.name.trim()), ...graph } })
+      .then(answer => onSaved(answer.workflow), cause => setError(errorText(cause))).finally(() => setSaving(false));
   };
 
   return <Lookup.Provider value={lookup}>
-    <header className="wf-head"><h2 id="wf-title">워크플로 편집</h2><small>{name}</small><span className="spacer" />{note && <span className="wf-note" role="status">{note}</span>}
-      <button type="button" onClick={onClose}>취소</button><button type="button" className="primary" onClick={done}>적용</button></header>
+    <header className="wf-head"><h2 id="wf-title">{workflow.id ? '워크플로 편집' : '새 워크플로'}</h2><small>{name}</small><span className="spacer" />{note && <span className="wf-note" role="status">{note}</span>}
+      <button type="button" onClick={onClose}>취소</button><button type="button" className="primary" disabled={saving} onClick={save}>저장</button></header>
+    {error && <p className="sched-field-error wf-error" role="alert"><Icon name="alert" size={13} />{error}</p>}
     <div className="wf-body">
-      <aside className="wf-palette" aria-label="노드 더하기">{TYPES.map(item => <button key={item.type} type="button" title={item.hint} onClick={() => add(item.type)}><Icon name={item.icon} size={14} />{item.label}</button>)}</aside>
+      <aside className="wf-palette" aria-label="노드 더하기">{GROUPS.map(group => <div key={group} className="wf-palette-group"><small>{group}</small>
+        {(Object.keys(META) as WfType[]).filter(type => META[type].group === group && type !== 'start').map(type => <button key={type} type="button" title={META[type].hint} onClick={() => add(type)}><Icon name={META[type].icon} size={14} />{META[type].label}</button>)}
+      </div>)}</aside>
       <div className="wf-canvas" ref={box}>
         {sized && <ReactFlow nodes={nodes} edges={edges} nodeTypes={NODE_TYPES} onNodesChange={onNodesChange} onEdgesChange={onEdgesChange} onConnect={connect} fitView fitViewOptions={{ padding: '10%', maxZoom: 1 }}
           deleteKeyCode={['Delete', 'Backspace']} proOptions={{ hideAttribution: true }} minZoom={0.2} snapToGrid snapGrid={[8, 8]} defaultEdgeOptions={{ markerEnd: { type: MarkerType.ArrowClosed } }}>
@@ -332,17 +499,17 @@ function Editor({ workflow, commands, callable, self, name, onDone, onClose }: E
       <aside className="wf-inspector" aria-label="고른 것">
         {selectedNode ? <>
           <h3><Icon name={META[selectedNode.data.node.type].icon} size={14} />{META[selectedNode.data.node.type].label}{selectedNode.data.node.type !== 'start' && <><span className="spacer" /><IconButton icon="trash" label="노드 지우기" onClick={() => { setNodes(list => list.filter(item => item.id !== selectedNode.id)); setEdges(list => list.filter(item => item.source !== selectedNode.id && item.target !== selectedNode.id)); }} /></>}</h3>
-          <NodeForm key={selectedNode.id} node={selectedNode.data.node} onChange={putNode} steps={steps.filter(item => item !== selectedNode.data.node.name)} commands={commands} callable={callable} self={self} />
+          <NodeForm key={selectedNode.id} node={selectedNode.data.node} onChange={putNode} names={{ ...names, nodes: names.nodes.filter(item => item !== selectedNode.data.node.name) }} tags={tags} global={global} root={root} />
         </> : selectedEdge ? <>
           <h3><Icon name="arrowRight" size={14} />연결<span className="spacer" /><IconButton icon="trash" label="연결 지우기" onClick={() => setEdges(list => list.filter(item => item.id !== selectedEdge.id))} /></h3>
           <div className="wf-form">
-            <Field label="최대 반복 횟수"><input type="number" aria-label="최대 반복 횟수" min={0} max={1000} value={(selectedEdge.data as { max?: number })?.max ?? ''} placeholder="없음" onChange={event => setEdgeMax(selectedEdge.id, Number(event.target.value) || undefined)} /></Field>
-            <small className="wf-hint">되돌아가는 연결(반복)에는 꼭 정해야 합니다. 이 횟수만큼 지나면 더 가지 않습니다.</small>
+            <Field label="최대 반복 횟수" hint="반복 노드를 거치지 않고 되돌아가는 연결에는 꼭 정해야 합니다."><input type="number" aria-label="최대 반복 횟수" min={0} max={1000} value={(selectedEdge.data as { max?: number })?.max ?? ''} placeholder="없음" onChange={event => setEdgeMax(selectedEdge.id, Number(event.target.value) || undefined)} /></Field>
           </div>
         </> : <>
           <h3><Icon name="settings" size={14} />워크플로</h3>
           <div className="wf-form">
-            <NumberField label="전체 제한 시간(분, 0은 없음)" value={Math.round(timeoutSec / 60)} max={10080} onChange={minutes => setTimeoutSec(minutes * 60)} />
+            <Text label="이름" value={name} max={60} placeholder="예: 업무 조사" onChange={setName} />
+            <Text label="설명" value={description} onChange={setDescription} />
             <span className="wf-sub">변수</span>
             {vars.map((item, index) => <div key={index} className="wf-assign">
               <input type="text" aria-label="변수 이름" placeholder="이름" value={item.name} onChange={event => setVars(list => list.map((entry, at) => at === index ? { ...entry, name: event.target.value } : entry))} />

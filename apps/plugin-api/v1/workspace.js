@@ -209,7 +209,7 @@ const settingFields = [
   'tourVersion uiZoom usageColors usageRefresh usageShown usageStyle wakatime wakatimeBackground',
   'wordSeparator wordWrap',
   // What the chat and the file tree read, which a device otherwise replaced with its own default (the PC's value never arrived).
-  'chatFileChipLabel chatKoreanSlash chatPasteRefs schedRepeatSuggest treeGitColors worktreeGuide',
+  'chatFileChipLabel chatKoreanSlash chatPasteRefs treeGitColors worktreeGuide',
 ].join(' ');
 // The names a device may see of the PC's settings (and, minus the locked and the device's own, save: `app/settings`, local-server/src/ui-state.js).
 export const settingNames = new Set(keys(settingFields));
