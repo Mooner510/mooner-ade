@@ -181,7 +181,8 @@ function IssueDetail({ db, issueId, state, onClose }: { db: IssueDb; issueId: st
   const load = useCallback(() => api<NonNullable<typeof data>>('sched/issue/get', { db: db.id, id: issueId }).then(value => { setData(value); setError(''); }, cause => setError(errorText(cause))), [db.id, issueId]);
   useEffect(() => { void load(); }, [load]);
   const later = useCoalesced(load, 250);
-  useSchedChanges(useCallback(change => { if (change.db === db.id && (!change.issueId || change.issueId === issueId)) later(); }, [db.id, issueId, later]));
+  // A run that starts or ends comes with its issue but not with `db` (executor.js changed): the running mark follows it too.
+  useSchedChanges(useCallback(change => { if ((change.db === db.id && (!change.issueId || change.issueId === issueId)) || (change.run?.issue?.db === db.id && change.run.issue.id === issueId)) later(); }, [db.id, issueId, later]));
   const [tab, setTab] = useState(''), [answer, setAnswer] = useState('');
   if (error) return <aside className="issue-detail"><header className="issue-detail-head"><IconButton icon="x" label="닫기" onClick={onClose} /></header><p className="setting-note orch-set-error">{error}</p></aside>;
   if (!data) return <aside className="issue-detail">{loading}</aside>;
@@ -218,7 +219,7 @@ function IssueDetail({ db, issueId, state, onClose }: { db: IssueDb; issueId: st
       {issue.sources.length > 0 && <ul className="issue-sources">{issue.sources.map((source, index) => <li key={index}><Icon name={SOURCE_ICON[source.type]} size={12} />{source.url ? <ExternalLink href={source.url}>{source.label}</ExternalLink> : <span>{source.label}</span>}</li>)}</ul>}
       {(data.workflows.length > 0 || running) && <div className="issue-workflows">
         {running && <span className="sched-status" data-tone="work">{data.runs.map(item => item.name).join(', ')} 실행 중</span>}
-        {schedRunnable && data.workflows.map(item => <button key={item.id} type="button" className="set-btn" disabled={data.runs.some(run => run.workflowId === item.id)} onClick={() => void schedCall('sched/run', { id: item.id, issue: { db: db.id, id: issue.id } }).then(() => toast('play', `${item.label || item.name}을 시작했습니다`), schedReport)}><Icon name="play" size={12} />{item.label || item.name}</button>)}
+        {schedRunnable && data.workflows.map(item => <button key={item.id} type="button" className="set-btn" disabled={data.runs.some(run => run.workflowId === item.id)} onClick={() => void schedCall('sched/run', { id: item.id, issue: { db: db.id, id: issue.id } }).then(() => { toast('play_arrow', `${item.label || item.name}을 시작했습니다`); void load(); }, schedReport)}><Icon name="play" size={12} />{item.label || item.name}</button>)}
       </div>}
       <IssueBody value={issue.body} editable={editable} onSave={body => save({ body })} />
       {db.fields.length > 0 && <div className="issue-fields">{db.fields.map(field => <FieldValue key={field.id} field={field} value={issue.fields[field.id]} editable={editable} onSave={value => save({ fields: { ...issue.fields, [field.id]: value } })} />)}</div>}
