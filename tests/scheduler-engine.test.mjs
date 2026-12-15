@@ -15,26 +15,26 @@ function setup(t, start = '2026-12-04T10:30:00Z') {
   const store = createSchedulerStore({ root, now, newId });
   const listeners = new Set(), live = new Map(), notices = [];
   const executor = {
-    async start(commandId, { trigger, scheduleId }) {
-      const command = await store.get(commandId);
-      const base = { id: newId(), commandId, kind: command.kind, trigger, scheduleId, startedAt: now() };
-      if (!command.service?.multi && [...live.values()].some(run => run.commandId === commandId)) {
-        const run = await store.record(commandId, { ...base, status: 'skipped', endedAt: now(), reason: '이전 실행이 아직 끝나지 않았습니다.' });
-        for (const listener of listeners) listener(command, run);
+    async start(workflowId, { trigger, scheduleId }) {
+      const workflow = await store.get(workflowId);
+      const base = { id: newId(), workflowId, trigger, scheduleId, startedAt: now() };
+      if (!workflow.settings.concurrent && [...live.values()].some(run => run.workflowId === workflowId)) {
+        const run = await store.record(workflowId, { ...base, status: 'skipped', endedAt: now(), reason: '이전 실행이 아직 끝나지 않았습니다.' });
+        for (const listener of listeners) listener(workflow, run);
         return run;
       }
-      const run = await store.record(commandId, { ...base, status: 'running' });
+      const run = await store.record(workflowId, { ...base, status: 'running' });
       live.set(run.id, run);
       return run;
     },
     async end(runId, status = 'done') {
       const run = live.get(runId); live.delete(runId);
-      const ended = await store.record(run.commandId, { id: runId, status, endedAt: now() });
-      for (const listener of listeners) listener(await store.get(run.commandId), ended);
+      const ended = await store.record(run.workflowId, { id: runId, status, endedAt: now() });
+      for (const listener of listeners) listener(await store.get(run.workflowId), ended);
     },
-    async stop(commandId) { const ids = [...live.values()].filter(run => run.commandId === commandId).map(run => run.id); for (const id of ids) await executor.end(id, 'stopped'); return { stopped: ids.length }; },
-    blocked: async commandId => [...live.values()].some(run => run.commandId === commandId) ? 'busy' : '',
-    isRunning: commandId => [...live.values()].some(run => run.commandId === commandId),
+    async stop(workflowId) { const ids = [...live.values()].filter(run => run.workflowId === workflowId).map(run => run.id); for (const id of ids) await executor.end(id, 'stopped'); return { stopped: ids.length }; },
+    blocked: async workflowId => [...live.values()].some(run => run.workflowId === workflowId) ? 'busy' : '',
+    isRunning: workflowId => [...live.values()].some(run => run.workflowId === workflowId),
     onEnd: listener => { listeners.add(listener); return () => listeners.delete(listener); },
     live
   };
@@ -43,15 +43,15 @@ function setup(t, start = '2026-12-04T10:30:00Z') {
   t.after(() => engine.stop());
   const move = async iso => { clock.at = Date.parse(iso); await engine.tick(); };
   const settle = () => engine.tick(); // lets the end listeners (queued behind ticks) finish
-  const runs = async commandId => (await store.runs(commandId)).reverse();
-  const command = () => store.upsert({ kind: 'shell', name: 'job', shell: { source: 'inline', script: 'true' }, once: { concurrent: false } });
+  const runs = async workflowId => (await store.runs(workflowId)).reverse();
+  const command = () => store.upsert({ name: 'job', nodes: [{ id: 's', type: 'start' }], edges: [] });
   return { store, engine, executor, clock, move, settle, runs, command, notices };
 }
 
 test('a schedule runs at its times; missed times follow its policy', async t => {
   const { store, executor, move, settle, runs, command } = setup(t);
   const job = await command();
-  const schedule = await store.upsertSchedule({ commandId: job.id, cron: '0 * * * *', zone: 'UTC', missed: 'skip' });
+  const schedule = await store.upsertSchedule({ workflowId: job.id, cron: '0 * * * *', zone: 'UTC', missed: 'skip' });
   await move('2026-12-04T10:59:00Z');
   assert.equal((await runs(job.id)).length, 0);
   await move('2026-12-04T11:00:20Z');
@@ -89,7 +89,7 @@ test('a schedule runs at its times; missed times follow its policy', async t => 
 test('limits: a full window is skipped once until it frees, the total ends the schedule', async t => {
   const { store, executor, move, settle, runs, command, notices, engine } = setup(t);
   const job = await command();
-  const schedule = await store.upsertSchedule({ commandId: job.id, cron: '*/10 * * * *', zone: 'UTC', limits: { total: 3, windows: [{ count: 1, unit: 'hour', mode: 'calendar' }] } });
+  const schedule = await store.upsertSchedule({ workflowId: job.id, cron: '*/10 * * * *', zone: 'UTC', limits: { total: 3, windows: [{ count: 1, unit: 'hour', mode: 'calendar' }] } });
   await move('2026-12-04T10:40:05Z');
   const first = (await runs(job.id))[0];
   await executor.end(first.id, 'failed'); await settle();
@@ -123,35 +123,32 @@ test('limits: a full window is skipped once until it frees, the total ends the s
   assert.equal((await engine.status())[schedule.id].next, null);
 });
 
-test('start and end bound a schedule; a service schedule turns it on and off', async t => {
-  const { store, executor, move, runs, notices } = setup(t);
-  const svc = await store.upsert({ kind: 'service', name: 'tunnel', service: { source: 'inline', script: 'sleep 100' } });
-  await store.upsertSchedule({ commandId: svc.id, cron: '0 9 * * *', zone: 'UTC', action: 'on', start: '2026-12-05T00:00:00Z', end: '2026-12-07T00:00:00Z' });
-  await store.upsertSchedule({ commandId: svc.id, cron: '0 18 * * *', zone: 'UTC', action: 'off' });
-  await move('2026-12-04T18:00:10Z');
-  assert.equal((await runs(svc.id))[0].action, 'off'); // nothing was on
+test('start and end bound a schedule', async t => {
+  const { store, executor, move, runs, notices, command } = setup(t);
+  const job = await command();
+  await store.upsertSchedule({ workflowId: job.id, cron: '0 9 * * *', zone: 'UTC', start: '2026-12-05T00:00:00Z', end: '2026-12-07T00:00:00Z' });
+  await move('2026-12-04T09:00:10Z');
+  assert.equal((await runs(job.id)).length, 0); // before its start
   await move('2026-12-05T09:00:10Z');
   assert.equal(executor.live.size, 1);
-  await move('2026-12-05T18:00:10Z');
-  assert.equal(executor.live.size, 0);
-  const off = (await runs(svc.id)).at(-1);
-  assert.equal(off.action, 'off'); assert.equal(off.note, '1개를 껐습니다.');
+  for (const id of [...executor.live.keys()]) await executor.end(id);
   await move('2026-12-06T09:00:10Z');
+  for (const id of [...executor.live.keys()]) await executor.end(id);
   await move('2026-12-07T09:00:10Z');
-  assert.equal((await runs(svc.id)).filter(run => run.action !== 'off' && !run.missed).length, 2); // the 7th is past the end
+  assert.equal((await runs(job.id)).filter(run => !run.missed).length, 2); // the 7th is past the end
   assert.ok(notices.some(notice => /종료 일시/.test(notice.body)));
 });
 
-test('a schedule is checked when saved, and an agent cannot touch a Bypass chat\'s schedules', async t => {
+test('a schedule is checked when saved, and an agent cannot touch the schedules of a workflow with a Bypass AI', async t => {
   const { store, command } = setup(t);
   const job = await command();
-  await assert.rejects(store.upsertSchedule({ commandId: job.id, cron: '61 * * * *' }), /0~59/);
-  await assert.rejects(store.upsertSchedule({ commandId: job.id, cron: '* * * * *', zone: 'Mars/Base' }), /시간대/);
-  await assert.rejects(store.upsertSchedule({ commandId: job.id, cron: '* * * * *', start: '2026-12-05', end: '2026-12-04' }), /종료 일시/);
-  await assert.rejects(store.upsertSchedule({ commandId: 'missing-000', cron: '* * * * *' }), /찾을 수 없/);
-  const bypass = await store.upsert({ kind: 'chat', name: 'ai', scope: { type: 'global' }, chat: { agent: 'claude', mode: 'bypass', prompt: 'hi', folder: '/tmp' } }, { by: 'user' });
-  await assert.rejects(store.upsertSchedule({ commandId: bypass.id, cron: '@daily' }, { by: 'agent' }), error => error.code === 'FORBIDDEN');
-  const mine = await store.upsertSchedule({ commandId: bypass.id, cron: '@daily' });
+  await assert.rejects(store.upsertSchedule({ workflowId: job.id, cron: '61 * * * *' }), /0~59/);
+  await assert.rejects(store.upsertSchedule({ workflowId: job.id, cron: '* * * * *', zone: 'Mars/Base' }), /시간대/);
+  await assert.rejects(store.upsertSchedule({ workflowId: job.id, cron: '* * * * *', start: '2026-12-05', end: '2026-12-04' }), /종료 일시/);
+  await assert.rejects(store.upsertSchedule({ workflowId: 'missing-000', cron: '* * * * *' }), /찾을 수 없/);
+  const bypass = await store.upsert({ name: 'ai', nodes: [{ id: 's', type: 'start' }, { id: 'a', type: 'ai', target: 'new', agent: 'claude', mode: 'bypass', prompt: 'hi', folder: '/tmp' }], edges: [{ from: 's', to: 'a' }] }, { by: 'user' });
+  await assert.rejects(store.upsertSchedule({ workflowId: bypass.id, cron: '@daily' }, { by: 'agent' }), error => error.code === 'FORBIDDEN');
+  const mine = await store.upsertSchedule({ workflowId: bypass.id, cron: '@daily' });
   await assert.rejects(store.removeSchedule(mine.id, { by: 'agent' }), error => error.code === 'FORBIDDEN');
   // Deleting the Command deletes its schedules.
   await store.remove(bypass.id);
@@ -161,7 +158,7 @@ test('a schedule is checked when saved, and an agent cannot touch a Bypass chat\
 test('a time that comes while a one-at-a-time Command runs waits for that run (one at most), a button run included', async t => {
   const { store, executor, move, settle, runs, command } = setup(t);
   const job = await command();
-  const schedule = await store.upsertSchedule({ commandId: job.id, cron: '*/10 * * * *', zone: 'UTC', missed: 'skip' });
+  const schedule = await store.upsertSchedule({ workflowId: job.id, cron: '*/10 * * * *', zone: 'UTC', missed: 'skip' });
   const button = await executor.start(job.id, { trigger: 'button' });
   await move('2026-12-04T10:40:10Z');
   assert.equal((await runs(job.id)).length, 1, 'the 10:40 time waits instead of a skipped run');

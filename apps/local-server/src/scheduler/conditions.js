@@ -1,9 +1,10 @@
 // The conditions of a workflow's branch and "wait until" nodes (docs/SCHEDULER.md "워크플로"): a form, not code. A group joins its items with AND
 // or OR (groups nest three deep); an item reads one thing and compares it.
-//   step.status   a step's result: done, failed, timeout, stopped, skipped     step.exit    its exit code
-//   step.output   what it printed                                            step.answer  an AI chat step's last answer
-//   step.json     a value at `path` (a.b[0].c) in its output read as JSON     var          a workflow variable (`state.name`: one kept between runs)
-//   service.on    whether a service Command runs now                          port.open    whether host:port accepts a connection
+//   node.status   a named node's result: done, failed, ...                   node.exit    a shell node's exit code
+//   node.output   what it printed (an AI node: its answer)                    node.answer  an AI node's whole answer
+//   node.json     a value at `path` (a.b[0].c) in its output read as JSON     var          a workflow variable (`state.name`: one kept between runs)
+//   text          a text with ${...} values (template.js), e.g. ${issue.status} or ${loop.item|json:id}
+//   proc.on       whether a shell node left a process running (its "keep running")    port.open   whether host:port accepts a connection
 //   file.exists   whether a path exists                                       time         the time of day, HH:MM          weekday  0 (Sun)~6
 // Comparisons: eq, ne, contains, regex, gt, gte, lt, lte, in (a comma list), true, false (the yes/no subjects).
 import fs from 'node:fs/promises';
@@ -12,10 +13,10 @@ import path from 'node:path';
 import { fault } from '../files.js';
 import { wallOf } from './cron.js';
 
-export const SUBJECTS = ['step.status', 'step.exit', 'step.output', 'step.answer', 'step.json', 'var', 'service.on', 'port.open', 'file.exists', 'time', 'weekday'];
+export const SUBJECTS = ['node.status', 'node.exit', 'node.output', 'node.answer', 'node.json', 'var', 'text', 'proc.on', 'port.open', 'file.exists', 'time', 'weekday'];
 export const OPS = ['eq', 'ne', 'contains', 'regex', 'gt', 'gte', 'lt', 'lte', 'in', 'true', 'false'];
-const YES_NO = ['service.on', 'port.open', 'file.exists'];
-const NAME = /^[A-Za-z][A-Za-z0-9_]{0,39}$/, VAR_NAME = /^(?:state\.)?[A-Za-z][A-Za-z0-9_]{0,39}$/, ID = /^[A-Za-z0-9-]{8,64}$/, JSON_PATH = /^[A-Za-z0-9_$.*\[\]-]{1,200}$/;
+const YES_NO = ['proc.on', 'port.open', 'file.exists'];
+const NAME = /^[A-Za-z][A-Za-z0-9_]{0,39}$/, VAR_NAME = /^(?:state\.)?[A-Za-z][A-Za-z0-9_]{0,39}$/, JSON_PATH = /^[A-Za-z0-9_$.*\[\]-]{1,200}$/;
 const bad = message => fault('INVALID_INPUT', message);
 // A regex the user wrote in a condition. It runs on the server's one thread, so one that can run away (a repeat inside a repeat, like (a+)+) or an
 // overlong one is refused when the workflow is saved and never run: the same check guards both places.
@@ -35,10 +36,10 @@ function cleanItem(value) {
   const op = YES_NO.includes(subject) ? (input.op === 'false' ? 'false' : 'true') : input.op;
   if (!OPS.includes(op) || (!YES_NO.includes(subject) && (op === 'true' || op === 'false'))) throw bad('조건의 비교 방법을 고르세요.');
   const item = { subject, op };
-  if (subject.startsWith('step.')) { if (!NAME.test(input.step ?? '')) throw bad('조건이 읽을 단계 이름을 고르세요.'); item.step = input.step; }
-  if (subject === 'step.json') { if (!JSON_PATH.test(input.path ?? '')) throw bad('JSON 경로를 입력하세요(예: data.items[0].id).'); item.path = input.path; }
+  if (subject.startsWith('node.') || subject === 'proc.on') { if (!NAME.test(input.node ?? '')) throw bad('조건이 읽을 노드 이름을 고르세요.'); item.node = input.node; }
+  if (subject === 'text') { if (typeof input.text !== 'string' || !input.text.trim() || input.text.length > 2000) throw bad('조건이 읽을 값을 입력하세요(예: ${issue.status}).'); item.text = input.text; }
+  if (subject === 'node.json') { if (!JSON_PATH.test(input.path ?? '')) throw bad('JSON 경로를 입력하세요(예: data.items[0].id).'); item.path = input.path; }
   if (subject === 'var') { if (!VAR_NAME.test(input.var ?? '')) throw bad('조건이 읽을 변수 이름을 입력하세요(저장 변수는 state.이름).'); item.var = input.var; }
-  if (subject === 'service.on') { if (!ID.test(input.commandId ?? '')) throw bad('조건이 볼 지속 실행 Command를 고르세요.'); item.commandId = input.commandId; }
   if (subject === 'port.open') {
     const port = Number(input.port);
     if (!Number.isInteger(port) || port < 1 || port > 65535) throw bad('포트는 1에서 65535 사이입니다.');
@@ -62,8 +63,8 @@ export function cleanCondition(value, depth = 0) {
   if (items.length > 20) throw bad('한 묶음에는 조건을 20개까지 넣을 수 있습니다.');
   return { mode: input.mode === 'or' ? 'or' : 'and', items: items.map(item => object(item).items ? cleanCondition(item, depth + 1) : cleanItem(item)) };
 }
-// The step names a condition reads, to check they exist.
-export const conditionSteps = condition => condition.items.flatMap(item => item.items ? conditionSteps(item) : item.step ? [item.step] : []);
+// The node names a condition reads, to check they exist.
+export const conditionNodes = condition => condition.items.flatMap(item => item.items ? conditionNodes(item) : item.node ? [item.node] : []);
 
 // Text read as JSON: the whole text, else the last fenced block (```json ... ```) that parses. An AI step's answer is prose with its data in such a block.
 export function parseJsonText(text) {
@@ -113,7 +114,7 @@ function compare(actual, op, expected) {
   }
 }
 
-// `context`: { steps: { name: { status, exit, output, answer } }, vars, state (kept between runs), now(), zone, isRunning(commandId) }.
+// `context`: { nodes: { name: { status, exit, output, answer } }, vars, state (kept between runs), now(), zone, procOn(nodeName), text(template) }.
 export async function evaluate(condition, context) {
   const results = [];
   for (const item of condition.items) {
@@ -125,19 +126,20 @@ export async function evaluate(condition, context) {
   return condition.mode === 'and' ? true : results.length === 0;
 }
 async function evaluateItem(item, context) {
-  const step = item.step ? context.steps[item.step] : undefined;
+  const step = item.node && !YES_NO.includes(item.subject) ? context.nodes?.[item.node] : undefined;
   if (YES_NO.includes(item.subject)) {
-    const yes = item.subject === 'service.on' ? Boolean(context.isRunning(item.commandId))
+    const yes = item.subject === 'proc.on' ? Boolean(context.procOn?.(item.node))
       : item.subject === 'port.open' ? await portOpen(item.host, item.port)
       : await fs.access(item.file).then(() => true, () => false);
     return item.op === 'true' ? yes : !yes;
   }
   const wall = item.subject === 'time' || item.subject === 'weekday' ? wallOf(context.now(), context.zone) : null;
-  const actual = item.subject === 'step.status' ? step?.status ?? 'none'
-    : item.subject === 'step.exit' ? step?.exit ?? ''
-    : item.subject === 'step.output' ? step?.output ?? ''
-    : item.subject === 'step.answer' ? step?.answer ?? ''
-    : item.subject === 'step.json' ? jsonAt(step?.output, item.path)
+  const actual = item.subject === 'node.status' ? step?.status ?? 'none'
+    : item.subject === 'node.exit' ? step?.exit ?? ''
+    : item.subject === 'node.output' ? step?.output ?? ''
+    : item.subject === 'node.answer' ? step?.answer ?? ''
+    : item.subject === 'node.json' ? jsonAt(step?.output, item.path)
+    : item.subject === 'text' ? context.text?.(item.text) ?? item.text
     : item.subject === 'var' ? (item.var.startsWith('state.') ? (Object.hasOwn(context.state ?? {}, item.var.slice(6)) ? context.state[item.var.slice(6)] : '') : context.vars[item.var]) ?? ''
     : item.subject === 'time' ? `${String(wall.hour).padStart(2, '0')}:${String(wall.minute).padStart(2, '0')}`
     : String(wall.weekday);

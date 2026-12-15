@@ -31,7 +31,7 @@ export function createQuiet({ send, now = Date.now, setTimer = setTimeout, clear
     const list = held; held = [];
     const asks = list.filter(item => item.status === 'attention').length, failed = list.filter(item => ['failed', 'timeout', 'interrupted'].includes(item.status)).length;
     const parts = [asks && `확인 필요 ${asks}건`, failed && `실패 ${failed}건`, list.length - asks - failed && `그 밖 ${list.length - asks - failed}건`].filter(Boolean);
-    send({ title: `방해 금지 동안 알림 ${list.length}건`, body: `${parts.join(', ')}. ${list.slice(0, 3).map(item => item.title).join(', ')}${list.length > 3 ? ' 외' : ''}`, status: asks ? 'attention' : failed ? 'failed' : 'done', commandId: list.at(-1).commandId }, { held: list.length });
+    send({ title: `방해 금지 동안 알림 ${list.length}건`, body: `${parts.join(', ')}. ${list.slice(0, 3).map(item => item.title).join(', ')}${list.length > 3 ? ' 외' : ''}`, status: asks ? 'attention' : failed ? 'failed' : 'done', workflowId: list.at(-1).workflowId }, { held: list.length });
   };
   const arm = until => {
     if (timer) clearTimer(timer);
