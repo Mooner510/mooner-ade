@@ -27,7 +27,7 @@ import { fault, serial } from '../files.js';
 import { WINDOWS } from '../chat-limit.js';
 import { defineTool } from './tools.js';
 
-export const QUEUE = { waiting: 20, kept: 40, shownMs: 86_400_000, maxDays: 30, slackMs: 60_000, checkMs: 60_000, retryMs: 10 * 60_000, tries: 6 };
+export const QUEUE = { waiting: 20, kept: 40, shownMs: 86_400_000, maxDays: 30, slackMs: 60_000, checkMs: 60_000, retryMs: 10 * 60_000, tries: 6, staleMs: 2 * 60_000, staleMaxMs: 6 * 3_600_000 };
 const TOOLS = ['runner_start', 'runner_send'], OWN = ['task_recheck'], AGENTS = ['claude', 'codex', 'grok', 'cursor'];
 const LATER = ['RUNNER_LIMIT', 'CHAT_BUSY', 'SPEND_LIMIT'];
 const NOT_NOW = { RUNNER_LIMIT: '러너가 상한만큼 열려 있어 지금 실행할 수 없습니다. 예약은 그대로 둡니다.', CHAT_BUSY: '러너가 작업 중이라 지금 보낼 수 없습니다. 예약은 그대로 둡니다.', SPEND_LIMIT: '사용 제한에 걸려 있어 지금 실행할 수 없습니다. 예약은 그대로 둡니다.', CREDIT_NOT_ALLOWED: '크레딧을 허용하지 않은 계정이라 지금 실행할 수 없습니다. 예약은 그대로 둡니다.' };
@@ -70,6 +70,11 @@ export function createQueue({ root, store, host, now = Date.now, newId = randomU
     // The window it waits for is read now: still used up means it has not reset (a manual run does not ask).
     if (item.cond && !byUser) {
       const window = await windowOf(item.cond, true);
+      // Full, with its own reset time already past: the reading is from before the reset (a 429 serves the last good one, usage.js), not a
+      // window used up again. Seen: a job read such a reading six times in 50 minutes after its reset and failed "still used up". It reads
+      // again in a few minutes without spending a try, for a few hours at most; after that a stuck reading counts as one again.
+      const stale = window && window.percent >= 100 && window.resetsAt > 0 && window.resetsAt <= now() && now() - window.resetsAt < QUEUE.staleMaxMs;
+      if (stale) { await patch(item.id, { dueAt: now() + QUEUE.staleMs }); host.changed(); return; }
       if (window && window.percent >= 100) {
         if (item.tries + 1 >= QUEUE.tries) { await finish(item, 'failed', `the ${item.cond.window} window of ${item.cond.agent}:${item.cond.account} is still used up`); return; }
         await patch(item.id, { tries: item.tries + 1, dueAt: window.resetsAt && window.resetsAt > now() ? window.resetsAt + QUEUE.slackMs : now() + QUEUE.retryMs });
