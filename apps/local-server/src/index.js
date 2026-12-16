@@ -17,7 +17,7 @@ import { randomBytes, randomUUID, createHash, timingSafeEqual } from 'node:crypt
 import { pipeline } from 'node:stream/promises';
 import { WebSocketServer } from 'ws';
 import { createLocalRuntime, LocalProcesses, LocalTerminal, LocalWorkspace } from './runtime.js';
-import { listIdes, openChoices, openPath, resolveIdeTarget } from './ide.js';
+import { listIdes, openChoices, openPath, outsideTarget, resolveIdeTarget } from './ide.js';
 import { codexAuthenticated } from './agents.js';
 import { createClientErrorLog } from './client-error.js';
 import { fault, text, readText, serial } from './files.js';
@@ -58,6 +58,8 @@ import { terminalAsks, terminalTitle } from './terminal-question.js';
 import { chatLaunchFiles } from './chat-launch-files.js';
 import { claudeAiConnectorsEnv } from './claude-lean.js';
 import { toolsFor, callTool } from './orchestration/tools.js';
+import { mcpConnection } from './scheduler/mcp-http.js';
+import { readUserMcpServers } from './scheduler/user-mcp.js';
 import { createOrchStore } from './orchestration/store.js';
 import { createGroup } from './orchestration/group.js';
 import { createAutoName } from './orchestration/autoname.js';
@@ -631,7 +633,7 @@ async function openChat(project, id, { cwd, agent, defaults }) {
     onEvent: event => { if (event.kind === 'tool_result' || event.kind === 'result') wakatime.markAiActivity(); chatEventOut(project, id, event); orchRunners.onChatEvent(project.id, id, event); schedExecutor.onChatEvent(project.id, id, event); orchInbox.onChatEvent(project.id, id, event); orchAutopost.onChatEvent(project.id, id, event); orchArtifacts.onChatEvent(project.id, id, event); if (!project.internal) orchClaims.onChatEvent(project.id, id, event); }, onState: (state, patch) => { broadcast(project, { type: 'chat/state', id, state }, patch && { type: 'chat/state', id, state: patch, patch: true }); if ((state.role === 'runner' || state.role === 'orchestrator') && state.orch) orchGroup.touch(state.orch); if (state.role === 'orchestrator' && state.orch) void orchAutoName.touch(state.orch, { chatTitle: project.chats.get(id)?.ownTitle?.() ?? state.chatTitle }); },
     // A runner takes no message while a spending rule of its orchestrator covers it (orchestration/limits.js).
     guard: () => { const chat = project.chats.get(id); return chat?.role?.() === 'runner' ? orchLimits.guard(chat.orch(), id) : undefined; },
-    prepare: chatLaunchFiles(dataRoot, { syncedOff: () => !claudeSyncedPlugins }), recover: () => checkAgents({ force: true }), defaults, chatText, onPlanHandoff: input => handOffPlan(project, id, input),
+    prepare: chatLaunchFiles(dataRoot, { syncedOff: () => !claudeSyncedPlugins, preload: context => schedExecutor.preload(context.projectId, context.chatId) }), recover: () => checkAgents({ force: true }), defaults, chatText, onPlanHandoff: input => handOffPlan(project, id, input),
     onWindows: (report, account, dir) => {
       if (!usage.observe(agent, account, report, dir)) return;
       tellUsage(agent, account);
@@ -786,7 +788,7 @@ const orchGroup = createGroup({ store: orchStore, host: {
   ownState: async orchId => (await orchGroupChat(orchId))?.state(),
   publish: async (orchId, view) => (await orchGroupChat(orchId))?.setGroup(view)
 } });
-const orchRunners = createRunners({ store: orchStore, host: {
+const orchRunners = createRunners({ store: orchStore, launch: 'background', host: {
   settings: () => orchSettings,
   project: root => openProject(root, { headless: true }),
   // A runner for work that belongs to no project works here (runner_start project "scratch").
@@ -1022,35 +1024,38 @@ async function schedCallTool({ server, tool, args, workflow, node, caller }) {
   const root = workflow.scope.type === 'project' ? workflow.scope.root : node?.project ?? '';
   const project = root ? await openProject(root) : projects.get(activeProjectId);
   if (!project || project.internal) throw fault('NO_WINDOW', '도구를 실행할 프로젝트 창이 없습니다. 프로젝트를 연 뒤 다시 실행하세요.', 409);
-  const found = chatMcpServers({ chatId: caller, projectId: project.id, agent: 'scheduler', cwd: project.root }).find(item => item.name === server);
+  const found = await schedServerOf(project, caller, server);
   if (!found) throw fault('NOT_FOUND', `MCP 서버 ${server}${josa(server, '이/가')} 켜져 있지 않습니다.`, 404);
-  if (!mcpHttpServer(found)) throw fault('CHAT_UNSUPPORTED', `MCP 서버 ${server}${josa(server, '은/는')} 스케줄러에서 부를 수 없습니다.`, 409);
-  const post = schedMcpPost(found, 15 * 60_000);
-  await post({ id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'ade-scheduler', version: appVersion } } });
-  return post({ id: 2, method: 'tools/call', params: { name: tool, arguments: args ?? {} } });
+  if (!found.userHttp && !mcpHttpServer(found)) throw fault('CHAT_UNSUPPORTED', `MCP 서버 ${server}${josa(server, '은/는')} 스케줄러에서 부를 수 없습니다.`, 409);
+  const mcp = schedMcp(found, 15 * 60_000);
+  await mcp.open();
+  return mcp.request('tools/call', { name: tool, arguments: args ?? {} });
 }
-// One MCP server over HTTP, as a step reaches it: a JSON-RPC request in, its result out.
-function schedMcpPost(found, timeoutMs) {
-  const target = mcpHttpServer(found), headers = { 'content-type': 'application/json', accept: 'application/json, text/event-stream', ...mcpHttpHeaders(found) };
-  return async message => {
-    const response = await fetch(target.url, { method: 'POST', headers, body: JSON.stringify({ jsonrpc: '2.0', ...message }), signal: AbortSignal.timeout(timeoutMs) });
-    if (!response.ok) throw fault('TOOL_FAILED', `MCP 서버 ${found.name}${josa(found.name, '이/가')} 거절했습니다(HTTP ${response.status}).`, 502);
-    const reply = await response.json();
-    if (reply?.error) throw fault('TOOL_FAILED', String(reply.error.message ?? '도구 호출에 실패했습니다.'), 502);
-    return reply?.result;
-  };
+// One MCP server over HTTP, as a step reaches it (scheduler/mcp-http.js: JSON or SSE replies, the server's session).
+function schedMcp(found, timeoutMs) {
+  const target = found.userHttp ?? mcpHttpServer(found), headers = found.userHttp ? found.userHttp.headers : mcpHttpHeaders(found);
+  return mcpConnection({ url: target.url, headers, timeoutMs, clientVersion: appVersion,
+    fail: (message, raw) => fault('TOOL_FAILED', raw ? message : `MCP 서버 ${found.name}${josa(found.name, '이/가')} ${message}`, 502) });
 }
+// The servers a step reaches in a project's window: ADE's plugins (reached through the gateway), then the user's own HTTP servers from the Claude config
+// (scheduler/user-mcp.js: onestore and the like, which a chat's agent loads itself). A plugin of the same name wins.
+async function schedServers(project, caller) {
+  const ade = chatMcpServers({ chatId: caller, projectId: project.id, agent: 'scheduler', cwd: project.root });
+  const own = await readUserMcpServers({ stateFile: claudeStateFile(path.join(os.homedir(), '.claude')), root: project.root }).catch(() => new Map());
+  return [...ade, ...[...own.values()].filter(item => !ade.some(other => other.name === item.name))];
+}
+const schedServerOf = async (project, caller, name) => (await schedServers(project, caller)).find(item => item.name === name);
 // The tools a step can call in a project's window (the step editor's lists): each MCP server a step reaches, with its tools and their arguments.
 // A server that does not answer in time is left out.
 async function schedTools({ root }) {
   const project = root ? await openProject(root) : projects.get(activeProjectId);
   if (!project || project.internal) return [];
-  const servers = chatMcpServers({ chatId: 'sched-tools', projectId: project.id, agent: 'scheduler', cwd: project.root }).filter(item => mcpHttpServer(item));
+  const servers = (await schedServers(project, 'sched-tools')).filter(item => item.userHttp || mcpHttpServer(item));
   const lists = await Promise.all(servers.map(async found => {
     try {
-      const post = schedMcpPost(found, 5000);
-      await post({ id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'ade-scheduler', version: appVersion } } });
-      const tools = (await post({ id: 2, method: 'tools/list', params: {} }))?.tools ?? [];
+      const mcp = schedMcp(found, found.userHttp ? 10_000 : 5000);
+      await mcp.open();
+      const tools = (await mcp.request('tools/list', {}))?.tools ?? [];
       const disabled = new Set(found.disabledTools ?? []);
       return { server: found.name, tools: tools.filter(item => typeof item?.name === 'string' && !disabled.has(item.name)).slice(0, 200)
         .map(item => ({ name: item.name, description: String(item.description ?? '').slice(0, 400), input: item.inputSchema && typeof item.inputSchema === 'object' ? item.inputSchema : {} })) };
@@ -1834,6 +1839,14 @@ async function feedbackRoute(action, input) {
 const INTERNAL_ACTIONS = new Set(['snapshot', 'chat/open', 'chat/history', 'chat/blocks', 'chat/media', 'chat/tool-output', 'chat/spend', 'chat/retry', 'chat/send', 'chat/btw', 'chat/btw-cancel',
   'chat/cancel-steer', 'chat/interrupt', 'chat/stop-task', 'chat/approve', 'chat/allow-blocked', 'chat/set', 'chat/rename', 'chat/reset', 'chat/autocompact', 'chat/idlecompact', 'chat/limit', 'chat/mcp', 'chat/warm', 'chat/models', 'chat/model-catalog', 'chat/commands',
   'chat/watch', 'chat/unwatch']);
+// The editor's file: a project-relative path, or (the window only) the absolute path of a file outside the project that "ADE에서 열기" put in a tab of this project.
+// The outside file is read and saved through a workspace of its own folder, so the project's rules (no .git, no links out of the folder) still hold for it.
+function editorFile(workspace, requested, plugin) {
+  if (plugin !== null || typeof requested !== 'string' || !path.isAbsolute(requested)) return [workspace, requested];
+  const target = outsideTarget(workspace.root, requested), relative = path.relative(workspace.root, target);
+  if (relative && relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative)) return [workspace, relative];
+  return [new LocalWorkspace(path.dirname(target)), path.basename(target)];
+}
 // `plugin`: the plugin whose workspace session asked (none for the window). The phone and other devices reach the app through the built-in remote plugin; what they send is the user's own.
 async function route(action, input, project, plugin = null) {
   if (action.startsWith('verify/plugins/') && verifyPlugins) return verifyPlugins.route(action.slice('verify/plugins/'.length), input);
@@ -2616,9 +2629,10 @@ async function route(action, input, project, plugin = null) {
         const relative = path.relative(workspace.root, target);
         if (!relative) return { path: target, open };
         const inProject = relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative);
+        // `external`: the window's own editor tab for a file outside the project (editorFile reads and saves it); a plugin or remote device never gets it.
         return { path: target, open, base: workspace.root, editor: inProject
           ? { file: relative.split(path.sep).join('/') }
-          : { folder: await fs.realpath(path.dirname(target)).catch(() => path.dirname(target)), file: path.basename(target) } };
+          : { folder: await fs.realpath(path.dirname(target)).catch(() => path.dirname(target)), file: path.basename(target), ...(plugin === null && { external: target }) } };
       }
       const whole = value => (Number.isSafeInteger(value) && value > 0 ? value : undefined);
       return openPath({ ide: text(input.ide, '편집기', 100), root, target, line: whole(input.line), column: whole(input.column) });
@@ -2634,11 +2648,12 @@ async function route(action, input, project, plugin = null) {
       return result;
     }
     case 'files/read': {
-      const file = await readProjectFile(workspace, input.path);
+      const [space, name] = editorFile(workspace, input.path, plugin);
+      const file = await readProjectFile(space, name);
       // The editor polls with the revision it holds: nothing to send back when the text is the same (especially large files over a slow link).
       return { file: file && typeof input.revision === 'string' && file.revision === input.revision ? { revision: file.revision, unchanged: true } : file };
     }
-    case 'files/write': return writeProjectFile(workspace, input);
+    case 'files/write': { const [space, name] = editorFile(workspace, input.path, plugin); return writeProjectFile(space, { ...input, path: name }); }
     case 'files/create': await createProjectEntry(workspace, input); return {};
     case 'files/move': await moveProjectEntries(workspace, input); return {};
     case 'files/copy': return copyProjectEntries(workspace, input);
@@ -2714,7 +2729,9 @@ async function serveProjectMedia(request, response, params) {
   if (!authenticated(request)) throw fault('UNAUTHORIZED', '로컬 인증이 필요합니다.', 401);
   const project = projects.get(params.get('projectId'));
   if (!project) throw fault('NOT_FOUND', '프로젝트를 찾을 수 없습니다.', 404);
-  await sendMedia(request, response, await openProjectMedia(project.runtime.workspace, text(params.get('path'), '미디어 경로')));
+  // The window's media tab may hold a picture or video from outside the project (an "ADE에서 열기" file, see editorFile); a remote device reaches media through remote-media.js instead.
+  const [space, name] = editorFile(project.runtime.workspace, text(params.get('path'), '미디어 경로'), null);
+  await sendMedia(request, response, await openProjectMedia(space, name));
 }
 
 async function sendMedia(request, response, { handle, size, type }) {

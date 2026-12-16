@@ -436,7 +436,9 @@ export const Workspace = memo(forwardRef<WorkspaceHandle, WorkspaceProps>(functi
     await openFileTarget({ target, resolved, pick, editors, openWith: ide => call('ide/open', { ide, path: resolved.path, line: target.line, column: target.column, chatId: target.chatId }),
       inAde: ade && (async () => {
         const location = { line: target.line, column: target.column };
-        if (ade.folder) await onOpenExternalFile(ade.folder, ade.file, location);
+        // A file outside this project opens as a tab of this project (its absolute path), never as a project of its own folder.
+        if (ade.external) openProjectFile(ade.external, location, true);
+        else if (ade.folder) await onOpenExternalFile(ade.folder, ade.file, location);
         else openProjectFile(ade.file, location, true);
       }) });
   };

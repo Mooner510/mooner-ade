@@ -37,6 +37,11 @@ const NO_SUBAGENTS = '(ADE 스케줄러) 하위 에이전트(Task, 서브에이�
 // A terminal run's wrapper (POSIX): $1 the tab title, then the program and its arguments. The end mark carries the exit code.
 const TERMINAL_WRAP = 'printf "\\033]0;%s\\007" "$1"; shift; "$@"; code=$?; printf "\\033]633;ade-end;%s\\007" "$code"; printf "\\r\\n\\033[2m끝났습니다(종료 코드 %s). Enter를 누르면 탭을 닫습니다.\\033[0m\\r\\n" "$code"; read _; exit $code';
 const END_MARK = /\x1b\]633;ade-end;(\d+)\x07/, END_MARKS = /\x1b\]633;ade-end;\d*\x07?/g;
+// The tools an AI node's session loads with the session instead of searching for them first (ToolSearch: one more model round trip, 3.3 s at the
+// median). Measured on real scheduler runs: 76 of 140 searches for scheduler tools in ten days were these sessions looking up the issue tools, once
+// per run, and some called a tool before loading it and failed once. Only Claude Code reads it (`_meta` "anthropic/alwaysLoad").
+export const SESSION_PRELOAD = Object.freeze({ scheduler: Object.freeze(['sched_issue_find', 'sched_issue_get', 'sched_issue_save', 'sched_issue_note', 'sched_issue_result', 'sched_issue_attach', 'sched_issue_ask', 'sched_issue_ack', 'sched_issue_draft']) });
+const OWN_CHATS_MAX = 500;
 // An error a node throws: its message, and what it printed for ${failure.output}.
 const nodeError = (message, extra = {}) => Object.assign(new Error(message), extra);
 
@@ -45,6 +50,8 @@ export function createExecutor({ store, host, now = Date.now, newId = randomUUID
   const live = new Map();
   // `${projectId}\0${chatId}` -> the listener of an AI instruction waiting for its turn to end (onChatEvent).
   const chatWaits = new Map();
+  // The chats this server opened for AI nodes (`${projectId}\0${chatId}`): they get the scheduler's issue tools with the session (SESSION_PRELOAD).
+  const ownChats = new Set();
   // Questions of ask nodes waiting for a person (`${runId}\0${nodeId}` -> answer).
   const asks = new Map();
   // Tool calls of an `ade` node name it with a caller id only this server knows (sched/caller).
@@ -125,6 +132,8 @@ export function createExecutor({ store, host, now = Date.now, newId = randomUUID
     let chat = host.chat(project.id, chatId);
     if (chat && ['working', 'attention'].includes(chat.state().status)) throw nodeError('이어 쓰는 AI 대화가 아직 작업 중입니다.');
     const fresh = !chat && !reuse;
+    ownChats.add(`${project.id}\0${chatId}`);
+    if (ownChats.size > OWN_CHATS_MAX) ownChats.delete(ownChats.values().next().value);
     chat ??= await host.openChat(project, chatId, { cwd, agent: spec.agent, defaults: { auth, account } });
     if (fresh) { try { await chat.rename(title); } catch { /* a label only */ } }
     const set = async change => { try { await chat.set(change); } catch (error) { if (error?.code !== 'CHAT_UNSUPPORTED') throw error; } };
@@ -479,6 +488,8 @@ export function createExecutor({ store, host, now = Date.now, newId = randomUUID
     runsOfIssue: (db, id) => [...live.values()].filter(held => !held.ended && held.run.issue?.db === db && held.run.issue?.id === id).map(held => ({ workflowId: held.workflow.id, runId: held.run.id, name: held.workflow.name, startedAt: held.run.startedAt })),
     caller: id => callers.get(id) ?? null,
     onChatEvent(projectId, chatId, event) { chatWaits.get(`${projectId}\0${chatId}`)?.(event); },
+    // What a chat this server opened loads with its session (chat-launch-files.js preload); null for every other chat.
+    preload: (projectId, chatId) => ownChats.has(`${projectId}\0${chatId}`) ? SESSION_PRELOAD : null,
     running: () => [...live.values()].filter(item => !item.ended).map(item => ({ workflowId: item.workflow.id, runId: item.run.id, name: item.workflow.name })),
     // After a start of the server: processes a previous server left in the pty-host are taken back; runs it left are over, and a run the restart cut
     // off goes on from the nodes that were running.

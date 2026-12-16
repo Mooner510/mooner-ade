@@ -15,11 +15,13 @@ const until = async (check, ms = 8000) => { const end = Date.now() + ms; while (
 // A fake onestore MCP server: Jira, Teams and the Graph messages of a mailbox. Nothing here reaches a real service.
 function fakeMcp() {
   const calls = [], messages = new Map();
-  let tick = 0;
+  let tick = 0, gate = null;
   const stamp = () => `2026-12-15T00:00:${String(++tick).padStart(2, '0')}Z`;
   const reply = value => ({ content: [{ type: 'text', text: typeof value === 'string' ? value : JSON.stringify(value) }] });
   const callTool = async ({ server, tool, args }) => {
     calls.push({ server, tool, args });
+    if (gate) await gate;
+    if (tool === 'jira_add_comment' && args.issue_key === 'DOWN-1') throw new Error('MCP 서버 onestore이 거절했습니다(HTTP 502).');
     if (tool === 'jira_add_comment') return reply(`댓글을 달았습니다: ${args.issue_key}`);
     if (tool === 'jira_create_issue') return reply('만들었습니다: OPS-99');
     if (tool === 'teams_send_chat_message') return args.chat_id === 'broken' ? { isError: true, content: [{ type: 'text', text: '채팅을 찾을 수 없습니다' }] } : reply('보냈습니다');
@@ -36,7 +38,9 @@ function fakeMcp() {
     }
     return { isError: true, content: [{ type: 'text', text: 'unknown tool' }] };
   };
-  return { calls, messages, callTool, editInOutlook: (id, text) => { const message = messages.get(id); message.body.content = withDraft(message.body.content, text); message.lastModifiedDateTime = stamp(); } };
+  // hold(): the tool does not answer until the returned function is called (a send that takes a while).
+  const hold = () => { let release; gate = new Promise(resolve => { release = resolve; }); return () => { gate = null; release(); }; };
+  return { calls, messages, callTool, hold, editInOutlook: (id, text) => { const message = messages.get(id); message.body.content = withDraft(message.body.content, text); message.lastModifiedDateTime = stamp(); } };
 }
 
 async function setup(t) {
@@ -127,6 +131,31 @@ test('a Jira or Teams draft runs only when a person confirms, or an AI the issue
   await assert.rejects(route('sched/draft/exec', { db: db.id, issue: issue.id, id: other.id, confirm: true }), /복사해서 보내고/);
   await assert.rejects(route('sched/draft/sent', { db: db.id, issue: issue.id, id: other.id }, 'scheduler'), error => error.status === 404);
   assert.equal((await route('sched/draft/sent', { db: db.id, issue: issue.id, id: other.id })).sent.how, 'manual');
+});
+
+test('a draft goes once: a second press while it is out is refused, and a failure stays on the draft until the next try', async t => {
+  const { route, db, issue, get, mcp } = await setup(t);
+  const jira = (await route('sched/draft/save', { db: db.id, issue: issue.id, channel: 'jira-comment', body: '확인했습니다.', target: { args: { issue_key: 'OPS-1' } } }, 'scheduler')).draft;
+  const release = mcp.hold();
+  const first = route('sched/draft/exec', { db: db.id, issue: issue.id, id: jira.id, confirm: true });
+  await until(() => mcp.calls.length === 1);
+  assert.ok((await get()).drafts[0].sending, 'the draft says it is going out');
+  await assert.rejects(route('sched/draft/exec', { db: db.id, issue: issue.id, id: jira.id, confirm: true }), error => error.code === 'CONFLICT' && /보내는 중/.test(error.message));
+  release();
+  assert.equal((await first).sent.how, 'exec');
+  assert.equal(mcp.calls.length, 1, 'posted once');
+  let draft = (await get()).drafts[0];
+  assert.deepEqual([draft.sending, draft.failed], [undefined, undefined]);
+  // A tool that fails: the draft keeps why, and is not sent; the next try starts clean.
+  const down = (await route('sched/draft/save', { db: db.id, issue: issue.id, channel: 'jira-comment', title: '다른 댓글', body: 'x', target: { args: { issue_key: 'DOWN-1' } } }, 'scheduler')).draft;
+  await assert.rejects(route('sched/draft/exec', { db: db.id, issue: issue.id, id: down.id, confirm: true }), /HTTP 502/);
+  const got = await get();
+  draft = got.drafts.find(item => item.id === down.id);
+  assert.deepEqual([draft.sent, draft.sending, /HTTP 502/.test(draft.failed.error)], [undefined, undefined, true]);
+  assert.equal(got.history.at(-1).kind, 'draft-exec-failed');
+  await route('sched/draft/save', { db: db.id, issue: issue.id, draft: down.id, channel: 'jira-comment', body: 'x', target: { args: { issue_key: 'OPS-2' } } }, 'scheduler');
+  await route('sched/draft/exec', { db: db.id, issue: issue.id, id: down.id, confirm: true });
+  assert.equal((await get()).drafts.find(item => item.id === down.id).failed, undefined);
 });
 
 test('a mail draft is never sent from ADE: it is put in Outlook\'s Drafts, and the person\'s edits follow it unless Outlook changed it first', async t => {

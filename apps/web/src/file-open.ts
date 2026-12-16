@@ -9,7 +9,7 @@ import type { QuickItem } from './QuickInput';
 import { copyText } from './toast';
 import { isRemote } from './transport';
 
-export type Resolved = { path: string; missing?: boolean; base?: string; open?: { browser: boolean; program: boolean }; editor?: { file: string; folder?: string } };
+export type Resolved = { path: string; missing?: boolean; base?: string; open?: { browser: boolean; program: boolean }; editor?: { file: string; folder?: string; external?: string } };
 type Pick = (title: string, items: QuickItem[]) => Promise<string | null>;
 
 // A path that cannot be opened: offer to copy it.

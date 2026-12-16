@@ -449,10 +449,41 @@ body.resizing .right-panel { transition: none; }
 .file-preview-source { display: flex; flex-direction: column; flex: 1; min-height: 0; min-width: 0; }
 .file-preview-source[hidden] { display: none; }
 .md-file-preview { flex: 1; min-height: 0; overflow: auto; padding: 34px 24px 16px; }
+.file-view-scroll { flex: 1; min-height: 0; overflow: auto; padding: 38px 18px 16px; }
+.file-view-bar { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; font-size: 12px; color: var(--muted); }
+.file-view-bar button { padding: 2px 9px; border: 1px solid var(--border); border-radius: 6px; color: var(--muted); }
+.file-view-bar button:hover { color: var(--fg); background: var(--hover); }
+.file-view-bar label { display: inline-flex; align-items: center; gap: 5px; cursor: pointer; }
+span.muted { color: var(--muted); }
+.file-view-error { display: flex; flex-direction: column; gap: 6px; margin: 44px 24px; padding: 12px 14px; border: 1px solid color-mix(in srgb, var(--error) 50%, var(--border)); border-radius: 8px; font-size: 12.5px; overflow-wrap: anywhere; }
+.file-view-note { padding: 4px 10px; border-top: 1px solid var(--border); color: var(--muted); font-size: 12px; }
+.json-tree { font: 12.5px/1.65 var(--mono); }
+.json-children { margin-left: 7px; padding-left: 14px; border-left: 1px solid var(--border); }
+.json-row { display: block; width: 100%; text-align: left; white-space: pre-wrap; overflow-wrap: anywhere; }
+.json-toggle { cursor: pointer; }
+.json-toggle:hover { background: var(--hover); }
+.json-arrow { display: inline-block; width: 14px; color: var(--faint); transition: transform .12s; }
+.json-arrow[data-open] { transform: rotate(90deg); }
+.json-key { color: var(--accent); }
+.json-colon, .json-brace, .json-hint { color: var(--muted); }
+.json-hint { margin: 0 6px; font-size: 11.5px; }
+.json-string { color: var(--add); }
+.json-number { color: var(--warn); }
+.json-boolean { color: var(--ask); }
+.json-null { color: var(--faint); font-style: italic; }
+.csv-table { border-collapse: collapse; font: 12.5px/1.5 var(--mono); min-width: 100%; }
+.csv-table th, .csv-table td { padding: 3px 10px; border: 1px solid var(--border); text-align: left; vertical-align: top; max-width: 420px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.csv-table thead th { position: sticky; top: -1px; background: var(--raised); color: var(--fg); font-weight: 600; z-index: 1; }
+.csv-table tbody tr:nth-child(even) td { background: color-mix(in srgb, var(--fg) 3%, transparent); }
+.csv-table tbody tr:hover td { background: var(--hover); }
+.csv-table .csv-line { position: sticky; left: 0; min-width: 34px; padding: 3px 6px; background: var(--surface); color: var(--faint); text-align: right; font-variant-numeric: tabular-nums; }
+.html-preview { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.html-preview > iframe { flex: 1; min-height: 0; border: 0; background: #fff; color-scheme: light; }
 .media-viewer { flex: 1; min-height: 0; min-width: 0; display: flex; flex-direction: column; }
 .media-stage { flex: 1; min-height: 0; display: flex; overflow: auto; padding: 16px; background: repeating-conic-gradient(color-mix(in srgb, var(--fg) 6%, transparent) 0 25%, transparent 0 50%) 0 0 / 16px 16px; }
 .media-stage > img, .media-stage > video { margin: auto; max-width: 100%; max-height: 100%; object-fit: contain; border-radius: 3px; cursor: zoom-in; }
 .media-stage > video { cursor: auto; }
+.media-stage > audio { margin: auto; width: min(480px, 100%); }
 .media-stage[data-actual] > img { max-width: none; max-height: none; cursor: zoom-out; }
 .media-info { padding: 4px 10px; border-top: 1px solid var(--border); color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
 .diff-view { flex: 1; min-height: 0; min-width: 0; display: flex; flex-direction: column; }
@@ -1308,6 +1339,10 @@ body:has(dialog.settings-modal.bar-live) .app > .statusbar { color: var(--fg); b
 /* A header plugin's panel: the same parts as its settings, one column (titles above their inputs, an info row's label above a
    long value when it gets narrow), its buttons in a bottom bar like the feedback panel's. */
 .plugin-panel { container-type: inline-size; }
+.plugin-panel-tabs { flex: none; display: flex; gap: 2px; padding: 6px 12px 0; border-bottom: 1px solid var(--border); overflow-x: auto; }
+.plugin-panel-tabs button { padding: 6px 10px; border: 0; border-bottom: 2px solid transparent; border-radius: 0; background: none; color: var(--muted); white-space: nowrap; }
+.plugin-panel-tabs button:hover { color: var(--fg); }
+.plugin-panel-tabs button.on { color: var(--fg); border-bottom-color: var(--accent); }
 .plugin-panel-body { flex: 1; min-height: 0; overflow: auto; display: flex; flex-direction: column; gap: 12px; padding: 12px; }
 .plugin-panel .plugin-section { margin-top: 0; }
 .plugin-panel .plugin-field:not(.plugin-field-switch) { flex-direction: column; align-items: stretch; gap: 6px; padding: 8px 0; border-bottom: 0; }
@@ -3012,8 +3047,9 @@ dialog.plan-modal footer { border-top: 1px solid var(--border); } .plan-actions 
 .chat-plan > header .plan-title { min-width: 0; text-align: center; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg); font-weight: 600; }
 .chat-plan-body, .plan-modal-body { position: relative; }
 .plan-modal-body section > :first-child { margin-top: 0; }
-.plan-modal-main { flex: 1; min-height: 0; display: flex; }
-.plan-modal-toc { flex: none; width: 220px; overflow-y: auto; padding: 14px 8px; border-right: 1px solid var(--border); display: grid; align-content: start; gap: 2px; }
+.plan-modal-main { position: relative; flex: 1; min-height: 0; display: flex; }
+.plan-modal-toc { flex: none; width: var(--plan-toc-w, 220px); overflow-y: auto; padding: 14px 8px; border-right: 1px solid var(--border); display: grid; align-content: start; gap: 2px; }
+.plan-modal-main > .panel-resizer { left: calc(var(--plan-toc-w, 220px) - 4px); }
 .plan-modal-toc button { padding: 6px 10px; border-radius: 6px; border-left: 2px solid transparent; color: var(--muted); font-size: 13px; text-align: left; line-height: 1.4; }
 .plan-modal-toc button:hover { background: var(--hover); color: var(--fg); }
 .plan-modal-toc button[aria-current] { color: var(--fg); border-left-color: var(--agent); background: color-mix(in srgb, var(--agent) 8%, transparent); }
@@ -3021,7 +3057,7 @@ dialog.plan-modal footer { border-top: 1px solid var(--border); } .plan-actions 
 .plan-modal-body section { max-width: 80ch; margin: 0 auto; padding: 14px 0; }
 .plan-modal-body section + section { border-top: 1px solid var(--border); }
 .plan-modal-body section > h2 { font-size: 17px; margin: 0 0 8px; }
-@media (max-width: 720px) { .plan-modal-toc { display: none; } }
+@media (max-width: 720px) { .plan-modal-toc, .plan-modal-main > .panel-resizer { display: none; } }
 
 /* Subagents: a card per Agent call, the tracker above the composer, and the drawer with one subagent's run. --agent-color is that subagent's own colour. */
 .chat-agent-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--agent-color, var(--agent)); }
@@ -3111,6 +3147,11 @@ body.resizing .chat-dock { transition: none; }
 .chat-drawer-resizer::after { content: ''; position: absolute; top: 0; bottom: 0; left: 0; width: 2px; background: transparent; transition: background .12s; }
 .chat-drawer-resizer:hover::after, .chat-drawer-resizer.dragging::after, .chat-drawer-resizer:focus-visible::after { background: var(--accent); }
 .chat-drawer-resizer:focus-visible { outline: 0; }
+/* Side panels that were a fixed width (orchestrator drawers, workflow sides, plan outline). Same handle as the drawers above. */
+.panel-resizer { position: absolute; z-index: 4; top: 0; bottom: 0; width: 8px; cursor: col-resize; touch-action: none; }
+.panel-resizer::after { content: ''; position: absolute; top: 0; bottom: 0; left: 3px; width: 2px; background: transparent; transition: background .12s; }
+.panel-resizer:hover::after, .panel-resizer.dragging::after, .panel-resizer:focus-visible::after { background: var(--accent); }
+.panel-resizer:focus-visible { outline: 0; }
 @keyframes chat-drawer-in { from { transform: translateX(100%); } }
 .chat-agent-drawer[data-closing] { animation: chat-drawer-out .28s cubic-bezier(.4, 0, .2, 1) both; pointer-events: none; }
 @keyframes chat-drawer-out { to { transform: translateX(100%); } }

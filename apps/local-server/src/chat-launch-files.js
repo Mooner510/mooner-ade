@@ -34,10 +34,17 @@ export const ORCHESTRATOR_DENY = Object.freeze(['Bash', 'PowerShell', 'BashOutpu
   'RemoteTrigger', 'PublishPlugin', 'ShareOnboardingGuide']);
 
 // `syncedOff()`: whether the setting "계정 동기 플러그인·스킬" is off, read at every start (claude-lean.js syncedOffSettings).
-export function chatLaunchFiles(dataRoot, { syncedOff = () => false } = {}) {
+// `preload(context)`: { <server name>: [tool names] } this chat uses on every turn (a scheduler run's AI session: its issue tools), loaded with the
+// session instead of searched for first. Only a server reached over HTTP can be told (the X-Ade-Preload header).
+const TOOL_NAME = /^[A-Za-z0-9_.-]{1,128}$/;
+export function chatLaunchFiles(dataRoot, { syncedOff = () => false, preload = () => null } = {}) {
   const shared = path.join(dataRoot, 'launch');
   return async function prepare(root, context) {
-    const servers = chatMcpServers(context);
+    const wanted = preload(context) ?? {};
+    const servers = chatMcpServers(context).map(server => {
+      const names = Array.isArray(wanted[server.name]) ? wanted[server.name].filter(name => typeof name === 'string' && TOOL_NAME.test(name)) : [];
+      return names.length ? { ...server, preload: names } : server;
+    });
     // Copies older versions left in the chat's own folder are no longer read.
     await Promise.all(['ade-ui-prompt.md', 'claude-settings.json'].map(name => fs.rm(path.join(root, name), { force: true }).catch(() => {})));
     // The chat instructions travel as a file so the argv stays short and a resumed session gets the same text.

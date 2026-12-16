@@ -723,6 +723,12 @@
         },
         "panel": {
           "$ref": "#/$defs/view"
+        },
+        "panels": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          }
         }
       },
       "additionalProperties": false

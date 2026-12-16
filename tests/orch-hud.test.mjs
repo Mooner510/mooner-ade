@@ -20,8 +20,8 @@ async function load(t) {
 
 test('an unseen answer stays; a seen one holds, fades and goes', async t => {
   const { hudView, hudNext, hudSeen, hudLeft, HUD_HOLD_MS, HUD_FADE_MS } = await load(t);
-  assert.equal(HUD_HOLD_MS, 5000);
-  assert.equal(HUD_FADE_MS, 3000);
+  assert.equal(HUD_HOLD_MS, 9000);
+  assert.equal(HUD_FADE_MS, 4500);
   const said = { key: 'u1', mine: '로그인 고쳐 줘', answer: '' };
   let item = hudNext(null, said, true);
   assert.deepEqual(hudView(item, 0), { phase: 'live', opacity: 1, until: null });
@@ -31,20 +31,20 @@ test('an unseen answer stays; a seen one holds, fades and goes', async t => {
   assert.equal(item.done, true);
   // Done but not seen: it never starts to go, however long it waits.
   assert.equal(hudView(item, 10 ** 9).phase, 'live');
-  // Seen at 1000: holds until 6000, fades until 9000, then gone.
+  // Seen at 1000: holds until 10000, fades until 14500, then gone.
   item = hudSeen(item, 1000);
-  assert.deepEqual(hudView(item, 1000), { phase: 'hold', opacity: 1, until: 6000 });
-  assert.equal(hudView(item, 5999).phase, 'hold');
-  const half = hudView(item, 7500);
+  assert.deepEqual(hudView(item, 1000), { phase: 'hold', opacity: 1, until: 10000 });
+  assert.equal(hudView(item, 9999).phase, 'hold');
+  const half = hudView(item, 12250);
   assert.equal(half.phase, 'fade');
   assert.equal(half.opacity, 0.5);
-  assert.equal(half.until, 9000);
-  assert.deepEqual(hudView(item, 9000), { phase: 'gone', opacity: 0, until: null });
+  assert.equal(half.until, 14500);
+  assert.deepEqual(hudView(item, 14500), { phase: 'gone', opacity: 0, until: null });
   // A later look does not push it out; pointing at it holds it, and leaving starts the hold again.
-  assert.equal(hudSeen(item, 7500), item);
+  assert.equal(hudSeen(item, 12250), item);
   assert.equal(hudView(item, 8000, true).phase, 'live');
   const left = hudLeft(item, 8000);
-  assert.deepEqual(hudView(left, 8000), { phase: 'hold', opacity: 1, until: 13000 });
+  assert.deepEqual(hudView(left, 8000), { phase: 'hold', opacity: 1, until: 17000 });
   // Unseen, leaving does nothing.
   const fresh = hudNext(null, { key: 'u2', mine: 'a', answer: 'b' }, false);
   assert.equal(hudLeft(fresh, 5), fresh);
@@ -96,4 +96,19 @@ test('a click outside a finished answer puts it away at once, seen or not; a run
   const more = hudNext(away, { key: 'u1', mine: '고쳐 줘', answer: '맡겼어요. 하나 더' }, false);
   assert.equal(more.dismissedAt, null);
   assert.equal(hudView(more, 9000).phase, 'live');
+});
+
+test('the conversation column width stays between its limits and leaves the board room', async t => {
+  const require = createRequire(import.meta.url);
+  const { build } = createRequire(require.resolve('vite', { paths: ['apps/web'] }))('esbuild');
+  const directory = await mkdtemp(join(tmpdir(), 'ade-orch-talk-'));
+  t.after(() => rm(directory, { recursive: true, force: true, maxRetries: 5 }));
+  const outfile = join(directory, 'talk.cjs');
+  await build({ entryPoints: [fileURLToPath(new URL('../apps/web/src/orchestration/talk-width.ts', import.meta.url))], bundle: true, platform: 'node', format: 'cjs', outfile, logLevel: 'error' });
+  const { clampTalkWidth, TALK_MIN, TALK_MAX, BOARD_MIN } = require(outfile);
+  assert.equal(clampTalkWidth(100, 1400), TALK_MIN);
+  assert.equal(clampTalkWidth(5000, 3000), TALK_MAX);
+  assert.equal(clampTalkWidth(900, 1000), 1000 - BOARD_MIN);
+  assert.equal(clampTalkWidth(500, 0), 500);
+  assert.equal(clampTalkWidth(NaN, 1400), 440);
 });

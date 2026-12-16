@@ -12,6 +12,7 @@ import { RunnerFacts, runnerMark } from './Board';
 import { useChatCtx } from './chat-ctx';
 import { boardOf, type BoardRunner } from './store';
 import { runnerNumbers } from './space-racks';
+import { PanelResizer, panelWidthStyle, useEdgeResize } from '../PanelResizer';
 import { tintOf } from './TopicParts';
 import type { ChatAgent } from '../api';
 
@@ -28,6 +29,11 @@ export const RunnerDrawer = memo(function RunnerDrawer({ orchId, runner, hub, ac
   const number = runnerNumbers(boardOf(orchId)?.runners ?? [runner]).get(runner.id);
   // The runner's project is opened on the server before the pane asks for the chat (a parked runner's project may be closed), and let go after.
   const [ready, setReady] = useState(false);
+  const drawer = useEdgeResize({
+    storageKey: 'ade.orch.runnerDrawer', min: 360, max: 1100, fallback: 760, sign: -1, reserve: 72,
+    rowOf: el => el.closest<HTMLElement>('.orch-body'),
+    measure: el => el.parentElement?.getBoundingClientRect().width ?? 760,
+  });
   useEffect(() => {
     let live = true;
     setReady(false);
@@ -35,7 +41,8 @@ export const RunnerDrawer = memo(function RunnerDrawer({ orchId, runner, hub, ac
     return () => { live = false; void api('orch/runner/rest', { id: orchId, runner: runner.id }).catch(() => {}); };
   }, [orchId, runner.id]);
   return <><div className="orch-drawer-backdrop" aria-hidden="true" data-leaving={leaving || undefined} onClick={onClose} />
-  <aside className="orch-drawer" role="complementary" aria-label={`러너 ${runner.title}`} data-agent={runner.agent} {...tintOf(runner.agent, runner.model)} data-leaving={leaving || undefined} inert={leaving || undefined}>
+  <aside className="orch-drawer" role="complementary" aria-label={`러너 ${runner.title}`} data-agent={runner.agent} {...tintOf(runner.agent, runner.model)} data-leaving={leaving || undefined} inert={leaving || undefined} data-sized={drawer.width != null || undefined} style={panelWidthStyle('--orch-drawer-w', drawer.width)}>
+    <PanelResizer label="대화 너비 조절 (더블클릭: 기본값)" edge="start" resize={drawer} min={360} max={1100} />
     <header className="orch-pane-head">
       <Icon name={runner.agent} size={14} />{number !== undefined && <code className="orch-runner-num">R{number}</code>}<strong>{runner.title}</strong><small>{basename(runner.root)}</small>
       <span className="orch-runner-state" data-tone={mark.tone} title={mark.tip}>{mark.icon ? <Icon name={mark.icon} size={12} /> : <i className="orch-dot" aria-hidden="true" />}{mark.label}</span>

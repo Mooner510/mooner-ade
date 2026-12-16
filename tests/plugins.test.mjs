@@ -81,6 +81,11 @@ test('header is a declared grant and secret fields never echo their reported val
   const split = validView({ fields: [{ key: 'a', label: 'A' }], panel: { status: { tone: 'ok', text: 'ready' }, lists: [{ id: 'issues', title: 'Issues', items: [] }], panel: { status: { tone: 'ok', text: 'nested' } } } });
   assert.deepEqual(split.fields.map(field => field.key), ['a']); assert.equal(split.lists.length, 0);
   assert.equal(split.panel.status.text, 'ready'); assert.equal(split.panel.lists.length, 1); assert.equal(split.panel.panel, null);
+  // Several header panels: stable ids, own views, duplicates and bad entries dropped; a plugin without `panels` gets an empty list.
+  const many = validView({ panels: [{ id: 'projects', title: '프로젝트', view: { status: { tone: 'ok', text: 'a' }, panels: [{ id: 'x', title: 'x', view: {} }] } }, { id: 'projects', title: 'dup', view: {} }, { id: 'Bad Id', title: 'x', view: {} }, { id: 'chats', title: '채팅', view: { fields: [{ key: 'q', label: 'Q' }] } }, { id: 'nov', title: 'x' }] });
+  assert.deepEqual(many.panels.map(panel => panel.id), ['projects', 'chats']);
+  assert.equal(many.panels[0].view.status.text, 'a'); assert.deepEqual(many.panels[0].view.panels, []); assert.equal(many.panels[1].view.fields[0].key, 'q');
+  assert.deepEqual(validView({ status: { tone: 'ok', text: 'a' } }).panels, []);
   assert.equal(validView({ document: { title: 'Too long', text: 'a'.repeat(65537) } }).document, null);
 });
 

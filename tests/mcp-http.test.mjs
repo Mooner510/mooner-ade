@@ -226,3 +226,34 @@ test('initialize answers a protocol version this server knows, whatever the clie
   const ask = version => mcpReply(definition, { id: 1, method: 'initialize', params: { protocolVersion: version } }, async () => null).then(answer => answer.result.protocolVersion);
   assert.deepEqual([await ask('2025-03-26'), await ask('2099-01-01'), await ask(undefined)], ['2025-03-26', '2025-06-18', '2025-06-18']);
 });
+
+test('the tools a chat uses on every turn are listed to be loaded with the session (X-Ade-Preload), the others and hidden ones are not', async t => {
+  const tools = [{ name: 'often', inputSchema: { type: 'object' }, _meta: { other: 1 } }, { name: 'rare', inputSchema: { type: 'object' } }, { name: 'off', inputSchema: { type: 'object' } }];
+  const server = await listenMcpHttp({ definition: { ...definition, tools }, token: TOKEN, ask: async () => ({}) });
+  t.after(() => server.close());
+  const url = `http://127.0.0.1:${server.address().port}/mcp`;
+  const list = headers => fetch(url, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${TOKEN}`, ...headers }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }) }).then(response => response.json()).then(body => body.result.tools);
+  const plain = await list({});
+  assert.deepEqual(plain.map(tool => tool._meta?.['anthropic/alwaysLoad'] ?? false), [false, false, false], 'nothing is preloaded without the header');
+  const listed = await list({ 'x-ade-preload': encodeURIComponent('often\noff\nbad name'), 'x-ade-hide': encodeURIComponent('off') });
+  assert.deepEqual(listed.map(tool => tool.name), ['often', 'rare'], 'a hidden tool stays hidden');
+  assert.deepEqual(listed[0]._meta, { other: 1, 'anthropic/alwaysLoad': true }, 'its own _meta is kept');
+  assert.equal(listed[1]._meta, undefined);
+});
+
+test('a chat that loads tools with its session gets them in its MCP file header; no other chat does', async t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ade-mcp-preload-'));
+  t.after(() => { setAgentMcpServers([]); fs.rmSync(root, { recursive: true, force: true }); });
+  setAgentMcpServers([{ name: 'scheduler', command: '/node', args: ['/p/mcp.mjs', '--stdio'], autoApprove: true, http }, { name: 'plain_tools', command: '/node', args: ['/p/x.js'] }]);
+  const preload = context => context.chatId === 'sched-chat' ? { scheduler: ['sched_issue_get', 'sched_issue_note', 'not a name'], plain_tools: ['x'] } : null;
+  const prepare = chatLaunchFiles(root, { preload });
+  const read = async chatId => {
+    fs.mkdirSync(path.join(root, chatId), { recursive: true });
+    const files = await prepare(path.join(root, chatId), { chatId, projectId: 'p-1', agent: 'claude', interactiveUi: false });
+    return JSON.parse(fs.readFileSync(files.mcpFile, 'utf8')).mcpServers;
+  };
+  const own = await read('sched-chat'), other = await read('user-chat');
+  assert.equal(decodeURIComponent(own.scheduler.headers['X-Ade-Preload']), 'sched_issue_get\nsched_issue_note');
+  assert.equal(own.plain_tools.type, 'stdio', 'a stdio server cannot be told and is left as it was');
+  assert.equal(other.scheduler.headers['X-Ade-Preload'], undefined);
+});

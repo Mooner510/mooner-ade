@@ -326,8 +326,8 @@ function NewWorkflow({ projects, onPick, onClose }: { projects: string[]; onPick
   </Modal>;
 }
 
-type Props = { active: boolean; state: SchedState | null; error: string; selected: string; onSelect(id: string): void; projects: string[]; settings: Settings; hub: Hub; setSettings: Dispatch<SetStateAction<Settings>>; onOpenSettings(agent?: ChatAgent): void; onOpenFile?(folder: string, file: string, location: { line?: number; column?: number }): Promise<void> };
-export function SchedulerView({ active, state, error, selected, onSelect, projects, settings, hub, setSettings, onOpenSettings, onOpenFile }: Props) {
+type Props = { active: boolean; state: SchedState | null; error: string; selected: string; onSelect(id: string): void; projects: string[]; settings: Settings; hub: Hub; setSettings: Dispatch<SetStateAction<Settings>>; onOpenSettings(agent?: ChatAgent): void; onOpenFile?(folder: string, file: string, location: { line?: number; column?: number }): Promise<void>; headerTools?: ReactNode };
+export function SchedulerView({ active, state, error, selected, onSelect, projects, settings, hub, setSettings, onOpenSettings, onOpenFile, headerTools }: Props) {
   // A link or a file chip in a run's words only raises an event (Markdown.tsx); this screen answers while it is in front.
   const [quick, setQuick] = useState<{ key: number; request: QuickRequest } | null>(null);
   const pick = useCallback((title: string, items: QuickItem[]) => new Promise<string | null>(resolve => setQuick(previous => { previous?.request.resolve(null); return { key: (previous?.key ?? 0) + 1, request: { kind: 'pick', title, items, resolve } }; })), []);
@@ -355,7 +355,9 @@ export function SchedulerView({ active, state, error, selected, onSelect, projec
     {mobile && <header className="sched-mhead">
       <IconButton icon="panelLeft" className="bar-icon mobile-menu" label="스케줄러 목록과 모드 전환" tip="header" onClick={() => setDrawer(open => !open)} />
       <strong className="sched-mhead-title">{workflow?.name ?? db?.name ?? '스케줄러'}</strong>
+      {headerTools}
     </header>}
+    {!mobile && <header className="tabbar sched-topbar" data-feedback-region="상단 바"><span className="drag-space" />{headerTools}</header>}
     {!state ? <div className="sched-welcome">{error ? <p className="setting-note orch-set-error">{error}</p> : <p>불러오는 중…</p>}</div>
       : workflow ? <WorkflowPage key={workflow.id} workflow={workflow} state={state} runId={page.kind === 'workflow' ? page.run : undefined} onSelect={onSelect} settings={settings} />
       : db ? <DbPage key={db.id} dbId={db.id} issueId={page.kind === 'db' ? page.issue : undefined} state={state} onSelect={onSelect} />

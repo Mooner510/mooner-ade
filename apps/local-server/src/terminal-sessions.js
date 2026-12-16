@@ -107,6 +107,8 @@ export const mcpHttpHeaders = server => ({
   Authorization: `Bearer ${server.http.token}`,
   ...(server.gatewayCwd && { 'X-Ade-Cwd': encodeURIComponent(server.gatewayCwd) }),
   ...(server.disabledTools?.length && { 'X-Ade-Hide': encodeURIComponent(server.disabledTools.join('\n')) }),
+  // The tools this chat is known to use on every turn: the server lists them to be loaded with the session (builtin-plugins/mcp-shared.mjs).
+  ...(server.preload?.length && { 'X-Ade-Preload': encodeURIComponent(server.preload.join('\n')) }),
   ...(server.gatewayChat?.ADE_CHAT_ID && { 'X-Ade-Chat': encodeURIComponent(server.gatewayChat.ADE_CHAT_ID), 'X-Ade-Project': encodeURIComponent(server.gatewayChat.ADE_PROJECT_ID), 'X-Ade-Agent': encodeURIComponent(server.gatewayChat.ADE_CHAT_AGENT) }),
   ...(server.env?.ADE_CHAT_ID && { 'X-Ade-Chat': encodeURIComponent(server.env.ADE_CHAT_ID) }),
   ...(server.env?.ADE_PROJECT_ID && { 'X-Ade-Project': encodeURIComponent(server.env.ADE_PROJECT_ID) }),

@@ -81,15 +81,22 @@
 .orch-talk .chat-pane[data-embed=orchestrator] .chat-status-slot { grid-template-rows: 1fr; opacity: 1; }
 
 /* The open conversation gives the thread and its composer a column of their own. Drawers stay in the board's grid area. */
-.orch-body[data-history] { grid-template: "main dock" minmax(0, 1fr) / minmax(0, 1fr) clamp(320px, 42%, 560px); }
-.orch-body[data-history] > .orch-talk { min-height: 0; display: flex; flex-direction: column; border-inline-start: 1px solid var(--border); background: var(--surface); }
+.orch-body[data-history] { grid-template: "main dock" minmax(0, 1fr) / minmax(0, 1fr) var(--orch-talk-w, clamp(320px, 42%, 560px)); }
+.orch-body[data-history] > .orch-talk { position: relative; min-height: 0; display: flex; flex-direction: column; border-inline-start: 1px solid var(--border); background: var(--surface); }
+.orch-talk-resizer { position: absolute; z-index: 8; top: 0; bottom: 0; left: -4px; width: 8px; cursor: col-resize; touch-action: none; }
+.orch-talk-resizer::after { content: ""; position: absolute; top: 0; bottom: 0; left: 3px; width: 2px; background: transparent; transition: background .12s; }
+.orch-talk-resizer:hover::after, .orch-talk-resizer[data-dragging]::after, .orch-talk-resizer:focus-visible::after { background: var(--accent); }
+.orch-talk-resizer:focus-visible { outline: 0; }
+body.resizing .orch-body[data-history] > .orch-talk { animation: none; }
+@container orch (max-width: 699px) { .orch-talk-resizer { display: none; } }
 .orch-history-head { flex: none; min-height: 40px; display: flex; align-items: center; gap: 6px; padding: 0 8px 0 16px; border-bottom: 1px solid var(--border); }
-.orch-history-head h3 { flex: 1; min-width: 0; margin: 0; font-size: 13px; font-weight: 600; }
+.orch-history-head h3 { flex: 1; min-width: 0; margin: 0; font-size: 13px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .orch-body[data-history] .orch-chat { flex: 1; min-height: 0; }
 .orch-body[data-history] .orch-talk .chat-pane[data-embed=orchestrator] { position: relative; container-type: size; isolation: isolate; overflow: hidden; }
 .orch-body[data-history] .orch-talk .chat-pane[data-embed=orchestrator] .chat-scroll { display: block; }
 .orch-body[data-history] .orch-talk .chat-pane[data-embed=orchestrator] .chat-jump { display: grid; }
-.orch-body[data-history] .orch-talk .chat-pane[data-embed=orchestrator] .chat-thread { padding: 14px 16px 18px; }
+.orch-body[data-history] .orch-talk .chat-pane[data-embed=orchestrator] .chat-thread { padding: 14px 16px 18px; overflow-wrap: anywhere; }
+.orch-body[data-history] .orch-talk .chat-pane[data-embed=orchestrator] .chat-thread :is(pre, table) { max-width: 100%; overflow-x: auto; }
 @container orch (max-width: 699px) {
   .orch-body[data-history] { grid-template: "main" minmax(0, 1fr) "dock" minmax(0, 1fr) / minmax(0, 1fr); }
   .orch-body[data-history] > .orch-talk { border-inline-start: 0; border-top: 1px solid var(--border); }
@@ -374,6 +381,8 @@ dialog.orch-config { width: min(620px, 94vw); padding: 14px 0 0; }
   animation: orch-drawer-in var(--orch-in) var(--orch-ease) backwards; transition: opacity var(--orch-out) var(--orch-soft), transform var(--orch-out) var(--orch-soft); }
 .orch-drawer[data-leaving] { opacity: 0; transform: translateX(14px); }
 .orch-panel { width: min(620px, calc(52% - 8px)); }
+.orch-drawer[data-sized] { width: var(--orch-drawer-w); min-width: 0; max-width: calc(100% - 64px); }
+.orch-drawer > .panel-resizer { left: 0; }
 .orch-panel > .orch-detail { flex: 1; }
 @keyframes orch-drawer-in { from { transform: translateX(14px); opacity: 0; } }
 @media (prefers-reduced-motion: reduce) { .orch-drawer, .orch-drawer-backdrop { animation: none; transition: none; } }
@@ -482,7 +491,8 @@ dialog.orch-config { width: min(620px, 94vw); padding: 14px 0 0; }
   .orch-body[data-history] > .orch-talk { border: 0; }
   .orch-drawer-backdrop { display: none; }
   /* A runner's conversation covers the screen. */
-  .orch-drawer { inset: 0; width: 100%; min-width: 0; border: 0; border-radius: 0; box-shadow: none; }
+  .orch-drawer, .orch-drawer[data-sized] { inset: 0; width: 100%; min-width: 0; max-width: none; border: 0; border-radius: 0; box-shadow: none; }
+  .orch-drawer > .panel-resizer { display: none; }
 }
 
 /* The per-orchestrator settings dialog is not inside .settings-body, so it gets the phone's stacked rows itself (mobile.css) instead of controls squeezed beside their text. */

@@ -10,6 +10,7 @@ import { Icon, IconButton } from '../Icon';
 import { setDrawer, useMobile } from '../mobile';
 import { QuickInput, type QuickItem, type QuickRequest } from '../QuickInput';
 import type { Hub } from '../Workspace';
+import { clampTalkWidth, TALK_DEFAULT, TALK_MIN, TALK_KEY, TALK_STEP, readTalkWidth } from './talk-width';
 import { TaskDetail } from './Board';
 import { askOrchestrator } from './Changes';
 // What is open beside the topics: a runner's conversation, a task with its report, the reports, or a project.
@@ -34,6 +35,7 @@ import { ReportCenter, TaskReports } from './ReportViewer';
 import { RunnerDrawer } from './RunnerDrawer';
 import { openOrchConfig } from './OrchestratorList';
 import { OrchStatusBar } from './StatusBar';
+import { PanelResizer, panelWidthStyle, useEdgeResize } from '../PanelResizer';
 import { TopicBoard } from './TopicBoard';
 import { BoardViewSwitch, Space, useBoardView } from './Space';
 import { PluginStage } from './PluginStage';
@@ -82,8 +84,34 @@ export const OrchestrationView = memo(function OrchestrationView({ active, hub, 
   const homeId = state?.homeId ?? '', list = useMemo(() => (state?.orchestrators ?? []).filter(item => !item.archivedAt), [state]);
   const current = list.find(item => item.id === selected) ?? list[0];
   const mobile = useMobile();
+  // Task, report, project and space peek drawers share one dragged width. The runner's conversation drawer keeps its own.
+  const panelDrawer = useEdgeResize({
+    storageKey: 'ade.orch.panelDrawer', min: 360, max: 1100, fallback: 620, sign: -1, reserve: 72,
+    rowOf: el => el.closest<HTMLElement>('.orch-body'),
+    measure: el => el.parentElement?.getBoundingClientRect().width ?? 620,
+  });
   const talk = useRef<HTMLElement>(null), talkHeading = useRef<HTMLHeadingElement>(null), talkId = useId();
   const [history, setHistory] = useState(false);
+  const bodyRef = useRef<HTMLDivElement>(null), [talkW, setTalkW] = useState<number | null>(readTalkWidth), [dragging, setDragging] = useState(false);
+  const commitTalkW = useCallback((value: number | null) => {
+    setTalkW(value);
+    try { if (value == null) localStorage.removeItem(TALK_KEY); else localStorage.setItem(TALK_KEY, String(value)); } catch { /* storage is optional */ }
+  }, []);
+  const talkWidthNow = () => clampTalkWidth(talkW ?? TALK_DEFAULT, bodyRef.current?.clientWidth ?? 0);
+  const startTalkResize = (event: React.PointerEvent<HTMLDivElement>) => {
+    if (event.button !== 0) return;
+    event.preventDefault();
+    const startX = event.clientX, start = talkWidthNow(), body = bodyRef.current?.clientWidth ?? 0, bar = event.currentTarget;
+    bar.setPointerCapture(event.pointerId);
+    setDragging(true); document.body.classList.add('resizing');
+    const move = (e: PointerEvent) => setTalkW(clampTalkWidth(start + startX - e.clientX, body));
+    const stop = (e: PointerEvent) => {
+      bar.removeEventListener('pointermove', move); bar.removeEventListener('pointerup', stop); bar.removeEventListener('pointercancel', stop);
+      document.body.classList.remove('resizing'); setDragging(false);
+      commitTalkW(clampTalkWidth(start + startX - e.clientX, body));
+    };
+    bar.addEventListener('pointermove', move); bar.addEventListener('pointerup', stop); bar.addEventListener('pointercancel', stop);
+  };
   const openHistory = useCallback(() => setHistory(true), []);
   const closeHistory = useCallback(() => {
     if (talk.current?.contains(document.activeElement)) {
@@ -331,7 +359,7 @@ export const OrchestrationView = memo(function OrchestrationView({ active, hub, 
     {error && !state && <div className="orch-fail" role="alert"><span>{error}</span><button type="button" className="secondary" onClick={() => void refreshOrchestration()}>다시 시도</button></div>}
     {nothing && <div className="orch-empty" role="status"><span>아직 오케스트레이터가 없어요. PC나 제어 권한으로 연결한 기기에서 만들 수 있어요.</span></div>}
     {!watching && state && !list.length && <NewOrchestrator first projects={projects} devFolders={devFolders} onDevFolders={saveDevFolders} onDone={onSelect} report={report} />}
-    {state && list.length > 0 && <div className="orch-body" {...tintOf(current?.agent, current?.model)} data-board={hasBoard || undefined} data-history={history || undefined} data-stage={(stageOn && !topicNow && screen.kind === 'all') || undefined} data-asks={asksOn || undefined} style={asksOn ? { '--asks-w': `${asksWidth}px` } as React.CSSProperties : undefined}>
+    {state && list.length > 0 && <div ref={bodyRef} className="orch-body" style={(history && talkW != null) || asksOn ? { ...(history && talkW != null && { '--orch-talk-w': `${talkW}px` }), ...(asksOn && { '--asks-w': `${asksWidth}px` }) } as React.CSSProperties : undefined} {...tintOf(current?.agent, current?.model)} data-board={hasBoard || undefined} data-history={history || undefined} data-stage={(stageOn && !topicNow && screen.kind === 'all') || undefined} data-asks={asksOn || undefined}>
       <div className="orch-main" data-asks={asksOn || undefined}>
         {current && (topicNow && board
           ? <TopicView key={topicNow.id} orch={current} board={board} topic={topicNow} tab={topicTab} settings={settings} inbox={inbox} turns={turns} later={later} looked={looked} home={home} onTab={tab => goTab(current.id, tab)} onBack={closeTopic} onTask={openTask} onRunner={readRunner} onSeen={() => looked.mark(topicNow.id, topicNow.fresh.map(task => task.id))} onReports={openReports} onDiffLayout={setDiffLayout} focus={screen.kind === 'topic' ? screen.focus : undefined} />
@@ -343,6 +371,14 @@ export const OrchestrationView = memo(function OrchestrationView({ active, hub, 
         {asksOn && current && board && <AskPanel orch={current} board={board} inbox={inbox} later={later} looked={looked} settings={settings} onTask={openTask} onRunner={readRunner} turns={turns} topics={topics} width={asksWidth} onWidth={setAsksWidth} onClose={closeAsks} />}
       </div>
       <section ref={talk} id={talkId} className="orch-talk" data-agent={current?.agent} aria-labelledby={history ? `${talkId}-title` : undefined}>
+        {history && <div className="orch-talk-resizer" data-dragging={dragging || undefined} role="separator" tabIndex={0} aria-orientation="vertical" aria-label="대화 너비 조절 (더블클릭: 기본값)" aria-valuemin={TALK_MIN} aria-valuenow={talkWidthNow()}
+          onPointerDown={startTalkResize} onDoubleClick={() => commitTalkW(null)}
+          onKeyDown={event => {
+            if (event.key === 'Enter' || event.key === 'Home') { event.preventDefault(); commitTalkW(null); return; }
+            if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+            event.preventDefault();
+            commitTalkW(clampTalkWidth(talkWidthNow() + (event.key === 'ArrowLeft' ? TALK_STEP : -TALK_STEP), bodyRef.current?.clientWidth ?? 0));
+          }} />}
         {history && <header className="orch-history-head"><h3 ref={talkHeading} id={`${talkId}-title`} tabIndex={-1}>오케스트레이터와의 대화</h3><IconButton icon="x" className="orch-history-x" label="오케스트레이터와의 대화 닫기" keys="Esc" onClick={closeHistory} /></header>}
         {list.filter(item => shown.includes(item.id)).map(item => <OrchChat key={item.id} item={item} shown={item.id === current?.id} focused={active && item.id === current?.id && (!runner || (history && !mobile))} visible={active && item.id === current?.id} ctx={ctx} topic={item.id === current?.id ? (topicNow ?? peekTopic)?.title : undefined} heard={heard} />)}
       </section>
@@ -353,7 +389,8 @@ export const OrchestrationView = memo(function OrchestrationView({ active, hub, 
         {!stageOn && <ChatSurface source={home} settings={settings}><HudStream item={shownHud} where={where} active={active} onChange={changeHud} onOpen={openHistory} /></ChatSurface>}</>, slots.top)}
       {slots.lead && current && createPortal(<HistoryChip open={history} controls={talkId} onClick={history ? closeHistory : openHistory} />, slots.lead)}
       {/* A piece of work opened from the canvas: the topic's own screen in a drawer beside it (the runner's drawer's shape and ways to close). */}
-      {peekTopic && board && current && <aside className="orch-drawer orch-panel sp-peek" role="complementary" aria-label={`작업 ${peekTitle}`} {...topicTint(peekTopic)}>
+      {peekTopic && board && current && <aside className="orch-drawer orch-panel sp-peek" role="complementary" aria-label={`작업 ${peekTitle}`} {...topicTint(peekTopic)} data-sized={panelDrawer.width != null || undefined} style={panelWidthStyle('--orch-drawer-w', panelDrawer.width)}>
+        <PanelResizer label="패널 너비 조절 (더블클릭: 기본값)" edge="start" resize={panelDrawer} min={360} max={1100} />
         <header className="orch-pane-head"><strong>{peekTitle}</strong><span className="sp-peek-gap" />
           <button type="button" className="secondary" onClick={() => { setPeek(null); openTopic(peekTopic.id, peekTab); }}><Icon name="maximize" size={13} />전체 화면으로 열기</button>
           <IconButton icon="x" label="닫기" keys="Esc" onClick={closePeek} /></header>
@@ -362,7 +399,8 @@ export const OrchestrationView = memo(function OrchestrationView({ active, hub, 
       {showPanel?.kind === 'runner' && current && <RunnerDrawer key={showPanel.runner.id} orchId={current.id} runner={showPanel.runner} hub={hub} active={active} settings={settings} onSettingsChange={setAll} onOpenSettings={onOpenSettings} pick={pick} report={report} onOpenInAde={openInAde} onClose={closeDetail} leaving={!panel} />}
       {showPanel && showPanel.kind !== 'runner' && board && <>
         <div className="orch-drawer-backdrop" aria-hidden="true" data-leaving={!panel || undefined} onClick={closeDetail} />
-        <aside className="orch-drawer orch-panel" {...(showPanel.kind === 'task' ? taskTint(board.runners, showPanel.task.id) : {})} role="complementary" aria-label={showPanel.kind === 'task' ? '작업 상세' : showPanel.kind === 'reports' ? '보고서 모음' : '프로젝트 상세'} data-leaving={!panel || undefined} inert={!panel || undefined}>
+        <aside className="orch-drawer orch-panel" {...(showPanel.kind === 'task' ? taskTint(board.runners, showPanel.task.id) : {})} role="complementary" aria-label={showPanel.kind === 'task' ? '작업 상세' : showPanel.kind === 'reports' ? '보고서 모음' : '프로젝트 상세'} data-leaving={!panel || undefined} inert={!panel || undefined} data-sized={panelDrawer.width != null || undefined} style={panelWidthStyle('--orch-drawer-w', panelDrawer.width)}>
+          <PanelResizer label="패널 너비 조절 (더블클릭: 기본값)" edge="start" resize={panelDrawer} min={360} max={1100} />
           {showPanel.kind === 'reports' ? <ReportCenter board={board} onOpen={(taskId, reportId) => openTask(taskId, reportId || undefined)} onClose={closeDetail} />
             : showPanel.kind === 'task' ? <TaskDetail key={showPanel.task.id} board={board} task={showPanel.task} onRunner={readRunner} onClose={closeDetail} ask={ask}><TaskReports board={board} task={showPanel.task} focus={open?.kind === 'task' ? open.report : undefined} home={home} settings={settings} onDiffLayout={setDiffLayout} /></TaskDetail>
             : <ProjectDetail key={showPanel.project.root} board={board} project={showPanel.project} settings={settings} onClose={closeDetail} report={report} />}

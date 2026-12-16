@@ -40,3 +40,11 @@ test('every scheduler tool is allowed through with all its fields', async () => 
     assert.deepEqual(builtinWorkspaceRequest('scheduler', action, input), input, tool.name);
   }
 });
+
+test('the tools a scheduler run\'s AI session loads with its session are real scheduler tools', async () => {
+  const { SESSION_PRELOAD } = await import('../apps/local-server/src/scheduler/executor.js');
+  const names = new Set(TOOLS.map(tool => tool.name));
+  assert.deepEqual(Object.keys(SESSION_PRELOAD), ['scheduler']);
+  for (const name of SESSION_PRELOAD.scheduler) assert.ok(names.has(name), name);
+  assert.match(TOOLS.find(tool => tool.name === 'sched_list').description, /sched_workflow_get/);
+});
