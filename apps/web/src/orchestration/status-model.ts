@@ -46,3 +46,18 @@ export function runnerCounts(board: Board | null, max: number) {
   const held = live.filter(item => item.adopted ? item.status === 'working' || item.status === 'attention' : !(item.report?.status === 'done' && item.status !== 'working' && item.status !== 'attention')).length;
   return { live: live.length, held, max, working, asking, waiting: Math.max(0, live.length - working - asking) };
 }
+
+// The detail panel: each provider once, with all of its accounts under it (in the order the server lists them, the default first within a provider).
+export const PROVIDER_ORDER = ['claude', 'codex', 'grok', 'cursor'] as const;
+export function accountsByProvider(accounts: UsageAccount[]) {
+  return PROVIDER_ORDER.map(agent => ({ agent, accounts: [...accounts.filter(item => item.agent === agent)].sort((a, b) => Number(Boolean(b.default)) - Number(Boolean(a.default))) })).filter(group => group.accounts.length);
+}
+// A percent for people: one decimal at most, no float tails (30.700000000000003 reads 30.7, 29.53 reads 29.5, 10 stays 10).
+export const percentText = (value: number) => `${Math.round(value * 10) / 10}`;
+// The credit line of an account where credit may be spent: what was spent against the cap. Nothing where it may not (the panel stays quiet about it).
+export function creditLine(account: UsageAccount) {
+  const credit = account.credit;
+  if (!credit?.allowed) return null;
+  const cap = credit.capUsd && credit.capUsd > 0 ? credit.capUsd : undefined, spent = credit.spentUsd;
+  return { spent, cap, percent: cap !== undefined && spent !== undefined ? Math.min(100, Math.max(0, spent / cap * 100)) : undefined };
+}

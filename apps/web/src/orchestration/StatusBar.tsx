@@ -6,9 +6,9 @@ import { Icon } from '../Icon';
 import { placePopover } from '../popover-place';
 import { StatusMore, StatusSlot, useStatusFit } from '../StatusFit';
 import { subscribeUsageChanges, untilReset, usageHueStyle, usageStatusShort, type UsageStyle } from '../Usage';
-import type { Settings } from '../Editor';
+import { agentNames, type Settings } from '../Editor';
 import { money } from './Board';
-import { accountRunners, accountUse, chipAccounts, chipWindows, type OrchUsage, type UsageAccount, type UsageWindowLine } from './status-model';
+import { accountRunners, accountsByProvider, accountUse, chipAccounts, chipWindows, creditLine, percentText, type OrchUsage, type UsageAccount, type UsageWindowLine } from './status-model';
 import type { Board, Orchestrator } from './store';
 
 const resetText = (line: UsageWindowLine) => line.resetsAt ? untilReset(Date.parse(line.resetsAt)) : '';
@@ -54,21 +54,46 @@ function AccountChip({ account, runners, colors, style, panel, loading, meters }
   </button>;
 }
 
+const resetClock = (line: UsageWindowLine) => line.resetsAt ? new Date(line.resetsAt).toLocaleString('ko-KR', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false }) : '';
+
+function WindowRow({ line }: { line: UsageWindowLine }) {
+  const reset = resetText(line);
+  return <div className="usage-row orch-usage-row" title={`${line.leftPercent}% 남음${line.resetsAt ? `, ${resetClock(line)} 초기화` : ''}`}>
+    <div><span>{line.window}</span>{reset && <small>{reset} 후</small>}<b className="graded" style={usageHueStyle(line.usedPercent)}>{percentText(line.usedPercent)}%</b></div>
+    <progress className="graded" style={usageHueStyle(line.usedPercent)} value={line.usedPercent} max={100} aria-label={`${line.window} 사용률`} />
+  </div>;
+}
+
+function CreditRow({ account }: { account: UsageAccount }) {
+  const credit = creditLine(account);
+  if (!credit) return null;
+  const hasSpent = credit.spent !== undefined;
+  return <div className="usage-row orch-usage-row credit" title={credit.cap ? `크레딧 상한 ${money(credit.cap)}` : '크레딧 상한 없음'}>
+    <div><span>크레딧</span><small>{credit.cap ? `상한 ${money(credit.cap)}` : hasSpent ? '상한 없음' : '허용'}</small>{hasSpent && <b className={credit.percent !== undefined ? 'graded' : undefined} style={credit.percent !== undefined ? usageHueStyle(credit.percent) : undefined}>{money(credit.spent!)}</b>}</div>
+    {credit.percent !== undefined && <progress className="graded" style={usageHueStyle(credit.percent)} value={credit.percent} max={100} aria-label="크레딧 사용률" />}
+  </div>;
+}
+
+function AccountBlock({ account, runners }: { account: UsageAccount; runners: number }) {
+  const subscription = account.billing === 'subscription';
+  return <section className="orch-usage-account">
+    <h5><span>{account.name}</span>{account.plan && <em className="plan">{account.plan}</em>}{account.default && <small>기본</small>}{runners > 0 && <small>러너 {runners}</small>}</h5>
+    {account.windows?.map(line => <WindowRow key={line.window} line={line} />)}
+    <CreditRow account={account} />
+    {!subscription && !account.credit?.allowed && <p className="usage-note">API 키, 크레딧 허용 안 함</p>}
+    {account.stale && <p className="usage-note warn">{account.readMinutesAgo ?? 0}분 전 값, 실제로는 더 높을 수 있어요</p>}
+    {subscription && !account.windows?.length && <p className="usage-note">{account.error ?? account.note ?? '플랜 한도를 알 수 없어요.'}</p>}
+    {account.stopped?.map(rule => <p key={rule} className="usage-note warn">{rule}</p>)}
+  </section>;
+}
+
 function UsagePanel({ usage, loading, onRefresh, use }: { usage: OrchUsage | null; loading: boolean; onRefresh(): void; use: Map<string, number> }) {
   return <>
     <header><Icon name="chart" size={14} /><strong>계정별 사용량</strong><button type="button" className="icon-btn" aria-label="새로고침" aria-busy={loading} onClick={onRefresh}><Icon name="refresh" size={13} /></button></header>
-    {usage?.accounts.map(account => <section key={`${account.agent}:${account.account}`} className="orch-usage-account">
-      <h4><Icon name={account.agent} size={13} /><span>{account.name}</span>{account.plan && <em className="plan">{account.plan}</em>}{account.default && <small>기본</small>}{accountRunners(use, account) > 0 && <small>러너 {accountRunners(use, account)}</small>}</h4>
-      {account.windows?.map(line => <div key={line.window} className="usage-row">
-        <div><span>{line.window}</span><b className="graded" style={usageHueStyle(line.usedPercent)}>{line.usedPercent}%</b></div>
-        <progress className="graded" style={usageHueStyle(line.usedPercent)} value={line.usedPercent} max={100} aria-label={`${line.window} 사용률`} />
-        <small>{line.leftPercent}% 남음{line.resetsAt ? `, ${resetText(line)} 후 초기화, ${new Date(line.resetsAt).toLocaleString('ko-KR', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false })}` : ''}</small>
-      </div>)}
-      {account.billing !== 'subscription' && <p className="usage-note">{account.credit?.allowed ? `API 키, 쓴 비용 ${money(account.credit.spentUsd ?? 0)}${account.credit.capUsd ? ` / 상한 ${money(account.credit.capUsd)}` : ''}` : 'API 키, 설정에서 크레딧을 허용하지 않았어요.'}</p>}
-      {account.stale && <p className="usage-note warn">{account.readMinutesAgo ?? 0}분 전에 읽은 값이에요. 제공자가 지금은 답하지 않아 실제 사용량은 이보다 높을 수 있어요.</p>}
-      {account.billing === 'subscription' && !account.windows?.length && <p className="usage-note">{account.error ?? account.note ?? '플랜 한도를 알 수 없어요.'}</p>}
-      {account.stopped?.map(rule => <p key={rule} className="usage-note warn">{rule}</p>)}
-    </section>)}
+    {accountsByProvider(usage?.accounts ?? []).map(group => <div key={group.agent} className="orch-usage-provider">
+      <h4><Icon name={group.agent} size={13} /><span>{agentNames[group.agent]}</span></h4>
+      {group.accounts.map(account => <AccountBlock key={account.account} account={account} runners={accountRunners(use, account)} />)}
+    </div>)}
     {usage && !usage.accounts.length && <p className="usage-note">등록된 계정이 없어요.</p>}
     {!usage && <p className="usage-note">읽는 중…</p>}
   </>;
