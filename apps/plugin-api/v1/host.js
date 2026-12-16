@@ -2,7 +2,7 @@
 import path from 'node:path';
 import { fail, plainText, pluginSource, str, UNSAFE_TEXT } from '../metadata.js';
 
-const features = Object.freeze(['view.setup', 'view.lists', 'view.document', 'view.password', 'view.folder', 'header', 'updates', 'hub', 'workspace.quiet', 'workspace.lazyOutput', 'confirm.alt']);
+const features = Object.freeze(['view.setup', 'view.lists', 'view.document', 'view.password', 'view.folder', 'header', 'updates', 'hub', 'workspace.quiet', 'workspace.lazyOutput', 'confirm.alt', 'header.panels']);
 const STEP_ID = /^[a-z][a-z0-9-]{0,31}$/;
 const ITEM_ID = /^[\w.-]{1,64}$/;
 const MCP_NAME = /^[a-z][a-z0-9_]{1,39}$/;
@@ -109,6 +109,10 @@ export function validView(view) {
     formId: text(view.formId, 64),
     // What the plugin's header panel shows. `view` itself is the settings page, so the two can differ.
     panel: view.panel && typeof view.panel === 'object' && !Array.isArray(view.panel) ? validView({ ...view.panel, panel: undefined }) : null,
+    // Several header panels (`header.panels`): each has a stable `id`, a `title` and its own view. Without any, `panel` / `view` is the one panel.
+    panels: list(view.panels, 8).filter(item => item && typeof item === 'object' && STEP_ID.test(item.id ?? '') && str(item.title, 40) && !UNSAFE_TEXT.test(item.title) && item.view && typeof item.view === 'object' && !Array.isArray(item.view))
+      .filter((item, index, all) => all.findIndex(other => other.id === item.id) === index)
+      .map(item => ({ id: item.id, title: item.title, view: validView({ ...item.view, panel: undefined, panels: undefined }) })),
     document: view.document && str(view.document.title, 100) && str(view.document.text, 65536) ? { title: view.document.title, text: view.document.text } : null,
     // Only the text to encode; the settings page draws the code itself.
     qr: view.qr && str(view.qr.value, 1000) ? { label: text(view.qr.label, 60), value: view.qr.value } : null,

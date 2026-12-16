@@ -351,7 +351,7 @@ MoonerADE → 플러그인
 
 | 메시지 | 뜻 |
 |---|---|
-| `{type:'init', apiVersion, id, appVersion, dataDir, storage, features}` | 시작. `dataDir`은 `<userData>/plugin-data/<id>`(0700). `storage`는 지난번에 저장한 값. `features`는 이 MoonerADE가 아는 추가 기능(`view.setup`, `view.lists`, `view.document`, `view.password`, `view.folder`, `header`, `updates`, `hub`, `workspace.quiet`, `workspace.lazyOutput`, `confirm.alt`)입니다. 0.6.3 이전 앱에서는 일부 항목이 없을 수 있습니다. `hub`는 `source.hub`를 아는 MoonerADE입니다 |
+| `{type:'init', apiVersion, id, appVersion, dataDir, storage, features}` | 시작. `dataDir`은 `<userData>/plugin-data/<id>`(0700). `storage`는 지난번에 저장한 값. `features`는 이 MoonerADE가 아는 추가 기능(`view.setup`, `view.lists`, `view.document`, `view.password`, `view.folder`, `header`, `updates`, `hub`, `workspace.quiet`, `workspace.lazyOutput`, `confirm.alt`, `header.panels`)입니다. 0.6.3 이전 앱에서는 일부 항목이 없을 수 있습니다. `hub`는 `source.hub`를 아는 MoonerADE입니다 |
 | `{type:'action', id, action, values, item?}` | 설정 화면에서 버튼을 눌렀습니다. `values`는 입력칸 값, `item`은 목록(`view.lists`) 항목의 버튼일 때 그 항목의 `id` |
 | `{type:'confirm-result', id, ok, alt?}` | 확인 창 결과. `altLabel`을 보낸 확인 창이면 `alt`(두 번째 버튼을 눌렀는지)가 함께 옵니다 |
 | `{type:'workspace', ...}` | 작업공간 세션의 응답과 출력(아래 [작업공간](#작업공간-workspace)) |
@@ -396,6 +396,11 @@ lists: [{ id: 'phones', title: '페어링한 폰', empty: '아직 없습니다.'
 - `view.formId`(64자 이하): 다른 작업이나 문서로 바뀌어 입력을 초기화해야 할 때 함께 바꿉니다.
 - `view.panel`: 헤더 패널에 보여 줄 별도 `view`(같은 모양, `panel` 안의 `panel`은 무시). 있으면 설정 → 플러그인의 상세 화면은 `view`(설정)만,
   헤더 패널은 `view.panel`(작업)만 그립니다. 없으면 패널도 `view`를 그립니다. 설정은 설정 화면에, 매번 쓰는 작업은 패널에 나누세요.
+- `view.panels`(`init.features`의 `header.panels`, 8개까지): 헤더 패널을 여러 개로 나눕니다. 항목은 `{id, title, view}`이며 `id`는 `[a-z][a-z0-9-]{0,31}`로
+  바뀌지 않는 이름(나중에 배치를 저장할 때 쓰므로 정하면 바꾸지 마세요), `title`은 40자 이하, `view`는 그 패널의 내용(같은 모양, 안의 `panel`·`panels`는 무시)입니다.
+  패널이 둘 이상이면 헤더 패널 위에 탭으로 나오고, 하나이거나 없으면 기존과 같습니다(`view.panel`, 없으면 `view`). 같은 `id`는 먼저 온 것만 씁니다.
+  패널마다 입력칸 이름(`key`)과 버튼 `id`는 따로 셉니다. 버튼을 누르면 지금 보이는 패널의 입력값이 `action`의 `values`로 옵니다.
+  끌어서 배치하기와 배치 저장은 아직 없습니다.
 - `view.document: {title, text}`: 헤더 패널에서 표시하는 긴 원문입니다(제목 100자, 본문 65,536자). 코드나 HTML을 실행하지 않는
   일반 텍스트로 그립니다. 한도를 넘으면 일부만 잘라 보여 주지 않고 문서 전체를 거절합니다.
 

@@ -29,6 +29,8 @@ export type PluginView = {
   formId?: string;
   // The header panel's own content; without it the panel shows `view` itself.
   panel?: PluginView | null;
+  // Several header panels, each with a stable id (the plugin's `view.panels`); the panel shows them as tabs. Without any, `panel` / `view` is the one panel.
+  panels?: { id: string; title: string; view: PluginView }[];
 };
 // plugin.json `setup`: the guide shown even before the plugin runs.
 export type ManifestStep = { id: string; label: string; detail: string; optional?: boolean };
@@ -179,7 +181,9 @@ function StatusLine({ status }: { status: { tone: Tone; text: string } }) {
 // A header plugin's panel (opened from its top-bar button, in the right-panel slot): the plugin's view, drawn like its settings.
 // Its buttons sit in a bar along the bottom like the other right panels', the main one at the right.
 export function PluginPanel({ plugin, wide, toggleWide, onSettings, onClose }: { plugin: PluginInfo; wide: boolean; toggleWide(): void; onSettings(): void; onClose(): void }) {
-  const bridge = pluginsBridge(), shown = useLastView(plugin), view = shown.view?.panel ?? shown.view;
+  const bridge = pluginsBridge(), shown = useLastView(plugin), [tab, setTab] = useState('');
+  const panels = shown.view?.panels ?? [], current = panels.find(item => item.id === tab) ?? panels[0] ?? null;
+  const view = current?.view ?? shown.view?.panel ?? shown.view;
   const [values, setValue] = useFieldValues(view), [running, setBusy] = useState(''), [notice, setNotice] = useState<{ text: string; error: boolean } | null>(null);
   if (!bridge || !view || !plugin.id) return null;
   // While the plugin starts again its last view stays, its buttons held until it runs.
@@ -200,7 +204,10 @@ export function PluginPanel({ plugin, wide, toggleWide, onSettings, onClose }: {
       <IconButton icon={wide ? 'minimize' : 'maximize'} tip="header" label={wide ? '패널 크기 줄이기' : '패널 넓게 보기'} onClick={toggleWide} />
       <IconButton icon="x" tip="none" label={`${plugin.name} 닫기`} onClick={onClose} />
     </header>
-    <div className="plugin-panel-body">
+    {panels.length > 1 && <div className="plugin-panel-tabs" role="tablist" aria-label={`${plugin.name} 패널`}>
+      {panels.map(item => <button key={item.id} type="button" role="tab" id={`plugin-panel-${item.id}`} aria-selected={item.id === current?.id} className={item.id === current?.id ? 'on' : undefined} onClick={() => { setTab(item.id); setNotice(null); }}>{item.title}</button>)}
+    </div>}
+    <div className="plugin-panel-body" {...(panels.length > 1 && { role: 'tabpanel', 'aria-labelledby': `plugin-panel-${current?.id}` })}>
       {view.status && <StatusLine status={view.status} />}
       {notice && !repeats(view, notice.text) && <Callout tone={notice.error ? 'error' : 'ok'}>{notice.text}</Callout>}
       <SettingsSection view={view} hide={null} values={values} setValue={setValue} busy={busy} where={plugin.folder} act={act} standalone />
