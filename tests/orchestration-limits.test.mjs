@@ -89,11 +89,12 @@ test('a plan account without credit stops when a window is used up or extra usag
   assert.match(r.chat.sent.at(-1).text, /no longer holds: runners on that account take work again/);
   const runner = await r.call('runner_start', { project: r.allowed, task: '이제 됨' }), chat = chatOf(r, runner.runner);
 
-  // Extra usage starts to grow while it works: the plan is used up whatever the windows say.
+  // Extra usage starts to grow as the 5-hour window is about to be used up: that window, not a later weekly reset, holds the account.
   chat.work();
   r.usage.set('claude:cli', reading(r, 99, 10, 1.4));
   await r.limits.tick();
-  assert.deepEqual(await stops(r), [['credit:claude:cli', 'claude:cli', '추가 사용량 발생, 크레딧 허용 안 함']]);
+  assert.deepEqual(await stops(r), [['credit:claude:cli', 'claude:cli', '5시간 99%, 추가 사용 시작, 크레딧 허용 안 함']]);
+  assert.ok((await r.store.ledger(r.entry.id)).limit.stops[0].resetsAt - r.now() < 3 * HOUR, 'the 5-hour window resets in 2 hours');
   assert.equal(chat.interrupted, 1);
   await assert.rejects(r.limits.guard(r.entry.id, runner.runner), { code: 'SPEND_LIMIT' });
   await r.limits.guard(r.entry.id, codex.runner);
@@ -114,6 +115,47 @@ test('a plan account without credit stops when a window is used up or extra usag
   r.usage.set('claude:cli', reading(r, 100, 10, 5));
   await r.limits.tick();
   assert.deepEqual(await stops(r), [['credit:claude:cli', 'claude:cli', '크레딧 상한 $5.00']]);
+});
+
+test('a plan account with credit off is not stopped by a past extra-usage balance while both windows have room', async t => {
+  const r = await orchRig(t);
+  r.usage.set('claude:cli', reading(r, 68, 59, 12));
+  const runner = await r.call('runner_start', { project: r.allowed, task: '한도 남음' });
+  assert.deepEqual(await stops(r), [], 'the balance is already there on the first look');
+  // The monthly total ticks while the 5-hour and weekly windows stay at 68% and 59%. That is not the plan running out.
+  r.usage.set('claude:cli', reading(r, 68, 59, 12.4));
+  await r.limits.tick();
+  assert.deepEqual(await stops(r), []);
+  assert.equal((await r.call('runner_send', { runner: runner.runner, message: '계속' })).runner, runner.runner);
+  // 99% with no growth is still the plan. Growth there is the moment extra usage starts, and the hold follows the 5-hour window.
+  r.usage.set('claude:cli', reading(r, 99, 59, 12.4));
+  await r.limits.tick();
+  assert.deepEqual(await stops(r), []);
+  r.usage.set('claude:cli', reading(r, 99, 59, 12.5));
+  await r.limits.tick();
+  const held = (await r.store.ledger(r.entry.id)).limit.stops[0];
+  assert.equal(held.label, '5시간 99%, 추가 사용 시작, 크레딧 허용 안 함');
+  assert.equal(held.rule, 'session window 99% (extra usage starting, credit not allowed)');
+  assert.deepEqual((await r.call('usage', { agent: 'claude' })).accounts[0].stopped, ['5시간 99%, 추가 사용 시작, 크레딧 허용 안 함']);
+  assert.ok(held.resetsAt - r.now() < 3 * HOUR && held.resetsAt > r.now() + HOUR, 'until the 5-hour reset, not the weekly one');
+  // The windows fall back while that hold is still in the future: the account is free, and the line no longer says extra usage.
+  r.usage.set('claude:cli', reading(r, 40, 59, 12.5));
+  await r.limits.tick();
+  assert.deepEqual(await stops(r), []);
+  // A hold the old rule left until the weekly reset does not survive a reading that still has room.
+  await r.store.mutate(r.entry.id, draft => {
+    draft.limit = {
+      base: { 'credit:claude:cli': 12, 'hold:claude:cli': r.now() + 50 * HOUR },
+      stops: [{ id: 'credit:claude:cli', scope: 'claude:cli', rule: 'extra usage is being spent (credit not allowed)', label: '추가 사용량 발생, 크레딧 허용 안 함', at: r.now(), resetsAt: r.now() + 50 * HOUR }]
+    };
+  });
+  r.usage.set('claude:cli', reading(r, 68, 59, 12.5));
+  await r.limits.tick();
+  assert.deepEqual(await stops(r), []);
+  assert.equal((await r.call('runner_start', { project: r.allowed, task: '다시 됨' })).agent, 'claude');
+  const shown = await r.call('usage', { agent: 'claude' });
+  assert.equal(shown.accounts[0].stopped, undefined);
+  assert.deepEqual(shown.accounts[0].windows.map(item => item.usedPercent), [68, 59]);
 });
 
 test('the orchestrator\'s own rules: a total cost, a window for every account it uses, and one account\'s own', async t => {
@@ -196,7 +238,7 @@ test('usage tells an orchestrator what is left on every account and what holds',
   const held = await r.call('usage', { agent: 'claude' });
   assert.deepEqual(held.limits, { usage: { window: 'session', percent: 40 } });
   assert.deepEqual(held.stops.map(stop => [stop.scope, stop.rule]), [['claude:cli', 'session window usage 40%']]);
-  assert.deepEqual(held.accounts.map(item => item.stopped), [['session window usage 40%'], undefined]);
+  assert.deepEqual(held.accounts.map(item => item.stopped), [['5시간 사용량 40%'], undefined], 'the line under the bars is the same words as the board');
 });
 
 test('a reading that fails does not end a stop; it ends when its window was due', async t => {

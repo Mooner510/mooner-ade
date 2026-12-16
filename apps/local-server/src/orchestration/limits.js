@@ -1,8 +1,10 @@
 // What an orchestrator and its runners may spend (docs/ORCHESTRATOR.md, "사용량과 크레딧"). Three things are watched:
 //   credit    Extra usage beyond a plan, and an API key (which is nothing but credit), per account: `settings.orchestration.credit[agent][account]`
 //             = { allow, capUsd }. Nothing listed means not allowed. A runner is never started on an API key account that is not allowed. A
-//             subscription account that is not allowed stops its runners when a plan window is used up or its extra usage starts to grow; an
-//             allowed one stops at `capUsd` (0: no cap).
+//             subscription account that is not allowed stops its runners when a plan window (5-hour or weekly) is used up, or when extra
+//             usage starts to grow while a window is about to be (99% or more). A past extra-usage balance, or one that grows while every
+//             such window still has room, does not stop it, and a hold from that balance ends on the next look. An allowed one stops at
+//             `capUsd` (0: no cap).
 //   group     The orchestrator's own rules (`config.limit`, the same kinds a single chat has, chat-limit.js): `cost` over everything it and its
 //             runners spent; `share` and `usage` of a plan window, applied to every account its runners use; and the same three for one
 //             account (`accounts['<agent>:<account>']`).
@@ -57,7 +59,24 @@ export function groupLimit(value) {
   const limit = { ...top, ...(Object.keys(per).length && { accounts: per }) };
   return Object.keys(limit).length ? limit : null;
 }
-const usedUp = windows => (windows ?? []).filter(item => ['session', 'weekly'].includes(item.key) && item.percent >= 100);
+// The subscription windows a credit-off account may spend. Extra usage is the bill past one of these, not a balance of its own.
+const PLAN_WINDOWS = ['session', 'weekly'];
+// A poll is 30 seconds to 3 minutes behind the bill, so growth this close to full is the moment extra usage starts. Under it, the plan still
+// covers the account: the monthly extra-usage total can stay high, and even tick, after an earlier window already reset.
+const EXTRA_NEAR = 99;
+const planWindows = windows => (windows ?? []).filter(item => PLAN_WINDOWS.includes(item.key) && Number.isFinite(item.percent));
+const usedUp = windows => planWindows(windows).filter(item => item.percent >= 100);
+const approaching = windows => planWindows(windows).filter(item => item.percent >= EXTRA_NEAR && item.percent < 100);
+const soonest = (items, at) => {
+  if (!items.length) return null;
+  const future = items.filter(item => item.resetsAt > at);
+  return [...(future.length ? future : items)].sort((a, b) => (a.resetsAt || Infinity) - (b.resetsAt || Infinity))[0];
+};
+const percentText = value => { const rounded = Math.round(value * 10) / 10; return Number.isInteger(rounded) ? String(rounded) : String(rounded); };
+// What the user reads names the window and its percent, the same numbers as the meter, so a stop never says extra usage while the plan still has room.
+const extraStop = (scopeName, window, resetsAt) => window
+  ? { id: `credit:${scopeName}`, scope: scopeName, rule: `${window.key} window ${percentText(window.percent)}% (extra usage starting, credit not allowed)`, label: `${WINDOWS[window.key]} ${percentText(window.percent)}%, 추가 사용 시작, 크레딧 허용 안 함`, resetsAt }
+  : { id: `credit:${scopeName}`, scope: scopeName, rule: 'extra usage is being spent (credit not allowed)', label: '추가 사용량 발생, 크레딧 허용 안 함', resetsAt };
 // What an account has spent beyond its plan this period, as its provider reports it (dollars), or null when it reports nothing.
 const creditUsed = reading => typeof reading?.credit?.used === 'number' ? reading.credit.used : typeof reading?.codexCredits?.limit?.used === 'number' ? reading.codexCredits.limit.used : null;
 
@@ -109,19 +128,23 @@ export function createLimits({ store, host, now = Date.now, setTimer = setTimeou
       // Nothing could be read this time: what held on this account still holds, until its window was due to reset (a few hours when that is
       // not known). A stop does not end, and come back a minute later, because one reading failed.
       if (!windows && extra === null) for (const stop of stopsOf(ledger)) if (stop.scope === name && now() < (stop.resetsAt ?? stop.at + KEEP_MS)) hits.push(stop);
-      // Credit on a subscription: not allowed, the plan is all there is; allowed, up to the cap.
+      // Credit on a subscription: not allowed, the plan windows are all there is; allowed, up to the cap.
+      // `credit.used` is the provider's monthly extra-usage total (Claude `extra_usage.used_credits`, Codex spend used). It stays after a window
+      // resets, so it is not "extra usage is being spent now". The provider's per-turn `isUsingOverage` is not in this reading.
       if (!allowed.allow) {
-        const full = usedUp(windows)[0], seen = base[`credit:${name}`], hold = base[`hold:${name}`];
+        const full = usedUp(windows)[0], seen = base[`credit:${name}`], hold = base[`hold:${name}`], near = soonest(approaching(windows), now());
+        const room = planWindows(windows).length > 0 && planWindows(windows).every(item => item.percent < EXTRA_NEAR);
         if (extra !== null && (seen === undefined || extra < seen)) base[`credit:${name}`] = extra; // the first reading, or a new period
         if (full) hits.push({ id: `credit:${name}`, scope: name, rule: `${full.key} plan window used up (credit not allowed)`, label: `${WINDOWS[full.key]} 한도 소진, 크레딧 허용 안 함`, resetsAt: full.resetsAt });
-        // Extra usage grew: the plan is used up whatever the windows say. The account rests until its busiest window resets (an hour when none is
-        // known), then the count starts again from what was spent by then.
-        else if (hold && now() < hold) hits.push({ id: `credit:${name}`, scope: name, rule: 'extra usage is being spent (credit not allowed)', label: '추가 사용량 발생, 크레딧 허용 안 함', resetsAt: hold });
+        // Both windows still have room: a balance, a balance that ticks, and a hold pinned to a later reset do not stop the account.
+        else if (room) { if (hold) delete base[`hold:${name}`]; if (extra !== null) base[`credit:${name}`] = extra; }
+        // Just before a window is used up, growth means the bill has already crossed. Rest until that window resets (an hour when it has no time),
+        // not until a fuller weekly window does, and not after the percent has fallen back.
+        else if (hold && now() < hold) hits.push(extraStop(name, near, hold));
         else if (hold) { delete base[`hold:${name}`]; if (extra !== null) base[`credit:${name}`] = extra; }
-        else if (extra !== null && seen !== undefined && extra > seen + 0.005) {
-          const busiest = (windows ?? []).filter(item => Object.hasOwn(WINDOWS, item.key)).sort((a, b) => b.percent - a.percent)[0];
-          base[`hold:${name}`] = busiest?.resetsAt > now() ? busiest.resetsAt : now() + HOLD_MS;
-          hits.push({ id: `credit:${name}`, scope: name, rule: 'extra usage is being spent (credit not allowed)', label: '추가 사용량 발생, 크레딧 허용 안 함', resetsAt: base[`hold:${name}`] });
+        else if (near && extra !== null && seen !== undefined && extra > seen + 0.005) {
+          base[`hold:${name}`] = near.resetsAt > now() ? near.resetsAt : now() + HOLD_MS;
+          hits.push(extraStop(name, near, base[`hold:${name}`]));
         }
       } else if (allowed.capUsd > 0 && extra !== null && extra >= allowed.capUsd) hits.push({ id: `credit:${name}`, scope: name, rule: `credit cap ${money(allowed.capUsd)}`, label: `크레딧 상한 ${money(allowed.capUsd)}` });
       // A window that crossed a level since the last look (and every first look at one already over it) is told once; a new period starts it again.
@@ -146,8 +169,14 @@ export function createLimits({ store, host, now = Date.now, setTimer = setTimeou
     const { entry, ledger, hits, base, warnings } = await evaluate(orchId, options);
     if (!entry || entry.archivedAt) return [];
     const before = stopsOf(ledger), fresh = hits.filter(hit => !before.some(stop => stop.id === hit.id)), ended = before.filter(stop => !hits.some(hit => hit.id === stop.id));
-    const next = [...before.filter(stop => hits.some(hit => hit.id === stop.id)), ...fresh.map(hit => ({ ...hit, at: now() }))];
-    if (fresh.length || ended.length || JSON.stringify(base) !== JSON.stringify(ledger.limit?.base ?? {})) await store.mutate(orchId, draft => { draft.limit = { base, stops: next }; });
+    // A stop that still holds keeps its start time, and takes the reason from this look so the line cites the window that is full now.
+    const kept = before.filter(stop => hits.some(hit => hit.id === stop.id)).map(stop => {
+      const hit = hits.find(item => item.id === stop.id);
+      if (stop.rule === hit.rule && stop.label === hit.label && (hit.resetsAt ?? stop.resetsAt) === stop.resetsAt) return stop;
+      return { ...stop, rule: hit.rule, label: hit.label, ...(hit.resetsAt ? { resetsAt: hit.resetsAt } : {}) };
+    });
+    const next = [...kept, ...fresh.map(hit => ({ ...hit, at: now() }))];
+    if (fresh.length || ended.length || kept.some(stop => !before.includes(stop)) || JSON.stringify(base) !== JSON.stringify(ledger.limit?.base ?? {})) await store.mutate(orchId, draft => { draft.limit = { base, stops: next }; });
     for (const stop of fresh) {
       const hit = ledger.runners.filter(runner => runner.state === 'live' && covers(stop, runner));
       for (const runner of hit) { const chat = host.chat(runner.projectId, runner.chatId); if (chat && BUSY.includes(chat.state().status)) await chat.interrupt().catch(() => {}); }
@@ -186,7 +215,8 @@ export function createLimits({ store, host, now = Date.now, setTimer = setTimeou
             ...(stale && { stale: true, note: `these numbers are ${old === null ? 'older' : `${old} minutes old`}: the provider did not answer this time (${clip(reading.error, 80)}), so the real use is at least this high and may be higher` }),
             ...(!reading.windows?.length && !reading.error && { note: 'no plan numbers are known for this account' }) });
         }
-        if (stop.length) line.stopped = stop.map(item => item.rule);
+        // The usage panel prints this under the percent bars, so it is the user's label (the window and the percent), not the English rule.
+        if (stop.length) line.stopped = stop.map(item => item.label ?? item.rule);
         out.push(line);
       }
       const limit = (await store.config(orchId)).limit ?? null;
