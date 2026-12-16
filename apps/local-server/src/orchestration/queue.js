@@ -83,7 +83,7 @@ export function createQueue({ root, store, host, now = Date.now, newId = randomU
       }
     }
     try {
-      const result = await host.run(item.orchId, item.action.tool, item.action.args, { queued: true });
+      const result = await host.run(item.orchId, item.action.tool, item.action.args, { queued: true, ...(item.said && { said: item.said }) });
       await finish(item, 'done', '', result);
     } catch (error) {
       // What stands in the way only for now (every runner slot taken, a busy runner, a spending rule): the user is told why and the job keeps
@@ -144,7 +144,9 @@ export function createQueue({ root, store, host, now = Date.now, newId = randomU
       }
       if (dueAt > now() + QUEUE.maxDays * 86_400_000) throw fault('INVALID_INPUT', `A job can wait ${QUEUE.maxDays} days at most.`);
       await host.check(orchId, args.action, args.args);
-      const made = { id: newId(), orchId, dueAt: Math.max(dueAt, now()), ...(cond && { cond }), action: { tool: args.action, args: structuredClone(args.args) }, note: clip(args.note, 200), status: 'waiting', createdAt: now(), tries: 0 };
+      // The user's words of this turn go with the job: it runs when another turn, or none, is under way (words.js).
+      const said = await host.said?.(orchId);
+      const made = { id: newId(), orchId, dueAt: Math.max(dueAt, now()), ...(cond && { cond }), ...(said?.length && { said }), action: { tool: args.action, args: structuredClone(args.args) }, note: clip(args.note, 200), status: 'waiting', createdAt: now(), tries: 0 };
       await edit(list => {
         if (list.filter(item => item.orchId === orchId && item.status === 'waiting' && counted(item)).length >= QUEUE.waiting) throw fault('QUEUE_LIMIT', `${QUEUE.waiting} of your jobs already wait. Cancel the ones that are no longer needed (queue_cancel).`, 409);
         return [[...list, made], null];
@@ -197,7 +199,8 @@ export function createQueue({ root, store, host, now = Date.now, newId = randomU
       if (task.length > 20_000) throw fault('INVALID_INPUT', 'The merged task would be longer than 20000 characters. Merge less, or keep them apart.');
       const keep = into.action.args.task_id ?? null, drop = from.action.args.task_id ?? null, taskId = keep ?? drop;
       const note = clip(`${into.note} + ${from.note}`, 200);
-      await edit(list => [list.map(item => item.id === into.id ? { ...item, note, dueAt: Math.min(item.dueAt, from.dueAt), action: { tool: 'runner_start', args: { ...item.action.args, task, ...(taskId && { task_id: taskId }) } } }
+      const said = [...into.said ?? [], ...from.said ?? []];
+      await edit(list => [list.map(item => item.id === into.id ? { ...item, note, ...(said.length && { said }), dueAt: Math.min(item.dueAt, from.dueAt), action: { tool: 'runner_start', args: { ...item.action.args, task, ...(taskId && { task_id: taskId }) } } }
         : item.id === from.id ? { ...item, status: 'cancelled', ranAt: now() } : item), null]);
       if (keep && drop && keep !== drop) await Promise.resolve(host.fold?.(orchId, drop, keep)).catch(() => {});
       await store.journal(orchId, { kind: 'queue', job: from.id, status: 'merged', note: clip(`${label} -> ${into.id.slice(0, 8)}`, 200) }).catch(() => {});
@@ -223,8 +226,8 @@ export function createQueue({ root, store, host, now = Date.now, newId = randomU
       return [...list.filter(item => item.status === 'waiting').sort((a, b) => a.dueAt - b.dueAt), ...list.filter(item => item.status === 'failed' && now() - (item.ranAt ?? 0) < QUEUE.shownMs).sort((a, b) => (b.ranAt ?? 0) - (a.ranAt ?? 0)).slice(0, 3)].map(line);
     },
     // runner_start found every place taken (runners.js start): the start waits here and runs when one comes free.
-    async waitForSlot(orchId, { tool, args, note }) {
-      const made = { id: newId(), orchId, dueAt: now() + QUEUE.retryMs, action: { tool, args: structuredClone(args) }, note: clip(note, 200) || 'runner', status: 'waiting', createdAt: now(), tries: 0, slot: true };
+    async waitForSlot(orchId, { tool, args, note, said }) {
+      const made = { id: newId(), orchId, dueAt: now() + QUEUE.retryMs, ...(said?.length && { said }), action: { tool, args: structuredClone(args) }, note: clip(note, 200) || 'runner', status: 'waiting', createdAt: now(), tries: 0, slot: true };
       const position = await edit(list => {
         const waiting = list.filter(item => item.orchId === orchId && item.status === 'waiting' && counted(item));
         if (waiting.length >= QUEUE.waiting) throw fault('QUEUE_LIMIT', `${QUEUE.waiting} of your jobs already wait. Cancel the ones that are no longer needed (queue_cancel).`, 409);
