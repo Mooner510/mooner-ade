@@ -3,6 +3,9 @@
     "version": "0.7.0-beta39",
     "date": "2026-12-16",
     "time": "18:28",
+    "leftOut": [
+      708
+    ],
     "topics": [
       {
         "title": "스케줄러",
