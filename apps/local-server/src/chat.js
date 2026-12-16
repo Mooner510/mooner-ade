@@ -496,7 +496,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
   const limitCost = () => claudeUsage ? state.costUsd + claudeUsage.sideCost() + (liveCost?.estimate() ?? 0) : state.costUsd;
   const shown = () => {
     const tokens = tokensShown(), costUsd = totalCost(), limitedCost = limitCost();
-    const mcpServers = chatMcpServers({ chatId: id, projectId, agent }).map(server => ({ name: server.name, disabledTools: [...(server.disabledTools ?? [])], autoApprove: server.autoApprove === true }));
+    const mcpServers = chatMcpServers({ chatId: id, projectId, agent, role: meta.role }).map(server => ({ name: server.name, disabledTools: [...(server.disabledTools ?? [])], autoApprove: server.autoApprove === true }));
     const liveCostUsd = liveCost?.estimate() ?? 0;
     return { ...state, ...(meta.role === 'orchestrator' && { capabilities: { ...state.capabilities, permissionModes: state.capabilities.permissionModes.filter(mode => ORCHESTRATOR_MODES.includes(mode)) } }), tokens, costUsd, ...(groupView && meta.role === 'orchestrator' && { group: groupView }), ...(liveCost && { liveCostUsd }), apiCostUsd: state.apiKey ? keyTotal() : state.apiCostUsd, pending: approvals.size, recoverable: canRetryTurn(), mcpServers,
       limit: meta.limit ? limitView(meta.limit, { ...limitNow, ...(typeof limitedCost === 'number' && { cost: limitedCost }) }) : null, limitOptions: limitOptions({ agent, cost: state.capabilities.cost, apiKey: state.apiKey }),
@@ -1325,7 +1325,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
       const mcp = extra?.mcpFile ? await fs.readFile(extra.mcpFile, 'utf8').catch(() => '') : '';
       parts = { prompt: extra?.promptFile ?? null, settings: extra?.settingsFile ?? null, strict: extra?.strictMcp === true, mcp, stamp };
     } else {
-      const servers = chatMcpServers({ chatId: id, projectId, agent, cwd: meta.worktreePath ?? cwd });
+      const servers = chatMcpServers({ chatId: id, projectId, agent, cwd: meta.worktreePath ?? cwd, role: meta.role });
       // Cursor and Grok Build read the instructions with every message (cursorInstructions): only their servers are fixed at the start.
       const instructions = agent === 'codex' ? chatPrompt(meta.interactiveUi === true, meta.fileLinks === true, agent, meta.mediaBlocks === true, meta.colorChips === true, meta.worktreeGuide === true, servers.some(server => server.name === 'agent_bus') ? meta.busTag : undefined, meta.role, meta.adopted === true) : null;
       parts = { instructions, servers: servers.map(server => ({ name: server.name, command: server.command, args: server.args, http: server.http?.url, disabled: [...(server.disabledTools ?? [])] })), stamp };
@@ -1402,7 +1402,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
     if (agent === 'claude' && meta.sessionAllow?.length) await applySessionAllow(meta.sessionAllow);
     if (protocol) {
       try {
-        const servers = chatMcpServers({ chatId: id, projectId, agent, cwd: meta.worktreePath ?? cwd });
+        const servers = chatMcpServers({ chatId: id, projectId, agent, cwd: meta.worktreePath ?? cwd, role: meta.role });
         const instructions = agent === 'codex' ? chatPrompt(meta.interactiveUi === true, meta.fileLinks === true, agent, meta.mediaBlocks === true, meta.colorChips === true, meta.worktreeGuide === true, servers.some(server => server.name === 'agent_bus') ? meta.busTag : undefined, meta.role, meta.adopted === true) : undefined;
         const ready = await protocol.initialize({ ...meta, tokens: state.tokens }, cwd, servers, instructions);
         if (acp) cursorAppliedModel = ready?.modelApplied ?? null;
@@ -1986,7 +1986,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
       try {
         if (agent === 'cursor') { await new Promise(resolve => setImmediate(resolve)); await cursorSnapshot; }
         if (configuring) await configChain;
-        if (agent === 'claude' && !meta.artifact && (artifact || (meta.role !== 'runner' && wantsArtifact(input)))) await enableArtifact(); // a runner turns it on only when its orchestrator asked (runner_start artifact): the words of a task must not move the tool list
+        if (agent === 'claude' && !meta.artifact && (artifact || (!meta.role && wantsArtifact(input)))) await enableArtifact(); // a runner turns it on only when its orchestrator asked (runner_start artifact): the words of a task must not move the tool list
         // A process that started from other instructions, tools or settings than a start would use now (an update, a changed rule) is replaced before
         // this turn when nothing of it still runs (no background task, no open question), so the turn reads what holds now (launchStale).
         if (child && !approvals.size && !state.liveTasks.length && await launchStale().catch(() => false)) restart();

@@ -136,6 +136,26 @@ test('a chat of the orchestration mode starts every shell command in its own fol
   assert.ok(all.includes(WORKTREE_PROMPT) && all.includes('# Color chips'), 'an ordinary chat is unchanged');
 });
 
+// docs/ORCHESTRATOR.md "역할": what an orchestrator never used is not loaded into it, and everyone else gets what they got.
+test('an orchestrator gets only what it hands work out with; a runner and an ordinary chat keep every server and tool', async t => {
+  const server = (name, extra = {}) => ({ name, command: 'node', args: [`${name}.mjs`], autoApprove: true, ...extra });
+  const { prepare, chatRoot } = await setup(t, [server('orchestrator'), server('agent_bus'), server('ade_control', { disabledTools: ['ade_notify'] }), server('ade_feedback'), server('scheduler'), server('mooner_server'), server('plugin_maker'), server('map_factory')]);
+  const start = async (id, role) => {
+    const files = await prepare(await chatRoot(id), { chatId: id, projectId: 'p', agent: 'claude', mediaBlocks: true, busTag: 'tag', role });
+    return { servers: Object.keys(JSON.parse(await readFile(files.mcpFile, 'utf8')).mcpServers), deny: JSON.parse(await readFile(files.settingsFile, 'utf8')).permissions?.deny ?? [], prompt: await readFile(files.promptFile, 'utf8') };
+  };
+  const orchestrator = await start('o', 'orchestrator'), runner = await start('r', 'runner'), plain = await start('c');
+  assert.deepEqual(orchestrator.servers, ['orchestrator', 'agent_bus', 'ade_control', 'ade_feedback']);
+  for (const tool of ['Artifact', 'ArtifactComments', 'ArtifactData', 'AskUserQuestion', 'ReportFindings', 'Skill', 'mcp__agent_bus__merge_my_worktree', 'mcp__agent_bus__integrate_worktrees', 'mcp__agent_bus__merge_check', 'mcp__agent_bus__worktree_diff', 'mcp__agent_bus__worktree_status', 'mcp__ade_control__ade_restart', 'mcp__ade_control__ade_notify']) assert.ok(orchestrator.deny.includes(tool), tool);
+  assert.ok(!orchestrator.deny.includes('mcp__agent_bus__send_message') && !orchestrator.deny.includes('mcp__agent_bus__list_peers'), 'it still talks to other orchestrators');
+  assert.ok(!orchestrator.prompt.includes(MEDIA_PROMPT));
+  for (const other of [runner, plain]) {
+    assert.equal(other.servers.length, 8);
+    assert.deepEqual(other.deny, ['mcp__ade_control__ade_notify'], 'only what the user turned off');
+    assert.ok(other.prompt.startsWith(MEDIA_PROMPT));
+  }
+});
+
 test('a chat with the scheduler tools gets no scheduler prompt lines and no Bash hook: a runner keeps only its write guard', async t => {
   const scheduler = { name: 'scheduler', command: 'node', args: ['mcp.mjs', '--port', '1'], autoApprove: true };
   const { dataRoot, chatRoot } = await setup(t, [scheduler]);

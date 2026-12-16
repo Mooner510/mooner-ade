@@ -194,7 +194,7 @@ test('ADE searches the store itself: the answer as given, nothing as a fact, and
   assert.equal(lookupLine(store, null), knowledgeLine(store));
 });
 
-test('runner_start and new work in runner_send carry the search answer, and the orchestrator gets the same answer back', async t => {
+test('runner_start and new work in runner_send carry the search answer, and the orchestrator hears only that it ran', async t => {
   const r = await orchRig(t);
   const store = await fakeStore(path.join(r.root, 'store'));
   Object.assign(r.settings, { knowledge: store });
@@ -204,7 +204,8 @@ test('runner_start and new work in runner_send carry the search answer, and the 
   assert.match(chat.sent[0].text, /screen-review-procedure/);
   assert.doesNotMatch(chat.sent[0].text, /Search it with the user's command/, 'not told to search the same again');
   assert.equal(made.knowledge.status, 'found');
-  assert.match(made.knowledge.answer, /screen-review-procedure/);
+  assert.deepEqual(made.knowledge, { status: 'found' }, 'the answer went to the runner; the orchestrator\'s session does not carry it again');
+  assert.match((await r.call('knowledge_find', { query: '설정 화면 재설계' })).answer, /screen-review-procedure/, 'it still reads an answer it asks for');
 
   const next = await r.call('runner_send', { runner: made.runner, message: '없는 주제를 정리하라', new_task: { title: '정리', steps: ['하나'] } });
   assert.match(chat.sent.at(-1).text, /has nothing that fits: == 없음/);
@@ -213,7 +214,7 @@ test('runner_start and new work in runner_send carry the search answer, and the 
   assert.equal(more.knowledge, undefined, 'a follow-up on the same task is not searched again');
   const round = await r.call('runner_send', { runner: made.runner, message: '없는 결과를 다시 만들어라', task_id: next.task, steps: ['다시'] });
   assert.equal(round.knowledge?.status, 'none', 'a new round on a task (task_id with new steps) is searched like new work');
-  assert.equal(round.knowledge.query, '정리: 없는 결과를 다시 만들어라', 'with the task\'s title');
+  assert.match(chat.sent.at(-1).text, /query: "정리: 없는 결과를 다시 만들어라"/, 'with the task\'s title');
   assert.match(chat.sent.at(-1).text, /has nothing that fits/);
 
   const failing = await r.call('runner_start', { project: r.allowed, task: '실패하는 일' });

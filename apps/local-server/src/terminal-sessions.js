@@ -78,7 +78,13 @@ export const setChatKey = sign => { chatKey = sign; };
 // A shared server gets the chat's ids too (never the key), but only as the headers of each call: the gateway turns them into `_meta["ade/chat"]` of a tools/call,
 // so a tool can tell which chat asked (a notice that opens that chat) while the process still holds no chat of its own.
 const chatIds = context => ({ ADE_CHAT_ID: String(context.chatId ?? ''), ADE_PROJECT_ID: String(context.projectId ?? ''), ADE_CHAT_AGENT: String(context.agent ?? '') });
-export const chatMcpServers = (context = {}) => agentMcpServers.map(server => server.chatOnly
+// An orchestrator hands the work out (docs/ORCHESTRATOR.md "역할"): it gets the servers it does that with, without the tools that act by themselves (a merge of
+// worktrees, a restart of the app). Every other server, the user's plugins and the scheduler included, is for its runners.
+export const ORCHESTRATOR_MCP = Object.freeze({ orchestrator: [], ade_feedback: [], ade_control: Object.freeze(['ade_restart']),
+  agent_bus: Object.freeze(['merge_my_worktree', 'integrate_worktrees', 'merge_check', 'worktree_diff', 'worktree_status']) });
+const serversFor = role => role !== 'orchestrator' ? agentMcpServers : agentMcpServers.filter(server => Object.hasOwn(ORCHESTRATOR_MCP, server.name))
+  .map(server => ({ ...server, disabledTools: [...new Set([...server.disabledTools ?? [], ...ORCHESTRATOR_MCP[server.name]])] }));
+export const chatMcpServers = (context = {}) => serversFor(context.role).map(server => server.chatOnly
   ? { ...server, env: { ...chatIds(context), ...(chatKey && context.chatId && context.projectId && { ADE_CHAT_KEY: chatKey(String(context.projectId), String(context.chatId)) }) } }
   : typeof context.cwd === 'string' && context.cwd && mcpGateway?.shares(server) ? { ...server, http: mcpGateway.http(server.name), gatewayCwd: context.cwd, ...(context.chatId && context.projectId && { gatewayChat: chatIds(context) }) } : server);
 // Servers whose tools may run without a permission prompt. Only built-in plugins can ask for it (see pluginTerminal).
