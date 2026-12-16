@@ -53,7 +53,7 @@ import { saveFollowQueue, takeFollowQueue } from './chat-follow-queue';
 import type { QuickItem } from './QuickInput';
 import { busAgentName, busPreview, noticeLabel, noticeLines, noticePreview, parseAdeNotice, parseBusMessages, type BusMessage, type NoticeTone } from './bus-message';
 import { filePaths } from './upload';
-import { useChatPasteRefs, useChatSendTarget } from './chat-send-ui';
+import { useChatPasteFocus, useChatPasteRefs, useChatSendTarget } from './chat-send-ui';
 import { joinPath, mention as formatMention, pastedTextFile } from './chat-send';
 import { isMobile, noKeyboard } from './mobile';
 import { PaneQuickBar } from './scheduler/QuickRun';
@@ -2378,6 +2378,7 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
   const sendCwd = state.cwd || cwd;
   useChatSendTarget(id, sendCwd, setText, box, paneRef);
   const pasteRefs = useChatPasteRefs({ enabled: ctx.settings.chatPasteRefs !== false, box, cwd: sendCwd, root: ctx.root, acceptText: attachPastedText });
+  useChatPasteFocus(focused && visible, box, paneRef);
   useEffect(() => {
     const el = paneRef.current; if (!el || typeof ResizeObserver !== 'function') return;
     const observer = new ResizeObserver(([entry]) => { if (!drawerOpen.current) return; const width = Math.round(entry.borderBoxSize[0].inlineSize); setPaneWidth(previous => previous === width ? previous : width); });

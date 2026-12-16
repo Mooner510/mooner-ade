@@ -881,8 +881,16 @@ test('IDE paths resolve from the chat worktree or project and can be copied as a
     path: join(repo, inWorktree), open: opens, base: repo, editor: { file: 'src/b.ts' }
   });
   assert.deepEqual(await call('ide/resolve', { path: inWorktree, chatId, editor: true }), {
-    path: target, open: opens, base: repo, editor: { folder: join(worktree, 'src'), file: 'b.ts' }
+    path: target, open: opens, base: repo, editor: { folder: join(worktree, 'src'), file: 'b.ts', external: target }
   });
+  // The window opens that outside file as a tab of this project: it reads and saves it by its absolute path; a path that is not the window's is still refused.
+  const outside = await call('files/read', { path: target });
+  assert.equal(typeof outside.file?.content, 'string', 'the window reads a file outside the project by its absolute path');
+  const saved = await call('files/write', { path: target, revision: outside.file.revision, content: `${outside.file.content}// edited\n` });
+  assert.equal(saved.conflict, false);
+  assert.match(await readFile(target, 'utf8'), /\/\/ edited\n$/);
+  await call('files/write', { path: target, revision: saved.file.revision, content: outside.file.content });
+  await call('files/read', { path: join(worktree, '.git') }, 400);
   assert.deepEqual(await call('ide/resolve', { path: '.' }), { path: repo, open: { browser: false, program: false } }, 'a folder has no browser or default program entry');
   assert.deepEqual(await call('ide/resolve', { path: 'gone.html' }), { path: join(repo, 'gone.html'), open: { browser: false, program: false }, missing: true }, 'a file that is not there offers nothing and is marked missing');
   assert.deepEqual(await call('ide/resolve', { path: 'gone.html', editor: true }), { path: join(repo, 'gone.html'), open: { browser: false, program: false }, missing: true }, 'no "open in ADE" for it either');
