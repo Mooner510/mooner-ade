@@ -222,6 +222,9 @@ const BUILTIN = { 'ade-control': { 'chat/peers': 'scope', 'ui/command': 'command
   orchestrator: { 'orch/tools': 'self', 'orch/tool': 'self name args' },
   // `app/settings`: a device saves the general settings on the PC (index.js, ui-state.js deviceSettingsPatch). `app/state` stays read-only for it.
   'mooner-remote': { 'app/settings': 'settings', 'project/media': 'path start length fit info', 'wakatime/activity': 'kind path id' } };
+// The request names a built-in may use, sorted. They are frozen as `hostContract` 1 (tests/builtin-updates.test.mjs): a downloaded copy of a built-in
+// (apps/desktop/src/builtin-updates.js) is only taken when its hostContract is one this app answers, so changing this list means a new number.
+export const builtinRequests = plugin => Object.keys(BUILTIN[plugin] ?? {}).sort();
 export function builtinWorkspaceRequest(plugin, action, input) {
   const fields = BUILTIN[plugin]?.[action];
   if (fields === undefined || !input || typeof input !== 'object') return null;

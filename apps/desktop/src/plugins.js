@@ -8,7 +8,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { readSystemClipboard, writeSystemClipboard } from './clipboard-share.js';
 import { createClipboardSync, watchClipboard } from './clipboard-sync.js';
-import { createPluginManager, createPluginStore, probeMcpHttp, probeMcpTools } from './plugin-core.js';
+import { createPluginManager, createPluginStore, createZipExtractor, probeMcpHttp, probeMcpTools, scanPlugins } from './plugin-core.js';
+import { createBuiltinUpdates } from './builtin-updates.js';
+import { pluginApi } from '../../plugin-api/active.js';
 import { createSharedHost } from './builtin-host.js';
 import { createHubClient } from './hub-client.js';
 import { createCredentialCache, createGithub, githubClientId, machineAccounts, machineToken } from './plugin-updates.js';
@@ -139,8 +141,17 @@ export function setupPlugins({ userData, nodeBinary, terminalNode = nodeBinary, 
   // Only GitHub's own pages and the Hub's sign-in page are opened from here.
   const openExternal = url => { if (/^https:\/\/github\.com\//.test(url) || (hub.url && url.startsWith(`${hub.url}/enroll`))) void shell.openExternal(url); };
   const firstCheckMs = Number(process.env.ADE_PLUGIN_UPDATE_TEST_FIRST_MS);
+  // The built-ins can be replaced by a newer copy from the public release repository (builtin-updates.js), in the installed app only: a checkout run from
+  // source keeps the plugin code it has (and asks nobody). `ADE_BUILTIN_UPDATES=off` stops it there too; `ADE_BUILTIN_UPDATES_URL` points it at a site on this
+  // PC (tests, development) and nowhere else, and turns it on in a checkout.
+  const builtinSite = /^http:\/\/(?:127\.0\.0\.1|localhost|\[::1\]):\d{2,5}$/.test(process.env.ADE_BUILTIN_UPDATES_URL ?? '') ? { web: process.env.ADE_BUILTIN_UPDATES_URL } : {};
+  const builtinUpdates = process.env.ADE_BUILTIN_UPDATES !== 'off' && (app.isPackaged || builtinSite.web) ? createBuiltinUpdates({
+    dir: path.join(userData, 'builtin-updates'), seedDir: builtinDir, extractZip: createZipExtractor(),
+    inspect: parent => scanPlugins(parent, { builtin: true, seen: new Set(), registry: pluginApi }), supported: apiVersion => Boolean(pluginApi.get(apiVersion)),
+    onChange: () => manager.refresh(), ...builtinSite
+  }) : null;
   const manager = createPluginManager({
-    dir, builtinDir, dataRoot: path.join(userData, 'plugin-data'), stagingRoot, store, spawnHost, ask, nodeBinary, terminalNode, appVersion: version,
+    dir, builtinDir, builtinUpdates, dataRoot: path.join(userData, 'plugin-data'), stagingRoot, store, spawnHost, ask, nodeBinary, terminalNode, appVersion: version,
     // A console tab's output goes to the window, never to the local server. A remote device with a console tab open gets it from the remote-access
     // plugin (plugin-core.js toRemoteConsole), never through the server either.
     onConsole: event => { const window = getWindow(); if (window && !window.isDestroyed()) window.webContents.send('ade:plugins-console', event); },
@@ -183,6 +194,7 @@ export function setupPlugins({ userData, nodeBinary, terminalNode = nodeBinary, 
     approve: folder => manager.approve(String(folder)),
     revoke: (id, options) => manager.revoke(String(id), { forget: options?.forget === true }),
     restart: id => manager.restart(String(id)),
+    revertBuiltin: id => manager.revertBuiltin(String(id)),
     console: (id, request) => { manager.consoleRequest(String(id), request); return {}; },
     action: (id, action, values, item) => manager.action(String(id), String(action), values, typeof item === 'string' ? item : undefined),
     // The status-bar clipboard menu: what is copied now, and sending it to a connected device (or all of them).
@@ -260,6 +272,7 @@ export function setupPlugins({ userData, nodeBinary, terminalNode = nodeBinary, 
   try { manager.rescan(); } catch (failure) { error = failure.message; }
   installDropped();
   manager.startUpdates();
+  builtinUpdates?.start(testApi && firstCheckMs > 0 ? { firstMs: firstCheckMs } : {});
   // The login keychain can unlock after ADE has already started. Reconcile the
   // stored approvals again so the remote host can come back without a restart.
   scheduleRetry();
@@ -290,6 +303,6 @@ export function setupPlugins({ userData, nodeBinary, terminalNode = nodeBinary, 
     remoteHostId: () => { try { const id = JSON.parse(store.state.data['mooner-remote'] ?? 'null')?.hostId; return typeof id === 'string' && /^[\w-]{1,64}$/.test(id) ? id : null; } catch { return null; } },
     // Right after the one-time Keychain approval, so the saved plugins come back without waiting for the next 30 s round.
     retryStorage,
-    close: () => { clearTimeout(retryTimer); sync.close(); manager.close(); }
+    close: () => { clearTimeout(retryTimer); sync.close(); builtinUpdates?.stop(); manager.close(); }
   };
 }

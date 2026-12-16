@@ -1349,6 +1349,9 @@ body:has(dialog.settings-modal.bar-live) .app > .statusbar { color: var(--fg); b
 .plugin-guide-done { display: flex; align-items: center; gap: 10px; padding: 10px 14px; border: 1px solid var(--plugin-line); border-radius: 12px; background: var(--plugin-card); }
 .plugin-guide-done > span:nth-child(2) { flex: 1; display: flex; flex-direction: column; gap: 1px; }
 .plugin-guide-done small { color: var(--muted); }
+.plugin-builtin-update { display: flex; flex-direction: column; gap: 6px; padding: 10px 14px; border: 1px solid var(--plugin-line); border-radius: 12px; background: var(--plugin-card); }
+.plugin-builtin-update-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-width: 0; }
+.plugin-builtin-update-row > span { flex: 1; min-width: 0; font-size: 12.5px; line-height: 1.45; word-break: keep-all; overflow-wrap: break-word; }
 .plugin-required { margin-left: 6px; padding: 0 5px; border-radius: 4px; font-style: normal; font-size: 10.5px; font-weight: 600; color: var(--warn); background: color-mix(in srgb, var(--warn) 14%, transparent); }
 
 /* Lists a plugin manages item by item (paired phones, keys), each item with its own buttons. */
