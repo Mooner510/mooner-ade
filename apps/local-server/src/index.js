@@ -24,6 +24,7 @@ import { fault, text, readText, serial } from './files.js';
 import { copyProjectEntries, createProjectEntry, deleteProjectEntries, moveDroppedFiles, moveProjectEntries, openProjectMedia, projectDirectory, readProjectFile, resolveProjectFile, resolveWorkspaceFile, writeProjectFile } from './project-files.js';
 import { createTipClaims, validateUi, validateLayout, validateAppState, validAgentArgs, patchSettings, deviceSettingsPatch, SETTINGS_LOCKED } from './ui-state.js';
 import { discoverRepositories } from './repositories.js';
+import { createGithub } from './github.js';
 import { readTreeStates } from './tree-git.js';
 import { commitDetails, commitFile, commitPatch, compareFiles, pathCommits, readLog, runOperation } from './git-log.js';
 import { connectPtyHost } from './pty-client.js';
@@ -915,7 +916,7 @@ const orchInbox = createInbox({ store: orchStore, host: {
 // Where an orchestrator may work (orchestration/access.js): finding projects, adding one, asking the user for one.
 const orchAccess = createAccess({ store: orchStore, host: {
   settings: () => orchSettings,
-  known: async () => [...new Set([...[...projects.values()].filter(project => !project.internal && !project.headless).map(project => project.root), ...(await readJson(path.join(dataRoot, 'recent.json'), []).catch(() => [])).map(item => item?.root).filter(root => typeof root === 'string' && path.isAbsolute(root))])],
+  known: knownProjectRoots,
   reserved: () => [dataRoot],
   ask: (orchId, request) => orchInbox.request(orchId, request),
   about: async root => ({ worktree: (await orchNotes.prefs(root)).worktree, notes: await orchNotes.size(root) }),
@@ -1658,6 +1659,12 @@ function parseGithubRepo(value) {
   const ssh = raw.startsWith('git@');
   return { url: ssh ? raw : `https://github.com/${match[1]}/${match[2]}.git`, name: match[2] };
 }
+const github = createGithub();
+// The folders ADE knows as projects: the open ones and the recent ones.
+async function knownProjectRoots() {
+  const recent = await readJson(path.join(dataRoot, 'recent.json'), []).catch(() => []);
+  return [...new Set([...[...projects.values()].filter(project => !project.internal && !project.headless).map(project => project.root), ...recent.map(item => item?.root).filter(root => typeof root === 'string' && path.isAbsolute(root))])];
+}
 async function cloneProject(input) {
   const repo = parseGithubRepo(input.url);
   const parent = path.resolve(text(input.parent, '저장 위치'));
@@ -1667,11 +1674,13 @@ async function cloneProject(input) {
   const target = path.join(parent, folder);
   const existing = await fs.readdir(target).catch(error => error.code === 'ENOENT' ? null : Promise.reject(error));
   if (existing && existing.length) throw fault('TARGET_EXISTS', `${target} 폴더가 이미 있고 비어 있지 않습니다.`);
+  // A repository picked from one of this computer's GitHub accounts is cloned as that account; a typed address uses git's own credentials.
+  const auth = input.account === undefined || input.account === '' ? { args: [], env: {} } : await github.cloneAuth(input.account);
   await new Promise((resolve, reject) => {
-    execFile('git', ['clone', '--', repo.url, target], { env: { ...process.env, GIT_TERMINAL_PROMPT: '0' }, windowsHide: true, timeout: 10 * 60_000, maxBuffer: 4 * 1024 * 1024 }, (error, _out, stderr) => {
+    execFile('git', [...auth.args, 'clone', '--', repo.url, target], { env: { ...process.env, ...auth.env, GIT_TERMINAL_PROMPT: '0' }, windowsHide: true, timeout: 10 * 60_000, maxBuffer: 4 * 1024 * 1024 }, (error, _out, stderr) => {
       if (!error) return resolve();
       if (error.code === 'ENOENT') return reject(fault('GIT_MISSING', 'git이 설치되어 있지 않습니다.'));
-      reject(fault('CLONE_FAILED', `클론하지 못했습니다. 비공개 저장소라면 git 인증(gh auth login 등)을 먼저 설정하세요.\n${String(stderr || error.message).trim().slice(-500)}`));
+      reject(fault('CLONE_FAILED', `클론하지 못했습니다. ${input.account ? `${input.account} 계정으로 접근할 수 없는 저장소이거나 로그인이 만료됐을 수 있습니다. 다른 계정을 고르거나 gh auth login 으로 다시 로그인하세요.` : '비공개 저장소라면 git 인증(gh auth login 등)을 먼저 설정하세요.'}\n${String(stderr || error.message).trim().slice(-500)}`));
     });
   });
   const opened = await openProject(target);
@@ -1938,6 +1947,9 @@ async function route(action, input, project, plugin = null) {
   if (action === 'shell/list') { const shells = detectShells(); return { shells, default: resolveShell('', shells).id }; }
   if (action === 'home') return { path: os.homedir() };
   if (action === 'picker/parent') return defaultParent();
+  if (action === 'github/accounts') return github.accounts();
+  // `linked`: the repositories that are already projects here ({ 'owner/repo' lower case: [folder, ...] }), for the "already added" mark.
+  if (action === 'github/repos') { const repos = await github.repos(text(input.account, 'GitHub 계정', 64), { force: input.force === true }); return { repos, linked: await github.linked(await knownProjectRoots()) }; }
   // The phone app (through the remote-access plugin) loads this UI from here and browses folders here: docs/REMOTE_UI.md.
   if (action === 'ui/manifest') return remoteUi.manifest(input);
   if (action === 'ui/file') return remoteUi.file(input);
