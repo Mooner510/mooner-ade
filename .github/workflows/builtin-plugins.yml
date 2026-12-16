@@ -1,0 +1,84 @@
+name: Built-in plugins
+# The four built-in plugins (apps/desktop/builtin-plugins) are also published as zips to the public release-only repository
+# Mooner510/mooner-ade-builtin-plugins, where the app finds newer copies without a new MoonerADE (docs/plan/PLUGIN_DELIVERY_20261216.md).
+# Every change to them is built and checked against the latest published catalog (a lower version, or the same version with other content, fails).
+# Only a push to master publishes, and only when some plugin's version is higher than the published one. Each release carries all four zips,
+# because the app reads `releases/latest/download/...`: the newest release has to hold the whole set.
+# The build job reads only. The token that can write to the public repository is in the publish job alone, which runs master's own workflow
+# and uploads what the build job made.
+on:
+  pull_request:
+    paths:
+      - 'apps/desktop/builtin-plugins/**'
+      - 'scripts/build-builtin-plugins.mjs'
+      - 'apps/desktop/src/builtin-updates.js'
+      - '.github/workflows/builtin-plugins.yml'
+  push:
+    branches: [master]
+    paths:
+      - 'apps/desktop/builtin-plugins/**'
+      - 'scripts/build-builtin-plugins.mjs'
+      - 'apps/desktop/src/builtin-updates.js'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: builtin-plugins-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+env:
+  PUBLIC_REPO: Mooner510/mooner-ade-builtin-plugins
+jobs:
+  build:
+    name: Build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      changed: ${{ steps.build.outputs.changed }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+      - id: build
+        run: |
+          # The catalog of the newest published release. Only a 404 means there is none yet (everything is new); any other failure stops the job, because an
+          # empty catalog would switch off the lower-version and same-version checks below.
+          status="$(curl -sSL --retry 3 -o published.json -w '%{http_code}' "https://github.com/$PUBLIC_REPO/releases/latest/download/plugin-releases.json")"
+          case "$status" in
+            200) ;;
+            404) echo '{"plugins":[]}' > published.json ;;
+            *) echo "::error::could not read the published catalog (HTTP $status)"; exit 1 ;;
+          esac
+          node scripts/build-builtin-plugins.mjs --out dist/builtin-plugins --against published.json
+          changed="$(node -e "console.log(JSON.parse(require('fs').readFileSync('dist/builtin-plugins/status.json','utf8')).changed.join(','))")"
+          echo "changed=$changed" >> "$GITHUB_OUTPUT"
+          echo "Plugins with a new version: ${changed:-none}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: builtin-plugins
+          path: dist/builtin-plugins
+          if-no-files-found: error
+  publish:
+    name: Publish
+    needs: build
+    if: needs.build.outputs.changed != '' && github.ref == 'refs/heads/master' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: builtin-plugins
+          path: dist/builtin-plugins
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ secrets.BUILTIN_PLUGINS_TOKEN }}
+          CHANGED: ${{ needs.build.outputs.changed }}
+        run: |
+          test -n "$GH_TOKEN" || { echo "::error::the secret BUILTIN_PLUGINS_TOKEN is not set"; exit 1; }
+          # Never into a repository that is not public: the files are for everyone, and the plugin sources are already public in this repository.
+          test "$(gh repo view "$PUBLIC_REPO" --json visibility --jq .visibility)" = "PUBLIC" || { echo "::error::$PUBLIC_REPO is not a public repository"; exit 1; }
+          tag="r${GITHUB_RUN_NUMBER}-${GITHUB_SHA::7}"
+          rm -f dist/builtin-plugins/status.json
+          gh release create "$tag" dist/builtin-plugins/* --repo "$PUBLIC_REPO" --title "$tag" --notes "New versions: $CHANGED (from ${GITHUB_SHA::7})" --latest
