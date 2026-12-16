@@ -3,6 +3,9 @@
     "version": "0.7.0-beta40",
     "date": "2026-12-17",
     "time": "02:30",
+    "leftOut": [
+      714
+    ],
     "items": [
       {
         "kind": "신규 기능",
