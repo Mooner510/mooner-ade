@@ -1339,6 +1339,10 @@ body:has(dialog.settings-modal.bar-live) .app > .statusbar { color: var(--fg); b
 /* A header plugin's panel: the same parts as its settings, one column (titles above their inputs, an info row's label above a
    long value when it gets narrow), its buttons in a bottom bar like the feedback panel's. */
 .plugin-panel { container-type: inline-size; }
+.plugin-panel-tabs { flex: none; display: flex; gap: 2px; padding: 6px 12px 0; border-bottom: 1px solid var(--border); overflow-x: auto; }
+.plugin-panel-tabs button { padding: 6px 10px; border: 0; border-bottom: 2px solid transparent; border-radius: 0; background: none; color: var(--muted); white-space: nowrap; }
+.plugin-panel-tabs button:hover { color: var(--fg); }
+.plugin-panel-tabs button.on { color: var(--fg); border-bottom-color: var(--accent); }
 .plugin-panel-body { flex: 1; min-height: 0; overflow: auto; display: flex; flex-direction: column; gap: 12px; padding: 12px; }
 .plugin-panel .plugin-section { margin-top: 0; }
 .plugin-panel .plugin-field:not(.plugin-field-switch) { flex-direction: column; align-items: stretch; gap: 6px; padding: 8px 0; border-bottom: 0; }
