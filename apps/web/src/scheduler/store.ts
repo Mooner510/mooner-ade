@@ -112,6 +112,8 @@ export type DraftMeta = {
   id: string; channel: DraftChannel; title: string; to?: string; subject?: string; target?: { server: string; tool: string; args: Record<string, unknown>; bodyArg: string };
   outlook?: { messageId?: string; webLink?: string; syncedAt?: number; modifiedAt?: string; conflict?: { at: number; outlookText: string } | null; error?: string | null; sentInOutlook?: number };
   versions: { n: number; at: number; by: string }[]; blanks?: string[]; checks?: number; filledAt?: number; editedAt?: number; aiNewer?: number; sentAt?: number; sent?: { at: number; by: string; how: string; link?: string; result?: string };
+  // A send that is out now (server drafts.js exec; another window's too) and the last send that did not go.
+  sending?: number; failed?: { at: number; by: string; error: string };
 };
 export type HistoryItem = { at: number; by: string; who?: string; kind: string; text?: string; from?: string; to?: string; why?: string; question?: string; draft?: string; workflowId?: string; runId?: string; status?: string; allow?: boolean };
 export type Issue = Omit<IssueBrief, 'ask' | 'moved' | 'drafts'> & {
