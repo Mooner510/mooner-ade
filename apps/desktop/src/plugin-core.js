@@ -590,7 +590,7 @@ export async function probeMcpHttp({ url, token, timeoutMs = 15_000, fetchImpl =
 // probeCredential() resolves which login this PC has for GitHub ({ via } or null), for the settings page only.
 // clientId: the GitHub App / OAuth App MoonerADE signs in with (device flow); null offers token connection only.
 // openExternal(url) opens GitHub's sign-in page in the browser.
-export function createPluginManager({ dir, builtinDir = null, dataRoot, stagingRoot = path.join(dataRoot, '..', 'plugin-staging'), store, spawnHost, ask, extractZip = createZipExtractor(), nodeBinary, terminalNode = nodeBinary, appVersion = '0.0.0', onChange = () => {}, onTerminal = () => {}, onFeedback = () => {}, onConsole = () => {}, onClipboard = () => {}, remoteLinks = null, toServer = () => false, notify = () => {}, probeMcp = options => options.http ? probeMcpHttp(options.http) : probeMcpTools({ ...options, clientVersion: appVersion }), github = null, hub = null, probeCredential = async () => null, appActions = async () => { throw fail('이 MoonerADE에서는 쓸 수 없는 요청입니다.', 'UNSUPPORTED'); }, clientId = null, openExternal = () => {}, firstCheckMs = FIRST_CHECK_MS, checkEveryMs = CHECK_EVERY_MS, hubEveryMs = HUB_CHECK_EVERY_MS, selfUpdateWaitMs = 2 * 60_000, log = console, registry = pluginApi }) {
+export function createPluginManager({ dir, builtinDir = null, dataRoot, stagingRoot = path.join(dataRoot, '..', 'plugin-staging'), store, spawnHost, ask, extractZip = createZipExtractor(), nodeBinary, terminalNode = nodeBinary, appVersion = '0.0.0', onChange = () => {}, onTerminal = () => {}, onFeedback = () => {}, onConsole = () => {}, onClipboard = () => {}, remoteLinks = null, toServer = () => false, notify = () => {}, probeMcp = options => options.http ? probeMcpHttp(options.http) : probeMcpTools({ ...options, clientVersion: appVersion }), github = null, hub = null, probeCredential = async () => null, appActions = async () => { throw fail('이 MoonerADE에서는 쓸 수 없는 요청입니다.', 'UNSUPPORTED'); }, clientId = null, openExternal = () => {}, firstCheckMs = FIRST_CHECK_MS, checkEveryMs = CHECK_EVERY_MS, hubEveryMs = HUB_CHECK_EVERY_MS, selfUpdateWaitMs = 2 * 60_000, log = console, registry = pluginApi, builtinUpdates = null, builtinBadAfterMs = RESTART_WINDOW_MS + 2000 }) {
   let list = [], closing = false;
   const hosts = new Map(); // id -> running host
   const crashes = new Map(); // id -> recent crash times, kept across restarts
@@ -652,7 +652,9 @@ export function createPluginManager({ dir, builtinDir = null, dataRoot, stagingR
           notes: item.notes ?? [],
           // The view it adds to the orchestration screen (API v5), offered while it is approved and on.
           orchestration: item.manifest?.ui?.orchestration && eligible(item) ? { name: item.manifest.ui.orchestration.name } : null,
-          update: identity && !item.builtin ? updateView(item) : null
+          update: identity && !item.builtin ? updateView(item) : null,
+          // A built-in that runs from a downloaded copy, or has one waiting for the next start (builtin-updates.js).
+          ...(item.builtin && builtinUpdates && identity && { builtinUpdate: { ...builtinUpdates.view(identity.id), from: item.updatedFrom ?? null } })
         };
       })
     };
@@ -815,7 +817,15 @@ export function createPluginManager({ dir, builtinDir = null, dataRoot, stagingR
     const recent = [...(crashes.get(host.id) ?? []).filter(at => now - at < RESTART_WINDOW_MS), now];
     crashes.set(host.id, recent);
     if (recent.length <= RESTARTS) setTimeout(() => { if (hosts.get(host.id) === host && !closing) { hosts.delete(host.id); reconcile(); } }, 1000 * recent.length).unref?.();
-    else host.error = `${host.error} 계속 종료되어 다시 시작하지 않습니다.`;
+    else if (host.item.updatedFrom && builtinUpdates) {
+      // A downloaded copy of a built-in that keeps crashing: the seed (or an older copy) starts in its place. All built-ins share one process, so the exit
+      // may as well be another plugin's; the version is written off for good only if the plugin then runs steadily from the seed.
+      const version = host.item.manifest.version;
+      builtinUpdates.suspend(host.id, version);
+      crashes.delete(host.id);
+      setTimeout(() => { if (hosts.get(host.id) === host && !closing) { hosts.delete(host.id); rescan(); } }, 1000).unref?.();
+      setTimeout(() => { const now = hosts.get(host.id); if (!closing && now && !now.stopping && !now.item.updatedFrom && now.child?.exitCode === null) builtinUpdates.markBad(host.id, version); }, builtinBadAfterMs).unref?.();
+    } else host.error = `${host.error} 계속 종료되어 다시 시작하지 않습니다.`;
     changed();
   }
   // Output of a command run from a console tab: straight to the window, never through snapshot(), and to the remote devices that have one open.
@@ -1135,14 +1145,24 @@ export function createPluginManager({ dir, builtinDir = null, dataRoot, stagingR
   function rescan() {
     // Built-in ones first: their ids are taken, so a plugin of the same id in the user's folder shows up as a duplicate.
     const seen = new Set();
-    list = [...(builtinDir ? scanPlugins(builtinDir, { builtin: true, seen, registry }) : []), ...scanPlugins(dir, { seen, registry })];
+    // A built-in with a newer, compatible downloaded copy starts from that copy (builtin-updates.js); the copy in the app stays as the seed.
+    const seed = builtinDir ? scanPlugins(builtinDir, { builtin: true, seen, registry }) : [];
+    list = [...(builtinUpdates ? builtinUpdates.pick(seed) : seed), ...scanPlugins(dir, { seen, registry })];
     reconcile();
     return snapshot();
+  }
+  // A built-in that runs from a downloaded copy goes back to the copy in the app; that version is not taken again.
+  function revertBuiltin(id) {
+    const item = list.find(entry => entry.builtin && entry.manifest?.id === id);
+    if (!builtinUpdates || !item?.updatedFrom) throw fail('앱에 들어 있는 버전으로 실행 중입니다.', 'PLUGIN_INVALID');
+    builtinUpdates.markBad(id, item.manifest.version);
+    return restart(id);
   }
   // Starts a plugin that kept crashing once more.
   function restart(id) {
     const host = hosts.get(id);
     crashes.delete(id);
+    builtinUpdates?.apply(id);
     if (host) stop(host);
     rescan();
     return snapshot();
@@ -1910,7 +1930,7 @@ export function createPluginManager({ dir, builtinDir = null, dataRoot, stagingR
     for (const host of [...hosts.values()]) stop(host);
   }
 
-  return { snapshot, rescan, storageRecovered, restart, setEnabled, setBuiltin, approve, revoke, action, consoleRequest, setMcp, refreshTools, installZip, droppedZips, close, emitTerminal, fromServer, serverReset, feedbackStatus, submitFeedback, queryFeedbackStatus, sendClipboard, stageClipboard, remoteDevices, peerIn, linksChanged: pushPeers,
+  return { snapshot, rescan, refresh: () => changed(), storageRecovered, restart, revertBuiltin, setEnabled, setBuiltin, approve, revoke, action, consoleRequest, setMcp, refreshTools, installZip, droppedZips, close, emitTerminal, fromServer, serverReset, feedbackStatus, submitFeedback, queryFeedbackStatus, sendClipboard, stageClipboard, remoteDevices, peerIn, linksChanged: pushPeers,
     startUpdates, checkUpdates, installUpdate: id => installUpdate(id), setUpdateMode, connectGithub, disconnectGithub, signInGithub, cancelSignIn, probeGithub, selectGithubAccount, runUpdateRound: runRound,
     hubCatalog, installFromHub, signInHub, cancelHubSignIn, signOutHub };
 }

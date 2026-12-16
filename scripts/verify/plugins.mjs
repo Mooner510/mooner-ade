@@ -4,7 +4,9 @@ import path from 'node:path';
 import { inside, isSessionDir, real } from './session-dirs.mjs';
 import { spawn } from 'node:child_process';
 import { createCipheriv, createDecipheriv, randomBytes, randomUUID } from 'node:crypto';
-import { createPluginManager, createPluginStore, validManifest } from '../../apps/desktop/src/plugin-core.js';
+import { createPluginManager, createPluginStore, createZipExtractor, scanPlugins, validManifest } from '../../apps/desktop/src/plugin-core.js';
+import { createBuiltinUpdates } from '../../apps/desktop/src/builtin-updates.js';
+import { pluginApi } from '../../apps/plugin-api/active.js';
 import { createHubClient } from '../../apps/desktop/src/hub-client.js';
 import { createSharedHost } from '../../apps/desktop/src/builtin-host.js';
 import { createGithub, githubClientId, machineAccounts, machineToken } from '../../apps/desktop/src/plugin-updates.js';
@@ -55,8 +57,11 @@ export function createVerifyPlugins({ dataRoot, verifyOut, appVersion, env = pro
     child.stdout.resume(); child.stderr.resume(); return child;
   };
   const builtins = createSharedHost({ launch: () => launch(builtinDir, path.join(builtinDir, 'shared-host.mjs')) });
+  // Downloaded copies of the built-ins are read from this session's folder (nothing is fetched here): drop `<id>/<version>/` folders in to see the update rows.
+  const builtinUpdates = createBuiltinUpdates({ dir: path.join(root, 'builtin-updates'), seedDir: builtinDir, extractZip: createZipExtractor(),
+    inspect: parent => scanPlugins(parent, { builtin: true, seen: new Set(), registry: pluginApi }), supported: apiVersion => Boolean(pluginApi.get(apiVersion)), onChange: () => { revision++; } });
   const manager = createPluginManager({
-    dir, builtinDir, dataRoot: path.join(root, 'plugin-data'), store, ask, nodeBinary: process.execPath, appVersion,
+    dir, builtinDir, builtinUpdates, dataRoot: path.join(root, 'plugin-data'), store, ask, nodeBinary: process.execPath, appVersion,
     onChange: () => { revision++; }, onConsole: event => { if (consoleEvents.length < 5000) consoleEvents.push(event); }, onTerminal, onFeedback, toServer, github, hub, clientId: githubClientId(),
     probeCredential: async () => { const accounts = await machineAccounts(); const found = accounts.ghAvailable ? null : await machineToken(); return { ...accounts, via: found?.via ?? null }; },
     // As in the app (plugins.js): the built-ins share one process, a plugin of the user's runs in its own.
@@ -76,6 +81,7 @@ export function createVerifyPlugins({ dataRoot, verifyOut, appVersion, env = pro
     approve: input => manager.approve(String(input.args?.[0])),
     revoke: input => manager.revoke(String(input.args?.[0]), { forget: input.args?.[1]?.forget === true }),
     restart: input => manager.restart(String(input.args?.[0])),
+    revertBuiltin: input => manager.revertBuiltin(String(input.args?.[0])),
     console: input => { manager.consoleRequest(String(input.args?.[0]), input.args?.[1]); return {}; },
     action: input => { const [id, action, values, item] = input.args ?? []; return manager.action(String(id), String(action), values, typeof item === 'string' ? item : undefined); },
     setMcp: input => manager.setMcp(String(input.args?.[0]), input.args?.[1] ?? {}),
