@@ -35,7 +35,7 @@ async function rig(t, { access = 'manual', maxActive = 2, contextMode, git = asy
     const events = []; let role = '', orch = '', status = 'idle', title = '';
     const chat = { agent, sent: [], closed: null, interrupted: 0, busTag: () => `tag-${id}`, role: () => role, orch: () => orch, setRole: async (next, owner) => { role = next; orch = owner; }, setCompactWindow: async value => { chat.compactWindow = value; }, setIdleCompact: async value => { chat.idleCompact = value; },
       state: () => ({ cwd, status, account: chat.account, model: chat.model ?? defaults.model ?? null, effort: chat.effort ?? defaults.effort ?? null, permissionMode: defaults.permissionMode ?? 'default', sessionId: 's1', chatTitle: title }),
-      storedEvents: () => events, replay: () => ({ approvals: [] }), recentUserInstructions: () => [{ text: '로그인 고쳐 줘', at: clock }],
+      storedEvents: () => events, replay: () => ({ approvals: [] }), recentUserInstructions: () => [{ text: '로그인 고쳐 줘', at: clock }], userTurns: () => [{ at: clock, asked: false, said: [{ text: '로그인 고쳐 줘', at: clock }] }],
       rename: async name => { title = name; }, set: async change => { if (change.account !== undefined) { if (change.account === 'gone') throw Object.assign(new Error('x'), { code: 'NOT_FOUND' }); if (chat.backgroundTask) throw Object.assign(new Error('bg'), { code: 'CHAT_BUSY' }); chat.account = { id: change.account, label: change.account }; } else Object.assign(chat, change); }, interrupt: async () => { chat.interrupted++; status = 'idle'; },
       send: async (text, images, options) => { chat.sent.push({ text, ...options }); events.push({ kind: 'user', text, seq: events.length + 1, at: clock, ...(options.by && { by: options.by }) }); },
       close: async options => { chat.closed = options; },
@@ -330,8 +330,13 @@ test('the bus writes an orchestrator\'s delegation from the roles the server rea
   const api = async (action, input) => { if (action === 'chat/peers') return peers; if (action === 'chat/send') { sent.push(input); return {}; } throw new Error(action); };
   const bus = createBus({ api, autoPump: false }), self = { projectId: 'home', chatId: 'orch', agent: 'claude' };
   peers.find(peer => peer.id === 'orch').standing = { rev: 1, rules: ['검증 뒤 master 병합'] };
+  // What the user typed in the orchestrator chat goes to its runner only as far as it is about that runner's work.
+  peers.find(peer => peer.id === 'orch').lastUsers = [{ text: '다른 일은 병합해', at: 0 }];
+  peers.find(peer => peer.id === 'mine').taskWords = [{ text: '테스트만 돌려', at: 0 }];
   await bus.send(self, { to: ['mine', 'theirs', 'plain'], message: '테스트를 돌려 줘' });
   assert.match(sent.find(item => item.id === 'mine').text, /ADE verified: standing rule 1: "검증 뒤 master 병합"/);
+  assert.match(sent.find(item => item.id === 'mine').text, /ADE verified: the user's latest message about this task \([^)]*\): "테스트만 돌려"/);
+  assert.doesNotMatch(sent.find(item => item.id === 'mine').text, /다른 일은 병합해/);
   for (const id of ['theirs', 'plain']) assert.doesNotMatch(sent.find(item => item.id === id).text, /standing rule/);
   const text = id => sent.find(item => item.id === id).text;
   assert.match(text('mine'), /the sender is the orchestrator this chat works for/);

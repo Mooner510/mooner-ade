@@ -869,7 +869,7 @@ const orchRunners = createRunners({ store: orchStore, launch: 'background', host
   chatPictures: (orchId, runner, text) => orchReports.chatMedia(orchId, runner, text)
 } });
 // The board's contents (orchestration/ledger.js): tasks with their steps, what runners report, decisions.
-const orchLedger = createLedger({ store: orchStore, host: { pictures: (orchId, taskId) => orchReports.pictures(orchId, taskId),keepMs: async orchId => effective(orchSettings, await orchStore.config(orchId)).tasks.keepDays * 86_400_000, dropReports: (orchId, ids) => orchReports.drop(orchId, ids), runners: orchId => orchRunners.brief(orchId), changed: (...args) => { orchChanged(...args); orchRunners.soon(); }, released: (orchId, runnerId) => orchClaims.dropRunner(orchId, runnerId),
+const orchLedger = createLedger({ store: orchStore, host: { noted: async (orchId, taskId) => orchRunners.words.bind(orchId, [taskId], await orchRunners.words.now(orchId)), pictures: (orchId, taskId) => orchReports.pictures(orchId, taskId),keepMs: async orchId => effective(orchSettings, await orchStore.config(orchId)).tasks.keepDays * 86_400_000, dropReports: (orchId, ids) => orchReports.drop(orchId, ids), runners: orchId => orchRunners.brief(orchId), changed: (...args) => { orchChanged(...args); orchRunners.soon(); }, released: (orchId, runnerId) => orchClaims.dropRunner(orchId, runnerId),
   // The amendments held for a runner are read in the result of its task_step (orchestration/mailbox.js).
   mail: caller => orchRunners.mailAtStep(caller),
   // What a finished session adds to its topic (orchestration/topics.js).
@@ -968,7 +968,8 @@ const orchLimits = createLimits({ store: orchStore, host: {
 } });
 // Work an orchestrator put off (orchestration/queue.js): it runs at its time whether or not that chat is awake, and after a restart when its time has passed.
 const orchQueue = createQueue({ root: path.join(dataRoot, 'orchestration'), store: orchStore, host: {
-  run: (orchId, tool, args, options) => tool === 'task_recheck' ? orchBlocked.recheck(orchId, args) : tool === 'runner_start' ? orchRunners.start(orchId, args, options) : orchRunners.send(orchId, args, { queued: true }),
+  run: (orchId, tool, args, options) => tool === 'task_recheck' ? orchBlocked.recheck(orchId, args) : tool === 'runner_start' ? orchRunners.start(orchId, args, options) : orchRunners.send(orchId, args, options),
+  said: orchId => orchRunners.words.now(orchId),
   rechecked: (orchId, taskId) => orchBlocked.rechecked(orchId, taskId),
   check: (orchId, tool, args) => orchRunners.precheck(orchId, tool, args),
   usage: orchUsage,
@@ -1866,10 +1867,12 @@ async function route(action, input, project, plugin = null) {
     const scope = input.scope === 'all' ? [...projects.values()] : project ? [project] : [];
     // The sidebar tab that holds each chat (a chat's id is its pane's id), from the saved layout: tabId lets an agent use a tab id where it would use a chat id.
     const holds = (pane, id) => !pane ? false : Array.isArray(pane.children) ? pane.children.some(child => holds(child, id)) : pane.id === id;
-    return scope.flatMap(item => [...item.chats.entries()].map(([id, chat]) => {
+    return Promise.all(scope.flatMap(item => [...item.chats.entries()].map(async ([id, chat]) => {
       const state = chat.state(), tab = (item.state.ui?.paneTabs ?? []).find(candidate => holds(candidate.pane, id));
-      return { id, ...(tab && { tabId: tab.id, ...(tab.title && { tabTitle: tab.title }) }), projectId: item.id, project: path.basename(item.root), agent: chat.agent, sessionId: state.sessionId || '', title: state.chatTitle || '', status: state.status, cwd: chat.cwd, permissionMode: chat.agent === 'cursor' && state.runEverything === true ? 'bypassPermissions' : state.permissionMode, lastUser: chat.lastUserInstruction?.() ?? null, lastUsers: chat.recentUserInstructions?.() ?? [] };
-    }));
+      // For its orchestrator's own message to a runner, which quotes the user on that runner's work only (orchestration/words.js).
+      const taskWords = chat.role?.() === 'runner' ? await orchRunners.quotesFor(chat.orch(), id).catch(() => []) : undefined;
+      return { ...(taskWords && { taskWords }), id, ...(tab && { tabId: tab.id, ...(tab.title && { tabTitle: tab.title }) }), projectId: item.id, project: path.basename(item.root), agent: chat.agent, sessionId: state.sessionId || '', title: state.chatTitle || '', status: state.status, cwd: chat.cwd, permissionMode: chat.agent === 'cursor' && state.runEverything === true ? 'bypassPermissions' : state.permissionMode, lastUser: chat.lastUserInstruction?.() ?? null, lastUsers: chat.recentUserInstructions?.() ?? [] };
+    })));
   }
   // The orchestration mode's tools (docs/ORCHESTRATOR.md), asked by the built-in orchestrator plugin for the chat that called it. The chat's role
   // (and the orchestrator it belongs to) is read from the chat's own record here, never taken from the plugin or the agent: a chat with no role

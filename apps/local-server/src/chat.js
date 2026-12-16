@@ -1,4 +1,5 @@
 import { activeTaskEvents, pageOf, slimEvents } from './chat-replay.js';
+import { userSaid, userTurnsOf } from './user-words.js';
 import { spawn } from 'node:child_process';
 import { existsSync, promises as fs } from 'node:fs';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
@@ -1829,14 +1830,14 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
     recentUserInstructions(limit = 3, max = 4000) {
       const out = [];
       for (let i = events.length - 1; i >= 0 && out.length < limit; i--) {
-        const event = events[i], said = event.kind === 'user' || (event.kind === 'steer' && event.phase === 'queued') ? event.text : null;
-        if (typeof said !== 'string' || !said.trim() || event.by || said.startsWith('[ADE agent bus')) continue;
-        const text = said.trim();
-        out.push({ text: text.slice(0, max), at: event.at, ...(text.length > max && { cut: text.length }) });
+        const said = userSaid(events[i], max);
+        if (said) out.push(said);
       }
       return out;
     },
     lastUserInstruction() { return this.recentUserInstructions(1)[0] ?? null; },
+    // The same, turn by turn: the orchestration mode gives a runner the words of the turns that were about its work (orchestration/words.js).
+    userTurns: limit => userTurnsOf(events, limit),
     // The agent bus header's secret (chat-prompt.js busPrompt) and the chat's role in the orchestration mode (docs/ORCHESTRATOR.md): 'orchestrator' for a chat
     // the user talks to there, 'runner' for a chat one of them started, each with the id of the orchestrator it belongs to. Only the server sets it
     // (orchestration/), never an agent or a plugin, and the tools a chat is given follow from it.
