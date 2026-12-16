@@ -31,11 +31,16 @@ export type IssueWorkflow = { id: string; name: string; label?: string };
 export function NowCard({ db, issue, chat, workflows, busyWorkflows, onAsk, onDraft, onRun, onChanged }: { db: IssueDb; issue: Issue; chat: IssueChat | null; workflows: IssueWorkflow[]; busyWorkflows: string[]; onAsk(text: string, send: boolean): void; onDraft(id: string): void; onRun(workflowId: string, label: string, note: string): void; onChanged(): void }) {
   const result = issue.result;
   const note = useMemo(() => [...issue.history].reverse().find(item => item.kind === 'note' && item.by !== 'user'), [issue.history]);
-  const [more, setMore] = useState(false), [extra, setExtra] = useState('');
+  const [more, setMore] = useState(false), [extra, setExtra] = useState(''), [moving, setMoving] = useState(false);
   const act = (action: ResultAction) => {
     if (action.kind === 'open') { window.open(action.url, '_blank', 'noopener'); return; }
     if (action.kind === 'draft') { onDraft(action.draft); return; }
-    if (action.kind === 'status') { void schedCall('sched/issue/move', { db: db.id, id: issue.id, status: action.to }).then(() => { toast('check', `${statusName(db, action.to)}(으)로 옮겼습니다`); onChanged(); }, schedReport); return; }
+    if (action.kind === 'status') {
+      if (moving) return;
+      setMoving(true);
+      void schedCall('sched/issue/move', { db: db.id, id: issue.id, status: action.to }).then(() => { toast('check', `${statusName(db, action.to)}(으)로 옮겼습니다`); onChanged(); }, schedReport).finally(() => setMoving(false));
+      return;
+    }
     if (action.kind === 'ask') onAsk(withExtra(action.text, extra), true);
     else onRun(action.workflow, action.label, [action.note ?? '', extra.trim()].filter(Boolean).join('\n\n'));
     setExtra('');
@@ -45,7 +50,7 @@ export function NowCard({ db, issue, chat, workflows, busyWorkflows, onAsk, onDr
   const buttons = (actions.length > 0 || (workflows.length > 0 && schedRunnable)) && <div className="issue-now-act">
     <div className="issue-now-actions">
       {actions.map((action, index) => {
-        const disabled = (action.kind === 'status' || action.kind === 'run') ? !schedRunnable : action.kind === 'ask' ? !chat && !schedEditable : false;
+        const disabled = action.kind === 'status' ? !schedRunnable || moving : action.kind === 'run' ? !schedRunnable || busyWorkflows.includes(action.workflow) : action.kind === 'ask' ? !chat && !schedEditable : false;
         const icon: IconName = action.kind === 'open' ? 'externalLink' : action.kind === 'draft' ? 'send' : action.kind === 'ask' ? 'chat' : action.kind === 'status' ? 'arrowRight' : 'play';
         return <button key={index} type="button" className={`set-btn${index === 0 ? ' primary' : ''}`} disabled={disabled} title={action.label.length > 18 ? action.label : undefined} onClick={() => act(action)}><Icon name={icon} size={12} /><span>{action.label}</span></button>;
       })}
@@ -163,7 +168,7 @@ export function IssueTalk({ chat, open, onOpen, onClose }: { chat: IssueChat; op
 
 // ---- the record ----
 const HISTORY_ICON: Record<string, IconName> = { status: 'arrowRight', note: 'edit', ask: 'info', answer: 'check', run: 'play', draft: 'send', 'draft-edit': 'edit', 'draft-sent': 'check', created: 'plus', ack: 'check', 'allow-ai': 'shield', edit: 'edit', tell: 'send', result: 'sparkles', attach: 'link', detach: 'x', fill: 'check' };
-const HISTORY_LABEL: Record<string, string> = { created: '만듦', edit: '고침', ask: '질문함', ack: '옮긴 것을 확인함', note: '기록', tell: 'AI에게 지시함', draft: '초안 씀', 'draft-edit': '초안 고침', 'draft-exec': '초안 실행', 'draft-remove': '초안 지움', 'draft-revert': '초안 되돌림', 'draft-sent': '보냈음', result: 'AI 결과', attach: '파일 이음', detach: '파일 뺌', fill: '빈칸 채움' };
+const HISTORY_LABEL: Record<string, string> = { created: '만듦', edit: '고침', ask: '질문함', ack: '옮긴 것을 확인함', note: '기록', tell: 'AI에게 지시함', draft: '초안 씀', 'draft-edit': '초안 고침', 'draft-exec': '초안 실행', 'draft-exec-failed': '초안 실행 실패', 'draft-remove': '초안 지움', 'draft-revert': '초안 되돌림', 'draft-sent': '보냈음', result: 'AI 결과', attach: '파일 이음', detach: '파일 뺌', fill: '빈칸 채움' };
 const FIELD_NAME: Record<string, string> = { title: '제목', body: '본문', next: '다음 행동', priority: '중요도', due: '기한', sources: '출처', fields: '필드', key: '키' };
 function historyText(db: IssueDb, item: HistoryItem & { fields?: string[] }) {
   if (item.kind === 'status') return `${statusName(db, item.from)}에서 ${statusName(db, item.to)}(으)로${item.why === 'answered' ? ' (답한 뒤)' : ''}`;

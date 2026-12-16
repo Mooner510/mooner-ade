@@ -205,18 +205,26 @@ function IssueDetail({ db, issueId, state, wide, onWide, onClose }: { db: IssueD
   useSchedChanges(useCallback(change => { if ((change.db === db.id && (!change.issueId || change.issueId === issueId)) || (change.run?.issue?.db === db.id && change.run.issue.id === issueId)) later(); }, [db.id, issueId, later]));
   const [tab, setTab] = useState(''), [answer, setAnswer] = useState(''), [talking, setTalking] = useState(false), [tell, setTell] = useState(''), [retryNote, setRetryNote] = useState('');
   const drafts = useRef<HTMLElement>(null);
+  // What the person pressed and the server has not answered yet (a workflow to start, the AI switch, an answer): its button waits, so it goes once.
+  const [pending, setPending] = useState<string[]>([]);
+  const once = (key: string, work: () => Promise<unknown>) => {
+    if (pending.includes(key)) return;
+    setPending(now => [...now, key]);
+    void work().then(load, schedReport).finally(() => setPending(now => now.filter(item => item !== key)));
+  };
   if (error) return <aside className="issue-detail"><header className="issue-detail-head"><IconButton icon="x" label="닫기" onClick={onClose} /></header><p className="setting-note orch-set-error">{error}</p></aside>;
   if (!data) return <aside className="issue-detail">{loading}</aside>;
   const { issue, chat } = data, editable = schedEditable;
   const save = (set: Partial<Issue>) => void schedCall('sched/issue/save', { db: db.id, issue: { id: issue.id, ...set } }).then(load, schedReport);
   const draftList = issue.drafts, draftTab = draftList.find(item => item.id === tab) ?? draftList.find(item => !item.sent) ?? draftList[0];
-  const running = data.runs.length > 0;
+  const busyWorkflows = [...data.runs.map(run => run.workflowId), ...pending.filter(key => key.startsWith('run:')).map(key => key.slice(4))];
+  const running = busyWorkflows.length > 0;
   // What a button or a blank asks of the AI: its conversation when there is one, else an instruction for the next run.
   const ask = (text: string, send: boolean) => {
     if (chat) { setTalking(true); sayToChat(chat.chat.chatId, text, send); return; }
     setTell(text);
   };
-  const runWorkflow = (workflowId: string, label: string, note: string) => void schedCall('sched/run', { id: workflowId, issue: { db: db.id, id: issue.id }, ...(note && { note }) }).then(() => { toast('play_arrow', `${label}을 시작했습니다`); void load(); }, schedReport);
+  const runWorkflow = (workflowId: string, label: string, note: string) => once(`run:${workflowId}`, () => schedCall('sched/run', { id: workflowId, issue: { db: db.id, id: issue.id }, ...(note && { note }) }).then(() => toast('play_arrow', `${label}을 시작했습니다`)));
   const showDraft = (id: string) => { setTab(id); drafts.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }); };
   const open = draftList.filter(item => !item.sent), waits = open.reduce((sum, item) => sum + (item.blanks?.length ?? 0) + (item.checks ?? 0), 0);
   return <aside className="issue-detail" aria-label="이슈" data-wide={wide || undefined}>
@@ -239,16 +247,16 @@ function IssueDetail({ db, issueId, state, wide, onWide, onClose }: { db: IssueD
       {issue.failed && <div className="sched-result" data-tone="fail"><span className="sched-result-head"><Icon name="error" size={14} /><b>{issue.failed.name ?? '워크플로'} 실행 실패</b></span>{issue.failed.error && <small className="sched-result-note">{issue.failed.error}</small>}
         <div className="sched-answer-bar">
           <button type="button" className="sched-link" onClick={() => dispatchEvent(new CustomEvent('ade:sched-show', { detail: `wf:${issue.failed!.workflowId}:${issue.failed!.runId}` }))}>실행 보기</button>
-          {schedRunnable && <button type="button" className="set-btn" onClick={() => { runWorkflow(issue.failed!.workflowId, issue.failed!.name ?? '워크플로', retryNote.trim()); setRetryNote(''); }}><Icon name="refresh" size={12} />다시 실행</button>}
-          {editable && <button type="button" className="set-btn" onClick={() => void schedCall('sched/issue/clear-failed', { db: db.id, id: issue.id }).then(load, schedReport)}>지우기</button>}
+          {schedRunnable && <button type="button" className="set-btn" disabled={busyWorkflows.includes(issue.failed.workflowId)} onClick={() => { runWorkflow(issue.failed!.workflowId, issue.failed!.name ?? '워크플로', retryNote.trim()); setRetryNote(''); }}><Icon name="refresh" size={12} />다시 실행</button>}
+          {editable && <button type="button" className="set-btn" disabled={pending.includes('clear-failed')} onClick={() => once('clear-failed', () => schedCall('sched/issue/clear-failed', { db: db.id, id: issue.id }))}>지우기</button>}
         </div>
         {schedRunnable && <ExtraBox value={retryNote} onChange={setRetryNote} />}</div>}
       {issue.ask && <div className="sched-result issue-ask" data-tone="warn"><span className="sched-result-head"><Icon name="info" size={14} /><b>{issue.ask.text}</b></span>
         {editable && <div className="sched-answer-bar">
-          {issue.ask.options.map(option => <button key={option.id} type="button" className="set-btn" onClick={() => void schedCall('sched/issue/answer', { db: db.id, id: issue.id, option: option.id }).then(load, schedReport)}>{option.label}</button>)}
-          {issue.ask.input && <span className="sched-answer-text"><input type="text" aria-label="답" placeholder="직접 입력" value={answer} onChange={event => setAnswer(event.target.value)} /><button type="button" className="set-btn primary" disabled={!answer.trim()} onClick={() => void schedCall('sched/issue/answer', { db: db.id, id: issue.id, text: answer.trim() }).then(() => { setAnswer(''); void load(); }, schedReport)}>보내기</button></span>}
+          {issue.ask.options.map(option => <button key={option.id} type="button" className="set-btn" disabled={pending.includes('answer')} onClick={() => once('answer', () => schedCall('sched/issue/answer', { db: db.id, id: issue.id, option: option.id }))}>{option.label}</button>)}
+          {issue.ask.input && <span className="sched-answer-text"><input type="text" aria-label="답" placeholder="직접 입력" value={answer} onChange={event => setAnswer(event.target.value)} /><button type="button" className="set-btn primary" disabled={!answer.trim() || pending.includes('answer')} onClick={() => once('answer', () => schedCall('sched/issue/answer', { db: db.id, id: issue.id, text: answer.trim() }).then(() => setAnswer('')))}>보내기</button></span>}
         </div>}</div>}
-      <NowCard db={db} issue={issue} chat={chat} workflows={data.workflows} busyWorkflows={data.runs.map(run => run.workflowId)} onAsk={ask} onDraft={showDraft} onRun={runWorkflow} onChanged={load} />
+      <NowCard db={db} issue={issue} chat={chat} workflows={data.workflows} busyWorkflows={busyWorkflows} onAsk={ask} onDraft={showDraft} onRun={runWorkflow} onChanged={load} />
       {!issue.result && !issue.ask && !issue.next && <Guide db={db} issue={issue} hasDraft={open.length > 0} />}
       <BlankCard db={db} issue={issue} onAsk={ask} onChanged={load} />
       <section ref={drafts} className="issue-drafts-box" aria-label="보낼 것">
@@ -260,7 +268,7 @@ function IssueDetail({ db, issueId, state, wide, onWide, onClose }: { db: IssueD
         </div>}
         {draftTab ? <DraftEditor key={draftTab.id} db={db} issue={issue} draft={draftTab} onChanged={load} /> : <p className="sched-empty">아직 보낼 초안이 없습니다.</p>}
       </section>
-      {editable && issue.drafts.some(item => item.channel.startsWith('jira')) && <label className="sched-setting issue-allow"><span>AI가 Jira에 직접 등록하고 댓글 달기<small>{issue.allowAi ? '켜져 있어요. AI가 초안을 확인 없이 Jira에 바로 올립니다.' : '꺼져 있어요. AI는 초안만 쓰고, 올리는 것은 위 초안의 버튼으로 직접 합니다.'}</small></span><input type="checkbox" role="switch" checked={issue.allowAi === true} onChange={event => void schedCall('sched/issue/allow-ai', { db: db.id, id: issue.id, allow: event.target.checked }).then(load, schedReport)} /></label>}
+      {editable && issue.drafts.some(item => item.channel.startsWith('jira')) && <label className="sched-setting issue-allow"><span>AI가 Jira에 직접 등록하고 댓글 달기<small>{issue.allowAi ? '켜져 있어요. AI가 초안을 확인 없이 Jira에 바로 올립니다.' : '꺼져 있어요. AI는 초안만 쓰고, 올리는 것은 위 초안의 버튼으로 직접 합니다.'}</small></span><input type="checkbox" role="switch" checked={issue.allowAi === true} disabled={pending.includes('allow-ai')} onChange={event => { const allow = event.target.checked; once('allow-ai', () => schedCall('sched/issue/allow-ai', { db: db.id, id: issue.id, allow })); }} /></label>}
       <IssueFiles db={db} issue={issue} candidates={data.candidates ?? []} onChanged={load} />
       <details className="issue-more" open={!issue.result && !issue.history.some(item => item.kind === 'note' && item.by !== 'user') ? true : undefined}>
         <summary><Icon name="chevronRight" size={13} />조사 내용과 출처</summary>
@@ -328,12 +336,19 @@ function TellAi({ db, issue, workflows, running, text, setText, onTold }: { db: 
 }
 // A line of the person's own for the record (the AI does not act on it).
 function NoteBox({ onNote }: { onNote(text: string): Promise<unknown> }) {
-  const [text, setText] = useState('');
-  return <div className="issue-note"><input type="text" aria-label="내 메모 남기기" placeholder="내 메모 남기기 (AI에게 보내지 않아요)" value={text} onChange={event => setText(event.target.value)} onKeyDown={event => { if (event.key === 'Enter' && text.trim()) void onNote(text.trim()).then(() => setText(''), schedReport); }} /></div>;
+  const [text, setText] = useState(''), [busy, setBusy] = useState(false);
+  return <div className="issue-note"><input type="text" aria-label="내 메모 남기기" placeholder="내 메모 남기기 (AI에게 보내지 않아요)" value={text} readOnly={busy} onChange={event => setText(event.target.value)}
+    onKeyDown={event => { if (event.key === 'Enter' && !event.nativeEvent.isComposing && text.trim() && !busy) { setBusy(true); void onNote(text.trim()).then(() => setText(''), schedReport).finally(() => setBusy(false)); } }} /></div>;
 }
 
 // ---- drafts ----
 const EXEC_LABEL: Partial<Record<DraftChannel, string>> = { teams: '보내기', 'jira-comment': '댓글 달기', 'jira-issue': 'Jira에 등록' };
+// The same press while it is out, and once it went or did not.
+const EXEC_DOING: Partial<Record<DraftChannel, string>> = { teams: '보내는 중', 'jira-comment': '댓글 다는 중', 'jira-issue': '등록하는 중' };
+const EXEC_DONE: Partial<Record<DraftChannel, string>> = { teams: '보냈습니다', 'jira-comment': '댓글을 달았습니다', 'jira-issue': '등록했습니다' };
+const EXEC_FAILED: Partial<Record<DraftChannel, string>> = { teams: '보내지 못했습니다', 'jira-comment': '댓글을 달지 못했습니다', 'jira-issue': '등록하지 못했습니다' };
+// A send another window started counts as out until the server's own limit for it (15 minutes) has passed; an older mark is a server that stopped.
+const SENDING_MS = 16 * 60_000;
 function NewDraftButton({ db, issue, onMade }: { db: IssueDb; issue: Issue; onMade(id: string): void }) {
   const [open, setOpen] = useState(false);
   const make = (channel: DraftChannel) => { setOpen(false); void schedCall<{ draft: DraftMeta }>('sched/draft/save', { db: db.id, issue: issue.id, channel, title: CHANNEL_LABEL[channel], body: '' }).then(answer => onMade(answer.draft.id), schedReport); };
@@ -358,16 +373,29 @@ function DraftEditor({ db, issue, draft, onChanged }: { db: IssueDb; issue: Issu
   }, [draft.id]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { addEventListener('pagehide', flush); return () => { removeEventListener('pagehide', flush); flush(); }; }, [flush]);
   const type = (text: string) => { setBody(text); pending.current = text; setSaved('saving'); clearTimeout(timer.current); timer.current = setTimeout(flush, 400); };
-  const run = (work: Promise<unknown>) => void work.then(() => { onChanged(); void load(); }, schedReport);
+  // One action of the draft at a time: its buttons wait (and say so) until the server answered, so a second press cannot send or change it twice.
+  const [busy, setBusy] = useState(''), [execError, setExecError] = useState('');
+  const run = (work: () => Promise<unknown>, what = 'work') => {
+    if (busy) return;
+    setBusy(what);
+    void work().then(() => { onChanged(); void load(); }, schedReport).finally(() => setBusy(''));
+  };
   if (body === null) return loading;
   const mail = draft.channel === 'mail', executable = Boolean(EXEC_LABEL[draft.channel]) && Boolean(draft.target?.tool), changed = original !== '' && body !== original;
   const slots = mail ? [...body.matchAll(FILE_SLOT)].map(match => match[1].trim()) : [];
+  const where = draft.channel === 'teams' ? 'Teams 채팅' : draft.channel === 'jira-comment' ? String(draft.target?.args.issue_key ?? 'Jira') : `${String(draft.target?.args.project_key ?? '')} 새 이슈`;
+  const sending = busy === 'exec' || (!draft.sent && Boolean(draft.sending) && Date.now() - draft.sending! < SENDING_MS);
+  const locked = Boolean(busy) || sending, failure = !draft.sent && !sending ? execError || draft.failed?.error || '' : '';
   const exec = async () => {
+    if (locked) return;
     flush();
-    const where = draft.channel === 'teams' ? 'Teams 채팅' : draft.channel === 'jira-comment' ? `${String(draft.target?.args.issue_key ?? '')} 댓글` : `${String(draft.target?.args.project_key ?? '')} 새 이슈`;
     const left = (draft.blanks?.length ?? 0) + (draft.checks ?? 0);
-    if (!await askConfirm(`${EXEC_LABEL[draft.channel]}`, `${left ? `아직 채우지 않은 곳이 ${left}개 있습니다.\n\n` : ''}${where}\n\n${body.slice(0, 1200)}${body.length > 1200 ? '…' : ''}`, EXEC_LABEL[draft.channel])) return;
-    run(schedCall('sched/draft/exec', { ...ref, confirm: true }));
+    if (!await askConfirm(`${EXEC_LABEL[draft.channel]}`, `${left ? `아직 채우지 않은 곳이 ${left}개 있습니다.\n\n` : ''}${draft.channel === 'jira-comment' ? `${where} 댓글` : where}\n\n${body.slice(0, 1200)}${body.length > 1200 ? '…' : ''}`, EXEC_LABEL[draft.channel])) return;
+    setBusy('exec'); setExecError('');
+    // The answer is on the draft (sent, or why not) as well as here: the failure stays in the draft, not only in the window's error list.
+    void schedCall('sched/draft/exec', { ...ref, confirm: true })
+      .then(() => toast('check', `${where}에 ${EXEC_DONE[draft.channel]}`), cause => setExecError(errorText(cause)))
+      .finally(() => { setBusy(''); onChanged(); void load(); });
   };
   const conflict = draft.outlook?.conflict;
   return <div className="issue-draft">
@@ -378,25 +406,28 @@ function DraftEditor({ db, issue, draft, onChanged }: { db: IssueDb; issue: Issu
       <small className="issue-draft-saved" data-state={saved}>{saved === 'saving' ? '저장 중' : saved === 'error' ? '저장 못 함' : draft.editedAt ? `${when(draft.editedAt)} 저장됨` : ''}</small>
     </div>
     {draft.aiNewer && <div className="sched-result" data-tone="warn"><span className="sched-result-head"><Icon name="sparkles" size={13} /><b>AI가 새 초안을 썼습니다</b></span><small className="sched-result-note">고친 글은 그대로 두었습니다.</small>
-      <div className="sched-answer-bar"><button type="button" className="set-btn" onClick={() => run(schedCall('sched/draft/revert', { ...ref, version: draft.aiNewer }))}>AI 새 초안으로 바꾸기</button></div></div>}
+      <div className="sched-answer-bar"><button type="button" className="set-btn" disabled={locked} onClick={() => run(() => schedCall('sched/draft/revert', { ...ref, version: draft.aiNewer }))}>AI 새 초안으로 바꾸기</button></div></div>}
     {conflict && <div className="sched-result" data-tone="warn"><span className="sched-result-head"><Icon name="alert" size={13} /><b>Outlook에서 따로 고쳤습니다</b></span>
-      <div className="sched-answer-bar"><button type="button" className="set-btn" onClick={() => run(schedCall('sched/draft/outlook', { ...ref, use: 'ade' }))}>ADE 글로 덮어쓰기</button><button type="button" className="set-btn" onClick={() => run(schedCall('sched/draft/outlook', { ...ref, use: 'outlook' }))}>Outlook 글 가져오기</button></div></div>}
-    {draft.sent && <p className="issue-draft-sent"><Icon name="check" size={12} />{when(draft.sent.at)}에 {draft.sent.how === 'exec' ? '실행했습니다' : '보냈다고 표시했습니다'}{draft.sent.link && <> <ExternalLink href={draft.sent.link}>결과 보기</ExternalLink></>}</p>}
-    <textarea className="issue-draft-text" aria-label="초안" rows={Math.min(24, Math.max(4, body.split('\n').length + 1))} readOnly={!schedEditable || Boolean(draft.sent)} value={body} onChange={event => type(event.target.value)} onBlur={flush} />
+      <div className="sched-answer-bar"><button type="button" className="set-btn" disabled={locked} onClick={() => run(() => schedCall('sched/draft/outlook', { ...ref, use: 'ade' }))}>ADE 글로 덮어쓰기</button><button type="button" className="set-btn" disabled={locked} onClick={() => run(() => schedCall('sched/draft/outlook', { ...ref, use: 'outlook' }))}>Outlook 글 가져오기</button></div></div>}
+    {sending && <p className="issue-draft-sending" role="status"><span className="icon-spin" aria-hidden="true" />{where}에 {EXEC_DOING[draft.channel]}입니다. 끝날 때까지 이 초안은 고칠 수 없습니다.</p>}
+    {failure && <div className="sched-result" data-tone="fail" role="alert"><span className="sched-result-head"><Icon name="error" size={13} /><b>{EXEC_FAILED[draft.channel] ?? '실행하지 못했습니다'}</b></span><small className="sched-result-note">{failure}</small>
+      {executable && schedEditable && <div className="sched-answer-bar"><button type="button" className="set-btn" onClick={() => void exec()}><Icon name="refresh" size={12} />다시 시도</button></div>}</div>}
+    {draft.sent && <p className="issue-draft-sent"><Icon name="check" size={12} />{when(draft.sent.at)}에 {draft.sent.how === 'exec' ? EXEC_DONE[draft.channel] ?? '실행했습니다' : '보냈다고 표시했습니다'}{draft.sent.link && <> <ExternalLink href={draft.sent.link}>결과 보기</ExternalLink></>}</p>}
+    <textarea className="issue-draft-text" aria-label="초안" rows={Math.min(24, Math.max(4, body.split('\n').length + 1))} readOnly={!schedEditable || Boolean(draft.sent) || sending} value={body} onChange={event => type(event.target.value)} onBlur={flush} />
     {!draft.sent && ((draft.blanks?.length ?? 0) > 0 || (draft.checks ?? 0) > 0) && <p className="issue-slots"><Icon name="info" size={12} />채울 곳: {(draft.blanks ?? []).map(id => <span key={id} className="issue-slot">{issue.result?.blanks.find(item => item.id === id)?.question ?? id}</span>)}{(draft.checks ?? 0) > 0 && <span className="issue-slot">[확인 필요] {draft.checks}곳</span>}</p>}
     {slots.length > 0 && <p className="issue-slots"><Icon name="link" size={12} />보내기 전에 파일 링크를 넣을 자리: {slots.map(slot => <span key={slot} className="issue-slot">{slot}</span>)}</p>}
     <div className="issue-draft-actions">
-      {draft.versions.length > 1 && schedEditable && <Dropdown label="이전 판" value="" options={[{ value: '', label: '이전 판' }, ...[...draft.versions].reverse().map(item => ({ value: String(item.n), label: `${item.n}판, ${when(item.at)}` }))]} onChange={value => { if (value) run(schedCall('sched/draft/revert', { ...ref, version: Number(value) })); }} />}
-      {changed && schedEditable && <button type="button" className="set-btn" onClick={() => run(schedCall('sched/draft/revert', { ...ref }))}><Icon name="undo" size={12} />원본으로</button>}
+      {draft.versions.length > 1 && schedEditable && <Dropdown label="이전 판" locked={locked ? '처리 중' : undefined} value="" options={[{ value: '', label: '이전 판' }, ...[...draft.versions].reverse().map(item => ({ value: String(item.n), label: `${item.n}판, ${when(item.at)}` }))]} onChange={value => { if (value) run(() => schedCall('sched/draft/revert', { ...ref, version: Number(value) })); }} />}
+      {changed && schedEditable && <button type="button" className="set-btn" disabled={locked} onClick={() => run(() => schedCall('sched/draft/revert', { ...ref }))}><Icon name="undo" size={12} />원본으로</button>}
       <span className="spacer" />
-      {schedEditable && !draft.sent && <IconButton icon="trash" label="초안 지우기" onClick={() => void askConfirm('초안 지우기', '이 초안을 지울까요?', '지우기').then(async yes => { if (yes) run(schedCall('sched/draft/remove', ref)); }).catch(schedReport)} />}
+      {schedEditable && !draft.sent && <IconButton icon="trash" label="초안 지우기" disabled={locked} onClick={() => void askConfirm('초안 지우기', '이 초안을 지울까요?', '지우기').then(async yes => { if (yes) run(() => schedCall('sched/draft/remove', ref)); }).catch(schedReport)} />}
       {mail && draft.outlook?.webLink && <ExternalLink href={draft.outlook.webLink} className="set-btn primary"><Icon name="externalLink" size={12} />Outlook에서 열어 보내기</ExternalLink>}
-      {mail && !draft.outlook?.messageId && schedEditable && <button type="button" className="set-btn" onClick={() => run(schedCall('sched/draft/outlook', ref))}>임시 보관함에 넣기</button>}
+      {mail && !draft.outlook?.messageId && schedEditable && <button type="button" className="set-btn" disabled={locked} onClick={() => run(() => schedCall('sched/draft/outlook', ref))}>임시 보관함에 넣기</button>}
       {!executable && <button type="button" className="set-btn" onClick={() => copyText(body)}><Icon name="copy" size={12} />복사</button>}
       {draft.channel === 'teams' && executable && <button type="button" className="set-btn" onClick={() => copyText(body)}><Icon name="copy" size={12} />복사</button>}
-      {!draft.sent && !executable && !mail && schedEditable && <button type="button" className="set-btn" onClick={() => run(schedCall('sched/draft/sent', ref))}><Icon name="check" size={12} />보냈음</button>}
-      {mail && !draft.sent && schedEditable && <button type="button" className="set-btn" onClick={() => run(schedCall('sched/draft/sent', ref))}><Icon name="check" size={12} />보냈음</button>}
-      {executable && !draft.sent && schedEditable && <button type="button" className="set-btn primary" onClick={() => void exec()}><Icon name="send" size={12} />{EXEC_LABEL[draft.channel]}</button>}
+      {!draft.sent && !executable && !mail && schedEditable && <button type="button" className="set-btn" disabled={locked} onClick={() => run(() => schedCall('sched/draft/sent', ref))}><Icon name="check" size={12} />보냈음</button>}
+      {mail && !draft.sent && schedEditable && <button type="button" className="set-btn" disabled={locked} onClick={() => run(() => schedCall('sched/draft/sent', ref))}><Icon name="check" size={12} />보냈음</button>}
+      {executable && !draft.sent && schedEditable && <button type="button" className="set-btn primary" disabled={locked} aria-busy={sending || undefined} onClick={() => void exec()}>{sending ? <span className="icon-spin" aria-hidden="true" /> : <Icon name="send" size={12} />}{sending ? EXEC_DOING[draft.channel] : EXEC_LABEL[draft.channel]}</button>}
     </div>
     {mail && draft.outlook?.error && <p className="sched-field-error">{draft.outlook.messageId ? '임시 보관함에 반영하지 못했습니다' : '임시 보관함에 넣지 못했습니다'}: {draft.outlook.error}</p>}
   </div>;

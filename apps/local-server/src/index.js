@@ -58,6 +58,7 @@ import { terminalAsks, terminalTitle } from './terminal-question.js';
 import { chatLaunchFiles } from './chat-launch-files.js';
 import { claudeAiConnectorsEnv } from './claude-lean.js';
 import { toolsFor, callTool } from './orchestration/tools.js';
+import { mcpConnection } from './scheduler/mcp-http.js';
 import { createOrchStore } from './orchestration/store.js';
 import { createGroup } from './orchestration/group.js';
 import { createAutoName } from './orchestration/autoname.js';
@@ -1025,20 +1026,15 @@ async function schedCallTool({ server, tool, args, workflow, node, caller }) {
   const found = chatMcpServers({ chatId: caller, projectId: project.id, agent: 'scheduler', cwd: project.root }).find(item => item.name === server);
   if (!found) throw fault('NOT_FOUND', `MCP 서버 ${server}${josa(server, '이/가')} 켜져 있지 않습니다.`, 404);
   if (!mcpHttpServer(found)) throw fault('CHAT_UNSUPPORTED', `MCP 서버 ${server}${josa(server, '은/는')} 스케줄러에서 부를 수 없습니다.`, 409);
-  const post = schedMcpPost(found, 15 * 60_000);
-  await post({ id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'ade-scheduler', version: appVersion } } });
-  return post({ id: 2, method: 'tools/call', params: { name: tool, arguments: args ?? {} } });
+  const mcp = schedMcp(found, 15 * 60_000);
+  await mcp.open();
+  return mcp.request('tools/call', { name: tool, arguments: args ?? {} });
 }
-// One MCP server over HTTP, as a step reaches it: a JSON-RPC request in, its result out.
-function schedMcpPost(found, timeoutMs) {
-  const target = mcpHttpServer(found), headers = { 'content-type': 'application/json', accept: 'application/json, text/event-stream', ...mcpHttpHeaders(found) };
-  return async message => {
-    const response = await fetch(target.url, { method: 'POST', headers, body: JSON.stringify({ jsonrpc: '2.0', ...message }), signal: AbortSignal.timeout(timeoutMs) });
-    if (!response.ok) throw fault('TOOL_FAILED', `MCP 서버 ${found.name}${josa(found.name, '이/가')} 거절했습니다(HTTP ${response.status}).`, 502);
-    const reply = await response.json();
-    if (reply?.error) throw fault('TOOL_FAILED', String(reply.error.message ?? '도구 호출에 실패했습니다.'), 502);
-    return reply?.result;
-  };
+// One MCP server over HTTP, as a step reaches it (scheduler/mcp-http.js: JSON or SSE replies, the server's session).
+function schedMcp(found, timeoutMs) {
+  const target = mcpHttpServer(found);
+  return mcpConnection({ url: target.url, headers: mcpHttpHeaders(found), timeoutMs, clientVersion: appVersion,
+    fail: (message, raw) => fault('TOOL_FAILED', raw ? message : `MCP 서버 ${found.name}${josa(found.name, '이/가')} ${message}`, 502) });
 }
 // The tools a step can call in a project's window (the step editor's lists): each MCP server a step reaches, with its tools and their arguments.
 // A server that does not answer in time is left out.
@@ -1048,9 +1044,9 @@ async function schedTools({ root }) {
   const servers = chatMcpServers({ chatId: 'sched-tools', projectId: project.id, agent: 'scheduler', cwd: project.root }).filter(item => mcpHttpServer(item));
   const lists = await Promise.all(servers.map(async found => {
     try {
-      const post = schedMcpPost(found, 5000);
-      await post({ id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'ade-scheduler', version: appVersion } } });
-      const tools = (await post({ id: 2, method: 'tools/list', params: {} }))?.tools ?? [];
+      const mcp = schedMcp(found, 5000);
+      await mcp.open();
+      const tools = (await mcp.request('tools/list', {}))?.tools ?? [];
       const disabled = new Set(found.disabledTools ?? []);
       return { server: found.name, tools: tools.filter(item => typeof item?.name === 'string' && !disabled.has(item.name)).slice(0, 200)
         .map(item => ({ name: item.name, description: String(item.description ?? '').slice(0, 400), input: item.inputSchema && typeof item.inputSchema === 'object' ? item.inputSchema : {} })) };

@@ -99,6 +99,7 @@ export function createDrafts({ issues, callTool = null, now = Date.now, newId = 
     finally { await fs.unlink(tmp).catch(() => {}); }
   };
   const readText = target => fs.readFile(target, 'utf8').catch(error => { if (error.code === 'ENOENT') return ''; throw error; });
+  const sending = new Set();
   const needDraft = (issue, draftId) => { const found = (issue.drafts ?? []).find(item => item.id === draftId); if (!found) throw fault('NOT_FOUND', '초안을 찾을 수 없습니다.', 404); return found; };
   const call = async (server, tool, args) => {
     if (!callTool) throw fault('CHAT_UNSUPPORTED', '도구를 부를 수 없습니다.', 409);
@@ -296,9 +297,26 @@ export function createDrafts({ issues, callTool = null, now = Date.now, newId = 
     const body = await readText(fileOf(dbId, issueId, draftId));
     if (!body.trim()) throw bad('초안이 비어 있습니다.');
     const args = { ...target.args, [target.bodyArg]: body, ...(draft.channel === 'jira-issue' && !target.args.summary && { summary: draft.subject || draft.title }) };
-    const result = await call(target.server, target.tool, args);
+    // One send of a draft at a time: a second press (another window, a double click) while the first is out would post it twice.
+    if (sending.has(draftId)) throw fault('CONFLICT', '이 초안은 지금 보내는 중입니다. 끝날 때까지 기다리세요.', 409);
+    sending.add(draftId);
+    let result;
+    try {
+      await issues.update(dbId, issueId, held => { const found = needDraft(held, draftId); found.sending = now(); delete found.failed; return {}; });
+      result = await call(target.server, target.tool, args);
+    } catch (error) {
+      // The draft keeps why it did not go, where the person pressed the button (and the next try clears it).
+      await issues.update(dbId, issueId, held => {
+        const found = (held.drafts ?? []).find(item => item.id === draftId); if (!found) return {};
+        delete found.sending; found.failed = { at: now(), by, error: clip(error.message || String(error), 500) };
+        issues.historyAdd(held, { by, kind: 'draft-exec-failed', draft: draftId, text: `${found.title || found.channel} 실행 실패: ${clip(error.message || String(error), 200)}` });
+        return {};
+      }).catch(() => {});
+      throw error;
+    } finally { sending.delete(draftId); }
     return issues.update(dbId, issueId, (held, db) => {
       const found = needDraft(held, draftId);
+      delete found.sending; delete found.failed;
       found.sent = { at: now(), by, how: 'exec', result: clip(result, 500) };
       issues.historyAdd(held, { by, kind: 'draft-exec', draft: draftId, text: `${found.title || found.channel} 실행: ${clip(result, 200)}` });
       settle(held, db, db.sentStatus, 'sent');
