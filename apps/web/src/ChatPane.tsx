@@ -25,6 +25,7 @@ import { cacheSendWarning, cacheSendWarningText } from './claude-cache-warning';
 import { authSendWarning, authSendWarningText, warningWords } from './claude-auth-warning';
 import { Hint } from './Hint';
 import { edgeHaptic, haptic } from './haptic';
+import { PanelResizer, panelWidthStyle, useEdgeResize } from './PanelResizer';
 import { handoffLabel, PlanFlowCard, PlanFlowControls, PlanHandoffModal } from './PlanFlow';
 import { hintCandidates } from './tips';
 import { useTipNotice } from './use-notice';
@@ -1062,6 +1063,11 @@ function PlanCard({ plan, modes, choices, handoff, onAnswer, keys, order, onInte
   const body = useMemo(() => sections.map(section => section.title ? `## ${section.title}\n\n${section.body}` : section.body).join('\n\n'), [sections]);
   const titledAt = sections.flatMap((section, index) => section.title ? [index] : []), outline = titledAt.length > 2 && lines > 40;
   const dialog = usePlanSpy(sections.length);
+  const toc = useEdgeResize({
+    storageKey: 'ade.chat.planToc', min: 160, max: 420, fallback: 220, sign: 1, reserve: 360,
+    rowOf: el => el.closest<HTMLElement>('.plan-modal-main'),
+    measure: el => el.parentElement?.querySelector<HTMLElement>('.plan-modal-toc')?.getBoundingClientRect().width ?? 220,
+  });
   const decide = (allow: boolean, extra?: PlanAnswer) => onAnswer(allow, false, undefined, extra);
   // The pane's keys: the primary approval, the other approval (편집 허용 when auto is the primary), 수정 요청…, and Esc refuses and stops like the approval card.
   const [revise, setRevise] = useState(0), root = useRef<HTMLDivElement>(null), { auto, edits } = planApprovals(modes);
@@ -1075,8 +1081,9 @@ function PlanCard({ plan, modes, choices, handoff, onAnswer, keys, order, onInte
     {open && <Modal className="plan-modal" labelledBy="plan-title" onClose={() => setOpen(false)}>
       <header><span className="plan-label"><Icon name="plan" size={15} /><strong>계획 검토</strong></span><h2 id="plan-title">{title ? inline(title) : '이 계획대로 진행할까요?'}</h2>
         <span className="plan-head-end"><IconButton icon="copy" label="계획 복사" onClick={() => copyText(plan)} /><IconButton icon="x" label="닫기" onClick={() => setOpen(false)} /></span></header>
-      <div className="plan-modal-main">
+      <div className="plan-modal-main" style={panelWidthStyle('--plan-toc-w', toc.width)}>
         {outline && <nav className="plan-modal-toc" aria-label="계획 목차">{titledAt.map(index => <button key={index} type="button" aria-current={dialog.active === index || undefined} onClick={() => dialog.go(index)}>{sections[index].title}</button>)}</nav>}
+        {outline && <PanelResizer label="목차 너비 조절 (더블클릭: 기본값)" edge="end" resize={toc} min={160} max={420} />}
         <div className="plan-modal-body" ref={dialog.body} onScroll={dialog.onScroll}>
           {sections.map((section, index) => <section key={index} data-plan-section>{section.title && <h2>{section.title}</h2>}<Markdown text={section.body} /></section>)}
         </div>
