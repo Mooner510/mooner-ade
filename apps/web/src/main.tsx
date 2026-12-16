@@ -1182,8 +1182,13 @@ function Shell() {
           <IconButton icon="chart" tip="header" label="사용 기록" className="bar-icon" onClick={openUsage} />
           <IconButton icon="settings" tip="header" label={pluginUpdates ? `설정 (플러그인 업데이트 ${pluginUpdates}개)` : '설정'} count={pluginUpdates} keys={showAppKey(appKeysOf(settings), 'settings')} className="bar-icon" onClick={onOpenSettings} />
         </div>} /></Suspense>}
-      {schedHere && (scheduling || schedSeen.current) && <SchedulerView active={scheduling} state={sched.state} error={sched.error} selected={schedSelected} onSelect={selectSched} projects={entries.map(entry => entry.root)} settings={settings} hub={hub} setSettings={setSettings} onOpenSettings={onOpenSettings} onOpenFile={openFileFromOrch} />}
-      {schedHere && scheduling && <ErrorCorner scope="scheduler" />}
+      {schedHere && (scheduling || schedSeen.current) && <SchedulerView active={scheduling} state={sched.state} error={sched.error} selected={schedSelected} onSelect={selectSched} projects={entries.map(entry => entry.root)} settings={settings} hub={hub} setSettings={setSettings} onOpenSettings={onOpenSettings} onOpenFile={openFileFromOrch} headerTools={scheduling && <div className="bar-tools" role="group" aria-label="패널과 설정">
+          <WelcomeFeedback settings={settings} setSettings={setSettings} open={orchFeedback} setOpen={setOrchFeedback} inHeader />
+          {canRemotePc && <IconButton icon="laptop" tip="header" label="다른 PC에 접속" className="bar-icon" onClick={openRemotePc} />}
+          <ErrorCorner scope="scheduler" inHeader />
+          <IconButton icon="chart" tip="header" label="사용 기록" className="bar-icon" onClick={openUsage} />
+          <IconButton icon="settings" tip="header" label={pluginUpdates ? `설정 (플러그인 업데이트 ${pluginUpdates}개)` : '설정'} count={pluginUpdates} keys={showAppKey(appKeysOf(settings), 'settings')} className="bar-icon" onClick={onOpenSettings} />
+        </div>} />}
       <div id="worktree-merge-notices" className="wt-merge-notices" />
     </div>
     {projectMenu && <ProjectMenu target={projectMenu} tabs={status[projectMenu.root]?.tabs ?? []} handle={handles.current.get(projectMenu.root)} onPickFile={() => { setActiveRoot(projectMenu.root); handles.current.get(projectMenu.root)?.pickFile(); }} onClose={() => setProjectMenu(null)} />}
