@@ -129,6 +129,34 @@ test('a job that waits for a reset reads the window again when it is due', async
   assert.equal((await r.route('orch/board', { id: r.entry.id })).queue[0].status, 'failed', 'a failed job stays on the board');
 });
 
+test('a full reading whose reset time has passed is read again without spending a try', async t => {
+  // Seen (feedback #69): the reset came, but the reading still said 100% with the old reset time (a 429 serves the last good one). The job
+  // read it every ten minutes, spent its six tries in 50 minutes, and failed "still used up" on a window that had room.
+  const r = await orchRig(t);
+  r.usage.set('claude:cli', window(r, 100, HOUR));
+  await r.call('queue_add', start(r, { when_reset: { agent: 'claude' } }));
+  r.tick(HOUR + QUEUE.slackMs);
+  for (let reads = 0; reads < QUEUE.tries + 2; reads++) {
+    r.usage.set('claude:cli', window(r, 100, -(QUEUE.slackMs + reads * QUEUE.staleMs))); // the same old reading, its reset behind us
+    await r.queue.tick();
+    const [item] = await saved(r);
+    assert.deepEqual([item.status, item.tries, item.dueAt], ['waiting', 0, r.now() + QUEUE.staleMs], `read ${reads + 1}: waits a little, no try spent`);
+    assert.equal((await runnersOf(r)).length, 0);
+    r.tick(QUEUE.staleMs);
+  }
+  r.usage.set('claude:cli', window(r, 0, 5 * HOUR));
+  await r.queue.tick();
+  assert.equal((await runnersOf(r)).length, 1, 'the fresh reading came: it runs');
+
+  // A reading stuck for hours past its reset counts as used up again (tries), so a job does not wait on it forever.
+  r.usage.set('codex:cli', window(r, 100, HOUR));
+  await r.call('queue_add', start(r, { when_reset: { agent: 'codex', window: 'session' }, args: { project: r.allowed, task: '코덱스로', agent: 'codex' }, note: '코덱스 작업' }));
+  r.tick(HOUR + QUEUE.staleMaxMs);
+  r.usage.set('codex:cli', window(r, 100, -QUEUE.staleMaxMs));
+  await r.queue.tick();
+  assert.equal((await saved(r)).find(item => item.note === '코덱스 작업').tries, 1);
+});
+
 test('the orchestrator and the user cancel a job; the user runs one now', async t => {
   const r = await orchRig(t);
   const a = await r.call('queue_add', start(r, { in_minutes: 60, note: '하나' })), b = await r.call('queue_add', start(r, { in_minutes: 90, note: '둘' }));
