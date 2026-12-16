@@ -383,7 +383,9 @@ function DraftEditor({ db, issue, draft, onChanged }: { db: IssueDb; issue: Issu
   if (body === null) return loading;
   const mail = draft.channel === 'mail', executable = Boolean(EXEC_LABEL[draft.channel]) && Boolean(draft.target?.tool), changed = original !== '' && body !== original;
   const slots = mail ? [...body.matchAll(FILE_SLOT)].map(match => match[1].trim()) : [];
-  const where = draft.channel === 'teams' ? 'Teams 채팅' : draft.channel === 'jira-comment' ? String(draft.target?.args.issue_key ?? 'Jira') : `${String(draft.target?.args.project_key ?? '')} 새 이슈`;
+  // A mail draft's target is { replyTo | messageId } with no args, so every read of args is optional.
+  const targetArgs = draft.target?.args ?? {};
+  const where = draft.channel === 'teams' ? 'Teams 채팅' : draft.channel === 'jira-comment' ? String(targetArgs.issue_key ?? 'Jira') : `${String(targetArgs.project_key ?? '')} 새 이슈`;
   const sending = busy === 'exec' || (!draft.sent && Boolean(draft.sending) && Date.now() - draft.sending! < SENDING_MS);
   const locked = Boolean(busy) || sending, failure = !draft.sent && !sending ? execError || draft.failed?.error || '' : '';
   const exec = async () => {
@@ -401,7 +403,7 @@ function DraftEditor({ db, issue, draft, onChanged }: { db: IssueDb; issue: Issu
   return <div className="issue-draft">
     <div className="issue-draft-meta">
       {mail && (draft.to || draft.subject) && <span className="issue-draft-to">{draft.to && <><b>받는 사람</b> {draft.to} </>}{draft.subject && <><b>제목</b> {draft.subject}</>}</span>}
-      {draft.channel === 'jira-comment' && Boolean(draft.target?.args.issue_key) && <span className="issue-draft-to"><b>Jira</b> {String(draft.target!.args.issue_key)}</span>}
+      {draft.channel === 'jira-comment' && Boolean(targetArgs.issue_key) && <span className="issue-draft-to"><b>Jira</b> {String(targetArgs.issue_key)}</span>}
       <span className="spacer" />
       <small className="issue-draft-saved" data-state={saved}>{saved === 'saving' ? '저장 중' : saved === 'error' ? '저장 못 함' : draft.editedAt ? `${when(draft.editedAt)} 저장됨` : ''}</small>
     </div>

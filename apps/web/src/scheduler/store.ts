@@ -109,7 +109,7 @@ export type IssueBrief = {
   sources: Source[]; fields: Record<string, unknown>; ask?: { text: string }; failed?: IssueFailed; moved?: boolean; drafts: number; allowAi?: boolean; createdAt: number; updatedAt: number;
 };
 export type DraftMeta = {
-  id: string; channel: DraftChannel; title: string; to?: string; subject?: string; target?: { server: string; tool: string; args: Record<string, unknown>; bodyArg: string };
+  id: string; channel: DraftChannel; title: string; to?: string; subject?: string; target?: { server?: string; tool?: string; args?: Record<string, unknown>; bodyArg?: string; replyTo?: string; messageId?: string };
   outlook?: { messageId?: string; webLink?: string; syncedAt?: number; modifiedAt?: string; conflict?: { at: number; outlookText: string } | null; error?: string | null; sentInOutlook?: number };
   versions: { n: number; at: number; by: string }[]; blanks?: string[]; checks?: number; filledAt?: number; editedAt?: number; aiNewer?: number; sentAt?: number; sent?: { at: number; by: string; how: string; link?: string; result?: string };
   // A send that is out now (server drafts.js exec; another window's too) and the last send that did not go.
