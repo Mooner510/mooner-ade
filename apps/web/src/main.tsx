@@ -44,6 +44,7 @@ import { ErrorBoundary } from './error-boundary';
 import { errorText, pushError } from './errors';
 import { byLastUsed, ideList, rememberIde, type IdeList } from './ide-open';
 import { IdeIcon } from './IdeIcon';
+import { GithubRepoPicker, type GithubRepo } from './GithubRepoPicker';
 import { copyText } from './toast';
 import { ErrorCorner } from './error-ui';
 import { FeedbackPanel } from './FeedbackPanel';
@@ -198,7 +199,7 @@ function useHub(enabled: boolean, onSettings: (changed: Partial<Settings>) => vo
   return { hub, connection };
 }
 
-type PickerProps = { ready: boolean; recent: Recent[]; open: Set<string>; errorScope: string; onOpen(path: string): Promise<void>; onCreate(name: string, parent: string, git: boolean): Promise<void>; onClone(url: string, parent: string, name: string): Promise<void>; onPin(root: string, pinned: boolean): void; onRemove(root: string): Promise<void>; onClose?(): void };
+type PickerProps = { ready: boolean; recent: Recent[]; open: Set<string>; errorScope: string; onOpen(path: string): Promise<void>; onCreate(name: string, parent: string, git: boolean): Promise<void>; onClone(url: string, parent: string, name: string, account?: string): Promise<void>; onPin(root: string, pinned: boolean): void; onRemove(root: string): Promise<void>; onClose?(): void };
 type PickerTab = 'open' | 'create' | 'clone';
 const pickerTabs: { id: PickerTab; label: string; icon: IconName }[] = [
   { id: 'open', label: '기존 프로젝트 추가', icon: 'folder' },
@@ -227,6 +228,12 @@ function PickerCard({ ready, recent, open, errorScope, onOpen, onCreate, onClone
   const [tab, setTab] = useState<PickerTab>(() => { try { const saved = localStorage.getItem('ade-picker-tab'); return pickerTabs.some(item => item.id === saved) ? saved as PickerTab : 'open'; } catch { return 'open'; } });
   const [path, setPath] = useState(''), [url, setUrl] = useState(''), [parent, setParent] = useState(''), [name, setName] = useState(''), [folder, setFolder] = useState(''), [git, setGit] = useState(true), [busy, setBusy] = useState(false);
   const [removing, setRemoving] = useState(''), [deleting, setDeleting] = useState(false);
+  // Clone from one of this computer's GitHub accounts (the list) or from a typed address. A phone has only the address: the accounts belong to the PC.
+  const [cloneBy, setCloneBy] = useState<'list' | 'url'>(() => { try { return !isRemote && localStorage.getItem('ade-clone-by') !== 'url' ? 'list' : 'url'; } catch { return isRemote ? 'url' : 'list'; } });
+  const [account, setAccount] = useState(() => { try { return localStorage.getItem('ade-clone-account') ?? ''; } catch { return ''; } }), [picked, setPicked] = useState<GithubRepo | null>(null);
+  const chooseCloneBy = (value: 'list' | 'url') => { setCloneBy(value); try { localStorage.setItem('ade-clone-by', value); } catch {} };
+  const chooseAccount = useCallback((login: string) => { setAccount(login); try { localStorage.setItem('ade-clone-account', login); } catch {} }, []);
+  const pickRepo = useCallback((repo: GithubRepo | null) => setPicked(repo), []);
   const fail = (message: string) => pushError(errorScope, message);
   const tabRefs = useRef<Partial<Record<PickerTab, HTMLButtonElement | null>>>({});
   useEffect(() => { try { localStorage.setItem('ade-picker-tab', tab); } catch {} }, [tab]);
@@ -248,7 +255,8 @@ function PickerCard({ ready, recent, open, errorScope, onOpen, onCreate, onClone
     <button type="button" className="recent-pin" aria-pressed={!!item.pinned} aria-label={item.pinned ? '즐겨찾기 해제' : '즐겨찾기에 추가'} title={item.pinned ? '즐겨찾기 해제' : '즐겨찾기에 추가'} onClick={() => onPin(item.root, !item.pinned)}>{item.pinned ? '★' : '☆'}</button>
     <button type="button" className="recent-remove" aria-label={`${shortName(item.root)} 최근 프로젝트에서 삭제`} disabled={!ready} onClick={() => setRemoving(item.root)}><Icon name="x" size={14} /></button></div>; };
   const submitLabel = tab === 'open' ? (busy ? '여는 중…' : '열기') : tab === 'create' ? (busy ? '만드는 중…' : '만들고 열기') : (busy ? '클론 중…' : '클론하고 열기');
-  const createTarget = joinPath(parent.trim(), name.trim()), cloneTarget = joinPath(parent.trim(), folder.trim() || repoName(url));
+  const fromList = cloneBy === 'list', source = fromList ? picked?.fullName ?? '' : url.trim();
+  const createTarget = joinPath(parent.trim(), name.trim()), cloneTarget = joinPath(parent.trim(), folder.trim() || repoName(source));
   return <><div className="welcome-card picker"><h1 id="picker-title" className="picker-title">프로젝트 추가</h1>
     <div className="picker-split">
       <aside className="picker-side" aria-label="즐겨찾기와 최근 프로젝트">
@@ -272,21 +280,25 @@ function PickerCard({ ready, recent, open, errorScope, onOpen, onCreate, onClone
               <input aria-label="새 프로젝트 이름" value={name} onChange={event => setName(event.target.value)} placeholder="my-project" pattern="[A-Za-z0-9_.\-]+" title="허용 문자: 영문, 숫자, . _ -" required disabled={busy} autoFocus /></div>
             <label className="check"><input type="checkbox" checked={git} onChange={event => setGit(event.target.checked)} disabled={busy} />git 저장소로 초기화 (git init)</label>
             {createTarget && <p className="picker-target">만들 경로 <code>{createTarget}</code></p>}</form>}
-          {tab === 'clone' && <form id="picker-form" className="picker-form" onSubmit={event => { event.preventDefault(); if (parent) run(() => onClone(url.trim(), parent, folder.trim())); }}>
-            <p className="hint">GitHub 저장소를 클론해서 엽니다. 비공개 저장소는 git 인증이 필요합니다.</p>
-            <div className="field"><span className="field-label">GitHub 저장소</span>
-              <input aria-label="GitHub 저장소" value={url} onChange={event => setUrl(event.target.value)} placeholder="owner/repo 또는 https://github.com/owner/repo" required disabled={busy} autoFocus /></div>
+          {tab === 'clone' && <form id="picker-form" className="picker-form picker-clone" onSubmit={event => { event.preventDefault(); if (parent && source) run(() => onClone(source, parent, folder.trim(), fromList ? account : undefined)); }}>
+            <p className="hint">{fromList ? '이 컴퓨터에 로그인된 GitHub 계정의 저장소를 골라 클론해서 엽니다.' : 'GitHub 저장소를 클론해서 엽니다. 비공개 저장소는 git 인증이 필요합니다.'}</p>
+            {!isRemote && <div className="clone-by" role="group" aria-label="저장소를 고르는 방법">
+              <button type="button" aria-pressed={fromList} disabled={busy} onClick={() => chooseCloneBy('list')}><Icon name="search" size={14} />내 저장소</button>
+              <button type="button" aria-pressed={!fromList} disabled={busy} onClick={() => chooseCloneBy('url')}><Icon name="link" size={14} />주소로 입력</button></div>}
+            {fromList ? <GithubRepoPicker account={account} picked={picked?.fullName ?? ''} disabled={!ready || busy} open={open} onAccount={chooseAccount} onPick={pickRepo} onManual={() => chooseCloneBy('url')} onOpenProject={root => run(() => onOpen(root))} />
+              : <div className="field"><span className="field-label">GitHub 저장소</span>
+                <input aria-label="GitHub 저장소" value={url} onChange={event => setUrl(event.target.value)} placeholder="owner/repo 또는 https://github.com/owner/repo" required disabled={busy} autoFocus /></div>}
             <FolderField label="클론할 위치" ariaLabel="클론할 위치(루트 경로)" title="클론할 위치 선택" value={parent} placeholder="저장소를 받을 상위 폴더를 선택하세요" onChange={setParent} {...fieldState} />
             <div className="field"><span className="field-label">폴더 이름 <small>(선택)</small></span>
-              <input aria-label="클론할 폴더 이름" value={folder} onChange={event => setFolder(event.target.value)} placeholder={repoName(url) || '저장소 이름'} pattern="[A-Za-z0-9_.\-]+" title="허용 문자: 영문, 숫자, . _ -" disabled={busy} /></div>
-            {cloneTarget && <p className="picker-target">클론 경로 <code>{cloneTarget}</code></p>}</form>}
+              <input aria-label="클론할 폴더 이름" value={folder} onChange={event => setFolder(event.target.value)} placeholder={repoName(source) || '저장소 이름'} pattern="[A-Za-z0-9_.\-]+" title="허용 문자: 영문, 숫자, . _ -" disabled={busy} /></div>
+            <p className="picker-target">{cloneTarget && <>클론 경로 <code>{cloneTarget}</code></>}</p></form>}
         </div>
       </section>
     </div>
     {!ready && <p className="hint">서버 터미널에 표시된 접속 링크를 여세요.</p>}
     <div className="picker-actions">
       {onClose && <button type="button" onClick={onClose}>닫기</button>}
-      <button type="submit" form="picker-form" className="primary" disabled={!ready || busy || (tab === 'open' ? !path : !parent)}>{submitLabel}</button>
+      <button type="submit" form="picker-form" className="primary" disabled={!ready || busy || (tab === 'open' ? !path : !parent || (tab === 'clone' && !source))}>{submitLabel}</button>
     </div></div>
     {removing && <Modal className="recent-remove-modal" labelledBy="recent-remove-title" onClose={() => { if (!deleting) setRemoving(''); }}>
       <h2 id="recent-remove-title">최근 프로젝트에서 삭제할까요?</h2>
@@ -682,7 +694,7 @@ function Shell() {
 
   // ---- project list ----
   const addProject = useCallback((path: string) => openEntry('project/open', { path }), []);
-  const cloneProject = useCallback((url: string, parent: string, name: string) => openEntry('project/clone', name ? { url, parent, name } : { url, parent }), []);
+  const cloneProject = useCallback((url: string, parent: string, name: string, account?: string) => openEntry('project/clone', { url, parent, ...(name ? { name } : {}), ...(account ? { account } : {}) }), []);
   const createProject = useCallback((name: string, parent: string, git: boolean) => openEntry('project/create', { name, parent, git }), []);
   // A runner taken out of the orchestration mode: its project is opened like any other, and its chat (which runs on, tab or no tab) gets a tab there.
   async function openRunner(runner: { root: string; chatId: string; agent: ChatAgent; cwd: string }) {
