@@ -17,7 +17,8 @@ import '@xterm/xterm/css/xterm.css';
 import { basename, findLeaf, isLeaf, leafList, type Leaf, type Pane } from './api';
 import { useHiddenAgents } from './installed-agents';
 import { pickGreeting } from './chat-model';
-import { FilePreviewEditor, isMarkdownFile, MarkdownFileView } from './FilePreviewEditor';
+import { FilePreviewEditor, PreviewFileView } from './FilePreviewEditor';
+import { previewKind } from './file-kinds';
 import { DiffView, FileEditor, terminalFontStack, type DiffLayoutChoice, type Settings } from './Editor';
 import { useTerminalSend } from './send-to-chat-terminal';
 import { FileIcon } from './FileIcon';
@@ -783,10 +784,11 @@ function EditorTabMenu({ x, y, pinned, onPin, onClose }: { x: number; y: number;
 }
 function FileView({ projectId, ...props }: ComponentProps<typeof FileEditor> & { projectId?: string }) {
   const path = props.buffer.path;
-  if (isSvgFile(path)) return <FilePreviewEditor editor={props} label="SVG 보기 방식" renderPreview={() =>
+  if (isSvgFile(path)) return <FilePreviewEditor editor={props} kind="svg" label="SVG 보기 방식" renderPreview={() =>
     <MediaViewer path={path} projectId={projectId} visible={props.visible} watch={props.watch} />
   } />;
-  return isMarkdownFile(path) ? <MarkdownFileView {...props} /> : <FileEditor {...props} />;
+  const kind = previewKind(path);
+  return kind ? <PreviewFileView kind={kind} {...props} /> : <FileEditor {...props} />;
 }
 function EditorGroup({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom }: { leaf: Leaf; focused: boolean; zoomed: boolean; visible: boolean; ctx: EditorCtx; onFocus(id: string): void; onZoom(id: string): void }) {
   const tabs = leaf.tabs || [], active = leaf.active && tabs.includes(leaf.active) ? leaf.active : tabs[0] || '';

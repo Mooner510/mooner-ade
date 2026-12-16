@@ -449,10 +449,41 @@ body.resizing .right-panel { transition: none; }
 .file-preview-source { display: flex; flex-direction: column; flex: 1; min-height: 0; min-width: 0; }
 .file-preview-source[hidden] { display: none; }
 .md-file-preview { flex: 1; min-height: 0; overflow: auto; padding: 34px 24px 16px; }
+.file-view-scroll { flex: 1; min-height: 0; overflow: auto; padding: 38px 18px 16px; }
+.file-view-bar { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; font-size: 12px; color: var(--muted); }
+.file-view-bar button { padding: 2px 9px; border: 1px solid var(--border); border-radius: 6px; color: var(--muted); }
+.file-view-bar button:hover { color: var(--fg); background: var(--hover); }
+.file-view-bar label { display: inline-flex; align-items: center; gap: 5px; cursor: pointer; }
+span.muted { color: var(--muted); }
+.file-view-error { display: flex; flex-direction: column; gap: 6px; margin: 44px 24px; padding: 12px 14px; border: 1px solid color-mix(in srgb, var(--error) 50%, var(--border)); border-radius: 8px; font-size: 12.5px; overflow-wrap: anywhere; }
+.file-view-note { padding: 4px 10px; border-top: 1px solid var(--border); color: var(--muted); font-size: 12px; }
+.json-tree { font: 12.5px/1.65 var(--mono); }
+.json-children { margin-left: 7px; padding-left: 14px; border-left: 1px solid var(--border); }
+.json-row { display: block; width: 100%; text-align: left; white-space: pre-wrap; overflow-wrap: anywhere; }
+.json-toggle { cursor: pointer; }
+.json-toggle:hover { background: var(--hover); }
+.json-arrow { display: inline-block; width: 14px; color: var(--faint); transition: transform .12s; }
+.json-arrow[data-open] { transform: rotate(90deg); }
+.json-key { color: var(--accent); }
+.json-colon, .json-brace, .json-hint { color: var(--muted); }
+.json-hint { margin: 0 6px; font-size: 11.5px; }
+.json-string { color: var(--add); }
+.json-number { color: var(--warn); }
+.json-boolean { color: var(--ask); }
+.json-null { color: var(--faint); font-style: italic; }
+.csv-table { border-collapse: collapse; font: 12.5px/1.5 var(--mono); min-width: 100%; }
+.csv-table th, .csv-table td { padding: 3px 10px; border: 1px solid var(--border); text-align: left; vertical-align: top; max-width: 420px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.csv-table thead th { position: sticky; top: -1px; background: var(--raised); color: var(--fg); font-weight: 600; z-index: 1; }
+.csv-table tbody tr:nth-child(even) td { background: color-mix(in srgb, var(--fg) 3%, transparent); }
+.csv-table tbody tr:hover td { background: var(--hover); }
+.csv-table .csv-line { position: sticky; left: 0; min-width: 34px; padding: 3px 6px; background: var(--surface); color: var(--faint); text-align: right; font-variant-numeric: tabular-nums; }
+.html-preview { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.html-preview > iframe { flex: 1; min-height: 0; border: 0; background: #fff; color-scheme: light; }
 .media-viewer { flex: 1; min-height: 0; min-width: 0; display: flex; flex-direction: column; }
 .media-stage { flex: 1; min-height: 0; display: flex; overflow: auto; padding: 16px; background: repeating-conic-gradient(color-mix(in srgb, var(--fg) 6%, transparent) 0 25%, transparent 0 50%) 0 0 / 16px 16px; }
 .media-stage > img, .media-stage > video { margin: auto; max-width: 100%; max-height: 100%; object-fit: contain; border-radius: 3px; cursor: zoom-in; }
 .media-stage > video { cursor: auto; }
+.media-stage > audio { margin: auto; width: min(480px, 100%); }
 .media-stage[data-actual] > img { max-width: none; max-height: none; cursor: zoom-out; }
 .media-info { padding: 4px 10px; border-top: 1px solid var(--border); color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
 .diff-view { flex: 1; min-height: 0; min-width: 0; display: flex; flex-direction: column; }

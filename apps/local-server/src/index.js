@@ -17,7 +17,7 @@ import { randomBytes, randomUUID, createHash, timingSafeEqual } from 'node:crypt
 import { pipeline } from 'node:stream/promises';
 import { WebSocketServer } from 'ws';
 import { createLocalRuntime, LocalProcesses, LocalTerminal, LocalWorkspace } from './runtime.js';
-import { listIdes, openChoices, openPath, resolveIdeTarget } from './ide.js';
+import { listIdes, openChoices, openPath, outsideTarget, resolveIdeTarget } from './ide.js';
 import { codexAuthenticated } from './agents.js';
 import { createClientErrorLog } from './client-error.js';
 import { fault, text, readText, serial } from './files.js';
@@ -1834,6 +1834,14 @@ async function feedbackRoute(action, input) {
 const INTERNAL_ACTIONS = new Set(['snapshot', 'chat/open', 'chat/history', 'chat/blocks', 'chat/media', 'chat/tool-output', 'chat/spend', 'chat/retry', 'chat/send', 'chat/btw', 'chat/btw-cancel',
   'chat/cancel-steer', 'chat/interrupt', 'chat/stop-task', 'chat/approve', 'chat/allow-blocked', 'chat/set', 'chat/rename', 'chat/reset', 'chat/autocompact', 'chat/idlecompact', 'chat/limit', 'chat/mcp', 'chat/warm', 'chat/models', 'chat/model-catalog', 'chat/commands',
   'chat/watch', 'chat/unwatch']);
+// The editor's file: a project-relative path, or (the window only) the absolute path of a file outside the project that "ADE에서 열기" put in a tab of this project.
+// The outside file is read and saved through a workspace of its own folder, so the project's rules (no .git, no links out of the folder) still hold for it.
+function editorFile(workspace, requested, plugin) {
+  if (plugin !== null || typeof requested !== 'string' || !path.isAbsolute(requested)) return [workspace, requested];
+  const target = outsideTarget(workspace.root, requested), relative = path.relative(workspace.root, target);
+  if (relative && relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative)) return [workspace, relative];
+  return [new LocalWorkspace(path.dirname(target)), path.basename(target)];
+}
 // `plugin`: the plugin whose workspace session asked (none for the window). The phone and other devices reach the app through the built-in remote plugin; what they send is the user's own.
 async function route(action, input, project, plugin = null) {
   if (action.startsWith('verify/plugins/') && verifyPlugins) return verifyPlugins.route(action.slice('verify/plugins/'.length), input);
@@ -2616,9 +2624,10 @@ async function route(action, input, project, plugin = null) {
         const relative = path.relative(workspace.root, target);
         if (!relative) return { path: target, open };
         const inProject = relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative);
+        // `external`: the window's own editor tab for a file outside the project (editorFile reads and saves it); a plugin or remote device never gets it.
         return { path: target, open, base: workspace.root, editor: inProject
           ? { file: relative.split(path.sep).join('/') }
-          : { folder: await fs.realpath(path.dirname(target)).catch(() => path.dirname(target)), file: path.basename(target) } };
+          : { folder: await fs.realpath(path.dirname(target)).catch(() => path.dirname(target)), file: path.basename(target), ...(plugin === null && { external: target }) } };
       }
       const whole = value => (Number.isSafeInteger(value) && value > 0 ? value : undefined);
       return openPath({ ide: text(input.ide, '편집기', 100), root, target, line: whole(input.line), column: whole(input.column) });
@@ -2634,11 +2643,12 @@ async function route(action, input, project, plugin = null) {
       return result;
     }
     case 'files/read': {
-      const file = await readProjectFile(workspace, input.path);
+      const [space, name] = editorFile(workspace, input.path, plugin);
+      const file = await readProjectFile(space, name);
       // The editor polls with the revision it holds: nothing to send back when the text is the same (especially large files over a slow link).
       return { file: file && typeof input.revision === 'string' && file.revision === input.revision ? { revision: file.revision, unchanged: true } : file };
     }
-    case 'files/write': return writeProjectFile(workspace, input);
+    case 'files/write': { const [space, name] = editorFile(workspace, input.path, plugin); return writeProjectFile(space, { ...input, path: name }); }
     case 'files/create': await createProjectEntry(workspace, input); return {};
     case 'files/move': await moveProjectEntries(workspace, input); return {};
     case 'files/copy': return copyProjectEntries(workspace, input);
@@ -2714,7 +2724,9 @@ async function serveProjectMedia(request, response, params) {
   if (!authenticated(request)) throw fault('UNAUTHORIZED', '로컬 인증이 필요합니다.', 401);
   const project = projects.get(params.get('projectId'));
   if (!project) throw fault('NOT_FOUND', '프로젝트를 찾을 수 없습니다.', 404);
-  await sendMedia(request, response, await openProjectMedia(project.runtime.workspace, text(params.get('path'), '미디어 경로')));
+  // The window's media tab may hold a picture or video from outside the project (an "ADE에서 열기" file, see editorFile); a remote device reaches media through remote-media.js instead.
+  const [space, name] = editorFile(project.runtime.workspace, text(params.get('path'), '미디어 경로'), null);
+  await sendMedia(request, response, await openProjectMedia(space, name));
 }
 
 async function sendMedia(request, response, { handle, size, type }) {
