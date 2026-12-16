@@ -31,7 +31,10 @@ export const ORCHESTRATOR_DENY = Object.freeze(['Bash', 'PowerShell', 'BashOutpu
   // Work it would start itself instead of a runner: subagents and workflows, worktrees, and its own timers (the queue, queue_add, is the orchestrator's).
   'Agent', 'Task', 'Workflow', 'SendMessage', 'ListAgents', 'TaskStop', 'TaskOutput', 'EnterWorktree', 'ExitWorktree', 'CronCreate', 'CronDelete', 'CronList', 'ScheduleWakeup', 'DesignSync',
   // Outward actions a real run still showed it (CLI 2.1.335): cloud agents, publishing a plugin or a guide.
-  'RemoteTrigger', 'PublishPlugin', 'ShareOnboardingGuide']);
+  'RemoteTrigger', 'PublishPlugin', 'ShareOnboardingGuide',
+  // Weight it never used (measured 2026-12-16: about 22k of the 62k tokens a session started with): the Artifact tools, the CLI's own question card (it asks
+  // with ask_user), code review findings, and skills (with no shell or files there is nothing to run them with; denying the tool takes their list too).
+  'Artifact', 'ArtifactComments', 'ArtifactData', 'AskUserQuestion', 'ReportFindings', 'Skill']);
 
 // `syncedOff()`: whether the setting "계정 동기 플러그인·스킬" is off, read at every start (claude-lean.js syncedOffSettings).
 // `preload(context)`: { <server name>: [tool names] } this chat uses on every turn (a scheduler run's AI session: its issue tools), loaded with the

@@ -26,7 +26,8 @@ ADE에는 화면이 두 가지 있습니다. **ADE 모드**는 프로젝트, 탭
 - **프롬프트.** 역할이 있는 채팅은 시스템 프롬프트에 자기 일을 받습니다(`chat-prompt.js`의 `ORCHESTRATOR_PROMPT`, `RUNNER_PROMPT`). 사용자는 채팅이 아니라 보드를 보므로, 답의 첫 문장은 혼자 읽히는 한 문장이어야 하고 결과는 보고서로 냅니다.
 - **오케스트레이터는 일을 직접 하지 못합니다.** 프롬프트로만 말렸을 때 셸을 돌리고 메일과 위키를 직접 읽고 코드를 고쳤기 때문에, 도구 자체를 뺍니다.
   - Claude: `--settings`의 `permissions.deny`로 셸(Bash, PowerShell, Monitor), 파일 쓰기와 검색(Edit, Write, NotebookEdit, Glob, Grep), 웹(WebFetch, WebSearch), 하위 에이전트와 워크플로, worktree, 자체 타이머(Cron, ScheduleWakeup)를 막습니다(`chat-launch-files.js` `ORCHESTRATOR_DENY`). 권한 모드가 bypass여도 목록에서 빠집니다(CLI 2.1.335에서 확인). 첨부를 위해 Read와 지연 도구를 찾는 ToolSearch는 남깁니다.
-  - `--strict-mcp-config`로 ADE의 MCP 서버(orchestrator, agent_bus, ade_control 등)만 싣습니다. 사용자의 MCP(메일, 위키, 트래커)는 러너만 씁니다.
+  - `--strict-mcp-config`로 ADE의 MCP 서버만 싣고, 그중에서도 맡기고 묻고 보고하는 데 쓰는 orchestrator, agent_bus, ade_control, ade_feedback만 줍니다(`terminal-sessions.js` `ORCHESTRATOR_MCP`). 워크트리 병합 도구와 `ade_restart`는 빼고, 예약(scheduler)과 사용자가 설치한 플러그인의 도구는 러너가 씁니다. 사용자의 MCP(메일, 위키, 트래커)도 러너만 씁니다.
+  - 쓰지 않으면서 시작 크기만 키우던 것도 싣지 않습니다: Artifact 도구, AskUserQuestion, ReportFindings, Skill(스킬 목록도 함께 빠짐), 사진·영상 표시 안내. `runner_start`·`runner_send`의 `knowledge`는 검색이 됐는지만 알리고 답은 러너에게만 가며, 필요하면 `knowledge_find`로 읽습니다. 새 세션 시작 크기 실측(2026-12-16, Haiku, 같은 조건): 55.7k → 31.6k 토큰.
   - Codex: 고른 것과 상관없이 샌드박스를 `read-only`, 네트워크 없음으로 둡니다(`chat-rpc.js` `sandboxOf`). 셸로 읽는 것까지는 막지 못합니다.
   - 프로젝트가 없는 일은 `runner_start`의 `project: "scratch"`로 보냅니다. 오케스트레이터마다 `<데이터 폴더>/orchestration/scratch/<id>` 폴더에서 러너가 시작하고(접근 검사 없음, 프로젝트 목록에 넣지 않음, worktree와 추가 폴더 없음), 오케스트레이터를 지우면 함께 지웁니다.
   - 프롬프트는 overview, 장부, 메모, 보고서에 있는 사실로만 몇 줄 답하고, 조사와 설명도 러너에게 맡기게 합니다. 러너 프롬프트는 `task_done` 뒤 모니터나 백그라운드 대기를 남기지 않게 합니다(끝날 때마다 오케스트레이터를 깨웠음).

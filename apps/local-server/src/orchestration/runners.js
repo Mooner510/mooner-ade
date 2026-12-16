@@ -38,7 +38,7 @@ import { chatGit, digestEvents, finishLine, finishPolicy, hasRemotes, judge, sta
 import { refreshUserToken, sharedPushLogin } from '../git-auth.js';
 import { LIMITS, effective } from './settings.js';
 import { extraFolder, projectFolder } from './access.js';
-import { knowledgeLookup, knowledgeView, lookupLine, lookupQuery, lookupView } from './knowledge.js';
+import { knowledgeLookup, knowledgeView, lookupLine, lookupQuery, lookupStatus, lookupView } from './knowledge.js';
 // runner_start's project for work outside every project (host.scratch: <data>/orchestration/scratch/<orchestrator id>).
 export const SCRATCH = 'scratch';
 import { defineTool, toolsFor } from './tools.js';
@@ -925,7 +925,7 @@ export function createRunners({ store, host, now = Date.now, newId = randomUUID,
       if (reason) await store.journal(orchId, { kind: 'decision', text: `${title}: ${picked.model ?? ''} ${picked.effort ?? ''}`.replace(/\s+/g, ' ').trim() + ` (${reason})`, ...(taskId && { task: taskId }) });
       host.changed();
       const where = chat.state().worktreeInfo?.path;
-      return { runner: id, ...(taskId && { task: taskId }), project: root, agent, ...(budget && { budget }), ...(lookup && { knowledge: lookupView(lookup) }), model: chat.state().model ?? picked.model ?? null, effort: chat.state().effort ?? picked.effort ?? null, permissionMode: chat.state().permissionMode,
+      return { runner: id, ...(taskId && { task: taskId }), project: root, agent, ...(budget && { budget }), ...(lookup && { knowledge: lookupStatus(lookup) }), model: chat.state().model ?? picked.model ?? null, effort: chat.state().effort ?? picked.effort ?? null, permissionMode: chat.state().permissionMode,
         ...(topic && { topic: { id: topic.id, title: topic.title, ...(topic.created && { created: true, definition: NEW_TOPIC }) } }), ...(args.topic !== undefined && !topic && { topicNote: 'The context rules are off for this project (contextMode), so the topic was not used.' }),
         worktree: worktree ? where || true : false, ...(addDirs.length && { add_dirs: addDirs }), compact_window: compactWindow === undefined ? 'not adjustable for this agent' : compactWindow === 0 ? 'off' : compactWindow,
         ...(rule !== 'auto' && args.worktree !== undefined && args.worktree !== worktree && { worktreeRule: `The user fixed this project to "${rule}": that wins over what you asked for.` }),
@@ -1022,7 +1022,7 @@ export function createRunners({ store, host, now = Date.now, newId = randomUUID,
       // What it was given to do now (the result card's 맡긴 일): the start's words were shown for every later round of work on the task.
       if (taskId) await patch(orchId, runner.id, { task: clip(text, 400) });
       if (runner.state !== 'live' || taskId || runner.report) host.changed();
-      return { runner: runner.id, status: how, ...(taskId && { task: taskId }), ...(budget && { budget }), ...(lookup && { knowledge: lookupView(lookup) }), ...(revived && { continued: revived }), ...leftNote(linked?.left ?? []),
+      return { runner: runner.id, status: how, ...(taskId && { task: taskId }), ...(budget && { budget }), ...(lookup && { knowledge: lookupStatus(lookup) }), ...(revived && { continued: revived }), ...leftNote(linked?.left ?? []),
         ...(how === 'queued' ? { note: `It works, so ADE did not break into its turn: it reads this in the result of its next task_step or at the start of its next turn, and ADE folds it in as an amendment after ${MAIL.delayMs / 60_000} minutes at the latest. Do not send it again. (impact "stops" goes in at once.)${args.steps !== undefined ? BEHIND_STEPS : ''}` }
           : background ? { note: `ADE is handing it over now (the runner's process starts if it was not running): you are told if that fails, and a later call about this runner waits for it.${args.new_task !== undefined ? ` ${ONE_RUNNER_WHY}` : ''}` }
           : args.new_task !== undefined ? { note: ONE_RUNNER_WHY } : {}) };
