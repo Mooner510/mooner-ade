@@ -171,8 +171,11 @@ test('notices to the orchestrator wait for its turn to end instead of breaking i
   r.runners.waker.note(r.entry.id, 'b', 'runner b ended its turn');
   await r.fire();
   assert.equal(r.chat.sent.length, before, 'asked again, still held (and no place of the hourly cap was used up)');
-  // Its turn ends: the held lines go out as one notice, as a new turn.
+  // Its turn ends: after a short grace (the user's queued words go first, feedback #60) the held lines go out as one notice, as a new turn.
   r.chat.rest(); r.runners.onChatEvent('home', r.entry.chatId, { kind: 'result', status: 'success' });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(r.chat.sent.length, before, 'not at the very moment the turn ended');
+  await r.fire();
   await r.until(() => r.chat.sent.length > before);
   const notice = r.chat.sent.at(-1);
   assert.equal(notice.steer, undefined);

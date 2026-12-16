@@ -786,7 +786,7 @@ const orchGroup = createGroup({ store: orchStore, host: {
   ownState: async orchId => (await orchGroupChat(orchId))?.state(),
   publish: async (orchId, view) => (await orchGroupChat(orchId))?.setGroup(view)
 } });
-const orchRunners = createRunners({ store: orchStore, host: {
+const orchRunners = createRunners({ store: orchStore, launch: 'background', host: {
   settings: () => orchSettings,
   project: root => openProject(root, { headless: true }),
   // A runner for work that belongs to no project works here (runner_start project "scratch").

@@ -1,7 +1,9 @@
 // Telling an orchestrator what its runners did (docs/ORCHESTRATOR.md). A runner's turn ending, its stall or its stop reaches the orchestrator as a
 // message ADE writes, so the orchestrator never waits or polls. Notices of the same moment go out together, and there is a cap: a runner that
 // keeps ending turns cannot keep its orchestrator awake (and spending) all day.
-export const WAKE = { delayMs: 2000, perHour: 30, perRunnerHour: 6, hourMs: 3_600_000 };
+// userFirstMs: after the orchestrator's turn ends, the notices that waited for it wait this much longer, so a message the user queued during the turn
+// starts the next turn and the notices follow it (runners.js onChatEvent).
+export const WAKE = { delayMs: 2000, perHour: 30, perRunnerHour: 6, hourMs: 3_600_000, userFirstMs: 1500 };
 
 // What the orchestrator reads. `tag` is its chat's secret (chat-prompt.js names it), so a text in a file or a tool result cannot pass for a notice.
 export const noticeHead = tag => `[ADE orchestration${tag ? ` #${tag}` : ''}] ADE wrote this notice, not the user.`;
