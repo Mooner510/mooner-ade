@@ -1,0 +1,45 @@
+/* The questions list at the side of the canvas (AskPanel.tsx): a column of the board's area (the canvas gets narrower), not a layer over it. */
+.orch-main[data-asks] { flex-direction: row; }
+.orch-main[data-asks] > :not(.ap) { flex: 1 1 0; min-width: 0; }
+/* What opens over the board (a runner, a task, a piece of work) stays beside the list, not over it. */
+.orch-body[data-asks] > .orch-drawer { right: calc(8px + var(--asks-w, 0px)); }
+.orch-body[data-asks] > .orch-drawer-backdrop { right: var(--asks-w, 0px); }
+
+.ap { position: relative; flex: none; min-width: 0; max-width: calc(100% - 360px); min-height: 0; display: flex; flex-direction: column; border-inline-start: 1px solid var(--border); background: var(--surface); animation: ap-in var(--orch-in, .24s) var(--orch-ease, ease-out) backwards; }
+@keyframes ap-in { from { transform: translateX(14px); opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .ap { animation: none; } }
+/* The edge that is dragged to change the width: wider than the line it shows. */
+.ap-grip { position: absolute; z-index: 2; inset-block: 0; inset-inline-start: -4px; width: 9px; cursor: col-resize; touch-action: none; }
+.ap-grip::after { content: ""; position: absolute; inset-block: 0; inset-inline-start: 4px; width: 2px; background: transparent; transition: background .15s; }
+.ap-grip:hover::after, .ap-grip:focus-visible::after { background: var(--accent); }
+.ap-grip:focus-visible { outline: none; }
+
+.ap-head { flex: none; display: flex; align-items: center; gap: 8px; height: 38px; padding: 0 8px 0 14px; border-bottom: 1px solid var(--border); font-size: 13px; }
+.ap-head strong { font-weight: 600; }
+.ap-count { min-width: 18px; height: 18px; padding: 0 6px; border-radius: 9px; background: color-mix(in srgb, var(--ask) 18%, transparent); color: var(--ask); font-size: 11px; font-weight: 600; font-style: normal; line-height: 18px; text-align: center; font-variant-numeric: tabular-nums; }
+.ap-gap { flex: 1; }
+.ap-body { flex: 1; min-height: 0; overflow-y: auto; padding: 8px; display: flex; flex-direction: column; gap: 6px; }
+.ap-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; grid-template-columns: minmax(0, 1fr); }
+.ap-item { border: 1px solid var(--border); border-radius: 8px; background: var(--bg); overflow: hidden; transition: opacity var(--orch-out, .2s) var(--orch-soft, ease), transform var(--orch-out, .2s) var(--orch-soft, ease); }
+.ap-item[data-open] { border: 0; background: none; overflow: visible; }
+.ap-item[data-leaving] { opacity: 0; transform: translateX(10px); }
+@media (prefers-reduced-motion: reduce) { .ap-item { transition: none; } }
+.ap-row { width: 100%; display: flex; align-items: flex-start; gap: 9px; padding: 9px 10px; border: 0; background: none; color: var(--fg); text-align: left; font: inherit; cursor: pointer; }
+.ap-row:hover { background: var(--hover); }
+.ap-row > .tp-dot { margin-top: 2px; }
+.ap-row > .icon { flex: none; margin-top: 3px; color: var(--muted); }
+.ap-main { flex: 1; min-width: 0; display: grid; gap: 3px; }
+.ap-top { display: flex; align-items: baseline; gap: 6px; min-width: 0; font-size: 11.5px; color: var(--muted); }
+.ap-tag { flex: none; color: var(--ask); font-weight: 600; }
+.ap-who { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ap-wait { flex: none; font-variant-numeric: tabular-nums; }
+.ap-title { font-size: 13px; line-height: 1.4; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
+.ap-choices { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; min-width: 0; }
+.ap-choices i { max-width: 100%; padding: 0 7px; border: 1px solid var(--border-strong); border-radius: 9px; font-size: 11px; font-style: normal; line-height: 17px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ap-choices i[data-more] { border-style: dashed; }
+.ap-choices em { font-size: 11px; font-style: normal; color: var(--muted); }
+.ap-card .tp-qcard { border-radius: 8px; }
+.ap-later { margin: 6px 2px 0; font-size: 11.5px; font-weight: 600; color: var(--muted); }
+.ap-empty { margin: auto; display: grid; justify-items: center; gap: 6px; padding: 24px 12px; text-align: center; color: var(--muted); font-size: 12px; }
+.ap-empty > .icon { color: var(--done); }
+.ap-empty b { color: var(--fg); font-size: 13px; font-weight: 600; }
