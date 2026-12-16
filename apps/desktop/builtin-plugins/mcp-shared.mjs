@@ -29,14 +29,21 @@ export async function mcpReply(definition, message, ask) {
 // The tools the user turned off for this server arrive in X-Ade-Hide (percent-encoded names, one per line): they stay out of tools/list and cannot be called.
 // Claude and Codex get the same list as their own rules; Cursor has no rule for it and used to start a filter process per chat and server.
 const TOOL_NAME = /^[A-Za-z0-9_.-]{1,128}$/;
-const hiddenTools = request => {
-  try { return new Set(decodeURIComponent(String(request.headers['x-ade-hide'] ?? '')).split('\n').filter(name => TOOL_NAME.test(name))); } catch { return new Set(); }
+const toolNames = (request, name) => {
+  try { return new Set(decodeURIComponent(String(request.headers[name] ?? '')).split('\n').filter(item => TOOL_NAME.test(item))); } catch { return new Set(); }
 };
+// The tools ADE knows this chat uses on every turn arrive in X-Ade-Preload (the same encoding): they are listed with `_meta` "anthropic/alwaysLoad",
+// so Claude Code loads them with the session instead of searching for them first (ToolSearch, one more model round trip: 3.3 s at the median, measured
+// on real chats). A scheduler run's AI session gets the issue tools this way (local-server/src/scheduler/executor.js SESSION_PRELOAD).
+const ALWAYS_LOAD = { 'anthropic/alwaysLoad': true };
 // `start` runs the call; a hidden tool is refused before it is started, never run and then denied.
-async function hide(message, hidden, start) {
+async function hide(message, hidden, start, preload = new Set()) {
   if (hidden.size && message.method === 'tools/call' && hidden.has(message.params?.name)) return message.id === undefined ? null : { id: message.id, error: { code: -32602, message: `Unknown tool: ${message.params.name}` } };
   const reply = await start();
-  if (hidden.size && reply?.result?.tools && message.method === 'tools/list') return { ...reply, result: { ...reply.result, tools: reply.result.tools.filter(tool => !hidden.has(tool?.name)) } };
+  if ((hidden.size || preload.size) && Array.isArray(reply?.result?.tools) && message.method === 'tools/list') {
+    const tools = reply.result.tools.filter(tool => !hidden.has(tool?.name)).map(tool => preload.has(tool?.name) ? { ...tool, _meta: { ...tool._meta, ...ALWAYS_LOAD } } : tool);
+    return { ...reply, result: { ...reply.result, tools } };
+  }
   return reply;
 }
 const sameToken = (given, wanted) => typeof given === 'string' && given.length === wanted.length && timingSafeEqual(Buffer.from(given), Buffer.from(wanted));
@@ -82,9 +89,9 @@ export function listenMcpHttp({ definition, token, port = 0, ask, route: answer 
       let cwd = '';
       try { cwd = decodeURIComponent(String(request.headers['x-ade-cwd'] ?? '')); } catch { /* not ours */ }
       if (cwd.length > 4096 || cwd.includes('\0')) cwd = '';
-      const hidden = hiddenTools(request);
+      const hidden = toolNames(request, 'x-ade-hide'), preload = toolNames(request, 'x-ade-preload');
       const one = message => message && typeof message === 'object' && !Array.isArray(message)
-        ? hide(message, hidden, () => answer ? answer(message, { self, path, cwd }) : mcpReply(definition, message, call => ask({ ...call, self }))) : Promise.resolve(null);
+        ? hide(message, hidden, () => answer ? answer(message, { self, path, cwd }) : mcpReply(definition, message, call => ask({ ...call, self })), preload) : Promise.resolve(null);
       Promise.all((Array.isArray(body) ? body : [body]).map(one)).then(answers => {
         const given = answers.filter(Boolean).map(answer => ({ jsonrpc: '2.0', ...answer }));
         if (!given.length) return reply(202);

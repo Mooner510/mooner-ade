@@ -22,6 +22,8 @@ export const FAILURE_WINDOW_MS = 24 * 3600_000;
 // Who asked: 'user' (the window, a remote device), 'agent' (an agent's MCP tool), 'plugin' (an installed plugin).
 export const byOf = plugin => plugin === AGENT ? 'agent' : plugin && plugin !== REMOTE ? 'plugin' : 'user';
 // Refuses what only a person may do, as if it were not there.
+// A workflow as an agent's sched_list shows it: everything but its nodes and edges, with how many there are.
+export const listedWorkflow = ({ nodes, edges, ...rest }) => ({ ...rest, nodeCount: Array.isArray(nodes) ? nodes.length : 0, edgeCount: Array.isArray(edges) ? edges.length : 0 });
 export const personOnly = plugin => { if (plugin && plugin !== REMOTE) throw fault('NOT_FOUND', '지원하지 않는 작업입니다.', 404); };
 
 export function createSchedRoutes({ store, executor, engine = null, site = null, issues = null, host = {}, now = Date.now }) {
@@ -73,7 +75,10 @@ export function createSchedRoutes({ store, executor, engine = null, site = null,
       // Every workflow with what runs now and how each last ended; for the window also the schedules, buttons and issue DBs.
       case 'sched/list': {
         if (plugin && plugin !== REMOTE && plugin !== AGENT) return { workflows: await store.list(), summary: await executor.summary() };
-        return { workflows: await store.list(), summary: await executor.summary(), schedules: await store.schedules(), scheduleStatus: await engine?.status() ?? {}, placements: await store.placements(), dbs: await issues?.list() ?? [], procs: executor.procs(), zone: localZone() };
+        // An agent gets each workflow without its nodes and edges (sched_workflow_get has them): they were 95% of the answer (26 KB for two
+        // workflows on a real PC), read again on every look, while what the list is asked for is which workflows there are and how they run.
+        const workflows = plugin === AGENT ? (await store.list()).map(listedWorkflow) : await store.list();
+        return { workflows, summary: await executor.summary(), schedules: await store.schedules(), scheduleStatus: await engine?.status() ?? {}, placements: await store.placements(), dbs: await issues?.list() ?? [], procs: executor.procs(), zone: localZone() };
       }
       case 'sched/workflow/get': return await need(id(input.id));
       case 'sched/workflow/upsert': {
