@@ -10,6 +10,7 @@ import { Icon, IconButton } from '../Icon';
 import { setDrawer, useMobile } from '../mobile';
 import { QuickInput, type QuickItem, type QuickRequest } from '../QuickInput';
 import type { Hub } from '../Workspace';
+import { clampTalkWidth, TALK_DEFAULT, TALK_MIN, TALK_KEY, TALK_STEP, readTalkWidth } from './talk-width';
 import { TaskDetail } from './Board';
 import { askOrchestrator } from './Changes';
 // What is open beside the topics: a runner's conversation, a task with its report, the reports, or a project.
@@ -90,6 +91,26 @@ export const OrchestrationView = memo(function OrchestrationView({ active, hub, 
   });
   const talk = useRef<HTMLElement>(null), talkHeading = useRef<HTMLHeadingElement>(null), talkId = useId();
   const [history, setHistory] = useState(false);
+  const bodyRef = useRef<HTMLDivElement>(null), [talkW, setTalkW] = useState<number | null>(readTalkWidth), [dragging, setDragging] = useState(false);
+  const commitTalkW = useCallback((value: number | null) => {
+    setTalkW(value);
+    try { if (value == null) localStorage.removeItem(TALK_KEY); else localStorage.setItem(TALK_KEY, String(value)); } catch { /* storage is optional */ }
+  }, []);
+  const talkWidthNow = () => clampTalkWidth(talkW ?? TALK_DEFAULT, bodyRef.current?.clientWidth ?? 0);
+  const startTalkResize = (event: React.PointerEvent<HTMLDivElement>) => {
+    if (event.button !== 0) return;
+    event.preventDefault();
+    const startX = event.clientX, start = talkWidthNow(), body = bodyRef.current?.clientWidth ?? 0, bar = event.currentTarget;
+    bar.setPointerCapture(event.pointerId);
+    setDragging(true); document.body.classList.add('resizing');
+    const move = (e: PointerEvent) => setTalkW(clampTalkWidth(start + startX - e.clientX, body));
+    const stop = (e: PointerEvent) => {
+      bar.removeEventListener('pointermove', move); bar.removeEventListener('pointerup', stop); bar.removeEventListener('pointercancel', stop);
+      document.body.classList.remove('resizing'); setDragging(false);
+      commitTalkW(clampTalkWidth(start + startX - e.clientX, body));
+    };
+    bar.addEventListener('pointermove', move); bar.addEventListener('pointerup', stop); bar.addEventListener('pointercancel', stop);
+  };
   const openHistory = useCallback(() => setHistory(true), []);
   const closeHistory = useCallback(() => {
     if (talk.current?.contains(document.activeElement)) {
@@ -330,7 +351,7 @@ export const OrchestrationView = memo(function OrchestrationView({ active, hub, 
     {error && !state && <div className="orch-fail" role="alert"><span>{error}</span><button type="button" className="secondary" onClick={() => void refreshOrchestration()}>다시 시도</button></div>}
     {nothing && <div className="orch-empty" role="status"><span>아직 오케스트레이터가 없어요. PC나 제어 권한으로 연결한 기기에서 만들 수 있어요.</span></div>}
     {!watching && state && !list.length && <NewOrchestrator first projects={projects} devFolders={devFolders} onDevFolders={saveDevFolders} onDone={onSelect} report={report} />}
-    {state && list.length > 0 && <div className="orch-body" {...tintOf(current?.agent, current?.model)} data-board={hasBoard || undefined} data-history={history || undefined} data-stage={(stageOn && !topicNow && screen.kind === 'all') || undefined}>
+    {state && list.length > 0 && <div ref={bodyRef} className="orch-body" style={history && talkW != null ? { '--orch-talk-w': `${talkW}px` } as React.CSSProperties : undefined} {...tintOf(current?.agent, current?.model)} data-board={hasBoard || undefined} data-history={history || undefined} data-stage={(stageOn && !topicNow && screen.kind === 'all') || undefined}>
       <div className="orch-main">
         {current && (topicNow && board
           ? <TopicView key={topicNow.id} orch={current} board={board} topic={topicNow} tab={topicTab} settings={settings} inbox={inbox} turns={turns} later={later} looked={looked} home={home} onTab={tab => goTab(current.id, tab)} onBack={closeTopic} onTask={openTask} onRunner={readRunner} onSeen={() => looked.mark(topicNow.id, topicNow.fresh.map(task => task.id))} onReports={openReports} onDiffLayout={setDiffLayout} focus={screen.kind === 'topic' ? screen.focus : undefined} />
@@ -341,6 +362,14 @@ export const OrchestrationView = memo(function OrchestrationView({ active, hub, 
           : <TopicBoard orch={current} board={board} failure={failure} topics={topics} inbox={inbox} turns={turns} later={later} looked={looked} home={home} settings={settings} onOpen={openTopic} onTask={openTask} onRunner={readRunner} report={report} />)}
       </div>
       <section ref={talk} id={talkId} className="orch-talk" data-agent={current?.agent} aria-labelledby={history ? `${talkId}-title` : undefined}>
+        {history && <div className="orch-talk-resizer" data-dragging={dragging || undefined} role="separator" tabIndex={0} aria-orientation="vertical" aria-label="대화 너비 조절 (더블클릭: 기본값)" aria-valuemin={TALK_MIN} aria-valuenow={talkWidthNow()}
+          onPointerDown={startTalkResize} onDoubleClick={() => commitTalkW(null)}
+          onKeyDown={event => {
+            if (event.key === 'Enter' || event.key === 'Home') { event.preventDefault(); commitTalkW(null); return; }
+            if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+            event.preventDefault();
+            commitTalkW(clampTalkWidth(talkWidthNow() + (event.key === 'ArrowLeft' ? TALK_STEP : -TALK_STEP), bodyRef.current?.clientWidth ?? 0));
+          }} />}
         {history && <header className="orch-history-head"><h3 ref={talkHeading} id={`${talkId}-title`} tabIndex={-1}>오케스트레이터와의 대화</h3><IconButton icon="x" className="orch-history-x" label="오케스트레이터와의 대화 닫기" keys="Esc" onClick={closeHistory} /></header>}
         {list.filter(item => shown.includes(item.id)).map(item => <OrchChat key={item.id} item={item} shown={item.id === current?.id} focused={active && item.id === current?.id && (!runner || (history && !mobile))} visible={active && item.id === current?.id} ctx={ctx} topic={item.id === current?.id ? (topicNow ?? peekTopic)?.title : undefined} heard={heard} />)}
       </section>

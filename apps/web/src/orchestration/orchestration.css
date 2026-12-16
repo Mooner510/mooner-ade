@@ -81,15 +81,22 @@
 .orch-talk .chat-pane[data-embed=orchestrator] .chat-status-slot { grid-template-rows: 1fr; opacity: 1; }
 
 /* The open conversation gives the thread and its composer a column of their own. Drawers stay in the board's grid area. */
-.orch-body[data-history] { grid-template: "main dock" minmax(0, 1fr) / minmax(0, 1fr) clamp(320px, 42%, 560px); }
-.orch-body[data-history] > .orch-talk { min-height: 0; display: flex; flex-direction: column; border-inline-start: 1px solid var(--border); background: var(--surface); }
+.orch-body[data-history] { grid-template: "main dock" minmax(0, 1fr) / minmax(0, 1fr) var(--orch-talk-w, clamp(320px, 42%, 560px)); }
+.orch-body[data-history] > .orch-talk { position: relative; min-height: 0; display: flex; flex-direction: column; border-inline-start: 1px solid var(--border); background: var(--surface); }
+.orch-talk-resizer { position: absolute; z-index: 8; top: 0; bottom: 0; left: -4px; width: 8px; cursor: col-resize; touch-action: none; }
+.orch-talk-resizer::after { content: ""; position: absolute; top: 0; bottom: 0; left: 3px; width: 2px; background: transparent; transition: background .12s; }
+.orch-talk-resizer:hover::after, .orch-talk-resizer[data-dragging]::after, .orch-talk-resizer:focus-visible::after { background: var(--accent); }
+.orch-talk-resizer:focus-visible { outline: 0; }
+body.resizing .orch-body[data-history] > .orch-talk { animation: none; }
+@container orch (max-width: 699px) { .orch-talk-resizer { display: none; } }
 .orch-history-head { flex: none; min-height: 40px; display: flex; align-items: center; gap: 6px; padding: 0 8px 0 16px; border-bottom: 1px solid var(--border); }
-.orch-history-head h3 { flex: 1; min-width: 0; margin: 0; font-size: 13px; font-weight: 600; }
+.orch-history-head h3 { flex: 1; min-width: 0; margin: 0; font-size: 13px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .orch-body[data-history] .orch-chat { flex: 1; min-height: 0; }
 .orch-body[data-history] .orch-talk .chat-pane[data-embed=orchestrator] { position: relative; container-type: size; isolation: isolate; overflow: hidden; }
 .orch-body[data-history] .orch-talk .chat-pane[data-embed=orchestrator] .chat-scroll { display: block; }
 .orch-body[data-history] .orch-talk .chat-pane[data-embed=orchestrator] .chat-jump { display: grid; }
-.orch-body[data-history] .orch-talk .chat-pane[data-embed=orchestrator] .chat-thread { padding: 14px 16px 18px; }
+.orch-body[data-history] .orch-talk .chat-pane[data-embed=orchestrator] .chat-thread { padding: 14px 16px 18px; overflow-wrap: anywhere; }
+.orch-body[data-history] .orch-talk .chat-pane[data-embed=orchestrator] .chat-thread :is(pre, table) { max-width: 100%; overflow-x: auto; }
 @container orch (max-width: 699px) {
   .orch-body[data-history] { grid-template: "main" minmax(0, 1fr) "dock" minmax(0, 1fr) / minmax(0, 1fr); }
   .orch-body[data-history] > .orch-talk { border-inline-start: 0; border-top: 1px solid var(--border); }

@@ -16,8 +16,8 @@ const { build } = createRequire(require.resolve('vite', { paths: ['apps/web'] })
 const directory = await mkdtemp(join(tmpdir(), 'ade-stage-bridge-'));
 process.on('exit', () => rmSync(directory, { recursive: true, force: true }));
 const outfile = join(directory, 'bridge.cjs');
-await build({ stdin: { contents: `export * from './orchestration/stage-bridge'; export { hudView } from './orchestration/hud'; export { buildTopics, buildTurns, withTurns } from './orchestration/topics';`, loader: 'ts', resolveDir: fileURLToPath(new URL('../apps/web/src/', import.meta.url)) }, bundle: true, platform: 'node', format: 'cjs', outfile, logLevel: 'error' });
-const { parseStageMessage, stageBoard, stageEvents, stageStream, STAGE_BRIDGE, hudView, buildTopics, buildTurns, withTurns } = require(outfile);
+await build({ stdin: { contents: `export * from './orchestration/stage-bridge'; export { hudView, HUD_HOLD_MS, HUD_FADE_MS } from './orchestration/hud'; export { buildTopics, buildTurns, withTurns } from './orchestration/topics';`, loader: 'ts', resolveDir: fileURLToPath(new URL('../apps/web/src/', import.meta.url)) }, bundle: true, platform: 'node', format: 'cjs', outfile, logLevel: 'error' });
+const { parseStageMessage, stageBoard, stageEvents, stageStream, STAGE_BRIDGE, hudView, HUD_HOLD_MS, HUD_FADE_MS, buildTopics, buildTurns, withTurns } = require(outfile);
 
 const runner = (id, startedAt, taskId, more = {}) => ({ id, title: `${id} 채팅`, task: '', state: 'live', status: 'idle', agent: 'claude', model: 'claude-opus-5-5', effort: null, projectId: 'p', chatId: id, root: `/w/${id}`, cwd: '/w', turns: 1, costUsd: 0.5, startedAt, ...(taskId && { taskId }), ...more });
 const task = (id, status, runnerIds, more = {}) => ({ id, title: `작업 ${id}`, status, steps: [{ text: '하나', state: 'done' }, { text: '둘', state: status === 'done' ? 'done' : 'doing' }], runnerIds, reportIds: [], createdAt: 1, updatedAt: 2, ...(status === 'done' && { closedAt: 3, summary: '끝' }), ...more });
@@ -73,8 +73,9 @@ test('motion between two boards: a new piece of work, a result back, a runner go
 test('the answer goes to the stage with its phase and opacity, and not at all once gone', () => {
   const item = { key: 'm', mine: '해 줘', answer: '맡겼어요', done: true, seenAt: 1_000, heldAt: null };
   assert.deepEqual(stageStream(item, hudView(item, 2_000), '작업 A'), { key: 'm', mine: '해 줘', answer: '맡겼어요', done: true, phase: 'hold', opacity: 1, where: '작업 A' });
-  assert.equal(stageStream(item, hudView(item, 7_500), '').phase, 'fade');
-  assert.equal(stageStream(item, hudView(item, 7_500), '').opacity, 0.5);
+  const midFade = 1_000 + HUD_HOLD_MS + HUD_FADE_MS / 2; // halfway through the fade after the hold
+  assert.equal(stageStream(item, hudView(item, midFade), '').phase, 'fade');
+  assert.equal(stageStream(item, hudView(item, midFade), '').opacity, 0.5);
   assert.equal(stageStream(item, hudView(item, 60_000), ''), null);
   assert.equal(stageStream(null, hudView(null, 0), ''), null);
 });
