@@ -169,6 +169,8 @@ export function buildTurns(topics: readonly Topic[], asks: readonly TurnAsk[], a
   return out.map((turn, index) => [turn, index] as const)
     .sort(([a, i], [b, j]) => Number(a.later) - Number(b.later) || TIER[a.t] - TIER[b.t] || (a.since ?? Infinity) - (b.since ?? Infinity) || i - j).map(([turn]) => turn);
 }
+// The questions among the turns (not the new results), the ones put off ("나중에 보기") last, each group as `buildTurns` ordered it: the list at the side of the canvas (AskPanel.tsx).
+export const asksOf = (turns: readonly Turn[]): Turn[] => turns.filter(turn => turn.t === 'ask').sort((a, b) => Number(a.later) - Number(b.later));
 // A topic with nothing left for anyone (all its work done, nothing waits, nothing running, no result still unchecked): the lists fold it away under
 // "끝난 작업" instead of keeping it among the live ones. Nothing is deleted; it comes back by itself when work or a question appears in it.
 // A topic with no work at all folds too once it is not new (emptiedTopic): its finished tasks were removed.

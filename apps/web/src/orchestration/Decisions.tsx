@@ -26,7 +26,7 @@ export type DeckProps = { orch: Orchestrator; board: Board; inbox: InboxApi; lat
 export const TAG: Record<TurnKind, string> = { ask: '결정', review: '새 결과' };
 const DOT: Record<TurnKind, DotKind> = { ask: 'ask', review: 'fresh' };
 const minutes = (at: number | undefined) => at ? Math.max(0, Math.floor((Date.now() - at) / 60000)) : null;
-const waited = (at: number | undefined) => { const min = minutes(at); return min === null ? '' : min < 60 ? `${min}분째` : min < 1440 ? `${Math.floor(min / 60)}시간째` : `${Math.floor(min / 1440)}일째`; };
+export const waited = (at: number | undefined) => { const min = minutes(at); return min === null ? '' : min < 60 ? `${min}분째` : min < 1440 ? `${Math.floor(min / 60)}시간째` : `${Math.floor(min / 1440)}일째`; };
 
 // A state as a filled circle with a glyph (? a decision, ✓ a new result), a muted ring with ✓ (finished, seen), a ring with a dot (work) or a
 // dashed ring (wait): shape and word together, never a color alone.
@@ -252,6 +252,22 @@ function TurnLine({ board, inbox, turn, topicName, onOpen }: { board: Board; inb
     <Dot kind={turn.done ? 'done' : DOT[turn.t]} /><span className="tp-line-tag">{turn.done ? '확인함' : TAG[turn.t]}</span>{topicName && <span className="tp-line-g">{topicName}</span>}<span className="tp-line-t">{title}{outcome && <span className="tp-line-o">  {outcome}</span>}</span>
     {counts.map(word => <em key={word} className="tp-res-n" data-k={word.startsWith('못') ? 'gap' : word.endsWith('없음') ? 'none' : 'check'}>{word}</em>)}{when && <span className="tp-line-w">{when}</span>}<Icon name="chevronDown" size={12} />
   </button>;
+}
+
+// What one question row of the side list (AskPanel.tsx) says: the kind of question, what it asks, who it is for, and the answers it takes, so a row is read without opening it.
+export type AskRow = { tag: string; title: string; who: string; choices: string[]; more: number; hint: string };
+const ROW_CHOICES = 3;
+export function askRowOf(board: Board, inbox: InboxApi, turn: Turn, topicName?: string): AskRow {
+  const ask = turn.ask ? inbox.asks.find(item => item.id === turn.ask) : undefined, approval = turn.approval ? inbox.approvals.find(item => item.approval.requestId === turn.approval) : undefined;
+  const who = topicName || jobOf(board, turn, ask, approval) || '오케스트레이터';
+  const row = (tag: string, title: string, choices: string[], hint = ''): AskRow => ({ tag, title, who, choices: choices.slice(0, ROW_CHOICES), more: Math.max(0, choices.length - ROW_CHOICES), hint });
+  if (approval) return plainApproval(approval.approval) ? row('승인', `${approvalName(approval.approval)} 실행을 허용할까요?`, ['허용', '거부']) : row('승인', '러너가 승인을 기다려요', [], '열어서 답하기');
+  if (!ask) return row('결정', '질문', []);
+  const request = requestOf(ask);
+  if (request) return row('결정', request.title, [request.yes, request.no]);
+  if (ask.kind === 'action') return row('할 일', ask.question, ['했어요']);
+  const names = ask.options.map(option => option.label.replace(/\s*\(권장\)\s*$/, ''));
+  return row('결정', ask.question, names, names.length ? (ask.multiple ? '여러 개 고를 수 있어요' : '') : '직접 답하기');
 }
 
 // A list of turns: the open one as a card, the rest as lines; what was put off for later under its own small heading.

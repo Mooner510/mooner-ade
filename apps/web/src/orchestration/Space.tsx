@@ -350,7 +350,7 @@ function Legend() {
 }
 
 // 캔버스 위에 떠 있는 줄: 불러오기 실패와 사용 한도, 그리고 내 차례(급한 순서의 칩). 칩을 누르면 그 랙으로 가서 고른다. 오른쪽 끝은 위 막대에 없는 요약.
-function TurnBar({ board, failure, orchId, chips, onChip, onInset }: { board: Board; failure?: string; orchId: string; chips: Chip[]; onChip(chip: Chip): void; onInset(px: number): void }) {
+function TurnBar({ board, failure, orchId, chips, onChip, onInset, askCount = 0, asksOpen = false, onAsks }: { board: Board; failure?: string; orchId: string; chips: Chip[]; onChip(chip: Chip): void; onInset(px: number): void; askCount?: number; asksOpen?: boolean; onAsks?(): void }) {
   const box = useRef<HTMLDivElement>(null), row = useRef<HTMLSpanElement>(null), probe = useRef<HTMLSpanElement>(null);
   const [fit, setFit] = useState(chips.length), [open, setOpen] = useState(false);
   const waiting = board.queue.filter(job => job.status === 'waiting' && job.tool !== 'task_recheck').length;
@@ -393,6 +393,8 @@ function TurnBar({ board, failure, orchId, chips, onChip, onInset }: { board: Bo
     <SpendStops board={board} />
     {(chips.length > 0 || facts.length > 0) && <div className="sp-turns" data-calm={!chips.length || undefined} data-open={open || undefined} role="toolbar" aria-label="내 차례">
       {chips.length > 0 && <b>내 차례</b>}
+      {/* 질문 목록: 캔버스 옆에 질문을 목록으로 연다(AskPanel.tsx). 캔버스가 그 자리만큼 비켜 준다. */}
+      {onAsks && (askCount > 0 || asksOpen) && <button type="button" className="sp-asks" aria-pressed={asksOpen} title={asksOpen ? '질문 목록 닫기' : '질문을 목록으로 보기'} onClick={onAsks}><Icon name="chat" size={12} />질문{askCount > 0 && <em>{askCount}</em>}</button>}
       <span ref={row} className="sp-chips">{visible.map(chip)}
         {(hidden > 0 || open) && <button type="button" className="sp-chip sp-chip-more" aria-expanded={open} title={open ? '접기 (Esc)' : '모두 보기'} onClick={() => setOpen(now => !now)}>{open ? '접기' : `+${hidden}`}</button>}</span>
       <span ref={probe} className="sp-chips sp-chips-probe" aria-hidden="true">{chips.map(item => <span key={item.key} className="sp-chip" data-kind={item.kind}>{item.text}</span>)}</span>
@@ -409,12 +411,14 @@ type Props = {
   onTask(id: string): void; onRunner(id: string): void; onList(): void; report(cause: unknown): void;
   // 쉬는 러너가 종료되기까지의 날(설정 runners.keepDays).
   keepDays: number;
+  // 질문 목록(AskPanel.tsx): 기다리는 질문의 수, 열려 있는지, 여닫기.
+  askCount?: number; asksOpen?: boolean; onAsks?(): void;
 };
 // 화면 맞춤이 글자를 읽기 어려울 만큼 줄이지 않는다: 이보다 작아져야 다 들어오면, 확인할 것과 오케스트레이터 쪽에서 시작한다.
 const MIN_FIT = 0.75, PAD = 0.06, GLIDE = 280, SETTLE_DELAY = 700;
 const ARIA = { 'controls.ariaLabel': '화면 조절', 'controls.zoomIn.ariaLabel': '확대', 'controls.zoomOut.ariaLabel': '축소', 'controls.fitView.ariaLabel': '화면에 맞춤' };
 const ZOOM_KEYS = ['Meta', 'Control'];
-function Canvas({ size, focusBox, keys, orch, board, failure, topics, turns, looked, need, max, selected, selectedTask, onPick, onMenu, onTask, onRunner, onList, report, keepDays }: Props & { size: { w: number; h: number }; focusBox(): void; keys: { current: ((event: KeyboardEvent) => void) | null } }) {
+function Canvas({ size, focusBox, keys, orch, board, failure, topics, turns, looked, need, max, selected, selectedTask, onPick, onMenu, onTask, onRunner, onList, report, keepDays, askCount, asksOpen, onAsks }: Props & { size: { w: number; h: number }; focusBox(): void; keys: { current: ((event: KeyboardEvent) => void) | null } }) {
   // 캔버스 손잡이는 그릴 때마다 새 것일 수 있다: 그것에 기대면 화면 맞춤이 그릴 때마다 다시 돈다.
   const live = useReactFlow<SpaceNode>(), flowRef = useRef(live), ready = useNodesInitialized();
   flowRef.current = live;
@@ -657,7 +661,7 @@ function Canvas({ size, focusBox, keys, orch, board, failure, topics, turns, loo
       </ReactFlow>
     </div>
     <Legend />
-    <TurnBar board={board} failure={failure} orchId={orch.id} chips={chips} onChip={goChip} onInset={setInset} />
+    <TurnBar board={board} failure={failure} orchId={orch.id} chips={chips} onChip={goChip} onInset={setInset} askCount={askCount} asksOpen={asksOpen} onAsks={onAsks} />
   </ActsContext.Provider>;
 }
 

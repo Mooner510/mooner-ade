@@ -39,10 +39,11 @@ import { PanelResizer, panelWidthStyle, useEdgeResize } from '../PanelResizer';
 import { TopicBoard } from './TopicBoard';
 import { BoardViewSwitch, Space, useBoardView } from './Space';
 import { PluginStage } from './PluginStage';
+import { AskPanel, useAsksWidth } from './AskPanel';
 import { useStageScreens } from './stage-screens';
 import { TopicView, firstTab, narrowTopic, type TopicTab } from './TopicView';
 import { useSeen, useTopicRecords, useTopicScreen } from './topics-data';
-import { buildTopics, type Topic } from './topics';
+import { asksOf, buildTopics, type Topic } from './topics';
 import { go, goTab, needOf, publishFacts, useScreen } from './topic-nav';
 import { EfficiencyScreen, ProjectScreen } from './NavScreens';
 import { orchBack } from './remote';
@@ -190,6 +191,12 @@ export const OrchestrationView = memo(function OrchestrationView({ active, hub, 
   const peekTopic = (spaceOn || stageOn) && screen.kind === 'all' && peek && peek.orchId === current?.id ? topics.find(item => item.id === peek.id) : undefined;
   const peekOne = peekTopic && board ? narrowTopic(peekTopic, peek?.task, board) : undefined, peekTitle = peekOne && peekOne !== peekTopic ? peekOne.subs[0]!.title : peekTopic?.title;
   const peekTab: TopicTab = peek?.tab ?? (peekOne ? firstTab(peekOne) : 'ov');
+  // The questions as a list at the side of the canvas (AskPanel.tsx): a column of the board's area, so the canvas makes room for it.
+  const [asksFor, setAsksFor] = useState<string | null>(null), [asksWidth, setAsksWidth] = useAsksWidth();
+  const asksOn = spaceOn && screen.kind === 'all' && asksFor === current?.id;
+  const askCount = useMemo(() => asksOf(turns).length, [turns]);
+  const toggleAsks = useCallback(() => setAsksFor(now => now === current?.id ? null : current?.id ?? null), [current?.id]);
+  const closeAsks = useCallback(() => setAsksFor(null), []);
   const need = needOf(topics, inbox.count, board?.stops.length ?? 0), effWarn = board?.efficiency?.signals.length ?? 0;
   useEffect(() => { if (current && board) publishFacts(current.id, { topics, need, effWarn, eff: Boolean(board.efficiency) }); }, [current?.id, board, topics, need, effWarn]);
   const open = detail && detail.orchId === current?.id ? detail.of : null;
@@ -271,19 +278,20 @@ export const OrchestrationView = memo(function OrchestrationView({ active, hub, 
   }, [active]);
   // Escape closes the pane in use, after its own shortcuts and menus have handled the key.
   useEffect(() => {
-    if (!active || (!panel && !history && !peekTopic)) return;
+    if (!active || (!panel && !history && !peekTopic && !asksOn)) return;
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing || document.querySelector('.quick-backdrop, dialog[open]')) return;
       const inTalk = talk.current?.contains(event.target as Node | null);
       if (history && (mobile || inTalk || !panel)) closeHistory();
       else if (panel && (!inTalk || panel.kind === 'runner')) closeDetail();
       else if (peekTopic && !panel && !inTalk) setPeek(null);
+      else if (asksOn && !panel && !inTalk && !(event.target as Element | null)?.closest?.('input, textarea, select, [contenteditable]')) setAsksFor(null);
       else return;
       event.preventDefault();
     };
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
-  }, [active, panel?.kind, history, mobile, closeHistory, closeDetail, peekTopic?.id]);
+  }, [active, panel?.kind, history, mobile, closeHistory, closeDetail, peekTopic?.id, asksOn]);
 
   // What the screen asks of the orchestrator in the user's words (merging a task's changes): sent in its conversation as if typed.
   const chatId = current?.chatId, ask = useCallback((text: string) => { if (chatId) askOrchestrator(chatId, text); }, [chatId]);
@@ -351,15 +359,16 @@ export const OrchestrationView = memo(function OrchestrationView({ active, hub, 
     {error && !state && <div className="orch-fail" role="alert"><span>{error}</span><button type="button" className="secondary" onClick={() => void refreshOrchestration()}>다시 시도</button></div>}
     {nothing && <div className="orch-empty" role="status"><span>아직 오케스트레이터가 없어요. PC나 제어 권한으로 연결한 기기에서 만들 수 있어요.</span></div>}
     {!watching && state && !list.length && <NewOrchestrator first projects={projects} devFolders={devFolders} onDevFolders={saveDevFolders} onDone={onSelect} report={report} />}
-    {state && list.length > 0 && <div ref={bodyRef} className="orch-body" style={history && talkW != null ? { '--orch-talk-w': `${talkW}px` } as React.CSSProperties : undefined} {...tintOf(current?.agent, current?.model)} data-board={hasBoard || undefined} data-history={history || undefined} data-stage={(stageOn && !topicNow && screen.kind === 'all') || undefined}>
-      <div className="orch-main">
+    {state && list.length > 0 && <div ref={bodyRef} className="orch-body" style={(history && talkW != null) || asksOn ? { ...(history && talkW != null && { '--orch-talk-w': `${talkW}px` }), ...(asksOn && { '--asks-w': `${asksWidth}px` }) } as React.CSSProperties : undefined} {...tintOf(current?.agent, current?.model)} data-board={hasBoard || undefined} data-history={history || undefined} data-stage={(stageOn && !topicNow && screen.kind === 'all') || undefined} data-asks={asksOn || undefined}>
+      <div className="orch-main" data-asks={asksOn || undefined}>
         {current && (topicNow && board
           ? <TopicView key={topicNow.id} orch={current} board={board} topic={topicNow} tab={topicTab} settings={settings} inbox={inbox} turns={turns} later={later} looked={looked} home={home} onTab={tab => goTab(current.id, tab)} onBack={closeTopic} onTask={openTask} onRunner={readRunner} onSeen={() => looked.mark(topicNow.id, topicNow.fresh.map(task => task.id))} onReports={openReports} onDiffLayout={setDiffLayout} focus={screen.kind === 'topic' ? screen.focus : undefined} />
           : screen.kind === 'proj' ? <ProjectScreen orch={current} board={board} topics={topics} active={active} onBack={closeTopic} onOpen={openTopic} onProject={root => pickProject(current.id, root)} />
           : screen.kind === 'eff' && board ? <EfficiencyScreen board={board} onBack={closeTopic} report={report} />
           : stageOn && stageScreen && board ? <PluginStage key={`${current.id}:${stageScreen.id}`} screen={stageScreen} orch={current} board={board} topics={topics} turns={turns} max={maxRunners} active={active} hud={shownHud} where={where} focused={runner?.id ?? null} onHud={changeHud} onRunner={readRunner} onPick={pickTopic} onConversation={openHistory} onFail={stageFailed} />
-          : spaceOn && board ? <Space orch={current} board={board} failure={failure} topics={topics} turns={turns} looked={looked} need={need} max={maxRunners} selected={peekTopic?.id} selectedTask={peekOne && peekOne !== peekTopic ? peek?.task : undefined} onPick={pickTopic} onMenu={topicMenu} onTask={openTask} onRunner={readRunner} onList={showList} report={report} keepDays={keepDays} />
+          : spaceOn && board ? <Space orch={current} board={board} failure={failure} topics={topics} turns={turns} looked={looked} need={need} max={maxRunners} selected={peekTopic?.id} selectedTask={peekOne && peekOne !== peekTopic ? peek?.task : undefined} onPick={pickTopic} onMenu={topicMenu} onTask={openTask} onRunner={readRunner} onList={showList} report={report} keepDays={keepDays} askCount={askCount} asksOpen={asksOn} onAsks={toggleAsks} />
           : <TopicBoard orch={current} board={board} failure={failure} topics={topics} inbox={inbox} turns={turns} later={later} looked={looked} home={home} settings={settings} onOpen={openTopic} onTask={openTask} onRunner={readRunner} report={report} />)}
+        {asksOn && current && board && <AskPanel orch={current} board={board} inbox={inbox} later={later} looked={looked} settings={settings} onTask={openTask} onRunner={readRunner} turns={turns} topics={topics} width={asksWidth} onWidth={setAsksWidth} onClose={closeAsks} />}
       </div>
       <section ref={talk} id={talkId} className="orch-talk" data-agent={current?.agent} aria-labelledby={history ? `${talkId}-title` : undefined}>
         {history && <div className="orch-talk-resizer" data-dragging={dragging || undefined} role="separator" tabIndex={0} aria-orientation="vertical" aria-label="대화 너비 조절 (더블클릭: 기본값)" aria-valuemin={TALK_MIN} aria-valuenow={talkWidthNow()}

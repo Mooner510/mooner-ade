@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { buildTopics, buildTurns, withTurns, isTidy, finishedTopics, NEW_TOPIC_MS, placeOf, parseBrief, subState, subSummary, ago, markOf, stepAt, stepWords, outcomeOf, resultCounts, currentReport, routineGap, proofCheck, checkOf, gapsOf, taskName, stepsOf, roundOf, workAt, resultsOf, seatOf, resultLine, doneLines } from '../apps/web/src/orchestration/topics.ts';
+import { buildTopics, buildTurns, withTurns, isTidy, finishedTopics, NEW_TOPIC_MS, placeOf, parseBrief, subState, subSummary, ago, markOf, stepAt, stepWords, outcomeOf, resultCounts, currentReport, routineGap, proofCheck, checkOf, gapsOf, taskName, stepsOf, roundOf, workAt, resultsOf, seatOf, resultLine, doneLines, asksOf } from '../apps/web/src/orchestration/topics.ts';
 
 const T = 1_000_000;
 const task = (id, status, more = {}) => ({ id, title: `일 ${id}`, status, steps: [], runnerIds: [], reportIds: [], createdAt: T, updatedAt: T, ...more });
@@ -344,4 +344,12 @@ test('서버가 멈췄다고 한 열린 작업은 진행 중이 아니다: 러�
   assert.equal(stoppedTask(lobby({ idle: true, following: true })), false);
   assert.equal(stoppedTask(task('x', 'done', { idle: true })), false);
   assert.equal(stoppedTask(lobby()), false);
+});
+
+test('질문 목록은 내 차례에서 질문만 고르고 나중으로 미룬 것을 아래에 둔다', () => {
+  const topics = buildTopics(board([task('a', 'active', { runnerIds: ['r1'] }), task('c', 'done', { closedAt: T + 9 })], [runner('r1')]), []);
+  const turns = buildTurns(topics, [{ id: 'q1', runnerId: 'r1', at: T + 1 }, { id: 'q2', runnerId: null, at: T + 2 }], [{ id: 'v1', runnerId: 'r1', at: T + 3 }], new Set(['a:q1']));
+  assert.ok(turns.some(turn => turn.t === 'review'));
+  assert.deepEqual(asksOf(turns).map(turn => turn.key), ['a:q2', 'v:v1', 'a:q1']);
+  assert.deepEqual(asksOf([]), []);
 });
