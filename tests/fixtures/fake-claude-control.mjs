@@ -77,6 +77,10 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
     send({ type: 'system', subtype: 'task_started', tool_use_id: 'toolu_bn', task_id: 'task-bn', description: 'short', subagent_type: 'general-purpose', is_backgrounded: true, session_id: sessionId });
     setTimeout(() => send({ type: 'user', origin: { kind: 'task-notification' }, message: { role: 'user', content: '<task-notification>\n<task-id>task-bn</task-id>\n<status>completed</status>\n<summary>Agent "short" finished</summary>\n</task-notification>' } }), 150);
   }
+  if (text === 'bgidonly') { // feedback #66: a background shell whose end names only the CLI's task (no tool_use_id, no run_id); beta21 kept it "running"
+    send({ type: 'system', subtype: 'task_started', tool_use_id: 'toolu_io', task_id: 'task-io', description: 'bunx next start', is_backgrounded: true, session_id: sessionId });
+    setTimeout(() => send({ type: 'system', subtype: 'task_notification', task_id: 'task-io', status: 'completed', session_id: sessionId }), 150);
+  }
   if (text === 'bgmissing') send({ type: 'system', subtype: 'task_started', tool_use_id: 'toolu_missing', task_id: 'task-missing', description: 'lost', is_backgrounded: true, session_id: sessionId });
   if (text === 'bgsnapshot') {
     for (const [id, background] of [['gone', true], ['watch', true], ['foreground', false]]) {

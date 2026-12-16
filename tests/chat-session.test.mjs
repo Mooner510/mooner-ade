@@ -914,6 +914,9 @@ test('Claude: background tasks never keep an idle child forever (notice-only end
   t.after(async () => { await session.close(); await rm(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); });
   await session.send('bgnotice');
   await until(() => session.state().status === 'idle' && session.state().liveTasks.length === 0);
+  await session.send('bgidonly');
+  await until(() => session.state().liveTasks.includes('toolu_io'));
+  await until(() => session.state().liveTasks.length === 0, 5000);
   await session.send('bgnoid');
   await until(() => session.state().status === 'idle');
   assert.deepEqual(session.state().liveTasks, [], 'a task without a call id is never tracked');

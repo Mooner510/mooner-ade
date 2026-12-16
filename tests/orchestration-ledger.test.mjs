@@ -152,6 +152,12 @@ test('a finished result says what to check and what was not verified, and shows 
   const closed = (await r.store.ledger(r.entry.id)).tasks.find(item => item.id === other.task);
   assert.deepEqual([closed.status, closed.check, closed.unverified], ['done', [], ['링크 검사는 못 했어요']]);
   await assert.rejects(r.call('task_upsert', { task: other.task, unverified: 'x' }), { code: 'INVALID_INPUT' });
+  // A later check settled the point (feedback #70): [] clears it on the closed card; leaving it out keeps what is there.
+  await r.call('task_upsert', { task: other.task, summary: '문서를 직접 고쳤어요. 링크도 확인했어요.' });
+  assert.deepEqual((await r.store.ledger(r.entry.id)).tasks.find(item => item.id === other.task).unverified, ['링크 검사는 못 했어요']);
+  await r.call('task_upsert', { task: other.task, unverified: [] });
+  const settled = (await r.store.ledger(r.entry.id)).tasks.find(item => item.id === other.task);
+  assert.deepEqual([settled.status, settled.unverified], ['done', undefined]);
 });
 
 
