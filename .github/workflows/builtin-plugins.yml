@@ -76,7 +76,8 @@ jobs:
           GH_TOKEN: ${{ secrets.BUILTIN_PLUGINS_TOKEN }}
           CHANGED: ${{ needs.build.outputs.changed }}
         run: |
-          test -n "$GH_TOKEN" || { echo "::error::the secret BUILTIN_PLUGINS_TOKEN is not set"; exit 1; }
+          # Without the token nothing can be written to the public repository: say so and stop here (the first release, and any before the token exists, is made by hand).
+          if [ -z "$GH_TOKEN" ]; then echo "::warning::the secret BUILTIN_PLUGINS_TOKEN is not set; not publishing (new versions: $CHANGED)"; exit 0; fi
           # Never into a repository that is not public: the files are for everyone, and the plugin sources are already public in this repository.
           test "$(gh repo view "$PUBLIC_REPO" --json visibility --jq .visibility)" = "PUBLIC" || { echo "::error::$PUBLIC_REPO is not a public repository"; exit 1; }
           tag="r${GITHUB_RUN_NUMBER}-${GITHUB_SHA::7}"
