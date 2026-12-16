@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync 
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { createSchedulerStore } from '../apps/local-server/src/scheduler/store.js';
-import { createExecutor } from '../apps/local-server/src/scheduler/executor.js';
+import { SESSION_PRELOAD, createExecutor } from '../apps/local-server/src/scheduler/executor.js';
 import { cleanWorkflow } from '../apps/local-server/src/scheduler/model.js';
 import { substitute } from '../apps/local-server/src/scheduler/template.js';
 
@@ -230,6 +230,11 @@ test('AI nodes send to the session a tag opened, one after the other in one chat
   assert.ok(run.nodes.a1.chat.chatId === run.nodes.a2.chat.chatId);
   assert.notEqual(run.nodes.solo.chat.chatId, run.nodes.a1.chat.chatId);
   assert.ok(closed.includes(run.nodes.solo.chat.chatId), 'a node\'s own session closes with the node');
+  // The chats the scheduler opened load its issue tools with their session; any other chat does not.
+  assert.deepEqual(executor.preload('p1', run.nodes.a1.chat.chatId), SESSION_PRELOAD);
+  assert.deepEqual(executor.preload('p1', run.nodes.solo.chat.chatId), SESSION_PRELOAD);
+  assert.equal(executor.preload('p1', 'a-chat-of-the-user'), null);
+  assert.ok(SESSION_PRELOAD.scheduler.includes('sched_issue_result'));
   void main;
   // The second instruction waited for the first and read its answer; the result guide follows each.
   const sessionChat = run.nodes.a1.chat.chatId;

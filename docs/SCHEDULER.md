@@ -154,6 +154,9 @@
 
 `tools.mjs`가 도구와 요청을 짝짓습니다. 워크플로(`sched_list`, `sched_workflow_*`, `sched_run`, `sched_wait`, `sched_stop`, `sched_runs`, `sched_run_log`, `sched_state*`, `sched_sessions`, `sched_session_reset`, `sched_procs`, `sched_proc_stop`, `sched_schedule_*`, `sched_cron_preview`, `sched_placement_*`, `sched_tools`), 홈(`sched_home`), 이슈 DB(`sched_db_*`, `sched_db_view_*`), 이슈(`sched_issue_*`. 결과는 `sched_issue_result`, 파일 잇기는 `sched_issue_attach`), 초안(`sched_draft_get|exec|remove`)이 있습니다.
 
+- 에이전트의 `sched_list`는 워크플로마다 노드와 연결선을 빼고 개수(`nodeCount`, `edgeCount`)만 줍니다(`routes.js` `listedWorkflow`). 실제 PC에서 응답의 95%가 노드였습니다(26KB → 4.4KB). 노드는 `sched_workflow_get`으로 읽습니다. 창과 플러그인은 그대로 받습니다.
+- 스케줄러가 AI 노드용으로 연 채팅은 이슈 도구(`executor.js` `SESSION_PRELOAD`)를 세션과 함께 싣습니다. 채팅의 MCP 파일에 `X-Ade-Preload` 헤더로 들어가고, 내장 서버(`mcp-shared.mjs`)가 그 도구에 `_meta`의 `anthropic/alwaysLoad`를 붙입니다. 그렇지 않으면 실행마다 도구 검색(ToolSearch)으로 모델 왕복이 한 번 더 들었습니다(실제 채팅 중앙 3.3초).
+
 허용 목록은 `chat-worktree-routes.js`의 `BUILTIN.scheduler`(TOOLS에서 만듦)입니다. `tests/scheduler-tools.test.mjs`가 둘이 맞는지 봅니다.
 
 ## 플러그인 API

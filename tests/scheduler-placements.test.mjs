@@ -72,3 +72,13 @@ test('placements survive a new store on the same folder', async t => {
   const again = createSchedulerStore({ root });
   assert.deepEqual((await again.placements()).map(item => [item.where, item.w]), [['board', 3]]);
 });
+
+test('an agent\'s workflow list leaves out nodes and edges (sched_workflow_get has them); the window and plugins get them whole', async t => {
+  const { route } = setup(t);
+  const saved = (await route('sched/workflow/upsert', { workflow: { name: 'big', scope: { type: 'global' }, nodes: [{ id: 's', type: 'start' }, { id: 'sh', type: 'shell', script: 'echo hi' }], edges: [{ from: 's', to: 'sh' }] } })).workflow;
+  const forAgent = (await route('sched/list', {}, 'scheduler')).workflows[0];
+  assert.deepEqual([forAgent.id, forAgent.name, forAgent.nodeCount, forAgent.edgeCount, 'nodes' in forAgent, 'edges' in forAgent], [saved.id, 'big', 2, 1, false, false]);
+  assert.equal((await route('sched/list', {})).workflows[0].nodes.length, 2, 'the window keeps the whole workflow');
+  assert.equal((await route('sched/list', {}, 'some-plugin')).workflows[0].nodes.length, 2);
+  assert.equal((await route('sched/workflow/get', { id: saved.id }, 'scheduler')).nodes.length, 2, 'an agent reads the nodes from sched_workflow_get');
+});
