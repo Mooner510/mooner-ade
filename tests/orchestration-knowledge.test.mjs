@@ -236,3 +236,38 @@ test('the orchestrator asks the store before picking an agent (knowledge_find) a
   assert.equal(found.status, 'found');
   assert.match(found.answer, /screen-review-procedure/);
 });
+
+test('a store that says no lookup is needed is passed on as that, and the orchestrator asks only for the model note with a command that takes --models', async t => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'knowledge-skip-'));
+  t.after(() => fs.rm(dir, { recursive: true, force: true, maxRetries: 5 }));
+  const nl = String.fromCharCode(10);
+  await fs.writeFile(path.join(dir, 'brief.mjs'), [
+    "const a = process.argv.slice(2), q = a.filter(x => !x.startsWith('--') && x !== 'brief').join(' ');",
+    `if (a.includes('--models')) console.log('모델 선택 참고: 이미지 생성 과제 ' + q);`,
+    `else if (q.includes('병합')) console.log('과제: ' + q + String.fromCharCode(10) + String.fromCharCode(10) + '== 조회 불필요(병합 실행): 합쳐 달라는 병합 실행이다.' + String.fromCharCode(10) + '   → 결과 보고에 아카이브: 조회 안 함(병합 실행) 한 줄을 적는다.');`,
+    `else if (q.includes('이미')) console.log('== 같은 과제를 이미 조회했다');`,
+    `else console.log('== 영역 ui' + String.fromCharCode(10) + '-- 항목');`,
+  ].join(nl));
+  const store = { folder: dir, command: `"${process.execPath}" brief.mjs brief` };
+  const skip = await knowledgeLookup(store, 'PR 654를 병합해 줘');
+  assert.equal(skip.status, 'skip');
+  assert.match(skip.text, /== 조회 불필요\(병합 실행\)/);
+  assert.doesNotMatch(skip.text, /^과제:/m);
+  const line = lookupLine(store, skip);
+  assert.match(line, /no lookup is needed/);
+  assert.match(line, /아카이브: 조회 안 함\(<its reason>\)/);
+  assert.doesNotMatch(line, /open the core|<item ids>|해당 지식 없음/, 'no ask for ids or "no knowledge"');
+  assert.equal(lookupView(skip).status, 'skip');
+  assert.equal((await knowledgeLookup(store, '이미 한 과제')).status, 'skip');
+  assert.equal((await knowledgeLookup(store, '화면 설계')).status, 'found');
+  // The model note only: `--models` goes in before the query when the command is a brief command.
+  const models = await knowledgeLookup(store, '이미지 생성 러너', { models: true });
+  assert.equal(models.status, 'found');
+  assert.match(models.text, /^모델 선택 참고: 이미지 생성 과제 이미지 생성 러너/);
+  // A command that is not a brief command is run as it is, and one that refuses the flag is run again without it.
+  await fs.writeFile(path.join(dir, 'plain.mjs'), "if (process.argv.includes('--models')) { console.error('unrecognized'); process.exit(2); } console.log('plain ' + process.argv.slice(2).join(' '));");
+  const other = await knowledgeLookup({ folder: dir, command: `"${process.execPath}" plain.mjs` }, '모델 고르기', { models: true });
+  assert.equal(other.text, 'plain 모델 고르기');
+  const refuses = await knowledgeLookup({ folder: dir, command: `"${process.execPath}" plain.mjs brief` }, '모델 고르기', { models: true });
+  assert.equal(refuses.text, 'plain brief 모델 고르기', 'the flag is refused: asked again plain');
+});
