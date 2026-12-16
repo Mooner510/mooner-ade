@@ -18,7 +18,7 @@ import { fault } from '../files.js';
 import { runShell, shellInvocation } from '../chat-shell.js';
 import { digestEvents } from '../orchestrator.js';
 import { workFolder } from './model.js';
-import { artifactMarks, collectArtifacts, ARTIFACT_LIMITS } from './artifacts.js';
+import { artifactMarks, collectArtifacts, snapshotArtifacts, ARTIFACT_LIMITS } from './artifacts.js';
 import { parseResult, resultGuide } from './result.js';
 import { checkAnswer, nodeLabel, runGraph } from './graph.js';
 import { nodeEnv, plainText, substitute, substituteDeep } from './template.js';
@@ -356,11 +356,13 @@ export function createExecutor({ store, host, now = Date.now, newId = randomUUID
     for (const session of held.sessions.values()) await closeSession(session).catch(() => {});
     callers.delete(`sched-${runId}`);
     await held.output.close().catch(() => {});
+    // The files are copied now, so a run that writes the same path later does not change what this run made.
+    const artifacts = held.artifacts.length ? await snapshotArtifacts(held.artifacts, store.snapshotDir(workflow.id, runId)).catch(() => held.artifacts) : [];
     const status = held.why && result.status === 'stopped' ? stoppedAs(held.why) : result.status;
     const run = await record(workflow, {
       id: runId, status, endedAt: now(), lastLine: held.output.lastLine(), nodes: result.nodes ?? held.run.nodes ?? {}, vars: result.vars ?? held.run.vars ?? {},
       ...(result.error && { error: clip(result.error, 300) }), ...(result.failure && { failure: result.failure }), ...(result.message && { message: clip(result.message, 300) }),
-      ...(held.artifacts.length && { artifacts: held.artifacts }), ...(status === 'interrupted' && !held.run.resumedFrom && { resumable: true })
+      ...(artifacts.length && { artifacts }), ...(status === 'interrupted' && !held.run.resumedFrom && { resumable: true })
     });
     live.delete(runId);
     if ((status === 'failed' || status === 'timeout') && workflow.settings.notifyFailure) host.notify({ title: `${workflow.name} ${status === 'timeout' ? '시간 초과로 멈췄습니다' : '실패했습니다'}`, body: clip(run.error || run.lastLine || '', 200), workflowId: workflow.id, runId, status });

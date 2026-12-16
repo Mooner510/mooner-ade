@@ -64,14 +64,14 @@ export type Run = {
   issue?: IssueRef; artifacts?: Artifact[]; seen?: number; resumable?: boolean; resumedFrom?: string;
 };
 // A file a run made (server artifacts.js) and what the window is shown of it (`sched/artifact`).
-export type Artifact = { path: string; name: string; size: number; kind: 'image' | 'markdown' | 'html' | 'zip' | 'text' | 'other' | 'dir'; mime: string };
+export type Artifact = { path: string; name: string; size: number; kind: 'image' | 'markdown' | 'html' | 'zip' | 'text' | 'other' | 'dir'; mime: string; copy?: string; mtime?: number };
 // A file linked to an issue (server issues.js attach, a run's files, a DB's folder rule): who linked it and from where.
 export type IssueFile = Artifact & { at?: number; by?: string; from?: { workflowId?: string; runId?: string; rule?: boolean } };
 // Where the server finds a kept file: a run's ({ id, runId }) or an issue's ({ db, issue }).
 export type FileSource = { id: string; runId: string } | { db: string; issue: string };
-export type Preview =
+export type Preview = (
   | { type: 'image'; name: string; mime: string; data: string } | { type: 'markdown' | 'text'; name: string; text: string } | { type: 'page'; name: string; html: string }
-  | { type: 'zip'; name: string; entries: { name: string; size: number }[]; total: number; page: string | null } | { type: 'dir'; name: string; entries: { name: string; size: number; at?: number }[]; total: number; page: string | null } | { type: 'none'; name: string; size?: number; reason?: string };
+  | { type: 'zip'; name: string; entries: { name: string; size: number }[]; total: number; page: string | null } | { type: 'dir'; name: string; entries: { name: string; size: number; at?: number }[]; total: number; page: string | null } | { type: 'none'; name: string; size?: number; reason?: string } ) & { snapshot?: 'same' | 'changed' | 'gone' };
 export type Summary = { running: number; last?: { id: string; status: RunStatus; startedAt: number; endedAt?: number; error?: string }; asking?: number; procs?: number; cooldownUntil?: number };
 export type Proc = { id: string; workflowId: string; runId: string; nodeId: string; name: string; pid?: number; startedAt: number; cwd?: string; lastLine: string };
 export type LimitWindow = { count: number; unit: 'minute' | 'hour' | 'day' | 'week' | 'month'; mode: 'calendar' | 'sliding'; size?: number };

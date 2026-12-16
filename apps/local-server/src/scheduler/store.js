@@ -6,6 +6,7 @@
 //                                  keeps for the next run (per workflow and tag), `schedules` per schedule the last time it handled, its recent runs
 //   runs/<workflowId>.jsonl        one line per change of a run (it starts, it ends); the last line of a run is what it is now
 //   runs/<workflowId>/<runId>.log  what the run printed (its nodes' headers and short notes); <runId>.<nodeId>.log is one node's own output
+//   runs/<workflowId>/<runId>.files/  copies of the files the run made, as they were when it ended
 //   runs/<workflowId>/proc-<id>.log  what a process a shell node left running prints
 //   db/                            the issue databases (issues.js)
 // A folder from before workflows (it holds commands.json) is moved aside whole to `scheduler-v1-backup-<date>` on the first start; nothing is deleted.
@@ -99,7 +100,7 @@ export function createSchedulerStore({ root, now = Date.now, newId = randomUUID,
     try { await fs.writeFile(tmp, kept.map(item => `${JSON.stringify(item)}\n`).join(''), { flag: 'wx', mode: 0o600 }); await fs.rename(tmp, runsFile(workflowId)); }
     finally { await fs.unlink(tmp).catch(() => {}); }
     const names = await fs.readdir(file('runs', workflowId)).catch(() => []);
-    await Promise.all(names.filter(name => gone.has(name.split('.')[0])).map(name => fs.unlink(file('runs', workflowId, name)).catch(() => {})));
+    await Promise.all(names.filter(name => gone.has(name.split('.')[0])).map(name => fs.rm(file('runs', workflowId, name), { recursive: true, force: true }).catch(() => {})));
   }
 
   return {
@@ -260,6 +261,8 @@ export function createSchedulerStore({ root, now = Date.now, newId = randomUUID,
       const kept = await fs.readFile(file('runs', workflowId, `${runId}${nodeId ? `.${nodeId}` : ''}.log`), 'utf8').catch(error => { if (error.code === 'ENOENT') return ''; throw error; });
       return live ? kept + live.tail() : kept;
     },
+    // Where the files a run made are copied to when it ends (artifacts.js snapshotArtifacts); they go with the run.
+    snapshotDir: (workflowId, runId) => file('runs', workflowId, `${runId}.files`),
     procOutput: (workflowId, procId) => createOutput(file('runs', workflowId, `proc-${procId}.log`), retention.outputBytes),
     readProcOutput: async (workflowId, procId, live) => {
       const kept = await fs.readFile(file('runs', workflowId, `proc-${procId}.log`), 'utf8').catch(error => { if (error.code === 'ENOENT') return ''; throw error; });

@@ -638,6 +638,7 @@ html.quick-dragging iframe { pointer-events: none !important; }
 .sched-art-detach { margin-left: -2px; opacity: .6; }
 .sched-art-detach:hover { opacity: 1; }
 .sched-art-tools { display: flex; align-items: center; gap: 6px; margin-bottom: 8px; min-width: 0; }
+.sched-art-note { flex: none; color: var(--warn, var(--muted)); font-size: 11.5px; }
 .sched-art-tools code { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: 11.5px; }
 /* 조사 내용과 출처 */
 .issue-more { display: flex; flex-direction: column; gap: 8px; border-top: 1px solid var(--border); padding-top: 10px; }

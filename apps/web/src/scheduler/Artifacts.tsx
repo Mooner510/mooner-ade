@@ -82,6 +82,7 @@ function ArtifactPreview({ source, index, artifact }: { source: FileSource; inde
     <div className="sched-art-tools">
       {inside && <button type="button" className="set-btn" onClick={() => setEntry(undefined)}><Icon name="arrowLeft" size={12} />파일 목록</button>}
       <code title={artifact.path}>{inside ? entry : artifact.path}</code>
+      {view?.snapshot && view.snapshot !== 'same' && <small className="sched-art-note">{view.snapshot === 'gone' ? '실행 당시 사본, 원본은 없어짐' : '실행 당시 사본, 원본은 바뀜'}</small>}
       <span className="spacer" />
       {copyable && <IconButton icon="copy" label="내용 복사" onClick={() => copyText(copyable)} />}
       {local && <IconButton icon="externalLink" label="열기" onClick={() => revealFile(source, index, 'open', artifact.kind === 'dir' ? entry : undefined)} />}
