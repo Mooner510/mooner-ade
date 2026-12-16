@@ -374,6 +374,8 @@ dialog.orch-config { width: min(620px, 94vw); padding: 14px 0 0; }
   animation: orch-drawer-in var(--orch-in) var(--orch-ease) backwards; transition: opacity var(--orch-out) var(--orch-soft), transform var(--orch-out) var(--orch-soft); }
 .orch-drawer[data-leaving] { opacity: 0; transform: translateX(14px); }
 .orch-panel { width: min(620px, calc(52% - 8px)); }
+.orch-drawer[data-sized] { width: var(--orch-drawer-w); min-width: 0; max-width: calc(100% - 64px); }
+.orch-drawer > .panel-resizer { left: 0; }
 .orch-panel > .orch-detail { flex: 1; }
 @keyframes orch-drawer-in { from { transform: translateX(14px); opacity: 0; } }
 @media (prefers-reduced-motion: reduce) { .orch-drawer, .orch-drawer-backdrop { animation: none; transition: none; } }
@@ -482,7 +484,8 @@ dialog.orch-config { width: min(620px, 94vw); padding: 14px 0 0; }
   .orch-body[data-history] > .orch-talk { border: 0; }
   .orch-drawer-backdrop { display: none; }
   /* A runner's conversation covers the screen. */
-  .orch-drawer { inset: 0; width: 100%; min-width: 0; border: 0; border-radius: 0; box-shadow: none; }
+  .orch-drawer, .orch-drawer[data-sized] { inset: 0; width: 100%; min-width: 0; max-width: none; border: 0; border-radius: 0; box-shadow: none; }
+  .orch-drawer > .panel-resizer { display: none; }
 }
 
 /* The per-orchestrator settings dialog is not inside .settings-body, so it gets the phone's stacked rows itself (mobile.css) instead of controls squeezed beside their text. */

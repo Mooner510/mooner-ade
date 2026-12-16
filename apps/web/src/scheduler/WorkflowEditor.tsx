@@ -12,6 +12,7 @@ import { efforts } from '../chat-model';
 import { agentNames } from '../Editor';
 import { errorText } from '../errors';
 import { Icon, IconButton, type IconName } from '../Icon';
+import { PanelResizer, panelWidthStyle, useEdgeResize } from '../PanelResizer';
 import { EffortSelect, fitEffort, ModelSelect } from '../ModelSelect';
 import { Dropdown, Modal } from '../views';
 import {
@@ -437,6 +438,16 @@ function Editor({ workflow, onSaved, onClose }: EditorProps) {
   const [edges, setEdges, onEdgesChange] = useEdgesState<FlowEdge>(workflow.edges.map(edgeOf));
   const [name, setName] = useState(workflow.name), [description, setDescription] = useState(workflow.description), [vars, setVars] = useState(workflow.vars);
   const [note, setNote] = useState(''), [error, setError] = useState(''), [saving, setSaving] = useState(false), flow = useReactFlow(), [box, sized] = useSized();
+  const palette = useEdgeResize({
+    storageKey: 'ade.sched.wfPalette', min: 112, max: 280, fallback: 130, sign: 1, reserve: () => (inspector.width ?? 330) + 200,
+    rowOf: el => el.closest<HTMLElement>('.wf-body'),
+    measure: el => el.parentElement?.querySelector<HTMLElement>('.wf-palette')?.getBoundingClientRect().width ?? 130,
+  });
+  const inspector = useEdgeResize({
+    storageKey: 'ade.sched.wfInspector', min: 240, max: 640, fallback: 330, sign: -1, reserve: () => (palette.width ?? 130) + 200,
+    rowOf: el => el.closest<HTMLElement>('.wf-body'),
+    measure: el => el.parentElement?.querySelector<HTMLElement>('.wf-inspector')?.getBoundingClientRect().width ?? 330,
+  });
   const lookup = useLookups(false), global = workflow.scope.type === 'global', root = workflow.scope.type === 'project' ? workflow.scope.root : '';
   const selectedNode = nodes.find(item => item.selected), selectedEdge = !selectedNode ? edges.find(item => item.selected) : undefined;
   const all = nodes.map(item => item.data.node);
@@ -486,7 +497,8 @@ function Editor({ workflow, onSaved, onClose }: EditorProps) {
     <header className="wf-head"><h2 id="wf-title">{workflow.id ? '워크플로 편집' : '새 워크플로'}</h2><small>{name}</small><span className="spacer" />{note && <span className="wf-note" role="status">{note}</span>}
       <button type="button" onClick={onClose}>취소</button><button type="button" className="primary" disabled={saving} onClick={save}>저장</button></header>
     {error && <p className="sched-field-error wf-error" role="alert"><Icon name="alert" size={13} />{error}</p>}
-    <div className="wf-body">
+    <div className="wf-body" style={{ ...panelWidthStyle('--wf-palette-w', palette.width), ...panelWidthStyle('--wf-inspector-w', inspector.width) }}>
+      <PanelResizer label="노드 목록 너비 조절 (더블클릭: 기본값)" edge="end" resize={palette} min={112} max={280} />
       <aside className="wf-palette" aria-label="노드 더하기">{GROUPS.map(group => <div key={group} className="wf-palette-group"><small>{group}</small>
         {(Object.keys(META) as WfType[]).filter(type => META[type].group === group && type !== 'start').map(type => <button key={type} type="button" title={META[type].hint} onClick={() => add(type)}><Icon name={META[type].icon} size={14} />{META[type].label}</button>)}
       </div>)}</aside>
@@ -496,6 +508,7 @@ function Editor({ workflow, onSaved, onClose }: EditorProps) {
           <Background gap={16} size={1} /><Controls showInteractive={false} /><MiniMap pannable zoomable />
         </ReactFlow>}
       </div>
+      <PanelResizer label="속성 패널 너비 조절 (더블클릭: 기본값)" edge="start" resize={inspector} min={240} max={640} />
       <aside className="wf-inspector" aria-label="고른 것">
         {selectedNode ? <>
           <h3><Icon name={META[selectedNode.data.node.type].icon} size={14} />{META[selectedNode.data.node.type].label}{selectedNode.data.node.type !== 'start' && <><span className="spacer" /><IconButton icon="trash" label="노드 지우기" onClick={() => { setNodes(list => list.filter(item => item.id !== selectedNode.id)); setEdges(list => list.filter(item => item.source !== selectedNode.id && item.target !== selectedNode.id)); }} /></>}</h3>
