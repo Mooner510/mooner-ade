@@ -33,6 +33,7 @@
 
 - `workflows.json`: 워크플로 목록.
 - `runs/<workflowId>.jsonl`: 실행 기록. 출력은 `runs/<workflowId>/<runId>.log`, 노드별 출력은 `<runId>.<nodeId>.log`.
+- `runs/<workflowId>/<runId>.files/`: 실행이 끝날 때 그 실행의 산출물 파일을 복사해 둔 곳(`snapshotArtifacts`). 실행이 이름 붙인 경로가 그대로 그 파일일 때만(링크로 바뀌었거나 폴더 밖이면 복사하지 않음) 파일 하나 8MB, 합계 40MB까지 복사하고(폴더는 복사하지 않음), 사본은 소유자만 읽을 수 있습니다. 기록의 `artifacts[].copy`가 이 안의 이름, `size`와 `mtime`이 복사 당시 원본의 값입니다. 다음 실행이 같은 경로를 덮어쓰거나 지우면, 지난 실행의 산출물 미리보기, 열기, 화면으로 열기는 이 사본을 쓰고(`copyOf`) "실행 당시 사본, 원본은 바뀜"이라고 알립니다. 원본이 그대로면 원본을 보여 줍니다(웹 페이지가 옆 파일을 쓸 수 있도록). 실행의 산출물에만 쓰며(요청에 `db`가 있는 이슈의 파일에는 쓰지 않음) 실행 ID가 저장소의 모양이 아니면 쓰지 않습니다. 실행 기록이 한도를 넘어 지워질 때 함께 지워집니다.
 - `state.json`: `state.*` 값, 이어 쓰는 세션(`sessions[workflowId][tag]`).
 - `schedules.json`: 스케줄(`workflowId`를 가리킴).
 - `placements.json`: 빠른 실행 버튼을 놓은 자리.

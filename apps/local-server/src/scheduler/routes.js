@@ -6,7 +6,7 @@ import { fault, text } from '../files.js';
 import { describeCron, localZone, nextRuns, validZone } from './cron.js';
 import { josa } from './josa.js';
 import { briefRun, digestOutput } from './digest.js';
-import { previewArtifact, sameFile, entryPath } from './artifacts.js';
+import { previewArtifact, sameFile, entryPath, copyOf } from './artifacts.js';
 import { openPath } from '../ide.js';
 import { mergePatch } from './model.js';
 
@@ -38,6 +38,10 @@ export function createSchedRoutes({ store, executor, engine = null, site = null,
     if (!file) throw fault('NOT_FOUND', '산출물을 찾을 수 없습니다.', 404);
     return file;
   };
+  // The run's own copy of one of its files (artifacts.js copyOf). Only for a file of a run, whose ids are shaped like the store's, never for a file of an issue
+  // (its list is the issue's own and names no run). Null when there is none. The copy is shown only when the original is no longer what the run made.
+  const RUN_ID = /^[A-Za-z0-9-]{8,64}$/;
+  const runCopy = async (input, file) => typeof input.db === 'string' || !RUN_ID.test(String(input.id)) || !RUN_ID.test(String(input.runId)) ? null : copyOf(file, store.snapshotDir(input.id, input.runId));
   const need = async workflowId => { const found = await store.get(workflowId); if (!found) throw fault('NOT_FOUND', '워크플로를 찾을 수 없습니다.', 404); return found; };
   const dbs = async () => issues ? new Set((await issues.dbIds())) : null;
   // Waits up to `wait` seconds for a run to end. Ended: how, and a digest of what it printed. Still running: that, its last line, and to wait again.
@@ -220,13 +224,19 @@ export function createSchedRoutes({ store, executor, engine = null, site = null,
       case 'sched/tools': return { servers: await host.tools?.({ root: typeof input.root === 'string' ? input.root : '' }) ?? [] };
       // One kept file of a run (artifacts.js) as the window draws it; `entry`: a file inside a zip.
       case 'sched/artifact': {
-        const file = await artifactOf(input);
-        return await previewArtifact(file, { entry: typeof input.entry === 'string' && input.entry ? input.entry : undefined });
+        const file = await artifactOf(input), entry = typeof input.entry === 'string' && input.entry ? input.entry : undefined;
+        // A file a run made is shown as it was when the run ended (its copy, and it says so) once the original was written over or is gone; while the
+        // original is still it, the original is shown (a page keeps the files beside it).
+        const kept = await runCopy(input, file);
+        return kept && kept.live !== 'same' ? { ...await previewArtifact(kept.artifact, { entry }), snapshot: kept.live } : await previewArtifact(file, { entry });
       }
       // A kept file (or a file inside a kept folder) shown in the Finder, or opened with its program: only on this computer.
       case 'sched/artifact/reveal': {
         if (plugin) throw fault('NOT_SUPPORTED', '이 컴퓨터에서만 열 수 있습니다.', 400);
         const file = await artifactOf(input);
+        // The file itself while it is still what the run made; else the run's copy.
+        const kept = await runCopy(input, file);
+        if (kept && kept.live !== 'same') return openPath({ ide: input.how === 'open' ? 'default' : 'files', root: kept.artifact.base, target: kept.artifact.path });
         if (!await sameFile(file)) throw fault('NOT_FOUND', '파일이 바뀌었거나 없어졌습니다.', 404);
         const target = typeof input.entry === 'string' && input.entry && file.kind === 'dir' ? await entryPath(file, input.entry) : file.path;
         if (!target) throw fault('NOT_FOUND', '파일을 찾을 수 없습니다.', 404);
@@ -235,8 +245,8 @@ export function createSchedRoutes({ store, executor, engine = null, site = null,
       // A kept page opened on a real server of its own (site.js): only on this computer.
       case 'sched/artifact/serve': {
         if (plugin || !site) throw fault('NOT_SUPPORTED', '이 화면은 ADE가 실행 중인 컴퓨터에서만 열 수 있습니다.', 400);
-        const file = await artifactOf(input);
-        try { return await site.open(file, { entry: typeof input.entry === 'string' && input.entry ? input.entry : undefined }); } catch (error) { throw fault('SITE_FAILED', error.message, 400); }
+        const file = await artifactOf(input), kept = await runCopy(input, file);
+        try { return await site.open(kept && kept.live !== 'same' ? kept.artifact : file, { entry: typeof input.entry === 'string' && input.entry ? input.entry : undefined }); } catch (error) { throw fault('SITE_FAILED', error.message, 400); }
       }
       case 'sched/artifact/keep': return { alive: Boolean(site?.keep(text(input.token, '화면', 64))) };
       case 'sched/artifact/stop': return { stopped: Boolean(await site?.close(text(input.token, '화면', 64))) };
