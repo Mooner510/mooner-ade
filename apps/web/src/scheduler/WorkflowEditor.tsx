@@ -1,9 +1,9 @@
 // A workflow's graph (docs/SCHEDULER.md "워크플로", server model.js and graph.js): the editor (node palette, canvas, the picked node's form) and
 // the read-only view that a workflow's page and a run show, with each node's state of that run drawn on it.
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
-  addEdge, Background, Controls, Handle, MarkerType, MiniMap, Position, ReactFlow, ReactFlowProvider, useEdgesState, useNodesState, useReactFlow,
-  type Connection, type Edge as FlowEdge, type Node as FlowNode, type NodeProps
+  addEdge, Background, BaseEdge, Controls, Handle, MarkerType, MiniMap, Panel, Position, ReactFlow, ReactFlowProvider, useEdgesState, useEdges, useNodesInitialized, useNodesState, useNodesStore, useReactFlow,
+  type Connection, type Edge as FlowEdge, type EdgeProps, type Node as FlowNode, type NodeProps, type NodesStore
 } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
 import { api, chooseFolder } from '../api';
@@ -15,6 +15,8 @@ import { Icon, IconButton, type IconName } from '../Icon';
 import { PanelResizer, panelWidthStyle, useEdgeResize } from '../PanelResizer';
 import { EffortSelect, fitEffort, ModelSelect } from '../ModelSelect';
 import { Dropdown, Modal } from '../views';
+import { pathOf, routeWires, tidy, type Box, type Route, type Wire } from './wire-router';
+import { arrange, crowded, type LNode } from './workflow-layout';
 import {
   CHANNEL_LABEL, PRIORITY, schedCall, STATUS_LABEL, useScheduler,
   type AssignOp, type CondItem, type Condition, type DraftChannel, type NodeRun, type RunStatus, type SchedAgent, type Scope, type WfEdge, type WfNode, type WfType, type Workflow
@@ -108,7 +110,61 @@ function NodeView({ data, selected }: NodeProps<FlowNodeT>) {
   </div>;
 }
 const NODE_TYPES = { wf: NodeView };
-const edgeOf = (edge: WfEdge): FlowEdge => ({ id: edge.id, source: edge.from, sourceHandle: edge.handle, target: edge.to, data: { max: edge.max }, label: edge.max ? `최대 ${edge.max}회` : undefined, className: `wf-edge wf-edge-${edge.handle === 'timeout' ? 'fail' : 'ok'}`, markerEnd: { type: MarkerType.ArrowClosed } });
+const edgeOf = (edge: WfEdge): FlowEdge => ({ id: edge.id, type: 'wf', source: edge.from, sourceHandle: edge.handle, target: edge.to, data: { max: edge.max }, className: `wf-edge wf-edge-${edge.handle === 'timeout' ? 'fail' : 'ok'}`, markerEnd: { type: MarkerType.ArrowClosed } });
+
+// ---- the wires ----
+// Where every wire runs is worked out once for the whole canvas (wire-router.ts) from the nodes' boxes and the handles' places, inside the flow so a
+// dragged node's wires follow it. A wire whose nodes are not measured yet is drawn as a plain one-step line.
+const Routes = createContext<Map<string, Route>>(new Map());
+// What the router needs of a node: its box and where its handles are (a source handle's outer edge on the right, a target's on the left).
+type Placed = { box: Box; out: Record<string, [number, number]>; into: [number, number] | null };
+function placedOf(state: NodesStore): Record<string, Placed> {
+  const placed: Record<string, Placed> = {};
+  for (const [id, node] of state.nodeLookup) {
+    const w = node.measured.width, h = node.measured.height; if (!w || !h) continue;
+    const at = node.internals.positionAbsolute, bounds = node.internals.handleBounds, out: Record<string, [number, number]> = {};
+    for (const handle of bounds?.source ?? []) out[handle.id ?? ''] = [Math.round(at.x + handle.x + handle.width), Math.round(at.y + handle.y + handle.height / 2)];
+    const into = bounds?.target?.[0];
+    placed[id] = { box: { x: Math.round(at.x), y: Math.round(at.y), w, h }, out, into: into ? [Math.round(at.x + into.x), Math.round(at.y + into.y + into.height / 2)] : null };
+  }
+  return placed;
+}
+function WireRouter({ onRoutes }: { onRoutes(routes: Map<string, Route>): void }) {
+  const placed = useNodesStore(state => JSON.stringify(placedOf(state))), edges = useEdges();
+  const links = JSON.stringify(edges.map(edge => [edge.id, edge.source, edge.sourceHandle ?? '', edge.target]));
+  useLayoutEffect(() => {
+    const where = JSON.parse(placed) as Record<string, Placed>, wires: Wire[] = [];
+    for (const [id, source, handle, target] of JSON.parse(links) as string[][]) {
+      const from = where[source], to = where[target], out = from?.out[handle];
+      if (out && to?.into) wires.push({ id, from: source, to: target, sx: out[0], sy: out[1], tx: to.into[0], ty: to.into[1] });
+    }
+    onRoutes(routeWires(Object.fromEntries(Object.entries(where).map(([id, item]) => [id, item.box])), wires));
+  }, [placed, links, onRoutes]);
+  return null;
+}
+function WireEdge({ id, sourceX, sourceY, targetX, targetY, markerEnd, data }: EdgeProps) {
+  const route = useContext(Routes).get(id), max = (data as { max?: number } | undefined)?.max;
+  const mid = (sourceX + targetX) / 2, points = route?.points ?? tidy([{ x: sourceX, y: sourceY }, { x: mid, y: sourceY }, { x: mid, y: targetY }, { x: targetX, y: targetY }]);
+  return <BaseEdge id={id} path={pathOf(points)} markerEnd={markerEnd} label={max ? `최대 ${max}회` : undefined} labelX={route?.label.x ?? mid} labelY={route?.label.y ?? (sourceY + targetY) / 2} />;
+}
+const EDGE_TYPES = { wf: WireEdge };
+// A node's box before it is measured, for the places a graph is arranged without a canvas (the read-only view).
+const guessBox = (node: WfNode): LNode => ({ id: node.id, x: node.x, y: node.y, w: 220, h: 64 + (handlesOf(node).length > 1 ? handlesOf(node).length * 18 : 0), outs: handlesOf(node) });
+// The read-only view puts nodes saved on top of one another in order too, once the canvas has measured them (the same arrangement as 정리 in the editor).
+function Tidy({ workflow, onPlaces }: { workflow: Pick<Workflow, 'nodes' | 'edges'>; onPlaces(places: Map<string, { x: number; y: number }> | null): void }) {
+  // (a read-only flow has no onNodesChange to hand the sizes back to, so `useNodesInitialized` never turns true there: the store's own sizes are read)
+  const sizes = useNodesStore(state => JSON.stringify(Object.fromEntries([...state.nodeLookup].map(([id, node]) => [id, [node.measured.width ?? 0, node.measured.height ?? 0]])))), flow = useReactFlow(), [fit, setFit] = useState('');
+  // the view follows once the moved nodes are in the flow (an effect of this component runs after the flow's own)
+  useEffect(() => { if (fit) void flow.fitView({ padding: '8%', maxZoom: 1 }); }, [fit, flow]);
+  useEffect(() => {
+    const size = JSON.parse(sizes) as Record<string, [number, number]>;
+    if (!workflow.nodes.every(node => size[node.id]?.[0] && size[node.id][1])) return;
+    const boxes: LNode[] = workflow.nodes.map(node => ({ id: node.id, x: node.x, y: node.y, w: size[node.id][0], h: size[node.id][1], outs: handlesOf(node) }));
+    const places = crowded(boxes).length ? arrange(boxes, workflow.edges.map(item => ({ from: item.from, to: item.to, handle: item.handle }))) : null;
+    onPlaces(places); setFit(places ? JSON.stringify([...places]) : '');
+  }, [sizes, workflow, onPlaces]);
+  return null;
+}
 const nodeOf = (node: WfNode, run?: NodeRun): FlowNodeT => ({ id: node.id, type: 'wf', position: { x: node.x, y: node.y }, data: { node, ...(run && { run }) }, deletable: node.type !== 'start' });
 const graphOf = (nodes: FlowNodeT[], edges: FlowEdge[]) => ({
   nodes: nodes.map(item => ({ ...item.data.node, x: Math.round(item.position.x), y: Math.round(item.position.y) })),
@@ -136,15 +192,19 @@ function useSized() {
 // The graph as it is, with a run's node states on it. `fill` takes the height its tab leaves, with zoom controls. `onPick`: a node clicked.
 export function WorkflowGraph({ workflow, run, height = 300, fill = false, onPick }: { workflow: Pick<Workflow, 'nodes' | 'edges'>; run?: Record<string, NodeRun>; height?: number; fill?: boolean; onPick?(nodeId: string): void }) {
   const lookup = useLookups(true);
-  const nodes = useMemo(() => workflow.nodes.map(node => nodeOf(node, run?.[node.id])), [workflow, run]), edges = useMemo(() => workflow.edges.map(edgeOf), [workflow]);
-  const [box, sized] = useSized();
-  return <Lookup.Provider value={lookup}><div className={`wf-graph${fill ? ' fill' : ''}`} style={fill ? undefined : { height }} ref={box}>
-    {sized && <ReactFlow nodes={nodes} edges={edges} nodeTypes={NODE_TYPES} fitView fitViewOptions={{ padding: '8%', maxZoom: 1 }} nodesDraggable={false} nodesConnectable={false} elementsSelectable={Boolean(onPick)}
+  const [places, setPlaces] = useState<Map<string, { x: number; y: number }> | null>(null);
+  const wanted = useMemo(() => workflow.nodes.map(node => nodeOf(places ? { ...node, ...places.get(node.id) } : node, run?.[node.id])), [workflow, run, places]), edges = useMemo(() => workflow.edges.map(edgeOf), [workflow]);
+  // The flow keeps the nodes' measured sizes in its own copy (a node handed in again without them has no wires until it is measured again).
+  const [nodes, setNodes, onNodesChange] = useNodesState<FlowNodeT>(wanted);
+  useEffect(() => { setNodes(current => wanted.map(node => { const old = current.find(item => item.id === node.id); return old?.measured ? { ...node, measured: old.measured } : node; })); }, [wanted, setNodes]);
+  const [box, sized] = useSized(), [routes, setRoutes] = useState(new Map<string, Route>());
+  return <Lookup.Provider value={lookup}><Routes.Provider value={routes}><div className={`wf-graph${fill ? ' fill' : ''}`} style={fill ? undefined : { height }} ref={box}>
+    {sized && <ReactFlow nodes={nodes} edges={edges} nodeTypes={NODE_TYPES} edgeTypes={EDGE_TYPES} onNodesChange={onNodesChange} fitView fitViewOptions={{ padding: '8%', maxZoom: 1 }} nodesDraggable={false} nodesConnectable={false} elementsSelectable={Boolean(onPick)}
       onNodeClick={onPick ? (_, node) => onPick(node.id) : undefined} proOptions={{ hideAttribution: true }} minZoom={0.2}>
-      <Background gap={16} size={1} />
+      <Background gap={16} size={1} /><WireRouter onRoutes={setRoutes} /><Tidy workflow={workflow} onPlaces={setPlaces} />
       {fill && <Controls showInteractive={false} />}
     </ReactFlow>}
-  </div></Lookup.Provider>;
+  </div></Routes.Provider></Lookup.Provider>;
 }
 
 // What the server accepts but is likely a slip: nodes neither event reaches, conditions with nothing to check.
@@ -437,7 +497,7 @@ function Editor({ workflow, onSaved, onClose }: EditorProps) {
   const [nodes, setNodes, onNodesChange] = useNodesState<FlowNodeT>(workflow.nodes.map(node => nodeOf(node)));
   const [edges, setEdges, onEdgesChange] = useEdgesState<FlowEdge>(workflow.edges.map(edgeOf));
   const [name, setName] = useState(workflow.name), [description, setDescription] = useState(workflow.description), [vars, setVars] = useState(workflow.vars);
-  const [note, setNote] = useState(''), [error, setError] = useState(''), [saving, setSaving] = useState(false), flow = useReactFlow(), [box, sized] = useSized();
+  const [note, setNote] = useState(''), [error, setError] = useState(''), [saving, setSaving] = useState(false), flow = useReactFlow(), [box, sized] = useSized(), [routes, setRoutes] = useState(new Map<string, Route>()), [fitTick, setFitTick] = useState(0);
   const palette = useEdgeResize({
     storageKey: 'ade.sched.wfPalette', min: 112, max: 280, fallback: 130, sign: 1, reserve: () => (inspector.width ?? 330) + 200,
     rowOf: el => el.closest<HTMLElement>('.wf-body'),
@@ -474,12 +534,29 @@ function Editor({ workflow, onSaved, onClose }: EditorProps) {
     if (type === 'failure' && all.some(node => node.type === 'failure')) { setNote('실패 노드는 하나만 둘 수 있습니다.'); return; }
     const area = box.current?.getBoundingClientRect();
     const at = area ? flow.screenToFlowPosition({ x: area.left + area.width / 2 - 80, y: area.top + area.height / 2 - 30 }) : { x: 0, y: 0 };
-    const free = (x: number, y: number) => !nodes.some(item => Math.abs(item.position.x - x) < 180 && Math.abs(item.position.y - y) < 100);
-    const spots = Array.from({ length: 40 }, (_, index) => ({ x: at.x + Math.floor(index / 8) * 200, y: at.y + (index % 8 % 2 ? -1 : 1) * Math.ceil(index % 8 / 2) * 104 }));
+    // a spot where the new node (up to 240 wide) leaves a gap of its own to every node already there, whatever size that one is
+    const mine = guessBox({ id: '', type, x: 0, y: 0, label: '' });
+    const free = (x: number, y: number) => !crowded([...nodes.map(item => ({ id: item.id, x: item.position.x, y: item.position.y, w: item.measured?.width ?? 240, h: item.measured?.height ?? 80 })), { id: 'new', x, y, w: 240, h: mine.h }], 40).includes('new');
+    const spots = Array.from({ length: 60 }, (_, index) => ({ x: at.x + Math.floor(index / 8) * 360, y: at.y + (index % 8 % 2 ? -1 : 1) * Math.ceil(index % 8 / 2) * 130 }));
     const spot = spots.find(item => free(item.x, item.y)) ?? { x: at.x + nodes.length % 5 * 24, y: at.y + nodes.length % 5 * 24 };
     const node = blankNode(type, spot, names.nodes, tags);
     setNodes(list => [...list.map(item => ({ ...item, selected: false })), { ...nodeOf(node), selected: true }]);
   };
+  // 정리: the nodes in columns by how far they are from the start, wires with room between them (workflow-layout.ts); measured boxes when there are any.
+  const tidyUp = useCallback((open: boolean) => {
+    const list = flow.getNodes() as FlowNodeT[];
+    const boxes: LNode[] = list.map(item => ({ id: item.id, x: item.position.x, y: item.position.y, w: item.measured?.width ?? 220, h: item.measured?.height ?? 64, outs: handlesOf(item.data.node) }));
+    if (open && !crowded(boxes).length) return;
+    const places = arrange(boxes, flow.getEdges().map(item => ({ from: item.source, to: item.target, handle: item.sourceHandle ?? 'out' })));
+    setNodes(current => current.map(item => places.has(item.id) ? { ...item, position: places.get(item.id)! } : item));
+    if (open) setNote('겹쳐 있던 노드를 정리했습니다. 저장하기 전에는 그대로 두어도 됩니다.');
+    setFitTick(tick => tick + 1);
+  }, [flow, setNodes]);
+  // the view follows once the moved nodes are in the flow's own state (an effect of this component runs after the flow's)
+  useEffect(() => { if (fitTick) void flow.fitView({ padding: '10%', maxZoom: 1, duration: 250 }); }, [fitTick, flow]);
+  // Nodes saved on top of one another (by hand or by an AI) are put in order once, when the editor first knows their sizes.
+  const measured = useNodesInitialized(), opened = useRef(false);
+  useEffect(() => { if (measured && !opened.current) { opened.current = true; tidyUp(true); } }, [measured, tidyUp]);
   const setEdgeMax = (id: string, max: number | undefined) => setEdges(list => list.map(item => item.id === id ? { ...item, data: { ...item.data, max }, label: max ? `최대 ${max}회` : undefined } : item));
   // What saves but likely is not meant is said once; a second 저장 saves anyway.
   const [warned, setWarned] = useState('');
@@ -493,7 +570,7 @@ function Editor({ workflow, onSaved, onClose }: EditorProps) {
       .then(answer => onSaved(answer.workflow), cause => setError(errorText(cause))).finally(() => setSaving(false));
   };
 
-  return <Lookup.Provider value={lookup}>
+  return <Lookup.Provider value={lookup}><Routes.Provider value={routes}>
     <header className="wf-head"><h2 id="wf-title">{workflow.id ? '워크플로 편집' : '새 워크플로'}</h2><small>{name}</small><span className="spacer" />{note && <span className="wf-note" role="status">{note}</span>}
       <button type="button" onClick={onClose}>취소</button><button type="button" className="primary" disabled={saving} onClick={save}>저장</button></header>
     {error && <p className="sched-field-error wf-error" role="alert"><Icon name="alert" size={13} />{error}</p>}
@@ -503,9 +580,10 @@ function Editor({ workflow, onSaved, onClose }: EditorProps) {
         {(Object.keys(META) as WfType[]).filter(type => META[type].group === group && type !== 'start').map(type => <button key={type} type="button" title={META[type].hint} onClick={() => add(type)}><Icon name={META[type].icon} size={14} />{META[type].label}</button>)}
       </div>)}</aside>
       <div className="wf-canvas" ref={box}>
-        {sized && <ReactFlow nodes={nodes} edges={edges} nodeTypes={NODE_TYPES} onNodesChange={onNodesChange} onEdgesChange={onEdgesChange} onConnect={connect} fitView fitViewOptions={{ padding: '10%', maxZoom: 1 }}
+        {sized && <ReactFlow nodes={nodes} edges={edges} nodeTypes={NODE_TYPES} edgeTypes={EDGE_TYPES} onNodesChange={onNodesChange} onEdgesChange={onEdgesChange} onConnect={connect} fitView fitViewOptions={{ padding: '10%', maxZoom: 1 }}
           deleteKeyCode={['Delete', 'Backspace']} proOptions={{ hideAttribution: true }} minZoom={0.2} snapToGrid snapGrid={[8, 8]} defaultEdgeOptions={{ markerEnd: { type: MarkerType.ArrowClosed } }}>
-          <Background gap={16} size={1} /><Controls showInteractive={false} /><MiniMap pannable zoomable />
+          <Background gap={16} size={1} /><WireRouter onRoutes={setRoutes} /><Controls showInteractive={false} /><MiniMap pannable zoomable />
+          <Panel position="top-left"><button type="button" className="set-btn wf-tidy" title="노드를 앞에서 뒤로 줄 세우고 연결선이 겹치지 않게 합니다" onClick={() => tidyUp(false)}><Icon name="graph" size={13} />정리</button></Panel>
         </ReactFlow>}
       </div>
       <PanelResizer label="속성 패널 너비 조절 (더블클릭: 기본값)" edge="start" resize={inspector} min={240} max={640} />
@@ -535,5 +613,5 @@ function Editor({ workflow, onSaved, onClose }: EditorProps) {
         </>}
       </aside>
     </div>
-  </Lookup.Provider>;
+  </Routes.Provider></Lookup.Provider>;
 }
