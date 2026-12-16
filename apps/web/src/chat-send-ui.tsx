@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState, type ClipboardEvent, type Dispatch, type KeyboardEvent, type RefObject, type SetStateAction } from 'react';
 import { formatForChat, joinDraft, pasteReference } from './chat-send';
 import { lastCopyRecord, noteChatFocus, registerChat } from './send-to-chat';
+import { keyPlace, matches } from './shortcuts';
 // The styles of the whole feature (also the "nothing to send" note of send-to-chat.ts): here, because Editor.tsx, which reaches
 // send-to-chat.ts, is bundled by tests that cannot load CSS, and every chat pane loads this file.
 import './send-to-chat.css';
@@ -42,6 +43,43 @@ function insertAtCaret(field: HTMLTextAreaElement, text: string) {
   field.focus();
   // execCommand keeps the native undo stack and fires the input event React listens to; the fallback only runs where it is gone.
   if (!document.execCommand('insertText', false, text)) field.setRangeText(text, field.selectionStart, field.selectionEnd, 'end');
+}
+
+/** Starts a paste in the active chat's composer when the keyboard is on its thread or controls. */
+export function useChatPasteFocus(active: boolean, box: RefObject<HTMLTextAreaElement | null>, pane: RefObject<HTMLElement | null>) {
+  useEffect(() => {
+    if (!active) return;
+    const focus = (event: Event) => {
+      const field = box.current, target = event.target;
+      if (!field || field.disabled || field.closest('[hidden], [inert]') || event.defaultPrevented || !(target instanceof Element)) return;
+      if (target !== document.body && target !== document.documentElement && !pane.current?.contains(target)) return;
+      if (keyPlace(target) !== 'other' || target.closest('.xterm, iframe, [popover], .menu')) return;
+      if (document.querySelector('dialog[open], .quick, .tour, .feedback-capture')) return;
+      field.focus({ preventScroll: true });
+      if (document.activeElement === field) return field;
+    };
+    const onKeyDown = (event: globalThis.KeyboardEvent) => {
+      if (!event.isComposing && matches(mac ? 'meta+v' : 'ctrl+v', event)) focus(event);
+    };
+    const onPaste = (event: globalThis.ClipboardEvent) => {
+      // The native Edit menu can deliver paste directly. Forward its data through the composer's regular image and text handlers.
+      if (!event.isTrusted || !event.clipboardData) return;
+      const field = focus(event);
+      if (!field) return;
+      event.preventDefault();
+      event.stopPropagation();
+      const paste = new globalThis.ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData: event.clipboardData });
+      if (!field.dispatchEvent(paste)) return;
+      const text = event.clipboardData.getData('text/plain');
+      if (text) insertAtCaret(field, text);
+    };
+    document.addEventListener('keydown', onKeyDown);
+    window.addEventListener('paste', onPaste, true);
+    return () => {
+      document.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('paste', onPaste, true);
+    };
+  }, [active, box, pane]);
 }
 
 type Pasted = { start: number; inserted: string; original: string; key: number };
