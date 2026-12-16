@@ -612,15 +612,22 @@ dialog.orch-config { width: min(620px, 94vw); padding: 14px 0 0; }
 .orch-status { flex: none; border-top: 1px solid var(--border); }
 .orch-status .status-right { flex: none; gap: 4px; margin-left: auto; }
 .orch-status .stat:not(.usage) b { font-weight: 600; color: var(--fg); }
-.orch-usage-detail { width: 320px; flex-direction: column; gap: 10px; }
+.orch-usage-detail { width: 340px; flex-direction: column; gap: 12px; }
 .orch-usage-detail:popover-open { display: flex; }
-.orch-usage-account { display: flex; flex-direction: column; gap: 6px; padding-top: 8px; border-top: 1px solid var(--border); }
-.orch-usage-account h4 { display: flex; align-items: center; gap: 6px; margin: 0; font-size: 12px; font-weight: 600; min-width: 0; }
-.orch-usage-account h4 > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.orch-usage-account h4 > small { color: var(--muted); font-weight: 400; }
-.orch-usage-account h4 .plan { font-style: normal; padding: 0 7px; border-radius: 9px; background: var(--hover); color: var(--muted); font-size: 11px; font-weight: 400; }
-.orch-usage-account .usage-note { margin: 0; }
-.orch-usage-detail header + .orch-usage-account { border-top: 0; padding-top: 0; }
+.orch-usage-provider { display: flex; flex-direction: column; gap: 6px; }
+.orch-usage-provider h4 { display: flex; align-items: center; gap: 6px; margin: 0; font-size: 11.5px; font-weight: 600; color: var(--muted); letter-spacing: .02em; }
+.orch-usage-account { display: flex; flex-direction: column; gap: 5px; padding: 7px 9px 8px; border-radius: 7px; background: var(--hover); }
+.orch-usage-account h5 { display: flex; align-items: center; gap: 6px; margin: 0 0 1px; font-size: 12px; font-weight: 600; min-width: 0; }
+.orch-usage-account h5 > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.orch-usage-account h5 > small { color: var(--muted); font-weight: 400; flex: none; }
+.orch-usage-account h5 .plan { font-style: normal; padding: 0 6px; border-radius: 9px; background: var(--border); color: var(--muted); font-size: 10.5px; font-weight: 400; flex: none; }
+.orch-usage-account .usage-note { margin: 0; font-size: 11px; }
+.orch-usage-row { gap: 3px; }
+.orch-usage-row > div { display: flex; align-items: baseline; gap: 6px; }
+.orch-usage-row > div > span { flex: none; }
+.orch-usage-row > div > small { flex: 1; min-width: 0; text-align: right; font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.orch-usage-row.credit > div > b:not(.graded) { color: var(--fg); }
+.orch-usage-detail progress { height: 4px; }
 
 /* 보고서: 결론 한 줄, 접힌 덩이, 링크 블록 */
 .orch-report-verdict { display: block; margin-top: 2px; color: var(--muted); font-size: 13px; font-weight: 400; line-height: 1.4; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }

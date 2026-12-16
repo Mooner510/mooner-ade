@@ -44,3 +44,18 @@ test('the orchestration bar folds an idle default account\'s chip before one in 
   const rank = { 'claude:cli': 1, 'claude:work': 2, 'codex:cli': 1 };
   assert.deepEqual(foldOrder(['claude:cli', 'claude:work', 'codex:cli'], rank), ['codex:cli', 'claude:cli', 'claude:work']);
 });
+
+test('the usage detail groups accounts by provider (default first), rounds percents and shows credit only where it may be spent', async () => {
+  const { accountsByProvider, percentText, creditLine } = await import('../apps/web/src/orchestration/status-model.ts');
+  const groups = accountsByProvider([account('cursor', 'cli'), account('codex', 'a'), account('claude', 'b'), account('claude', 'cli', { default: true }), account('codex', 'c', { default: true })]);
+  assert.deepEqual(groups.map(group => group.agent), ['claude', 'codex', 'cursor']);
+  assert.deepEqual(groups[0].accounts.map(item => item.account), ['cli', 'b']);
+  assert.deepEqual(groups[1].accounts.map(item => item.account), ['c', 'a']);
+  assert.equal(percentText(30.700000000000003), '30.7');
+  assert.equal(percentText(29.53), '29.5');
+  assert.equal(percentText(10), '10');
+  assert.equal(creditLine(account('claude', 'x', { credit: { allowed: false, spentUsd: 5 } })), null);
+  assert.equal(creditLine(account('claude', 'x')), null);
+  assert.deepEqual(creditLine(account('claude', 'x', { credit: { allowed: true, capUsd: 100, spentUsd: 25 } })), { spent: 25, cap: 100, percent: 25 });
+  assert.deepEqual(creditLine(account('claude', 'x', { credit: { allowed: true, spentUsd: 3 } })), { spent: 3, cap: undefined, percent: undefined });
+});
