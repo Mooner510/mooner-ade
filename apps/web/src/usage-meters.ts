@@ -1,5 +1,5 @@
 // Status-bar usage chips, one list per provider. A chip appears only when that account's reading includes it and the user left it on.
-export type UsageProvider = 'claude' | 'codex' | 'cursor' | 'grok';
+export type UsageProvider = 'claude' | 'codex' | 'grok';
 export type UsageStyle = 'bar' | 'text';
 
 export const usageMeterCatalog: Record<UsageProvider, { id: string; label: string }[]> = {
@@ -8,10 +8,6 @@ export const usageMeterCatalog: Record<UsageProvider, { id: string; label: strin
     { id: 'credit', label: '크레딧' }
   ],
   codex: [{ id: 'session', label: '5시간' }, { id: 'weekly', label: '주간' }, { id: 'credit', label: '크레딧' }],
-  cursor: [
-    { id: 'auto', label: 'Cursor' }, { id: 'api', label: '기타' }, { id: 'total', label: '전체' },
-    { id: 'grok', label: 'Grok' }, { id: 'on-demand', label: '추가' }
-  ],
   // `grok usage` reports the plan's limit for one period.
   grok: [{ id: 'weekly', label: '주간' }, { id: 'daily', label: '일간' }, { id: 'monthly', label: '월간' }, { id: 'period', label: '한도' }]
 };
@@ -19,7 +15,6 @@ export const usageMeterCatalog: Record<UsageProvider, { id: string; label: strin
 export const defaultUsageMeters: Record<UsageProvider, string[]> = {
   claude: ['session', 'weekly', 'fable', 'credit'],
   codex: ['session', 'weekly', 'credit'],
-  cursor: ['auto', 'api', 'total'],
   grok: ['weekly', 'daily', 'monthly', 'period']
 };
 

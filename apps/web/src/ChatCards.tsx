@@ -14,7 +14,7 @@ const lastReading = new Map<string, Usage>();
 const HOUR = 3_600_000;
 // Length of a limit window, for the "how far into the window are we" mark. Unknown windows get no mark.
 const windowLength = (key: string) => key === 'session' ? 5 * HOUR : key.startsWith('weekly') ? 168 * HOUR : 0;
-const providerName = { claude: 'Claude', codex: 'Codex', cursor: 'Cursor', grok: 'Grok Build' } as const;
+const providerName = { claude: 'Claude', codex: 'Codex', grok: 'Grok Build' } as const;
 
 function Ring({ percent, colors, size = 76 }: { percent: number; colors: boolean; size?: number }) {
   const stroke = 7, radius = (size - stroke) / 2, length = 2 * Math.PI * radius, center = size / 2;
@@ -53,7 +53,7 @@ export function UsageCard({ snap, projectId, chatId, account, colors, showSessio
     return api<Usage>('usage/status', { provider: snap.agent, force, projectId, ...(own && { account: own }), ...(chatId && { chatId }) }).then(value => { lastReading.set(cacheKey, value); setUsage(value); setNow(Date.now()); }, () => setFailed(true)).finally(() => setLoading(false));
   };
   useEffect(() => { void load(false); }, [cacheKey]);
-  const windows = (usage?.windows ?? []).filter(item => snap.agent === 'cursor' || showSession || item.key !== 'session');
+  const windows = (usage?.windows ?? []).filter(item => showSession || item.key !== 'session');
   const tokens = snap.tokens, total = tokens ? tokens.input + tokens.output + tokens.cacheRead + tokens.cacheCreate : 0;
   const context = snap.context;
   return <div className="chat-row usage-card" role="region" aria-label="사용량">

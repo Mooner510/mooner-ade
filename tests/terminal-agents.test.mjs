@@ -39,10 +39,8 @@ test('terminal processes detect native macOS CLIs, npm wrappers, exec and SSH wi
   assert.partialDeepStrictEqual(inspect(50), { agent: null, ssh: false });
   assert.partialDeepStrictEqual(inspect(60), { agent: 'codex', ssh: false });
   assert.partialDeepStrictEqual(inspect(70), { agent: 'claude', ssh: false });
-  assert.partialDeepStrictEqual(inspect(80), { agent: 'cursor', agentPid: 81, ssh: false });
-  assert.partialDeepStrictEqual(inspect(90), { agent: 'cursor', agentPid: 91, ssh: false });
-  assert.equal(inspect(92).agent, null);
-  assert.equal(inspect(93).agent, 'cursor');
+  // Cursor CLI is retired: its processes are no longer terminal agents.
+  for (const pid of [80, 90, 92, 93]) assert.equal(inspect(pid).agent, null, `pid ${pid}`);
   assert.partialDeepStrictEqual(inspect(100), { agent: 'grok', agentPid: 101, ssh: false });
   assert.equal(inspect(110).agent, null, 'a one-off grok command is not a session');
   assert.equal(inspect(112).agent, null, 'the chat\'s own `grok agent stdio` is not a terminal agent');
@@ -79,11 +77,11 @@ test('process evidence wins over stale titles and launchers; exiting clears loca
   assert.equal(detectAgent('OpenAI Codex'), 'codex');
   assert.equal(detectAgent('⠋ Codex'), 'codex');
   assert.equal(detectAgent('✳ OpenAI Codex'), 'codex');
-  assert.equal(detectAgent('Cursor Agent - ✅ Ready'), 'cursor');
-  assert.equal(detectAgent('cursor-agent'), 'cursor');
+  assert.equal(detectAgent('Cursor Agent - ✅ Ready'), undefined, 'Cursor is retired');
+  assert.equal(detectAgent('cursor-agent'), undefined);
   assert.equal(detectAgent('⠋ Fix cursor agent bug'), undefined);
   assert.equal(detectAgent('/work/cursor'), undefined);
-  assert.equal(resolveAgent('cursor', 'claude', 'Claude Code'), 'cursor');
+  assert.equal(resolveAgent('grok', 'claude', 'Claude Code'), 'grok');
 });
 
 test('banner detection handles split ANSI sequences and uses the last session in replay', () => {

@@ -4,7 +4,7 @@
 import { COMMANDS, TARGETS } from './commands.mjs';
 import { OPTION_PROPERTIES, MODEL_HELP } from '../agent-options.mjs';
 
-const VERSION = '0.1.0';
+const VERSION = '0.1.1';
 const FEEDBACK_TYPES = ['bug', 'feature', 'pain', 'perf', 'design', 'question', 'praise'];
 
 const INSTRUCTIONS = 'Tools to operate MoonerADE (the desktop app this chat runs in) when the user asks you to: open tabs and split panes, open a project file in the editor, open panels and settings sections, read and change app settings, check for updates, restart MoonerADE (installing a downloaded update), and send feedback about MoonerADE. ' +
@@ -35,7 +35,7 @@ const TOOLS = [
     inputSchema: object({ keys: { type: 'array', items: { type: 'string' }, maxItems: 64 } }), annotations: { title: 'Read ADE settings', readOnlyHint: true, openWorldHint: false } },
   { name: 'ade_settings_set', description: 'Change ADE app settings: an object of key to new value, keys and value types as ade_settings_get shows them. Applies at once in the open window. Locked keys (permissions, launch arguments, trust, data sent off this PC) are refused. Exception: key `orchestration.knowledge` sets the knowledge store ({ folder: existing absolute folder, command: one line without ; & | < > ` or $( }); the rest of `orchestration` stays locked.',
     inputSchema: object({ settings: { type: 'object', description: 'For example {"theme": "light", "terminalFontSize": 14}.' } }, ['settings']), annotations: { title: 'Change ADE settings', readOnlyHint: false, destructiveHint: false, openWorldHint: false } },
-  { name: 'ade_update_check', description: 'Read-only. Whether there is a newer MoonerADE, a newer Claude Code / Codex / Cursor CLI, or a newer version of an installed plugin. Installs nothing.',
+  { name: 'ade_update_check', description: 'Read-only. Whether there is a newer MoonerADE, a newer Claude Code / Codex CLI, or a newer version of an installed plugin. Installs nothing.',
     inputSchema: object(), annotations: { title: 'Check for updates', readOnlyHint: true, openWorldHint: true } },
   { name: 'ade_restart', description: 'Restart MoonerADE with no dialog to click, so it works while the user is away. By default it first installs a newer MoonerADE release (downloaded earlier, or fetched now) and starts that version; update:false restarts the same version. Open terminals and chats are kept and come back after the restart (they are not ended). If a restart would cut work off (a plugin at work, state that cannot be read) nothing happens and the reply has busy:true with the reasons: wait and call again. The answer comes back before the app quits: restarting:true with from and to (the version). This chat\'s tools are unreachable for a short while; afterwards ade_state shows the new appVersion. Only for when the user asked for a restart or an update.',
     inputSchema: object({ update: { type: 'boolean', description: 'Install a newer release first (default true). false: restart only.' } }),

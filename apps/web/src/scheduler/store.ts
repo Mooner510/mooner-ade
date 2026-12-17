@@ -4,7 +4,8 @@ import { useCallback, useEffect, useRef, useSyncExternalStore } from 'react';
 import { api } from '../api';
 import { can, isRemote } from '../transport';
 
-export type SchedAgent = 'claude' | 'codex' | 'cursor';
+// A saved node may still name 'cursor' (support ended): it loads, the editor offers a switch, and it fails when it runs.
+export type SchedAgent = 'claude' | 'codex';
 export type SchedMode = 'plan' | 'ask' | 'auto' | 'bypass';
 // Conditions (server conditions.js): what a branch, a loop or a wait checks.
 export type CondItem = { subject: string; op: string; node?: string; text?: string; path?: string; var?: string; port?: number; host?: string; file?: string; value?: string };
@@ -236,7 +237,7 @@ export const STATUS_LABEL: Record<RunStatus, string> = { running: '실행 중', 
 export const TRIGGER_LABEL: Record<string, string> = { button: '버튼', schedule: '스케줄', agent: 'AI 에이전트', remote: '원격', plugin: '플러그인', event: '이슈 이벤트', resume: '이어서' };
 export const WHERE_LABEL: Record<Where, string> = { top: '상단 바', status: '상태 바', sidebar: '사이드바', composer: '채팅 입력부', pane: 'pane 머리', board: '버튼 보드', widget: '떠 있는 위젯' };
 export const MODE_LABEL: Record<SchedMode, string> = { plan: '계획', ask: '질문', auto: '자동', bypass: 'Bypass' };
-export const AGENT_LABEL: Record<SchedAgent, string> = { claude: 'Claude', codex: 'Codex', cursor: 'Cursor' };
+export const AGENT_LABEL: Record<SchedAgent, string> = { claude: 'Claude', codex: 'Codex' };
 export const PRIORITY: { id: Priority; name: string }[] = [{ id: 'none', name: '없음' }, { id: 'low', name: '낮음' }, { id: 'normal', name: '보통' }, { id: 'high', name: '높음' }, { id: 'urgent', name: '긴급' }];
 export const priorityName = (id: string) => PRIORITY.find(item => item.id === id)?.name ?? id;
 export const SOURCE_LABEL: Record<SourceType, string> = { mail: '메일', teams: 'Teams', jira: 'Jira', confluence: 'Confluence', calendar: '일정', link: '링크' };

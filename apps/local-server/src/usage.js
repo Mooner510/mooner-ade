@@ -1,9 +1,8 @@
-import { execFile } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { cursorRefreshClientID, cursorSessionCookie, cursorUserId, loginKeychainMissing, parseCursorGrokUsage, parseCursorUsage, parseCursorUsageFallback, readCursorLogin } from './cursor-usage.js';
 import { identityFromProfile } from './usage-accounts.js';
 import { fault } from './files.js';
 
@@ -12,12 +11,24 @@ export const TTL = 3 * 60_000;
 const LOGIN_KEEP = 10 * 60_000;
 export const FORCE_GAP = 30_000; // a forced read is served from the cache while the last one is younger than this (a chat's limit check polls at this rate)
 const BACKOFF = 10 * 60_000;
-export const providers = ['claude', 'codex', 'cursor', 'grok'];
+export const providers = ['claude', 'codex', 'grok'];
 
 // Claude Code keeps its OAuth login in the macOS keychain; a custom CLAUDE_CONFIG_DIR gets its own entry suffixed with a hash of that path.
 export function claudeKeychainServices(env = process.env) {
   const base = 'Claude Code-credentials', dir = env.CLAUDE_CONFIG_DIR;
   return dir ? [`${base}-${createHash('sha256').update(dir).digest('hex').slice(0, 8)}`, base] : [base];
+}
+
+// `security default-keychain` fails closed (no dialog) when this HOME has no login keychain. `find-generic-password` does not: it raises the system "키체인을 찾을 수 없음" window.
+let loginKeychainMissingCache;
+export function loginKeychainMissing(platform = process.platform, run = execFileSync) {
+  if (platform !== 'darwin') return false;
+  if (run === execFileSync && loginKeychainMissingCache !== undefined) return loginKeychainMissingCache;
+  let missing = false;
+  try { run('/usr/bin/security', ['default-keychain'], { stdio: 'ignore', timeout: 3_000 }); }
+  catch { missing = true; }
+  if (run === execFileSync) loginKeychainMissingCache = missing;
+  return missing;
 }
 
 const keychain = service => new Promise(resolve => {
@@ -238,10 +249,7 @@ async function getJson(fetchImpl, url, headers, init = {}) {
   return response.json();
 }
 
-const connectHeaders = token => ({ Authorization: `Bearer ${token}`, 'Content-Type': 'application/json', 'Connect-Protocol-Version': '1' });
-const connectPost = (fetchImpl, url, token, userAgent) => getJson(fetchImpl, url, { ...connectHeaders(token), 'User-Agent': userAgent }, { method: 'POST', body: '{}' });
-
-export const accountVariable = { claude: 'CLAUDE_CONFIG_DIR', codex: 'CODEX_HOME', cursor: 'CURSOR_APP_SUPPORT', grok: 'GROK_HOME' };
+export const accountVariable = { claude: 'CLAUDE_CONFIG_DIR', codex: 'CODEX_HOME', grok: 'GROK_HOME' };
 
 // macOS `ps -E` appends the environment to the arguments, space-joined, so a value runs until the next NAME= token.
 export function envFromPs(output, name) {
@@ -348,26 +356,12 @@ export function createAccountResolver({ hasEnvrc = envrcAbove, env = process.env
         const configured = await fromDirenv(root, name);
         dir = await agentDir(provider, pid, configured, name) ?? configured ?? (env[name] || '');
       }
-      return dir || path.join(home, provider === 'claude' ? '.claude' : provider === 'cursor' ? '.cursor' : provider === 'grok' ? '.grok' : '.codex');
+      return dir || path.join(home, provider === 'claude' ? '.claude' : provider === 'grok' ? '.grok' : '.codex');
     }
   });
 }
 
-async function refreshCursorToken(fetchImpl, refreshToken, userAgent) {
-  const response = await fetchImpl('https://api2.cursor.sh/oauth/token', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'User-Agent': userAgent },
-    body: JSON.stringify({ grant_type: 'refresh_token', client_id: cursorRefreshClientID, refresh_token: refreshToken }),
-    signal: AbortSignal.timeout(15_000)
-  });
-  if (!response.ok) throw new UsageError('Cursor 로그인이 만료되었습니다. cursor-agent login을 다시 실행하세요.', response.status);
-  const body = await response.json();
-  if (body?.shouldLogout) throw new UsageError('Cursor 로그인이 만료되었습니다. cursor-agent login을 다시 실행하세요.', 401);
-  if (!body?.access_token) throw new UsageError('Cursor 토큰 갱신 응답이 올바르지 않습니다.', response.status);
-  return body.access_token;
-}
-
-export function createUsage({ version = '0.0.0', fetch: fetchImpl = globalThis.fetch, claudeLogin = readClaudeLogin, codexLogin = readCodexLogin, codexLog = readCodexLog, cursorLogin = readCursorLogin, grokUsage = readGrokUsage, account = async () => ({ dir: '', from: 'server' }), accountLogin = () => null, now = Date.now } = {}) {
+export function createUsage({ version = '0.0.0', fetch: fetchImpl = globalThis.fetch, claudeLogin = readClaudeLogin, codexLogin = readCodexLogin, codexLog = readCodexLog, grokUsage = readGrokUsage, account = async () => ({ dir: '', from: 'server' }), accountLogin = () => null, now = Date.now } = {}) {
   const userAgent = `MoonerADE/${version}`;
   // Reading the login is a `security` process or two per account; a forced read at every turn edge made that one every 30 seconds while
   // agents worked. It is kept for up to LOGIN_KEEP (never past its expiry), a missing one for a minute, and dropped when the API refuses it
@@ -439,45 +433,6 @@ export function createUsage({ version = '0.0.0', fetch: fetchImpl = globalThis.f
         return { windows: log.windows, codexCredits: log.codexCredits ?? null, plan: '', source: 'log', at: log.at, note: error.message, identity: identityFromProfile('codex', { plan: '' }, env?.CODEX_HOME || '') };
       }
     },
-    async cursor(env) {
-      const login = await cursorLogin({ env: env?.CURSOR_APP_SUPPORT ? { CURSOR_APP_SUPPORT: env.CURSOR_APP_SUPPORT } : {} });
-      if (!login) throw new UsageError('Cursor 로그인 정보를 찾지 못했습니다. 터미널에서 cursor-agent login을 실행하세요. Cursor 앱만 로그인한 경우 CURSOR_IDE_AUTH=1이면 앱 토큰을 쓰지만 Keychain 확인 창이 뜰 수 있습니다.');
-      if (login.expiresAt && login.expiresAt < now()) throw new UsageError('Cursor 로그인 토큰이 만료되었습니다. cursor-agent login을 다시 실행하세요.');
-      const urls = {
-        usage: 'https://api2.cursor.sh/aiserver.v1.DashboardService/GetCurrentPeriodUsage',
-        plan: 'https://api2.cursor.sh/aiserver.v1.DashboardService/GetPlanInfo',
-        grok: 'https://api2.cursor.sh/aiserver.v1.DashboardService/GetSandUsageStatus',
-        summary: 'https://cursor.com/api/usage-summary',
-        requests: 'https://cursor.com/api/usage'
-      };
-      const fetchCursor = async token => {
-        const usageBody = await connectPost(fetchImpl, urls.usage, token, userAgent).catch(async error => {
-          if (error.status !== 401 && error.status !== 403) throw error;
-          const renewed = await refreshCursorToken(fetchImpl, login.refreshToken || token, userAgent);
-          return connectPost(fetchImpl, urls.usage, renewed, userAgent);
-        });
-        const [planBody, grokBody] = await Promise.all([
-          connectPost(fetchImpl, urls.plan, token, userAgent).catch(() => null),
-          connectPost(fetchImpl, urls.grok, token, userAgent).catch(() => null)
-        ]);
-        let plan = planBody?.planInfo?.planName || '';
-        let { windows, needsFallback } = parseCursorUsage(usageBody, { planName: plan });
-        if (needsFallback) {
-          const session = cursorSessionCookie(token);
-          const summary = session ? await getJson(fetchImpl, urls.summary, { Cookie: session, 'User-Agent': userAgent }).catch(() => null) : null;
-          const userId = cursorUserId(token);
-          const requestUrl = userId ? `${urls.requests}?user=${encodeURIComponent(userId)}` : null;
-          const requestUsage = session && requestUrl ? await getJson(fetchImpl, requestUrl, { Cookie: session, 'User-Agent': userAgent }).catch(() => null) : null;
-          const fallback = parseCursorUsageFallback({ summary, requestUsage, planName: plan });
-          if (fallback.windows.length) { windows = fallback.windows; plan ||= fallback.plan; }
-        }
-        const pools = usageBody?.planUsage ?? {};
-        const grok = grokBody ? parseCursorGrokUsage(grokBody, { autoPercent: pools.autoPercentUsed, totalPercent: pools.totalPercentUsed }) : null;
-        if (grok) windows.push(grok);
-        return { windows, plan, source: 'api', at: now(), identity: identityFromProfile('cursor', { userId: cursorUserId(token) || '', plan }, env?.CURSOR_APP_SUPPORT || '') };
-      };
-      return fetchCursor(login.token);
-    },
     async grok(env) {
       const body = await grokUsage({ env: env?.GROK_HOME ? { GROK_HOME: env.GROK_HOME } : {} });
       if (body?.status && body.status !== 'ok') throw new UsageError('Grok 사용량을 읽지 못했습니다. 터미널에서 grok login을 확인하세요.');
@@ -489,7 +444,7 @@ export function createUsage({ version = '0.0.0', fetch: fetchImpl = globalThis.f
   // Match the chat's actual login folder to the folder selected by usage/status, including an explicit default directory.
   const usageKey = (provider, accountId, dir) => accountId && accountId !== 'cli'
     ? `${provider}\0account:${accountId}`
-    : `${provider}\0${provider === 'cursor' ? dir : path.resolve(dir || path.join(os.homedir(), `.${provider}`))}`;
+    : `${provider}\0${path.resolve(dir || path.join(os.homedir(), `.${provider}`))}`;
   const mergeWindows = (before, next) => [
     ...before.filter(item => !next.some(window => window.key === item.key)),
     ...next.map(item => ({ ...before.find(window => window.key === item.key && window.resetsAt === item.resetsAt), ...item }))

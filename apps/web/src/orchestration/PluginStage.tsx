@@ -20,7 +20,7 @@ type Files = { id: string; entry: string; version: string; files: { path: string
 function stageTheme() {
   const css = getComputedStyle(document.documentElement), extra: Record<string, string> = {};
   for (const family of modelFamilies) extra[`--model-${family}`] = css.getPropertyValue(`--model-${family}`).trim();
-  for (const agent of ['claude', 'codex', 'cursor', 'grok']) { const value = css.getPropertyValue(`--brand-${agent}`).trim(); if (value) extra[`--brand-${agent}`] = value; }
+  for (const agent of ['claude', 'codex', 'grok']) { const value = css.getPropertyValue(`--brand-${agent}`).trim(); if (value) extra[`--brand-${agent}`] = value; }
   return { ...themeNow(), ...extra };
 }
 

@@ -77,7 +77,7 @@ function workspaceKeyDefs(): AppKeyDef[] {
     none('moveTabUp', '탭', '탭을 위로 이동'),
     none('moveTabDown', '탭', '탭을 아래로 이동'),
     none('mergeTab', '탭', '현재 탭을 다른 탭에 합치기…'),
-    ...['claude', 'codex', 'cursor'].flatMap(agent => [none(`new${agent}`, '탭', `새 탭에서 ${agent[0].toUpperCase()}${agent.slice(1)} 실행`), none(`split${agent}`, '분할/Pane', `오른쪽 pane에서 ${agent[0].toUpperCase()}${agent.slice(1)} 실행`)]),
+    ...['claude', 'codex'].flatMap(agent => [none(`new${agent}`, '탭', `새 탭에서 ${agent[0].toUpperCase()}${agent.slice(1)} 실행`), none(`split${agent}`, '분할/Pane', `오른쪽 pane에서 ${agent[0].toUpperCase()}${agent.slice(1)} 실행`)]),
     none('detachPane', '분할/Pane', '포커스된 pane을 새 탭으로 분리'),
     none('movePaneTo', '분할/Pane', '포커스된 pane을 다른 탭으로 옮기기…'),
     none('swapPane', '분할/Pane', '포커스된 pane을 다음 pane과 맞바꾸기'),

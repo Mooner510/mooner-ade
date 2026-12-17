@@ -90,7 +90,6 @@ test('ADE control: tools reach the window and settings of the calling chat\'s pr
   ]);
   assert.deepEqual(await client.tool('ade_command', { command: 'newclaude', model: 'haiku', effort: 'low' }), { done: 'newclaude', note: 'Sent to the ADE window. Call ade_state to see the result.' });
   assert.deepEqual(host.calls('ui/command').at(-1).input, { projectId: 'p1', command: 'newclaude', model: 'haiku', effort: 'low', background: true });
-  assert.match((await client.tool('ade_command', { command: 'newcursor', effort: 'low' })).error, /not available for cursor/);
   assert.match((await client.tool('ade_command', { command: 'splitRight', model: 'haiku' })).error, /only for new<agent>/);
   await client.tool('ade_focus', { target: 'ed' });
   assert.deepEqual(host.calls('ui/command').at(-1).input, { projectId: 'p1', command: 'focus', target: 'ed' });

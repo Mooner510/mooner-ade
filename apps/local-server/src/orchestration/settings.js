@@ -6,7 +6,7 @@ import path from 'node:path';
 import { DONE_POLICIES, finishPolicy } from '../orchestrator.js';
 import { groupLimit } from './limits.js';
 
-export const ORCH_AGENTS = ['claude', 'codex']; // an orchestrator runs on these; Cursor is a runner only
+export const ORCH_AGENTS = ['claude', 'codex']; // an orchestrator runs on these; Grok Build is a runner only
 const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
 const MODEL = /^[\w.\[\]-]{0,100}$/;
 export const COMPACT_WINDOW = 388_000;
@@ -105,7 +105,7 @@ function credit(value) {
   return out;
 }
 
-const PROVIDERS = ['claude', 'codex', 'cursor', 'grok'];
+const PROVIDERS = ['claude', 'codex', 'grok'];
 function runnerAccess(value) {
   const input = object(value) ?? {}, accounts = {};
   for (const [provider, ids] of Object.entries(object(input.accounts) ?? {})) {

@@ -41,6 +41,8 @@ test('a file of several pieces comes back whole, in order, with progress, never 
   assert.equal(result.kind, 'ready');
   assert.deepEqual(await bytesOf(result.loaded.blob), bytes);
   assert.equal(result.loaded.blob.type, 'video/mp4');
+  assert.equal(requests[0].start, 0);
+  assert.equal(requests.length, 5, 'the first request carries bytes as well as metadata');
   assert.ok(peak <= 2, `peak ${peak}`);
   assert.equal(seen.at(-1)[0], bytes.length); assert.equal(seen.at(-1)[1], bytes.length);
   assert.ok(seen.every((step, at) => at === 0 || step[0] >= seen[at - 1][0]), 'progress never goes back');
@@ -84,7 +86,22 @@ test('a file that changes on the PC between pieces is not stitched together', as
   await fs.rm(dir, { recursive: true });
 });
 
-test('outside data saving a picture is asked without `fit` and comes whole (the oversize answer is for `fit`, covered by the server test)', async () => {
+test('a large remote image uses a reduced preview when available and its original can still be requested', async () => {
+  reset();
+  const { dir, file, bytes } = await fixture(3 * MiB, 'preview.png');
+  const preview = bytes.subarray(0, 10000);
+  serve(file, 'image/png', { shrink: async () => ({ data: preview, type: 'image/png' }) });
+  const photo = ref('preview.png'), signal = new AbortController().signal;
+  const result = await loadFirst(photo, 'image', signal, () => {});
+  assert.equal(result.loaded.reduced, true);
+  assert.equal(result.loaded.original, bytes.length);
+  assert.deepEqual(await bytesOf(result.loaded.blob), preview);
+  assert.equal(requests.length, 1);
+  assert.deepEqual(await bytesOf((await loadOriginal(photo, signal, () => {})).blob), bytes);
+  await fs.rm(dir, { recursive: true });
+});
+
+test('outside data saving an image that cannot be reduced comes whole', async () => {
   reset();
   const { dir, file } = await fixture(3 * MiB, 'big.png');
   serve(file, 'image/png', { shrink: async () => null });

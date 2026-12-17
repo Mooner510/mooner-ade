@@ -3,6 +3,7 @@ import type { ChatMediaSpec } from './chat-media';
 import { ImageThumbnail } from './ImageGallery';
 import { useMediaMenu } from './media-menu';
 import { RemoteChatMedia } from './RemoteChatMedia';
+import { RemoteVideo } from './RemoteVideo';
 import { can, isRemote } from './transport';
 import { ChatUiContext } from './UiFrame';
 import { ExternalLink } from './ExternalLink';
@@ -72,7 +73,9 @@ function InlineMedia({ src, type, label }: { src: string; type: 'image' | 'video
   return <figure className="md-media">
     {type === 'image' ? <ImageThumbnail photo={{ src: url, alt: label }} aria-label={`${label} 크게 보기`} onContextMenu={menu.open(url, 'image')}>
       <img src={url} alt={label} decoding="async" onError={() => setFailed(true)} />
-    </ImageThumbnail> : <video src={url} aria-label={label} controls playsInline preload="metadata" onContextMenu={menu.open(url, 'video')} onError={() => setFailed(true)} />}
+    </ImageThumbnail> : isRemote
+      ? <RemoteVideo src={url} aria-label={label} onContextMenu={menu.open(url, 'video')} onError={() => setFailed(true)} />
+      : <video src={url} aria-label={label} controls playsInline preload="metadata" onContextMenu={menu.open(url, 'video')} onError={() => setFailed(true)} />}
     {menu.menu}
   </figure>;
 }

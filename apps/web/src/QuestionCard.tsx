@@ -13,7 +13,7 @@ export function usePlayedEntrance() {
   return played ? { 'data-played': '' as const } : { onAnimationEnd: mark, onAnimationCancel: mark };
 }
 
-// The agent's question, answered in the chat: Claude's AskUserQuestion, Codex's requestUserInput and Cursor's ask_question all arrive as `approval.questions`.
+// The agent's question, answered in the chat: Claude's AskUserQuestion, Codex's requestUserInput and Grok's ask_question all arrive as `approval.questions`.
 // One card holds every question the agent asked, so they are answered and sent together. Several questions are tabs (an answered one is ticked)
 // and only one shows at a time, so the card stays low and its send button in view; picking a single-choice option moves on to the next
 // unanswered question. Options carry their description on the same line; unless the agent forbids it there is always a row to type one's

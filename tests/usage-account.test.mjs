@@ -16,14 +16,14 @@ test('only a registered account is named on the usage chip; the CLI login (and a
 
 const account = (agent, id, extra = {}) => ({ agent, account: id, name: id, billing: 'subscription', ...extra });
 const accounts = [account('claude', 'cli', { default: true }), account('claude', 'work'), account('claude', 'spare'), account('codex', 'cli', { default: true }),
-  account('claude', 'key1', { billing: 'api key (every use is credit)', credit: { allowed: false } }), account('cursor', 'cli', { default: true })];
+  account('claude', 'key1', { billing: 'api key (every use is credit)', credit: { allowed: false } }), account('grok', 'cli', { default: true })];
 
 test('the orchestration bar gives a chip to the accounts working runners use and to each agent\'s default, no other', () => {
   const board = { runners: [{ state: 'live', status: 'working', agent: 'claude', account: 'work' }, { state: 'parked', agent: 'claude', account: 'spare' }, { state: 'live', status: 'working', agent: 'codex' }, { state: 'live', status: 'idle', agent: 'claude', account: 'rest' }] };
   const use = accountUse(accounts, board);
   assert.deepEqual([...use], [['claude:work', 1], ['codex:cli', 1]], 'a runner with no account of its own counts on its agent\'s default');
-  assert.deepEqual(chipAccounts(accounts, use).map(item => `${item.agent}:${item.account}`), ['claude:cli', 'claude:work', 'codex:cli', 'cursor:cli']);
-  assert.deepEqual(chipAccounts(accounts, accountUse(accounts, null)).map(item => `${item.agent}:${item.account}`), ['claude:cli', 'codex:cli', 'cursor:cli']);
+  assert.deepEqual(chipAccounts(accounts, use).map(item => `${item.agent}:${item.account}`), ['claude:cli', 'claude:work', 'codex:cli', 'grok:cli']);
+  assert.deepEqual(chipAccounts(accounts, accountUse(accounts, null)).map(item => `${item.agent}:${item.account}`), ['claude:cli', 'codex:cli', 'grok:cli']);
 });
 
 test('an API key without allowed credit never gets a chip, even in use', () => {
@@ -47,8 +47,8 @@ test('the orchestration bar folds an idle default account\'s chip before one in 
 
 test('the usage detail groups accounts by provider (default first), rounds percents and shows credit only where it may be spent', async () => {
   const { accountsByProvider, percentText, creditLine } = await import('../apps/web/src/orchestration/status-model.ts');
-  const groups = accountsByProvider([account('cursor', 'cli'), account('codex', 'a'), account('claude', 'b'), account('claude', 'cli', { default: true }), account('codex', 'c', { default: true })]);
-  assert.deepEqual(groups.map(group => group.agent), ['claude', 'codex', 'cursor']);
+  const groups = accountsByProvider([account('grok', 'cli'), account('codex', 'a'), account('claude', 'b'), account('claude', 'cli', { default: true }), account('codex', 'c', { default: true })]);
+  assert.deepEqual(groups.map(group => group.agent), ['claude', 'codex', 'grok']);
   assert.deepEqual(groups[0].accounts.map(item => item.account), ['cli', 'b']);
   assert.deepEqual(groups[1].accounts.map(item => item.account), ['c', 'a']);
   assert.equal(percentText(30.700000000000003), '30.7');

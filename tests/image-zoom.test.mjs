@@ -23,9 +23,21 @@ test('a picture may grow past its own frame up to the window edge', () => {
   const view = { cx: 500, cy: 400, width: 1000, height: 800 };
   // 800x600 frame centered in a 1000x800 window: at 2x it is 1600x1200, wider than the window, so it can move until its edge meets the window's.
   assert.deepEqual(clampZoom({ scale: 2, x: 5000, y: -5000 }, 800, 600, view), { scale: 2, x: 300, y: -200 });
-  // At 1.2x it is 960x720, still inside the window: it stays centered instead of being cut at the original frame.
-  assert.deepEqual(clampZoom({ scale: 1.2, x: 50, y: 50 }, 800, 600, view), { scale: 1.2, x: 0, y: 0 });
+  // At 1.2x it is 960x720, still inside the window: it may sit anywhere inside the window (not cut at the original frame), but not leave it.
+  assert.deepEqual(clampZoom({ scale: 1.2, x: 10, y: -10 }, 800, 600, view), { scale: 1.2, x: 10, y: -10 });
+  assert.deepEqual(clampZoom({ scale: 1.2, x: 50, y: 50 }, 800, 600, view), { scale: 1.2, x: 20, y: 40 });
   assert.equal(zoomAt(IMAGE_ZOOM_HOME, 2, 0, 0, 800, 600, view).scale, 2);
+});
+
+test('a pinch on a picture smaller than the window follows the fingers on both axes', () => {
+  // A phone (390x844) with a wide 382x215 picture: after 2x it is 764x430: wider than the window, but still shorter than it.
+  const view = { cx: 195, cy: 422, width: 390, height: 844 };
+  const next = zoomAt(IMAGE_ZOOM_HOME, 2, -150, -80, 382, 215, view);
+  assert.equal(next.scale, 2);
+  assert.equal((-150 - next.x) / next.scale, -150);
+  assert.equal((-80 - next.y) / next.scale, -80);
+  // Back at the original size it is centered again.
+  assert.deepEqual(zoomAt(next, 0.01, -150, -80, 382, 215, view), IMAGE_ZOOM_HOME);
 });
 
 test('the original size is the home state', () => {

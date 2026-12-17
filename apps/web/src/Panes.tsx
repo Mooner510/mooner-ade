@@ -127,7 +127,7 @@ export const CHAT_COMMAND = 'ade:chat:claude';
 export const tabPlugins = <T extends Pick<PluginInfo, 'id' | 'console'>>(plugins: T[] = []) => plugins.filter(plugin => plugin.id && plugin.console).map(plugin => ({ plugin, command: `ade:console:${plugin.id}`, detail: '콘솔' }));
 // `ade:console:<plugin id>` opens that plugin's console tab.
 export const consolePlugin = (command: string) => /^ade:console:([a-z0-9][a-z0-9-]{1,39})$/.exec(command)?.[1];
-export const chatAgent = (command: string): Agent | undefined => ({ 'ade:chat:claude': 'claude', 'ade:chat:codex': 'codex', 'ade:chat:cursor': 'cursor', 'ade:chat:grok': 'grok' } as Record<string, Agent>)[command];
+export const chatAgent = (command: string): Agent | undefined => ({ 'ade:chat:claude': 'claude', 'ade:chat:codex': 'codex', 'ade:chat:grok': 'grok' } as Record<string, Agent>)[command];
 // The centered picker shown by an empty tab and by a fresh split; the shell button takes focus so Enter opens a plain terminal.
 export function Launchers({ title, onLaunch, autoFocus, hidden = [], mode, shell, onModeChange, nudge }: { onModeChange(mode: AgentMode): void; shell: string; mode: AgentMode; title?: string; onLaunch(command: string): void; autoFocus?: boolean; hidden?: string[]; nudge?: boolean }) {
   const hide = useHiddenAgents(hidden, true), shells = useShells(), greeting = useMemo(() => pickGreeting(), []);
@@ -696,7 +696,7 @@ function TerminalPane({ id, send, followUpInput, confirmSend, bus, visible, live
   useEffect(() => { if (focused) term.current?.focus(); }, [focused]);
   const label = titles[id] || (cwds[id] ? basename(cwds[id]) : id.slice(0, 6));
   const exited = cwds[id] !== undefined && !live.has(id);
-  const agent = exited ? undefined : agentOf(id), agentState = !agent ? undefined : attention[id] ?? (workingSet.has(id) ? 'working' : 'idle'), canChat = !isSsh && (agent === 'codex' || agent === 'cursor' || agent === 'claude' && attention[id] !== 'attention' && !workingSet.has(id));
+  const agent = exited ? undefined : agentOf(id), agentState = !agent ? undefined : attention[id] ?? (workingSet.has(id) ? 'working' : 'idle'), canChat = !isSsh && (agent === 'codex' || agent === 'claude' && attention[id] !== 'attention' && !workingSet.has(id));
   // Points at the Chat switch once; held back while the "try Chat" card (chatTipPending) is up so only one thing asks for attention.
   const hint = useTipNotice(`hint:${id}`, hintCandidates(settings, [['tochat', focused && visible && canChat && !settings.chatTipPending]]));
   const hintSeen = () => { if (!settings.hintsSeen.includes('tochat')) chat.onSettingsChange({ ...settings, hintsSeen: [...settings.hintsSeen, 'tochat'] }); };

@@ -16,10 +16,10 @@ test('the settings are cleaned to a whole shape; nothing is allowed that the use
   assert.deepEqual([clean.compact.window, clean.compact.idle, clean.runners.maxActive, clean.runners.keepDays], [COMPACT_WINDOW, true, 4, 7]);
   assert.deepEqual(clean.credit, {}, 'no account may spend credits by default');
   const odd = orchestrationSettings({ devFolders: ['relative', abs('dev') + path.sep, abs('dev'), 7], commit: { policy: 'merge' }, compact: { window: 10, idle: 'no' }, runners: { maxActive: 999, keepDays: 0 },
-    model: { agent: 'cursor', model: 'bad model!', effort: 'ultra' }, notify: { needs: false, extra: true }, credit: { claude: { main: { allow: 'yes', capUsd: 12.345 }, 'bad id!': { allow: true } }, other: { a: { allow: true } } }, stallMinutes: 1 });
+    model: { agent: 'grok', model: 'bad model!', effort: 'ultra' }, notify: { needs: false, extra: true }, credit: { claude: { main: { allow: 'yes', capUsd: 12.345 }, 'bad id!': { allow: true } }, other: { a: { allow: true } } }, stallMinutes: 1 });
   assert.deepEqual(odd.devFolders, [abs('dev')], 'absolute folders only, once each, no trailing separator');
   assert.deepEqual([odd.commit.policy, odd.compact, odd.runners], ['push', { window: LIMITS.compactMin, idle: true }, { maxActive: LIMITS.maxActive, keepDays: 1 }]);
-  assert.deepEqual(odd.model, ORCH_DEFAULTS.model, 'an orchestrator never runs on Cursor');
+  assert.deepEqual(odd.model, ORCH_DEFAULTS.model, 'an orchestrator never runs on Grok Build');
   assert.deepEqual(odd.notify, { needs: false, done: true, failed: true, usage: true });
   assert.deepEqual(odd.credit, { claude: { main: { allow: false, capUsd: 12.35 } } }, 'only `allow: true` allows');
   assert.equal(orchestrationSettings({ compact: { window: 0 } }).compact.window, 0, '0 turns a runner\'s auto compact off');
@@ -29,7 +29,7 @@ test('the settings are cleaned to a whole shape; nothing is allowed that the use
 test('only a whole, clean value is saved, and an agent cannot change it', () => {
   assert.ok(validOrchestrationSettings(undefined));
   assert.ok(validOrchestrationSettings(orchestrationSettings({ devFolders: [abs('dev')], devFoldersSet: true, credit: { codex: { a1: { allow: true, capUsd: 20 } } } })));
-  for (const bad of [{ extra: 1 }, { commit: { policy: 'pr' } }, { devFolders: ['relative'] }, { runners: { maxActive: 0, keepDays: 7 } }, { model: { agent: 'cursor', model: '', effort: 'high' } }, [], 'x', null])
+  for (const bad of [{ extra: 1 }, { commit: { policy: 'pr' } }, { devFolders: ['relative'] }, { runners: { maxActive: 0, keepDays: 7 } }, { model: { agent: 'grok', model: '', effort: 'high' } }, [], 'x', null])
     assert.ok(!validOrchestrationSettings(bad), JSON.stringify(bad));
   const state = { version: 1, openProjects: [], activeProjectId: '', settings: { appMode: 'orchestration', orchestrationLayout: 'columns', orchestrationChatWidth: 520, orchestration: orchestrationSettings() } };
   assert.deepEqual(validateAppState(state).settings.appMode, 'orchestration');
@@ -64,7 +64,7 @@ test('the store keeps the list, each orchestrator\'s choices and its ledger, and
   assert.notEqual(first.id, first.chatId);
   assert.ok((await stat(store.homeDir(first.id))).isDirectory(), 'the folder its chat runs in');
   assert.equal((await store.byChat(second.chatId)).id, second.id);
-  await assert.rejects(store.create({ agent: 'cursor' }), error => error.code === 'INVALID_INPUT');
+  await assert.rejects(store.create({ agent: 'grok' }), error => error.code === 'INVALID_INPUT');
   assert.deepEqual(await store.config(first.id), { access: 'auto', projects: [], adeChats: 'coordinate' });
   assert.equal((await store.setConfig(first.id, { adeChats: 'delegate' })).adeChats, 'delegate');
   await assert.rejects(store.setConfig(first.id, { access: 'everything' }), error => error.code === 'INVALID_INPUT');

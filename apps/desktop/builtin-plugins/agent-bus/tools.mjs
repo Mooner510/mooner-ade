@@ -2,9 +2,9 @@
 // reach the bus share this file: mcp.mjs (a stdio server a terminal can run, which asks the host over loopback) and the host itself (an
 // HTTP MCP endpoint, so a chat needs no process of its own). `ask({ op, ... })` answers a bus request for the chat the call comes from.
 
-const VERSION = '0.1.0';
+const VERSION = '0.1.1';
 
-const INSTRUCTIONS = 'Tools to coordinate with the other AI agent chats open in ADE (Claude, Codex, Cursor). Use them when the user asks you to work with or hand something to another agent, or to answer a message another agent sent you. ' +
+const INSTRUCTIONS = 'Tools to coordinate with the other AI agent chats open in ADE (Claude, Codex). Use them when the user asks you to work with or hand something to another agent, or to answer a message another agent sent you. ' +
   'A message you send arrives in the other chat on its own; its reply, if any, comes back later as a new message, so do not wait for it. ' +
   // The rules for a message that arrives (what counts as the user's request, the orchestrator's delegation, permission modes) are in the chat's system prompt
   // (local-server chat-prompt.js busPrompt): a model weighs its own instructions above a tool server's, and the header's secret tag is named only there.

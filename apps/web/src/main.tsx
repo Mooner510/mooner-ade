@@ -171,7 +171,7 @@ function useHub(enabled: boolean, onSettings: (changed: Partial<Settings>) => vo
       // A console tab's events on a remote device (the remote-access plugin sends them while a tab is open; the PC's window has its bridge).
       if (message.type === 'plugin/console') { if (isRemote) remoteConsoleEvent(message.event); return; }
       if (message.type === 'usage/changed') {
-        if ((message.provider === 'claude' || message.provider === 'codex' || message.provider === 'cursor' || message.provider === 'grok') && typeof message.account === 'string') refreshUsageMeters(message.provider, message.account);
+        if ((message.provider === 'claude' || message.provider === 'codex' || message.provider === 'grok') && typeof message.account === 'string') refreshUsageMeters(message.provider, message.account);
         return;
       }
       // …and changed settings (local server `settings/patch`, `orch/settings/set`): they apply at once, and the next save writes them back unchanged.
@@ -652,7 +652,7 @@ function Shell() {
   const onFailed = useCallback((_root: string, _cause: unknown) => {}, []);
 
   // ---- background activity: a project you are not looking at can still need you ----
-  // Terminal agents (Claude Code, Codex, Cursor CLI) that stopped or asked something: a notification plus a short sound, unless you are already watching.
+  // Terminal agents (Claude Code, Codex) that stopped or asked something: a notification plus a short sound, unless you are already watching.
   const onAgentAlert = useCallback((root: string, alert: AgentAlert) => {
     if (settings.agentsMuted.includes(alert.agent)) return;
     remoteVibrate(alert.kind === 'done' ? 'done' : 'ask'); // the phone app buzzes (its own pattern and switch); nothing elsewhere. No name or title goes with it.
@@ -779,7 +779,7 @@ function Shell() {
   const onAddProject = useCallback(() => setPicker(true), []);
   // With an agent, Settings opens on that agent's AI 툴 tab (where its API key is).
   // (Also used directly as a click handler, so anything that is not an agent name, such as the event, means the default page.)
-  const onOpenSettings = useCallback((agent?: unknown) => setSettingsOpen(agent === 'claude' || agent === 'codex' || agent === 'cursor' ? agent : 'default'), []);
+  const onOpenSettings = useCallback((agent?: unknown) => setSettingsOpen(agent === 'claude' || agent === 'codex' ? agent : 'default'), []);
   const onOpenPlugins = useCallback(() => setSettingsOpen('plugins'), []);
 
   // ---- keyboard: the shell's part (shortcuts.ts workspaceKeyDefs, docs/LOCAL_IDE.md 단축키) ----
@@ -874,7 +874,7 @@ function Shell() {
   const animCardLife = useExit(Boolean(useTipNotice('bg-anim', [['bganim', animTip && settings.tips && !settings.animateInBackground]])));
   const animCard = <BgAnimTip closing={animCardLife.closing} onOpenSettings={() => { setAnimTip(false); setSettingsOpen('default'); }} onDone={() => setAnimTip(false)} />;
   const animTipCard = animCardLife.mounted && <>{<Spotlight target='button[aria-label="설정"]' closing={animCardLife.closing} />}{createPortal(animCard, document.body)}</>;
-  const settingsModal = settingsOpen && <Suspense fallback={null}><SettingsModal key={`${settingsOpen}:${settingsAt ?? ''}`} initialSection={settingsAt ? settingsAt : settingsOpen === 'plugins' ? 'plugins' : settingsOpen === 'default' ? undefined : 'ai'} initialAiTab={settingsOpen === 'claude' || settingsOpen === 'codex' || settingsOpen === 'cursor' ? settingsOpen : undefined} settings={settings} onChange={setSettings} onClose={() => { setSettingsOpen(false); setSettingsAt(undefined); }} /></Suspense>;
+  const settingsModal = settingsOpen && <Suspense fallback={null}><SettingsModal key={`${settingsOpen}:${settingsAt ?? ''}`} initialSection={settingsAt ? settingsAt : settingsOpen === 'plugins' ? 'plugins' : settingsOpen === 'default' ? undefined : 'ai'} initialAiTab={settingsOpen === 'claude' || settingsOpen === 'codex' ? settingsOpen : undefined} settings={settings} onChange={setSettings} onClose={() => { setSettingsOpen(false); setSettingsAt(undefined); }} /></Suspense>;
   const keyGuideModal = keyGuideOpen && <KeyGuide settings={settings} onClose={() => setKeyGuideOpen(false)} onSettings={() => { setKeyGuideOpen(false); openSettingsSection('keys'); }} />;
   // "다른 PC에 접속" is the desktop app's: a phone's window and a plain browser have no `adeDesktop.remote`.
   const canRemotePc = !isRemote && Boolean(remoteBridge());

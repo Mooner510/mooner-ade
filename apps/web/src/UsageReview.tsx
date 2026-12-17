@@ -6,7 +6,7 @@ import { StatTile, UsageAssessment, type UsageReport } from './UsageStats';
 import { activityBuckets, dayStamp, reviewRange, type ReviewPreset } from './usage-review-model';
 import { syncUsageLedger } from './usage-sync';
 
-type Provider = 'claude' | 'codex' | 'cursor';
+type Provider = 'claude' | 'codex' | 'grok';
 type SessionRow = { projectId: string; chatId: string; deviceId: string; title: string; provider: Provider; model: string; turns: number; weight: number; costUsd: number | null; lastAt: number; projectLabel: string };
 type TokenTotals = { input: number; output: number; cacheRead: number; cacheCreate: number };
 type SessionReview = {
@@ -28,8 +28,8 @@ type ReviewData = {
 const presets: { value: ReviewPreset; label: string }[] = [
   { value: '7', label: '최근 7일' }, { value: '30', label: '최근 30일' }, { value: 'this', label: '이번 주' }, { value: 'last', label: '지난 주' }, { value: 'all', label: '전체 기간' }, { value: 'custom', label: '직접 지정' }
 ];
-const providerNames = { claude: 'Claude Code', codex: 'Codex', cursor: 'Cursor' };
-const providers = ['claude', 'codex', 'cursor'] as const;
+const providerNames: Record<string, string> = { claude: 'Claude Code', codex: 'Codex', grok: 'Grok Build' };
+const providers = ['claude', 'codex', 'grok'] as const;
 const num = (value: number) => Math.round(value).toLocaleString('ko-KR');
 const axisNum = (value: number) => value >= 10000 ? `${(value / 10000).toFixed(value >= 100000 ? 0 : 1)}만` : num(value);
 const usd = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' });

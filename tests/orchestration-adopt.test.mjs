@@ -45,9 +45,9 @@ test('handing a chat over makes an orchestrator for its project, the chat and th
   const again = await r.route('orch/promote', { projectId: project.id, chatId: 'chat-2', orchId: done.orchId });
   assert.deepEqual([again.made, again.orchId, (await r.store.ledger(done.orchId)).runners.length], [false, done.orchId, 3]);
   await assert.rejects(r.route('orch/promote', { projectId: project.id, chatId: 'chat-2', orchId: done.orchId }), { code: 'INVALID_INPUT' }, 'a runner already');
-  const cursor = r.fakeChat(project, 'chat-c', { agent: 'cursor' });
-  await assert.rejects(r.route('orch/promote', { projectId: project.id, chatId: 'chat-c' }), { code: 'INVALID_INPUT' }, 'a Cursor chat takes no role yet');
-  assert.equal(cursor.role(), '');
+  const grok = r.fakeChat(project, 'chat-c', { agent: 'grok' });
+  await assert.rejects(r.route('orch/promote', { projectId: project.id, chatId: 'chat-c' }), { code: 'INVALID_INPUT' }, 'a Grok Build chat takes no role yet');
+  assert.equal(grok.role(), '');
 });
 
 test('a chat at rest that answered its request goes on the board as a done task, quietly; one asking or at work stays open', async t => {

@@ -129,11 +129,11 @@ test('the system prompt: bus rules with the chat\'s own tag, and a role\'s job o
   const withBlocks = chatPrompt(true, true, 'claude', true, true, true, 'abcDEF123_-x', 'orchestrator');
   assert.doesNotMatch(withBlocks, /^# UI blocks|^# File paths/m);
   assert.match(chatPrompt(true, true, 'claude', true, true, true, 'abcDEF123_-x'), /^# File paths/m, 'an ordinary chat keeps them');
-  // Cursor and Grok Build read the same rules with each message (chat.js cursorInstructions): a runner of theirs gets the runner prompt and the bus rules.
+  // Grok Build reads the same rules with each message (chat.js acpInstructions): a runner of its own gets the runner prompt and the bus rules.
   const acpRunner = chatPrompt(true, true, 'grok', true, true, false, 'abcDEF123_-x', 'runner');
   assert.ok(acpRunner.includes(RUNNER_PROMPT) && acpRunner.includes(busPrompt('abcDEF123_-x')));
-  // Grok Build replaces Cursor Agent: the orchestrator takes cursor only when the user names it, and never writes the effort into a model name.
-  assert.match(ORCHESTRATOR_PROMPT, /cursor \(Cursor Agent\) is legacy[^\n]*only when the user names Cursor/);
+  // Cursor is retired: the orchestrator is not told of it, and never writes the effort into a model name.
+  assert.doesNotMatch(ORCHESTRATOR_PROMPT, /cursor/i);
   assert.match(ORCHESTRATOR_PROMPT, /Effort is the effort level for every agent[^\n]*never part of the model name/);
   // A report is opened, not retold (seen: 15 to 25 lines of bullets for each report).
   assert.match(ORCHESTRATOR_PROMPT, /When a runner reports, answer in one to three lines/);

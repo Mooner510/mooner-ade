@@ -39,6 +39,6 @@ export function useChatCtx({ hub, projectId, root = '', settings, onSettingsChan
     settings, root, projectId,
     onState: (id, next) => { if (statuses.current.get(id) !== next.status) { statuses.current.set(id, next.status); status.current?.(id, next.status); } },
     onTitle: () => {}, onClose: () => {}, onOpenSettings, onSettingsChange, pick, fail: report,
-    branchChat: async () => {}, toTerminal: () => {}, isOpen: () => false, resumeChat: async () => {}, importCliChat: async () => {}, switchAgent: async () => false
+    branchChat: async () => {}, toTerminal: () => {}, isOpen: () => false, resumeChat: async () => {}, importCliChat: async () => {}, switchAgent: async () => false, newChat: () => {}
   }), [projectId, root, settings, onOpenSettings, onSettingsChange, pick, report]);
 }
