@@ -2224,6 +2224,8 @@ dialog.closing[open]::backdrop { animation: fade-out .14s cubic-bezier(.4, 0, 1,
 .chat-q-text small { color: var(--muted); font-size: 12px; }
 .chat-q-option > .chat-q-input, .chat-q-option > .chat-q-input:focus { flex: 1; min-width: 0; padding: 0; border: 0; outline: 0; border-radius: 0; background: transparent; color: var(--fg); font: inherit; }
 .chat-q-input::placeholder { color: var(--muted); }
+/* The own answer: a text area that grows with its text (one line to start) up to 220px, then scrolls; Enter and Shift+Enter make a new line. */
+textarea.chat-q-input { display: block; resize: none; field-sizing: content; min-height: 1.45em; max-height: 220px; overflow-y: auto; line-height: 1.45; overflow-wrap: anywhere; }
 /* Several questions: tabs over the card, one question at a time (answered ones ticked); the shown one slides in a little. */
 .chat-q-tabs { display: flex; gap: 2px; padding: 0 10px; margin-bottom: 10px; border-bottom: 1px solid var(--border); overflow-x: auto; scrollbar-width: none; }
 .chat-q-tabs button { display: inline-flex; align-items: center; gap: 6px; padding: 7px 10px 8px; border: 0; border-bottom: 2px solid transparent; border-radius: 0; margin-bottom: -1px; color: var(--muted); font-size: 12.5px; white-space: nowrap; background: none; transition: color .15s ease, border-color .15s ease; }
@@ -2239,6 +2241,7 @@ dialog.closing[open]::backdrop { animation: fade-out .14s cubic-bezier(.4, 0, 1,
 .chat-q-hint { margin-right: auto; color: var(--muted); font-size: 11.5px; font-variant-numeric: tabular-nums; }
 .chat-q-readonly { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; padding: 2px 2px 0; overflow-wrap: anywhere; }
 .chat-q-readonly p { margin: 0 0 4px; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+.chat-q-readonly li { white-space: pre-wrap; } /* an answer of several lines keeps them */
 .chat-q-readonly ul { margin: 0; padding-left: 18px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; }
 /* An option is two lines, as in the live question: the label, then its description under it (never side by side, which squeezed the label into a narrow column). */
 .chat-q-readonly li > b, .chat-q-readonly li > small { display: block; margin-left: 0; }
@@ -2449,6 +2452,14 @@ dialog.image-gallery { --image-gutter: clamp(54px, 9vw, 76px); }
 .ba-modes { display: inline-flex; gap: 2px; flex: none; margin-left: auto; padding: 0; border-radius: 7px; background: var(--input); }
 .ba-modes button { padding: 0 9px; border: 0; border-radius: 6px; color: var(--muted); font-size: 11.5px; line-height: 20px; }
 .ba-modes button[aria-pressed=true] { color: var(--fg); background: var(--selected); }
+.ba-zoom { display: inline-grid; place-items: center; flex: none; width: 24px; height: 22px; padding: 0; border: 0; border-radius: 6px; color: var(--muted); background: transparent; cursor: zoom-in; }
+.ba-zoom:hover, .ba-zoom:focus-visible { color: var(--fg); background: var(--hover); }
+.ba-head > .ba-modes ~ .ba-zoom, .ba-head > .ba-modes ~ .icon-btn { margin-left: 2px; }
+/* The pair, large: a window of its own (the zoom icon), in the mode it was in; the images use what the screen has. */
+dialog.compare-modal { width: min(96vw, 1600px); max-width: none; max-height: 96dvh; padding: 12px; overflow: auto; border: 1px solid var(--border-strong); border-radius: 12px; background: var(--surface); color: var(--fg); }
+dialog.compare-modal .ba { padding: 0; border: 0; background: transparent; }
+dialog.compare-modal .ba-stage { --h: min(82dvh, 1000px); }
+dialog.compare-modal .ba-side .ba-img { max-height: 80dvh; width: auto; max-width: 100%; cursor: default; }
 .ba-sides { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
 @container (max-width: 460px) { .ba-sides { grid-template-columns: minmax(0, 1fr); } }
 .ba-side { display: grid; align-content: start; justify-items: start; gap: 6px; min-width: 0; margin: 0; }
@@ -2577,7 +2588,8 @@ dialog.mermaid-modal[open] { display: flex; flex-direction: column; }
 .ui-native:checked + .ui-dot { border-color: var(--accent); background: var(--accent); box-shadow: inset 0 0 0 3px var(--input); }
 .ui-native:focus-visible + .ui-mark { border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 22%, transparent); }
 .ui-field input:not([type=checkbox]):not([type=radio]):not([type=range]), .ui-field textarea, .ui-field select { width: 100%; color: var(--fg); }
-.ui-field textarea { resize: vertical; }
+/* The text area is not draggable: it grows with what is written (like the chat's own box) up to 220px, then it scrolls. */
+.ui-field textarea { resize: none; field-sizing: content; min-height: 3.3em; max-height: 220px; overflow-y: auto; line-height: 1.5; }
 .ui-opts { display: flex; flex-wrap: wrap; gap: 0 18px; } .ui-opts .ui-choice { margin: 0 -8px; max-width: 100%; } /* a long option wraps inside the row instead of running past the form edge */
 .ui-range { display: flex; align-items: center; gap: 12px; color: var(--fg); }
 .ui-range input { flex: 1; min-width: 0; height: 18px; padding: 0; margin: 0; border: 0; background: none; -webkit-appearance: none; appearance: none; cursor: pointer; }

@@ -4,6 +4,7 @@ import { useHeightMorph } from './Collapse';
 import { askedAnswers, emptyPick, pickOption, pickOther, questionAnswers, questionsAnswered, type ChatQuestion, type QuestionPick } from './chat-model';
 import { CardKey, useCardBinding, type CardKeyBinding } from './ChatKeys';
 import { noKeyboard } from './mobile';
+import { afterInput, isSendKey } from './send-key';
 
 // An entrance that must not replay when a hidden tab is shown again. display:none cancels the animation, so without this
 // the card would fade up from opacity 0 on every return. Once it has played (or was cancelled by hiding), it stays put.
@@ -49,10 +50,13 @@ export function QuestionCard({ questions, title = '질문', submitting = false, 
   const submit = () => { if (ready && !submitting) onAnswer(true, false, answers); };
   // The pane's keys: the primary button (보내기, or 다음 while questions are open), Esc stops, Tab from nowhere lands on the question.
   useCardBinding(keys, { allow: () => { if (tabs && !ready) go(nextOpen); else submit(); }, deny: onInterrupt, focus: () => (card.current?.querySelector<HTMLElement>('fieldset input') ?? card.current?.querySelector<HTMLElement>('button'))?.focus() });
+  // The primary button's action (보내기, or 다음 while questions are open): Ctrl/Cmd+Enter does what the button does, also while the last syllable is composed.
+  const primary = () => { if (tabs && !ready) go(nextOpen); else submit(); };
+  const latestPrimary = useRef(primary); latestPrimary.current = primary;
   return <div ref={card} className="chat-question" {...played} data-keys-target={keys && order ? '' : undefined} role="group" aria-label={`에이전트의 ${title}`} onKeyDown={event => {
+    if (isSendKey(event)) { event.preventDefault(); if (!event.repeat) afterInput(() => latestPrimary.current()); return; }
     if (event.nativeEvent.isComposing) return;
-    if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) { event.preventDefault(); submit(); }
-    else if (event.key === 'Escape' && onInterrupt) { event.preventDefault(); event.stopPropagation(); onInterrupt(); }
+    if (event.key === 'Escape' && onInterrupt) { event.preventDefault(); event.stopPropagation(); onInterrupt(); }
   }}>
     <header><span className="icon material-symbols-outlined" style={{ fontSize: 16 }} aria-hidden="true">help</span><strong>{title}</strong>
       <span>{questions.length > 1 ? `${questions.length}개 질문에 답해 주세요` : '답변을 기다리고 있어요'}</span>{order && <span className="chat-card-order">{order}</span>}</header>
@@ -77,9 +81,13 @@ export function QuestionCard({ questions, title = '질문', submitting = false, 
           })}
           {(question.allowOther || !hasOptions) && <label className={`chat-q-option other${typing && pick.other ? ' on' : ''}`}>
             {hasOptions && <><input type={kind} name={name} checked={typing} aria-label="직접 입력" onChange={() => update(question, pickOther(question, pick, typing && question.allowMultiple ? null : ''))} /><span className="chat-q-mark" aria-hidden="true"><Tick size={10} /></span></>}
-            <input className="chat-q-input" type={question.secret ? 'password' : 'text'} aria-label={hasOptions ? `${question.prompt} — 직접 입력` : question.prompt}
-              placeholder={hasOptions ? '직접 입력…' : '답변을 입력하세요'} value={pick.other ?? ''} autoComplete="off"
-              onFocus={() => { if (!typing) update(question, pickOther(question, pick, '')); }} onChange={event => update(question, pickOther(question, pick, event.target.value))} />
+            {/* The own answer is a text area that grows with what is written (to a limit, then it scrolls): Enter and Shift+Enter both start a new line, Ctrl/Cmd+Enter sends.
+                A secret stays a one-line password field. */}
+            {question.secret
+              ? <input className="chat-q-input" type="password" aria-label={hasOptions ? `${question.prompt} — 직접 입력` : question.prompt} placeholder={hasOptions ? '직접 입력…' : '답변을 입력하세요'} value={pick.other ?? ''} autoComplete="off"
+                onFocus={() => { if (!typing) update(question, pickOther(question, pick, '')); }} onChange={event => update(question, pickOther(question, pick, event.target.value))} />
+              : <textarea className="chat-q-input" rows={1} aria-label={hasOptions ? `${question.prompt} — 직접 입력` : question.prompt} placeholder={hasOptions ? '직접 입력…' : '답변을 입력하세요'} value={pick.other ?? ''} autoComplete="off"
+                onFocus={() => { if (!typing) update(question, pickOther(question, pick, '')); }} onChange={event => update(question, pickOther(question, pick, event.target.value))} />}
           </label>}
         </div>
       </fieldset>;
