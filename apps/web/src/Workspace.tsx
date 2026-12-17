@@ -174,7 +174,7 @@ const UsageStat = memo(function UsageStat({ provider, colors, projectId, active,
       {credit && <span className={`usage-window ${colors && credit.percent !== null ? 'graded' : ''}`} style={colors && credit.percent !== null ? hue(credit.percent) : undefined}><small>크레딧</small>{credit.percent !== null ? `${credit.percent}%` : money(credit.used, credit.currency)}{credit.percent !== null && <i style={{ width: `${credit.percent}%` }} />}</span>}
     </button>
     <div id={panel} popover="auto" className="usage-detail" role="dialog" aria-label={`${usageNames[provider]} 사용량`} onToggle={placeAbove}>
-      <header><Icon name={provider} size={14} /><strong>{who.chip || `${usageNames[provider]} 사용량`}</strong>{usage.plan && <span className="plan">{usage.plan}</span>}
+      <header><Icon name={provider} size={14} /><div className="usage-title"><strong>{who.chip || `${usageNames[provider]} 사용량`}</strong>{usage.plan && <span className="plan">{usage.plan}</span>}</div>
         <button className="icon-btn" aria-label="새로고침" aria-busy={loading} onClick={() => void load(true)}><Icon name="refresh" size={13} /></button></header>
       {allWindows.length > 0 && <UsageRows windows={allWindows} colors={colors} />}
       {detailCredit && <CreditRow credit={detailCredit} colors={colors} />}

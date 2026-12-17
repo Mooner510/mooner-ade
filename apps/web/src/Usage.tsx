@@ -123,15 +123,47 @@ export function useUsage(provider: Usage['provider'], projectId: string, active:
   return { usage: result.usage, loading, load };
 }
 
-// One bar per limit window: label, reset time, percent.
+// Length of each limit window, to place "now" on its bar. A window without a known length (Cursor pools, odd Codex windows) has no marker.
+const HOUR = 3600_000, WINDOW_MS: Record<string, number> = { session: 5 * HOUR, weekly: 7 * 24 * HOUR, fable: 7 * 24 * HOUR, daily: 24 * HOUR };
+const windowLength = (item: UsageWindow) => {
+  if (item.key !== 'monthly' || !item.resetsAt) return WINDOW_MS[item.key];
+  const end = new Date(item.resetsAt), start = new Date(end);
+  start.setMonth(start.getMonth() - 1);
+  return end.getTime() - start.getTime();
+};
+/** Share (0-100) of the window that has passed, or null when it cannot be told. */
+export function elapsedPercent(item: UsageWindow, now = Date.now()) {
+  const length = windowLength(item);
+  if (!length || !item.resetsAt || item.resetsAt <= now) return null;
+  return Math.min(100, Math.max(0, (1 - (item.resetsAt - now) / length) * 100));
+}
+
+/** Usage against the time line, in percentage points (ahead = usage - elapsed): 여유 (usage up to 10%, or 4 under the line or more),
+ *  주의 (from 4 under to 8 over), 경고 (8 to 15 over), 위험 (more than 15 over). */
+export function paceLevel(percent: number, elapsed: number) {
+  const ahead = percent - elapsed;
+  if (percent <= 10 || ahead <= -4) return { id: 'ok', label: '여유' } as const;
+  if (ahead <= 8) return { id: 'warn', label: '주의' } as const;
+  if (ahead <= 15) return { id: 'alert', label: '경고' } as const;
+  return { id: 'danger', label: '위험' } as const;
+}
+
+// One bar per limit window: label, pace badge, reset time, percent. The white line on the bar is how much of the window's time has passed;
+// the badge says how far usage is ahead of it (see paceLevel).
 export function UsageRows({ windows, colors }: { windows: UsageWindow[]; colors: boolean }) {
   if (!windows.length) return <p className="usage-note">표시할 한도 정보가 없습니다.</p>;
-  return <>{windows.map(item => <div key={item.key} className="usage-row">
-    <div><span>{item.label}</span><b className={colors ? 'graded' : ''} style={colors ? usageHueStyle(item.percent) : undefined}>{item.percent}%</b></div>
-    <progress className={colors ? 'graded' : ''} style={colors ? usageHueStyle(item.percent) : undefined} value={item.percent} max={100} aria-label={`${item.label} 사용률`} />
-    {item.resetsAt && <small>{untilReset(item.resetsAt)} 후 초기화, {new Date(item.resetsAt).toLocaleString('ko-KR', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false })}</small>}
-    {item.share !== undefined && <small>주간 한도의 {item.share}%까지 쓸 수 있음</small>}
-  </div>)}</>;
+  return <>{windows.map(item => {
+    const elapsed = elapsedPercent(item), pace = elapsed === null ? null : paceLevel(item.percent, elapsed);
+    return <div key={item.key} className="usage-row">
+      <div><span className="usage-row-name">{item.label}{elapsed !== null && pace && <em className={`usage-pace-badge ${pace.id}`} title={`기간 ${Math.round(elapsed)}% 경과, 사용량 ${item.percent}%`}>{pace.label}</em>}</span><b className={colors ? 'graded' : ''} style={colors ? usageHueStyle(item.percent) : undefined}>{item.percent}%</b></div>
+      <span className="usage-bar">
+        <progress className={colors ? 'graded' : ''} style={colors ? usageHueStyle(item.percent) : undefined} value={item.percent} max={100} aria-label={`${item.label} 사용률`} />
+        {elapsed !== null && <i className="usage-pace" style={{ left: `${elapsed}%` }} aria-hidden="true" />}
+      </span>
+      {item.resetsAt && <small>{untilReset(item.resetsAt)} 후 초기화, {new Date(item.resetsAt).toLocaleString('ko-KR', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false })}</small>}
+      {item.share !== undefined && <small>주간 한도의 {item.share}%까지 쓸 수 있음</small>}
+    </div>;
+  })}</>;
 }
 
 export function CreditRow({ credit, colors }: { credit: UsageCredit; colors: boolean }) {
