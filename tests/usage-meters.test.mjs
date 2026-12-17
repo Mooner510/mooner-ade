@@ -8,7 +8,7 @@ test('status-bar meters keep only the windows the user left on', () => {
   ];
   assert.deepEqual(barWindows(windows, defaultUsageMeters.claude, true).map(item => item.key), ['session', 'weekly', 'fable']);
   assert.deepEqual(barWindows(windows, defaultUsageMeters.claude, false).map(item => item.key), ['weekly', 'fable']);
-  assert.deepEqual(usageMetersOf('cursor', { cursor: ['total', 'nope', 'grok'] }), ['total', 'grok']);
+  assert.deepEqual(usageMetersOf('grok', { grok: ['daily', 'nope', 'period'] }), ['daily', 'period']);
   assert.deepEqual(usageMetersOf('claude', { claude: ['weekly', 'weekly-opus', 'weekly-sonnet', 'fable'] }), ['weekly', 'fable']);
   assert.deepEqual(barWindows(windows, [], true), []);
 });
@@ -34,7 +34,7 @@ test('the headline number is the account-wide reading: a model-scoped Fable wind
   assert.equal(headlinePercent(windows, true, [95]), 95);
   assert.equal(headlinePercent([{ key: 'fable', percent: 99 }], true), 99);
   assert.equal(headlinePercent([], true, [null]), null);
-  // Codex and Cursor go through the same helper and keep their highest window.
+  // Codex goes through the same helper and keep their highest window.
   assert.equal(headlinePercent([{ key: 'session', percent: 12 }, { key: 'weekly', percent: 34 }], true, [20]), 34);
-  assert.equal(headlinePercent([{ key: 'auto', percent: 10 }, { key: 'api', percent: 5 }, { key: 'total', percent: 61 }], true), 61);
+  assert.equal(headlinePercent([{ key: 'daily', percent: 10 }, { key: 'weekly', percent: 5 }, { key: 'monthly', percent: 61 }], true), 61);
 });

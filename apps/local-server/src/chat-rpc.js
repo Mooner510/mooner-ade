@@ -1,17 +1,17 @@
 import { fault } from './files.js';
-import { cursorMcp, isTrusted } from './mcp-trust.js';
+import { acpMcp, isTrusted } from './mcp-trust.js';
 import { randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { cleanChatTitle } from './chat-title.js';
-import { cursorMessageText, cursorPromptText } from './chat-prompt.js';
-import { mergeCursorCommands } from './slash-commands.js';
+import { acpPromptText } from './chat-prompt.js';
+import { mergeAcpCommands } from './slash-commands.js';
 import { askMcpTitle, askMcpTools, mcpHttpHeaders, mcpHttpServer } from './terminal-sessions.js';
 
 const mcpFilter = fileURLToPath(new URL('./mcp-filter.js', import.meta.url));
 // ACP session/new takes a whole server. A server with tools turned off is started through mcp-filter.js, which hides those names.
-// A server that answers over HTTP on this PC is given as a URL when cursor-agent says it takes HTTP servers (`canHttp`); the tools turned off go in a header the
+// A server that answers over HTTP on this PC is given as a URL when the agent says it takes HTTP servers (`canHttp`); the tools turned off go in a header the
 // endpoint filters by. Everything else starts as a command, through the stdio filter when tools are hidden.
-export function cursorMcpServers(servers, canHttp = false) {
+export function acpMcpServers(servers, canHttp = false) {
   return servers.map(server => {
     if (canHttp && mcpHttpServer(server)) return { type: 'http', name: server.name, url: server.http.url, headers: Object.entries(mcpHttpHeaders(server)).map(([name, value]) => ({ name, value })) };
     const env = Object.entries(server.env ?? {}).map(([name, value]) => ({ name, value: String(value) }));
@@ -21,43 +21,34 @@ export function cursorMcpServers(servers, canHttp = false) {
 }
 const finiteCount = value => Number.isFinite(value) && value >= 0 ? value : null;
 
-export const chatAgents = ['claude', 'codex', 'cursor', 'grok'];
-// Cursor and Grok Build are both driven over ACP by the same client code below; what differs is the launch command, the auth method and the id of the default mode.
-export const isAcpAgent = agent => agent === 'cursor' || agent === 'grok';
+export const chatAgents = ['claude', 'codex', 'grok'];
+// Cursor is no longer supported: its stored chats open for reading only (chat.js `retired`), and nothing can start with it.
+export const retiredAgents = ['cursor'];
+export const isRetiredAgent = agent => retiredAgents.includes(agent);
+// Grok Build is driven over ACP by the client code below (it also speaks Cursor's ACP extensions: cursor/ask_question, cursor/create_plan).
+export const isAcpAgent = agent => agent === 'grok';
 export function chatCapabilities(agent) {
-  const cursor = isAcpAgent(agent), name = agent === 'grok' ? 'Grok Build' : 'Cursor';
-  return { images: true, steer: !cursor || agent === 'grok', cancelSteer: agent === 'claude', branch: !cursor, rewind: !cursor, worktree: true, addDirs: !cursor,
-    terminal: true, terminalToChat: true, cost: agent === 'claude', tokens: !cursor || agent === 'grok', context: true,
-    permissionModes: cursor ? ['default', 'ask', 'plan'] : ['default', 'acceptEdits', 'plan', 'auto', 'bypassPermissions'],
+  // A chat of a retired agent can only be read: nothing is on offer, and `retired` tells the page to show the notice instead of the composer.
+  if (isRetiredAgent(agent)) return { retired: true, images: false, steer: false, cancelSteer: false, branch: false, rewind: false, worktree: false, addDirs: false, terminal: false, terminalToChat: false, cost: false, tokens: false, context: false,
+    permissionModes: ['default'], planFlow: false, sandboxes: [], runEverything: false, efforts: [], catalog: [], configOptions: [], limitations: {} };
+  const acp = isAcpAgent(agent), name = 'Grok Build';
+  return { images: true, steer: true, cancelSteer: agent === 'claude', branch: !acp, rewind: !acp, worktree: true, addDirs: !acp,
+    terminal: true, terminalToChat: true, cost: agent === 'claude', tokens: true, context: true,
+    permissionModes: acp ? ['default', 'ask', 'plan'] : ['default', 'acceptEdits', 'plan', 'auto', 'bypassPermissions'],
     planFlow: agent !== 'codex',
-    sandboxes: agent === 'codex' ? SANDBOXES : agent === 'cursor' ? CURSOR_SANDBOXES : [], runEverything: cursor, efforts: agent === 'claude' ? ['low', 'medium', 'high', 'xhigh', 'max'] : [], catalog: [], configOptions: [],
+    sandboxes: agent === 'codex' ? SANDBOXES : [], runEverything: acp, efforts: agent === 'claude' ? ['low', 'medium', 'high', 'xhigh', 'max'] : [], catalog: [], configOptions: [],
     limitations: { branch: '완료된 응답의 분기 기록을 저장한 뒤 사용할 수 있습니다.', rewind: '완료된 응답의 복원 기록을 저장한 뒤 사용할 수 있습니다.',
-      steer: `${name} ACP는 실행 중 추가 지시를 제공하지 않습니다. 응답 후 순서대로 전송합니다.`, cancelSteer: 'CLI가 받은 지시는 개별 취소할 수 없습니다.',
+      cancelSteer: 'CLI가 받은 지시는 개별 취소할 수 없습니다.',
       addDirs: `${name} ACP는 추가 작업 폴더를 제공하지 않습니다.`, terminalToChat: '세션과 완전한 대기 상태를 확인할 수 없어 전환할 수 없습니다.' } };
 }
 
 const usage = value => ({ input: Math.max(0, (value?.inputTokens ?? 0) - (value?.cachedInputTokens ?? 0) - (value?.cacheWriteInputTokens ?? 0)), output: value?.outputTokens ?? 0,
   cacheRead: value?.cachedInputTokens ?? 0, cacheCreate: value?.cacheWriteInputTokens ?? 0 });
 const contextWindowOf = value => { const match = /^(\d+(?:\.\d+)?)([km])$/i.exec(String(value ?? '').trim()); return match ? Number(match[1]) * (match[2].toLowerCase() === 'm' ? 1_000_000 : 1_000) : 0; };
-const cursorContextWindow = (options = []) => contextWindowOf(options.find(option => option.id === 'context')?.currentValue);
 const agentTitle = value => { const text = cleanChatTitle(value); return text ? { kind: 'title', source: 'agent', text } : null; };
-// `--sandbox enabled|disabled` is a Cursor launch switch (not an ACP mode). "Run Everything" is not passed as `--force`: this client accepts Cursor's
-// permission requests itself, so it can be switched at any time.
-export const CURSOR_SANDBOXES = ['enabled', 'disabled'];
 const modeOf = (mode, agent) => mode === 'default' && agent !== 'grok' ? 'agent' : mode;
-// cursor-agent appends this and ends the turn (stopReason end_turn) when the backend drops the stream.
-// `[unavailable] HTTP 503` is the server form; `Stream ended without turnEnded — connection likely dropped mid-stream` is the client form when the stream closes before turnEnded. The useful answer is whatever came before it.
-export const CURSOR_TRANSPORT_DROP = /(?:^|\n{1,2})Error: RetriableError: ([^\n]*)\s*$/;
-export const CURSOR_TRANSPORT_RESUME = '연결이 잠깐 끊겼습니다. 끊긴 지점부터 이어서 진행하고, 이미 끝낸 작업은 반복하지 마세요.';
-const CURSOR_TRANSPORT_HINT = /(?:\[unavailable\]|HTTP\s*503|ENOTFOUND|ECONNRESET|ETIMEDOUT|EAI_AGAIN|turnEnded|connection likely dropped)/i;
-const MAX_CURSOR_TRANSPORT_RESUMES = 48;
-const defaultTransportResumeDelay = n => Math.min(30_000, 500 * 2 ** Math.min(Math.max(0, n - 1), 6));
-export function isCursorTransportMessage(message) {
-  const text = String(message ?? '');
-  return /RetriableError:/.test(text) && (CURSOR_TRANSPORT_HINT.test(text) || CURSOR_TRANSPORT_DROP.test(text));
-}
-// Cursor sends boolean parameters and select groups. Thinking shares the thought_level category with Effort, so Effort is identified by id.
-export function normalizeCursorOptions(options = []) {
+// ACP sends boolean parameters and select groups. Thinking shares the thought_level category with Effort, so Effort is identified by id.
+export function normalizeAcpOptions(options = []) {
   return options.flatMap(option => {
     if (!option || typeof option !== 'object') return [];
     if (option.type === 'boolean') return [{ id: option.id, name: option.name, description: option.description, category: option.category, type: 'select', currentValue: option.currentValue === true || option.currentValue === 'true' ? 'true' : 'false', options: [{ value: 'false', name: 'Off' }, { value: 'true', name: 'On' }] }];
@@ -65,7 +56,7 @@ export function normalizeCursorOptions(options = []) {
     return [{ ...option, options: option.options.flatMap(item => Array.isArray(item?.options) ? item.options : [item]) }];
   });
 }
-export const cursorEffortOption = (options = []) => options.find(option => /^(effort|reasoning|reasoning_effort)$/i.test(option.id ?? ''));
+export const acpEffortOption = (options = []) => options.find(option => /^(effort|reasoning|reasoning_effort)$/i.test(option.id ?? ''));
 // What a Codex turn runs with. The permission mode picks the approval behaviour, and the sandbox (read-only / workspace-write / danger-full-access, plus
 // network access for workspace-write) is a separate choice: `sandbox` null follows the mode. Plan is always read-only. `auto` asks Codex's own reviewer
 // (approvalsReviewer "auto_review") to decide instead of the user; bypassPermissions never asks.
@@ -121,23 +112,21 @@ export function elicitationContent(params, answers) {
 }
 
 // JSON-RPC transport is shared; the agents retain ownership of authentication, tools and model calls.
-export function createChatProtocol(agent, { write, emit, fail, transportResumeDelay = defaultTransportResumeDelay, trusted = () => [], cursorInstructions } = {}) {
-  let cursorTokens = { input: 0, output: 0, cacheRead: 0, cacheCreate: 0 };
+export function createChatProtocol(agent, { write, emit, fail, trusted = () => [], acpInstructions } = {}) {
+  let acpTokens = { input: 0, output: 0, cacheRead: 0, cacheCreate: 0 };
   // Grok Build names each model's context window in session/new (`_meta.totalContextTokens`); the model in use decides the ring's size.
   const modelWindows = new Map(); let acpModel = null;
   const grokWindow = () => agent === 'grok' ? (modelWindows.get(acpModel) ?? 0) : 0;
   let nextId = 0, sessionId, turnId, startedAt = 0, textSerial = 0, said = false, config, capabilities = chatCapabilities(agent), compacting = false, disposed = false, runEverything = false, autoServers = [];
-  let promptId = null; // Cursor: the session/prompt request whose answer ends the running turn
-  // Cursor and Grok Build answer session/load by replaying the whole conversation as session/update notifications (that is how history is read, cli-conversations.js).
+  let promptId = null; // ACP: the session/prompt request whose answer ends the running turn
+  // Grok Build answers session/load by replaying the whole conversation as session/update notifications (that is how history is read, cli-conversations.js).
   // The chat already holds that history, so while the load is pending those updates are dropped: taken as live output they would stream the old text onto the last reply again.
   let loadingSession = false;
   const REPLAYED_UPDATES = new Set(['user_message_chunk', 'agent_message_chunk', 'agent_thought_chunk', 'tool_call', 'tool_call_update', 'subagent_spawned', 'subagent_state_update']);
-  let cursorPlan = null;
-  // cursor-agent prints `Error: RetriableError: ...` and ends the turn when the backend drops the stream (HTTP 503, DNS blips, or the stream closing before turnEnded). It does not retry (enableAgentRetries stays off). ADE keeps the same user turn open and re-prompts until the link is back.
-  let transportResumes = 0, transportDropped = false, dropDetail = '', transportResumeTimer = null;
+  let acpPlan = null;
   const pending = new Map(), approvals = new Map(), chunks = new Map(), skills = new Map();
   const send = value => write(JSON.stringify({ jsonrpc: '2.0', ...value }) + '\n');
-  // cursor-agent reports a missing session as -32602 "Invalid params"; the useful text is data.message ("Session … not found").
+  // ACP agents report a missing session as -32602 "Invalid params"; the useful text is data.message ("Session … not found").
   const agentFault = error => {
     const detail = typeof error?.data?.message === 'string' ? error.data.message : '';
     const message = typeof error?.message === 'string' && error.message ? error.message : '에이전트 요청이 실패했습니다.';
@@ -152,7 +141,7 @@ export function createChatProtocol(agent, { write, emit, fail, transportResumeDe
   const publishCapabilities = () => emit({ kind: 'capabilities', capabilities });
   const result = (status = 'success', text = '') => {
     if (disposed) return;
-    cursorPlan = null;
+    acpPlan = null;
     for (const id of approvals.keys()) emit({ kind: 'approval', phase: 'cancel', requestId: id });
     approvals.clear(); turnId = null;
     emit({ kind: 'result', status, text, costUsd: null, durationMs: Date.now() - startedAt });
@@ -162,12 +151,12 @@ export function createChatProtocol(agent, { write, emit, fail, transportResumeDe
     const id = String(raw.id); approvals.set(id, raw);
     emit({ kind: 'approval', phase: 'request', requestId: id, tool, input, suggestions: [], ...extra });
   };
-  function cursorModeUpdate(modeId) {
+  function acpModeUpdate(modeId) {
     const permissionMode = modeId === 'agent' ? 'default' : modeId;
     if (config) config.permissionMode = permissionMode;
     emit({ kind: 'settings', permissionMode });
   }
-  function cursorInfo(info) {
+  function acpInfo(info) {
     if (info.models) {
       for (const item of info.models.availableModels ?? []) if (Number.isSafeInteger(item._meta?.totalContextTokens) && item._meta.totalContextTokens > 0) modelWindows.set(item.modelId, item._meta.totalContextTokens);
       capabilities.catalog = (info.models.availableModels ?? []).map(item => ({ id: item.modelId, name: item.name, family: '', window: modelWindows.get(item.modelId) ?? 0, main: true }));
@@ -175,10 +164,10 @@ export function createChatProtocol(agent, { write, emit, fail, transportResumeDe
     }
     if (info.modes) {
       capabilities.permissionModes = (info.modes.availableModes ?? []).map(item => item.id === 'agent' ? 'default' : item.id);
-      if (info.modes.currentModeId) cursorModeUpdate(info.modes.currentModeId);
+      if (info.modes.currentModeId) acpModeUpdate(info.modes.currentModeId);
     }
     if (info.configOptions) {
-      capabilities.configOptions = normalizeCursorOptions(info.configOptions);
+      capabilities.configOptions = normalizeAcpOptions(info.configOptions);
       const model = capabilities.configOptions.find(option => option.id === 'model' || option.category === 'model');
       if (model) {
         capabilities.modelConfigId = model.id;
@@ -186,12 +175,12 @@ export function createChatProtocol(agent, { write, emit, fail, transportResumeDe
         acpModel = model.currentValue;
         emit({ kind: 'session', sessionId, model: model.currentValue });
       }
-      const effort = cursorEffortOption(capabilities.configOptions);
+      const effort = acpEffortOption(capabilities.configOptions);
       capabilities.efforts = effort?.options.map(item => item.value) ?? [];
       capabilities.effortConfigId = effort?.id;
       emit({ kind: 'settings', effort: effort?.currentValue ?? null });
     }
-    const window = cursorContextWindow(capabilities.configOptions) || grokWindow();
+    const window = grokWindow();
     if (window > 0) emit({ kind: 'usage', contextWindow: window });
     publishCapabilities();
   }
@@ -220,29 +209,29 @@ export function createChatProtocol(agent, { write, emit, fail, transportResumeDe
         content: item.aggregatedOutput ?? (typeof item.result === 'string' ? item.result : JSON.stringify(item.result ?? item.error ?? item.changes ?? item.results ?? '완료')) });
     }
   }
-  // Cursor streams a turn's text as one run per stretch between tools: `<turn>-text-<n>` (and `-thinking-<n>`).
+  // An ACP agent streams a turn's text as one run per stretch between tools: `<turn>-text-<n>` (and `-thinking-<n>`).
   // A subagent's text uses its own serial so it is not glued onto the parent turn.
-  const cursorChildren = new Map(); // subagent session id -> { toolUseId, serial }
-  const cursorTextId = (phase, child) => child ? `${child.toolUseId}-${phase}-${child.serial}` : `${turnId}-${phase}-${textSerial}`;
-  function cursorFlush(child) {
+  const acpChildren = new Map(); // subagent session id -> { toolUseId, serial }
+  const acpTextId = (phase, child) => child ? `${child.toolUseId}-${phase}-${child.serial}` : `${turnId}-${phase}-${textSerial}`;
+  function acpFlush(child) {
     let stored = false;
     for (const phase of ['thinking', 'text']) {
-      const id = cursorTextId(phase, child), content = chunks.get(id);
+      const id = acpTextId(phase, child), content = chunks.get(id);
       if (typeof content === 'string' && content.trim()) { message(id, [{ type: phase, text: content }], { ...(phase === 'text' && { uuid: id }), ...(child && { parentToolUseId: child.toolUseId }) }); stored = true; if (phase === 'text' && !child) said = true; }
       chunks.delete(id);
     }
     return stored;
   }
   // Parent text and every subagent's buffered text. A turn can end while a child still holds a chunk.
-  function flushCursorOutput() {
-    let stored = cursorFlush();
+  function flushAcpOutput() {
+    let stored = acpFlush();
     if (stored) textSerial += 1;
-    for (const child of cursorChildren.values()) if (cursorFlush(child)) { child.serial += 1; stored = true; }
+    for (const child of acpChildren.values()) if (acpFlush(child)) { child.serial += 1; stored = true; }
     return stored;
   }
-  const cursorTaskStatus = state => state === 'completed' ? 'completed' : state === 'failed' ? 'failed' : 'stopped';
-  const cursorSubagentDone = state => /^(completed|failed|cancelled|canceled|stopped|error)$/i.test(String(state ?? ''));
-  function cursorToolShape(item) {
+  const acpTaskStatus = state => state === 'completed' ? 'completed' : state === 'failed' ? 'failed' : 'stopped';
+  const acpSubagentDone = state => /^(completed|failed|cancelled|canceled|stopped|error)$/i.test(String(state ?? ''));
+  function acpToolShape(item) {
     const raw = item.rawInput && typeof item.rawInput === 'object' ? item.rawInput : {};
     const task = raw._toolName === 'task' || /^Task:/.test(item.title ?? '');
     const name = item.kind === 'execute' ? 'Bash' : item.kind === 'edit' ? 'Patch' : task ? 'Task' : item.title ?? item.kind ?? 'Tool';
@@ -277,18 +266,15 @@ export function createChatProtocol(agent, { write, emit, fail, transportResumeDe
     if (method !== 'session/update') return;
     const update = params.update ?? {}, type = update.sessionUpdate;
     if (loadingSession && REPLAYED_UPDATES.has(type)) return;
-    if (type === 'user_message_chunk' && (!params.sessionId || params.sessionId === sessionId)) {
-      if ((update.content?.text ?? '').trim() === CURSOR_TRANSPORT_RESUME) return;
-    }
     // Subagent steps arrive on their own session id. Anything else for a session we do not know is not this chat.
-    const child = params.sessionId && params.sessionId !== sessionId ? cursorChildren.get(params.sessionId) : null;
+    const child = params.sessionId && params.sessionId !== sessionId ? acpChildren.get(params.sessionId) : null;
     // Spawn and the terminal state name the child session themselves, so they are accepted before that session is known.
     const subagentNotice = type === 'subagent_spawned' || type === 'subagent_state_update';
     if (params.sessionId && sessionId && params.sessionId !== sessionId && !child && !subagentNotice) return;
     const parent = child ? { parentToolUseId: child.toolUseId } : {};
     if (type === 'subagent_spawned') {
       const toolUseId = update._meta?.cursor?.toolCallId || update.subagentSessionId;
-      if (update.subagentSessionId && toolUseId) cursorChildren.set(update.subagentSessionId, { toolUseId, serial: 0 });
+      if (update.subagentSessionId && toolUseId) acpChildren.set(update.subagentSessionId, { toolUseId, serial: 0 });
       if (!toolUseId) return;
       const description = typeof update.task === 'string' && update.task.trim() ? update.task.trim() : (typeof update.name === 'string' && update.name.trim() ? update.name.trim() : '서브에이전트');
       const agentType = typeof update.name === 'string' && update.name.trim() ? update.name.trim() : 'subagent';
@@ -298,35 +284,26 @@ export function createChatProtocol(agent, { write, emit, fail, transportResumeDe
       return;
     }
     if (type === 'subagent_state_update') {
-      if (!cursorSubagentDone(update.state)) return;
-      const known = cursorChildren.get(update.subagentSessionId);
-      if (known) cursorFlush(known);
+      if (!acpSubagentDone(update.state)) return;
+      const known = acpChildren.get(update.subagentSessionId);
+      if (known) acpFlush(known);
       const toolUseId = known?.toolUseId || update._meta?.cursor?.toolCallId || update.subagentSessionId;
-      if (toolUseId) emit({ kind: 'task', phase: 'end', toolUseId, status: cursorTaskStatus(update.state), report: '' });
+      if (toolUseId) emit({ kind: 'task', phase: 'end', toolUseId, status: acpTaskStatus(update.state), report: '' });
       return;
     }
     if (type === 'agent_message_chunk' || type === 'agent_thought_chunk') {
-      const phase = type === 'agent_thought_chunk' ? 'thinking' : 'text', messageId = cursorTextId(phase, child);
+      const phase = type === 'agent_thought_chunk' ? 'thinking' : 'text', messageId = acpTextId(phase, child);
       const text = update.content?.text ?? '';
       const old = chunks.get(messageId) ?? '';
       const combined = old + text;
-      const drop = !child && phase === 'text' ? combined.match(CURSOR_TRANSPORT_DROP) : null;
-      if (drop) {
-        transportDropped = true; dropDetail = (drop[1] ?? '').trim();
-        const cleaned = combined.replace(CURSOR_TRANSPORT_DROP, '');
-        if (cleaned) chunks.set(messageId, cleaned); else chunks.delete(messageId);
-        const keep = text.slice(0, Math.max(0, cleaned.length - old.length));
-        if (keep) emit({ kind: 'delta', phase, index: 0, messageId, text: keep, ...parent });
-      } else {
-        chunks.set(messageId, combined);
-        emit({ kind: 'delta', phase, index: 0, messageId, text, ...parent });
-      }
+      chunks.set(messageId, combined);
+      emit({ kind: 'delta', phase, index: 0, messageId, text, ...parent });
     } else if (type === 'tool_call' || type === 'tool_call_update') {
       // Text and thoughts said before this tool are stored under the id they streamed with (so the screen keeps the same item) and later text starts a new one.
-      if (child) { if (cursorFlush(child)) child.serial += 1; }
-      else if (cursorFlush()) textSerial += 1;
+      if (child) { if (acpFlush(child)) child.serial += 1; }
+      else if (acpFlush()) textSerial += 1;
       const old = chunks.get(update.toolCallId) ?? {}, item = { ...old, ...update };
-      const shape = cursorToolShape(item);
+      const shape = acpToolShape(item);
       const block = { type: 'tool_use', id: update.toolCallId, name: shape.name, input: shape.input };
       // Updates repeat the call many times over; only a change is stored (status-only updates change nothing that is drawn).
       const shown = JSON.stringify(block);
@@ -339,16 +316,16 @@ export function createChatProtocol(agent, { write, emit, fail, transportResumeDe
       }
       chunks.set(update.toolCallId, { ...item, shown, finished: finished || old.finished });
     } else if (type === 'available_commands_update') {
-      const commands = mergeCursorCommands((update.availableCommands ?? []).flatMap(item => {
+      const commands = mergeAcpCommands((update.availableCommands ?? []).flatMap(item => {
         if (!item || typeof item.name !== 'string') return [];
         const hint = typeof item.input?.hint === 'string' ? item.input.hint : '';
         return [{ name: item.name, description: typeof item.description === 'string' ? item.description : '', ...(hint ? { hint } : {}) }];
       }));
       emit({ kind: 'session', sessionId, slashCommands: commands.map(item => item.name), commands });
     }
-    else if (type === 'config_option_update') cursorInfo({ configOptions: update.configOptions });
+    else if (type === 'config_option_update') acpInfo({ configOptions: update.configOptions });
     else if (type === 'current_model_update') { acpModel = update.currentModelId; emit({ kind: 'session', sessionId, model: update.currentModelId }); if (grokWindow() > 0) emit({ kind: 'usage', contextWindow: grokWindow() }); }
-    else if (type === 'current_mode_update' && !child) cursorModeUpdate(update.currentModeId);
+    else if (type === 'current_mode_update' && !child) acpModeUpdate(update.currentModeId);
     else if (type === 'usage_update') emit({ kind: 'usage', contextTokens: update.used, contextWindow: update.size, contextSource: 'acp',
       ...(update.cost?.currency === 'USD' && Number.isFinite(update.cost.amount) && update.cost.amount >= 0 && { costUsd: update.cost.amount }) });
     else if (type === 'session_info_update') { const event = agentTitle(update.title); if (event) emit(event); }
@@ -371,18 +348,18 @@ export function createChatProtocol(agent, { write, emit, fail, transportResumeDe
     approvals.delete(id); if (announced) emit({ kind: 'approval', phase: 'cancel', requestId: id });
     await send({ id: raw.id, result: response });
   }
-  // A built-in plugin's MCP tool (the agent bus) needs no prompt. Cursor names an MCP tool in the request's title; shell, file and fetch kinds never match.
+  // A built-in plugin's MCP tool (the agent bus) needs no prompt. An ACP agent names an MCP tool in the request's title; shell, file and fetch kinds never match.
   const autoApprovedTool = toolCall => autoServers.length > 0 && [undefined, 'other'].includes(toolCall?.kind) && typeof toolCall?.title === 'string' && autoServers.some(name => toolCall.title.includes(name)) && !askMcpTitle(toolCall.title);
-  // Run Everything: accept once (never "always", so turning it off takes effect on the next request). Newer cursor-agent builds sometimes label the once choice `allow` instead of `allow_once`.
-  const cursorAllowOnceOption = options => {
+  // Run Everything: accept once (never "always", so turning it off takes effect on the next request). Some builds sometimes label the once choice `allow` instead of `allow_once`.
+  const acpAllowOnceOption = options => {
     const list = options ?? [];
     return list.find(o => o.kind === 'allow_once')
       ?? list.find(o => o.kind === 'allow')
       ?? list.find(o => typeof o.kind === 'string' && o.kind.startsWith('allow') && o.kind !== 'allow_always')
       ?? list.find(o => o.kind !== 'reject_once' && o.kind !== 'allow_always');
   };
-  function autoAllowCursor(raw, { required = false } = {}) {
-    const option = cursorAllowOnceOption(raw.params?.options);
+  function autoAllowAcp(raw, { required = false } = {}) {
+    const option = acpAllowOnceOption(raw.params?.options);
     if (!option) {
       if (!required) return false;
       void send({ id: raw.id, error: { code: -32602, message: '허용 선택지가 없습니다.' } });
@@ -391,73 +368,39 @@ export function createChatProtocol(agent, { write, emit, fail, transportResumeDe
     void send({ id: raw.id, result: { outcome: { outcome: 'selected', optionId: option.optionId } } });
     return true;
   }
-  function clearTransportResumeTimer() {
-    if (transportResumeTimer) { clearTimeout(transportResumeTimer); transportResumeTimer = null; }
-  }
-  function cursorPrompt(text, images = []) {
-    // Cursor interprets leading slash commands itself, so send those verbatim.
-    const instructions = /^\s*\/[^\s/]+(?:\s|$)/.test(text) ? undefined : cursorInstructions?.();
+  function acpPrompt(text, images = []) {
+    // The agent interprets leading slash commands itself, so send those verbatim.
+    const instructions = /^\s*\/[^\s/]+(?:\s|$)/.test(text) ? undefined : acpInstructions?.();
     const prompt = [...images.map(image => ({ type: 'image', mimeType: image.mime, data: image.data })),
-      { type: 'text', text: instructions ? cursorPromptText(text, instructions) : text }];
+      { type: 'text', text: instructions ? acpPromptText(text, instructions) : text }];
     promptId = nextId + 1;
     void request('session/prompt', { sessionId, prompt }, 0).then(promptDone, promptFailed);
   }
-  function resumeCursorTurn() {
-    emit({ kind: 'delta', phase: 'reconnecting', active: false });
-    cursorPrompt(CURSOR_TRANSPORT_RESUME);
-  }
-  async function setCursorMode(permissionMode) {
+  async function setAcpMode(permissionMode) {
     const info = await request('session/set_mode', { sessionId, modeId: modeOf(permissionMode, agent) });
     config.permissionMode = permissionMode;
     return info;
   }
-  async function buildCursorPlan(plan) {
+  async function buildAcpPlan(plan) {
     plan.starting = true;
     try {
-      await setCursorMode('default');
+      await setAcpMode('default');
       if (disposed) return;
       emit({ kind: 'session', sessionId, permissionMode: 'default' });
-      if (cursorPlan !== plan) { result('interrupted'); return; }
-      cursorPlan = null;
-      turnId = `cursor-${randomUUID()}`; textSerial = 0; said = false; chunks.clear();
-      emit({ kind: 'delta', phase: 'start', messageId: cursorTextId('text') });
-      cursorPrompt(`사용자가 아래 계획을 승인했습니다. 이 계획대로 구현을 시작하세요.\n\n${plan.text}`);
+      if (acpPlan !== plan) { result('interrupted'); return; }
+      acpPlan = null;
+      turnId = `acp-${randomUUID()}`; textSerial = 0; said = false; chunks.clear();
+      emit({ kind: 'delta', phase: 'start', messageId: acpTextId('text') });
+      acpPrompt(`사용자가 아래 계획을 승인했습니다. 이 계획대로 구현을 시작하세요.\n\n${plan.text}`);
     } catch (error) {
-      if (cursorPlan !== plan) result('interrupted');
-      else result('failed', `Cursor 계획 실행을 시작하지 못했습니다. ${error.message}`);
+      if (acpPlan !== plan) result('interrupted');
+      else result('failed', `계획 실행을 시작하지 못했습니다. ${error.message}`);
     }
-  }
-  function scheduleTransportResume(detail) {
-    clearTransportResumeTimer();
-    if (detail) dropDetail = detail;
-    if (transportResumes >= MAX_CURSOR_TRANSPORT_RESUMES) {
-      emit({ kind: 'delta', phase: 'reconnecting', active: false });
-      result('failed', `Cursor 연결이 잠깐 끊겼습니다 (${dropDetail || 'unavailable'}). 잠시 뒤 같은 내용을 다시 보내면 이어서 진행됩니다.`);
-      return;
-    }
-    transportResumes += 1;
-    emit({ kind: 'delta', phase: 'reconnecting', active: true, detail: dropDetail || detail || 'unavailable' });
-    const delay = transportResumeDelay(transportResumes);
-    if (delay <= 0) resumeCursorTurn();
-    else { transportResumeTimer = setTimeout(() => { transportResumeTimer = null; resumeCursorTurn(); }, delay); transportResumeTimer.unref?.(); }
   }
   function promptDone(response) {
     if (disposed) return;
-    const dropped = agent === 'cursor' && response.stopReason !== 'cancelled' && (transportDropped || CURSOR_TRANSPORT_DROP.test(chunks.get(cursorTextId('text')) ?? ''));
-    const detail = dropDetail || (String(chunks.get(cursorTextId('text')) ?? '').match(CURSOR_TRANSPORT_DROP)?.[1] ?? '').trim();
-    if (dropped) {
-      const id = cursorTextId('text'), content = chunks.get(id);
-      if (typeof content === 'string') {
-        const cleaned = content.replace(CURSOR_TRANSPORT_DROP, '');
-        if (cleaned) chunks.set(id, cleaned); else chunks.delete(id);
-      }
-    }
-    transportDropped = false; dropDetail = '';
     promptId = null;
-    const flushed = flushCursorOutput();
-    if (dropped) { scheduleTransportResume(detail); return; }
-    emit({ kind: 'delta', phase: 'reconnecting', active: false });
-    transportResumes = 0;
+    const flushed = flushAcpOutput();
     const hasOutput = said || flushed || [...chunks.values()].some(value => typeof value === 'object');
     const status = response.stopReason === 'cancelled' ? 'interrupted' : response.stopReason === 'end_turn' && hasOutput ? 'success' : 'failed';
     const u = response.usage;
@@ -465,26 +408,23 @@ export function createChatProtocol(agent, { write, emit, fail, transportResumeDe
     const g = agent === 'grok' ? response._meta : null;
     if (g?.usage && [g.usage.inputTokens, g.usage.outputTokens].every(value => Number.isSafeInteger(value) && value >= 0)) {
       const read = Math.max(0, g.usage.cachedReadTokens ?? 0), write = Math.max(0, g.usage.cacheCreationTokens ?? 0);
-      cursorTokens.input += Math.max(0, g.usage.inputTokens - read - write); cursorTokens.output += g.usage.outputTokens; cursorTokens.cacheRead += read; cursorTokens.cacheCreate += write;
-      emit({ kind: 'usage', tokens: { ...cursorTokens }, ...(Number.isSafeInteger(g.totalTokens) && g.totalTokens > 0 && { contextTokens: g.totalTokens, contextSource: 'acp' }), ...(grokWindow() > 0 && { contextWindow: grokWindow() }) });
+      acpTokens.input += Math.max(0, g.usage.inputTokens - read - write); acpTokens.output += g.usage.outputTokens; acpTokens.cacheRead += read; acpTokens.cacheCreate += write;
+      emit({ kind: 'usage', tokens: { ...acpTokens }, ...(Number.isSafeInteger(g.totalTokens) && g.totalTokens > 0 && { contextTokens: g.totalTokens, contextSource: 'acp' }), ...(grokWindow() > 0 && { contextWindow: grokWindow() }) });
     }
     else if (u && ['inputTokens', 'outputTokens'].every(key => Number.isSafeInteger(u[key]) && u[key] >= 0)
       && ['cachedReadTokens', 'cachedWriteTokens'].every(key => Number.isSafeInteger(u[key] ?? 0) && (u[key] ?? 0) >= 0)) {
       const tokens = { input: u.inputTokens, output: u.outputTokens, cacheRead: u.cachedReadTokens ?? 0, cacheCreate: u.cachedWriteTokens ?? 0 };
-      for (const key of Object.keys(tokens)) cursorTokens[key] += Math.max(0, tokens[key]);
-      emit({ kind: 'usage', tokens: { ...cursorTokens } });
+      for (const key of Object.keys(tokens)) acpTokens[key] += Math.max(0, tokens[key]);
+      emit({ kind: 'usage', tokens: { ...acpTokens } });
     }
-    // The approval only completes Cursor's plan tool. Start implementation after the planning prompt returns.
-    if (cursorPlan && response.stopReason === 'end_turn') { void buildCursorPlan(cursorPlan); return; }
-    result(status, status === 'failed' ? `${hasOutput ? 'Cursor 응답이 완료되지 않았습니다' : 'Cursor가 표시할 응답 없이 종료되었습니다'} (${response.stopReason}). 다시 시도하세요.` : '');
+    // The approval only completes the agent's plan tool. Start implementation after the planning prompt returns.
+    if (acpPlan && response.stopReason === 'end_turn') { void buildAcpPlan(acpPlan); return; }
+    result(status, status === 'failed' ? `${hasOutput ? 'Grok Build 응답이 완료되지 않았습니다' : 'Grok Build가 표시할 응답 없이 종료되었습니다'} (${response.stopReason}). 다시 시도하세요.` : '');
   }
   function promptFailed(error) {
     if (disposed) return;
     promptId = null;
-    const message = error?.message ?? '';
-    const drop = agent === 'cursor' ? message.match(/RetriableError: ([^\n]*)/) : null;
-    if (drop && isCursorTransportMessage(message)) { dropDetail = ''; flushCursorOutput(); scheduleTransportResume((drop[1] ?? '').trim()); return; }
-    result('failed', message); fail?.(error);
+    result('failed', error?.message ?? ''); fail?.(error);
   }
   function serverRequest(raw) {
     const p = raw.params ?? {};
@@ -502,15 +442,15 @@ export function createChatProtocol(agent, { write, emit, fail, transportResumeDe
         if (questions.length) approval(raw, '질문', {}, { questions });
         else void send({ id: raw.id, error: { code: -32602, message: '이 입력 요청은 채팅에서 답할 수 없습니다.' } });
       } else void send({ id: raw.id, error: { code: -32601, message: `Unsupported client request: ${raw.method}` } });
-    } else if (p.sessionId && p.sessionId !== sessionId && !cursorChildren.has(p.sessionId)) void send({ id: raw.id, error: { code: -32602, message: 'Unknown session' } });
-    else if (raw.method === 'session/request_permission' && runEverything) { autoAllowCursor(raw, { required: true }); return; }
-    else if (raw.method === 'session/request_permission' && autoApprovedTool(p.toolCall) && autoAllowCursor(raw)) return;
+    } else if (p.sessionId && p.sessionId !== sessionId && !acpChildren.has(p.sessionId)) void send({ id: raw.id, error: { code: -32602, message: 'Unknown session' } });
+    else if (raw.method === 'session/request_permission' && runEverything) { autoAllowAcp(raw, { required: true }); return; }
+    else if (raw.method === 'session/request_permission' && autoApprovedTool(p.toolCall) && autoAllowAcp(raw)) return;
     // An MCP tool the user trusted in the settings is allowed once per request; every other request waits on the card, which offers to trust an MCP tool.
-    else if (raw.method === 'session/request_permission' && isTrusted(trusted(), cursorMcp(p.toolCall)) && autoAllowCursor(raw)) return;
-    else if (raw.method === 'session/request_permission') approval(raw, p.toolCall?.title ?? '도구 실행', p.toolCall?.rawInput ?? {}, { suggestions: p.options?.some(o => o.kind === 'allow_always') ? ['session'] : [], ...(cursorMcp(p.toolCall) && { mcp: cursorMcp(p.toolCall) }) });
+    else if (raw.method === 'session/request_permission' && isTrusted(trusted(), acpMcp(p.toolCall)) && autoAllowAcp(raw)) return;
+    else if (raw.method === 'session/request_permission') approval(raw, p.toolCall?.title ?? '도구 실행', p.toolCall?.rawInput ?? {}, { suggestions: p.options?.some(o => o.kind === 'allow_always') ? ['session'] : [], ...(acpMcp(p.toolCall) && { mcp: acpMcp(p.toolCall) }) });
     else if (raw.method === 'cursor/ask_question') approval(raw, p.title ?? '질문', {}, { questions: p.questions });
     else if (raw.method === 'cursor/create_plan') {
-      cursorPlan = null;
+      acpPlan = null;
       approval(raw, '계획 승인', { description: p.overview, plan: p.plan });
     }
     else if (raw.method === 'cursor/task' || raw.method === 'cursor/update_todos' || raw.method === 'cursor/generate_image') void send({ id: raw.id, result: {} });
@@ -528,20 +468,6 @@ export function createChatProtocol(agent, { write, emit, fail, transportResumeDe
         if (turn.status !== 'inProgress') emit({ kind: 'result', status: turn.status === 'completed' ? 'success' : turn.status === 'interrupted' ? 'interrupted' : 'failed', costUsd: null, durationMs: turn.durationMs ?? 0 });
       }
     },
-    replayCursor(id, updates) {
-      sessionId = id; turnId = `history-${id}`; textSerial = 0;
-      for (const params of updates) {
-        const own = !params.sessionId || params.sessionId === id;
-        if (own && params.update?.sessionUpdate === 'user_message_chunk') {
-          const text = cursorMessageText(params.update.content?.text ?? '');
-          if (text.trim() !== CURSOR_TRANSPORT_RESUME) {
-            flushCursorOutput();
-            emit({ kind: 'user', text, images: params.update.content?.type === 'image' ? 1 : 0 });
-          }
-        } else notification('session/update', params);
-      }
-      flushCursorOutput();
-    },
     handle(raw) {
       if (raw.method) { if (raw.id !== undefined) serverRequest(raw); else notification(raw.method, raw.params ?? {}); }
       else if (raw.id !== undefined) {
@@ -551,24 +477,24 @@ export function createChatProtocol(agent, { write, emit, fail, transportResumeDe
       }
     },
     // What a server that stops hands to the next one, which goes on with the same running agent (chat.js `detach`). Answers to our own
-    // requests other than the running Cursor prompt are dropped: the next server never waits for them.
+    // requests other than the running prompt are dropped: the next server never waits for them.
     snapshot: () => ({ nextId, sessionId, turnId, startedAt, textSerial, said, config, capabilities, compacting, runEverything, autoServers,
-      transportResumes, transportDropped, dropDetail, cursorPlan,
-      approvals: [...approvals], chunks: [...chunks], skills: [...skills], cursorChildren: [...cursorChildren], cursorTokens, promptId: promptId !== null && pending.has(promptId) ? promptId : null }),
+      acpPlan,
+      approvals: [...approvals], chunks: [...chunks], skills: [...skills], acpChildren: [...acpChildren], acpTokens, promptId: promptId !== null && pending.has(promptId) ? promptId : null }),
     restore(saved) {
-      ({ nextId, sessionId, turnId, startedAt, textSerial, said, config, capabilities, compacting, runEverything, autoServers, transportResumes = 0, transportDropped = false, dropDetail = '' } = saved);
-      cursorTokens = saved.cursorTokens ?? cursorTokens;
-      cursorPlan = saved.cursorPlan ?? null;
-      for (const [map, entries] of [[approvals, saved.approvals], [chunks, saved.chunks], [skills, saved.skills], [cursorChildren, saved.cursorChildren]]) { map.clear(); for (const [key, value] of entries ?? []) map.set(key, value); }
+      ({ nextId, sessionId, turnId, startedAt, textSerial, said, config, capabilities, compacting, runEverything, autoServers } = saved);
+      acpTokens = saved.acpTokens ?? acpTokens;
+      acpPlan = saved.acpPlan ?? null;
+      for (const [map, entries] of [[approvals, saved.approvals], [chunks, saved.chunks], [skills, saved.skills], [acpChildren, saved.acpChildren]]) { map.clear(); for (const [key, value] of entries ?? []) map.set(key, value); }
       promptId = saved.promptId ?? null;
       if (promptId !== null) pending.set(promptId, { resolve: promptDone, reject: promptFailed, timer: null });
       // The new server attaches the process immediately after restore; reapply the mode once it can write.
-      else if (cursorPlan?.starting) queueMicrotask(() => { if (cursorPlan?.starting && !disposed) void buildCursorPlan(cursorPlan); });
+      else if (acpPlan?.starting) queueMicrotask(() => { if (acpPlan?.starting && !disposed) void buildAcpPlan(acpPlan); });
     },
-    dispose() { disposed = true; clearTransportResumeTimer(); for (const item of pending.values()) { clearTimeout(item.timer); item.reject(fault('AGENT_UNAVAILABLE', '에이전트 연결이 종료되었습니다.', 503)); } pending.clear(); approvals.clear(); },
+    dispose() { disposed = true; for (const item of pending.values()) { clearTimeout(item.timer); item.reject(fault('AGENT_UNAVAILABLE', '에이전트 연결이 종료되었습니다.', 503)); } pending.clear(); approvals.clear(); },
     async initialize(meta, cwd, servers = [], instructions) {
       config = { ...meta, cwd };
-      if (isAcpAgent(agent) && meta.tokens) cursorTokens = { ...cursorTokens, ...meta.tokens };
+      if (isAcpAgent(agent) && meta.tokens) acpTokens = { ...acpTokens, ...meta.tokens };
       if (agent === 'codex') {
         await request('initialize', { clientInfo: { name: 'mooner_ade', title: 'Mooner ADE', version: '0.5.1' }, capabilities: { experimentalApi: true } });
         await send({ method: 'initialized' });
@@ -600,26 +526,26 @@ export function createChatProtocol(agent, { write, emit, fail, transportResumeDe
         if (named) emit(named);
         emit({ kind: 'session', sessionId, model: response.model ?? meta.model, slashCommands: commands.map(item => item.name), commands });
       } else {
-        // `_meta.subagents` is what cursor-agent reads to publish subagent_spawned / subagent_state_update. Without it the task still runs, but ADE never hears about it.
+        // `_meta.subagents` is what the agent reads to publish subagent_spawned / subagent_state_update. Without it the task still runs, but ADE never hears about it.
         const init = await request('initialize', { protocolVersion: 1, clientCapabilities: { _meta: { parameterizedModelPicker: true, subagents: true } }, clientInfo: { name: 'mooner_ade', version: '0.5.1' } });
         capabilities.images = init.agentCapabilities?.promptCapabilities?.image === true;
         capabilities.resume = init.agentCapabilities?.loadSession === true;
-        if (meta.sessionId && !capabilities.resume) throw fault('CHAT_UNSUPPORTED', `이 ${agent === 'grok' ? 'Grok Build' : 'Cursor'} 버전은 세션 복원을 지원하지 않습니다.`, 409);
-        // Cursor logs in with its own method. Grok Build lists what it accepts: the token its `grok login` cached, or a Cursor sign-in (the same account).
+        if (meta.sessionId && !capabilities.resume) throw fault('CHAT_UNSUPPORTED', '이 Grok Build 버전은 세션 복원을 지원하지 않습니다.', 409);
+        // Grok Build lists what it accepts: the token its `grok login` cached, or another sign-in of its own.
         const methods = Array.isArray(init.authMethods) ? init.authMethods.map(item => item?.id).filter(Boolean) : [];
-        await request('authenticate', { methodId: agent === 'grok' ? (methods.includes('cached_token') ? 'cached_token' : methods[0] ?? 'cached_token') : 'cursor_login' });
-        const mcpServers = cursorMcpServers(servers, init.agentCapabilities?.mcpCapabilities?.http === true);
+        await request('authenticate', { methodId: methods.includes('cached_token') ? 'cached_token' : methods[0] ?? 'cached_token' });
+        const mcpServers = acpMcpServers(servers, init.agentCapabilities?.mcpCapabilities?.http === true);
         const opened = method => request(method, { cwd, ...(method === 'session/load' && { sessionId: meta.sessionId }), mcpServers });
         let response;
         try { loadingSession = Boolean(meta.sessionId); response = await opened(meta.sessionId ? 'session/load' : 'session/new'); }
         catch (error) {
-          // The id is saved as soon as session/new returns, but cursor-agent writes no store until a turn runs. A process that exits before that
+          // The id is saved as soon as session/new returns, but the agent may write no store until a turn runs. A process that exits before that
           // answers the next load with -32602 Invalid params ("Session … not found"), and every later message dies the same way.
           if (!meta.sessionId || !/not found/i.test(String(error.data?.message ?? ''))) throw error;
           response = await opened('session/new');
         } finally { loadingSession = false; }
         autoServers = servers.filter(s => s.autoApprove).map(s => s.name);
-        sessionId = response.sessionId ?? meta.sessionId; cursorInfo(response); runEverything = meta.runEverything === true;
+        sessionId = response.sessionId ?? meta.sessionId; acpInfo(response); runEverything = meta.runEverything === true;
         let modelApplied = null, modelRejected = false;
         if (meta.model) {
           try { modelApplied = meta.model; await this.configure({ model: modelApplied }); }
@@ -628,14 +554,14 @@ export function createChatProtocol(agent, { write, emit, fail, transportResumeDe
             modelApplied = null; modelRejected = true;
           }
         }
-        if (meta.permissionMode !== 'default') await setCursorMode(meta.permissionMode);
+        if (meta.permissionMode !== 'default') await setAcpMode(meta.permissionMode);
         for (const [configId, value] of Object.entries(meta.configValues ?? {})) {
           const option = capabilities.configOptions.find(item => item.id === configId);
           if (option?.options.some(item => item.value === value)) await this.configure({ configOption: { configId, value } });
         }
-        const effortOption = cursorEffortOption(capabilities.configOptions);
+        const effortOption = acpEffortOption(capabilities.configOptions);
         if (!modelRejected && meta.effort && effortOption?.options.some(item => item.value === meta.effort)) await this.configure({ configOption: { configId: effortOption.id, value: meta.effort } });
-        const commands = mergeCursorCommands([]);
+        const commands = mergeAcpCommands([]);
         emit({ kind: 'session', sessionId, slashCommands: commands.map(item => item.name), commands }); publishCapabilities();
         return { modelApplied, modelRejected };
       }
@@ -654,22 +580,22 @@ export function createChatProtocol(agent, { write, emit, fail, transportResumeDe
     async setRunEverything(on) {
       if (!isAcpAgent(agent)) return;
       runEverything = on === true;
-      if (runEverything) for (const [id, raw] of [...approvals]) if (raw.method === 'session/request_permission') { autoAllowCursor(raw, { required: true }); approvals.delete(id); emit({ kind: 'approval', phase: 'cancel', requestId: id }); }
+      if (runEverything) for (const [id, raw] of [...approvals]) if (raw.method === 'session/request_permission') { autoAllowAcp(raw, { required: true }); approvals.delete(id); emit({ kind: 'approval', phase: 'cancel', requestId: id }); }
     },
     async configure({ model, configOption, permissionMode }) {
-      if (!isAcpAgent(agent)) throw fault('CHAT_UNSUPPORTED', 'Cursor와 Grok Build 설정만 지원합니다.', 409);
+      if (!isAcpAgent(agent)) throw fault('CHAT_UNSUPPORTED', 'Grok Build 설정만 지원합니다.', 409);
       if (model !== undefined) {
         const selected = model ?? capabilities.catalog[0]?.id;
         if (!selected) throw fault('INVALID_INPUT', '선택할 모델이 없습니다.');
-        if (capabilities.modelConfigId) cursorInfo(await request('session/set_config_option', { sessionId, configId: capabilities.modelConfigId, value: selected }));
-        else { cursorInfo(await request('session/set_model', { sessionId, modelId: selected })); emit({ kind: 'session', sessionId, model: selected }); }
+        if (capabilities.modelConfigId) acpInfo(await request('session/set_config_option', { sessionId, configId: capabilities.modelConfigId, value: selected }));
+        else { acpInfo(await request('session/set_model', { sessionId, modelId: selected })); emit({ kind: 'session', sessionId, model: selected }); }
       }
       if (configOption) {
         const option = capabilities.configOptions.find(item => item.id === configOption.configId);
         if (!option || ['model', 'mode'].includes(option.category) || !option.options.some(item => item.value === configOption.value)) throw fault('INVALID_INPUT', '지원하지 않는 모델 옵션입니다.');
-        cursorInfo(await request('session/set_config_option', { sessionId, configId: option.id, value: configOption.value }));
+        acpInfo(await request('session/set_config_option', { sessionId, configId: option.id, value: configOption.value }));
       }
-      if (permissionMode !== undefined) { cursorInfo(await setCursorMode(permissionMode)); emit({ kind: 'settings', permissionMode }); }
+      if (permissionMode !== undefined) { acpInfo(await setAcpMode(permissionMode)); emit({ kind: 'settings', permissionMode }); }
     },
     async send(text, images, { steer = false, clientUserMessageId } = {}) {
       if (images.length && !capabilities.images) throw fault('CHAT_UNSUPPORTED', '선택한 모델은 이미지 입력을 지원하지 않습니다.', 409);
@@ -683,16 +609,14 @@ export function createChatProtocol(agent, { write, emit, fail, transportResumeDe
         else { startedAt = Date.now(); const response = await request('turn/start', { threadId: sessionId, input, ...codexPermissions(config.permissionMode, config.cwd, config.addDirs, ...sandboxOf(config)), ...(config.model && { model: config.model }), ...(config.effort && { effort: config.effort }) }); turnId = response.turn.id; }
       } else {
         if (steer) {
-          // Cursor's ACP has no way to add to a running turn. Grok Build folds a line into it (`_x.ai/interject`, answered `queued`), the way Claude Code steers.
-          if (agent !== 'grok') throw fault('CHAT_UNSUPPORTED', capabilities.limitations.steer, 409);
+          // Grok Build folds a line into the running turn (`_x.ai/interject`, answered `queued`), the way Claude Code steers.
           if (images.length) throw fault('CHAT_UNSUPPORTED', 'Grok Build는 응답 중 끼워 넣는 지시에 이미지를 붙일 수 없습니다.', 409);
           const answer = await request('_x.ai/interject', { sessionId, text }), status = String(answer?.result?.status ?? answer?.status ?? 'queued');
           if (/reject|fail|error|^no_|not_/i.test(status)) throw fault('CHAT_BUSY', `Grok Build가 지시를 받지 못했습니다(${status}).`, 409);
           return;
         }
-        clearTransportResumeTimer(); transportResumes = 0; transportDropped = false; dropDetail = '';
-        startedAt = Date.now(); turnId = `cursor-${randomUUID()}`; textSerial = 0; said = false; chunks.clear(); emit({ kind: 'delta', phase: 'start', messageId: cursorTextId('text') });
-        cursorPrompt(text, images);
+        startedAt = Date.now(); turnId = `acp-${randomUUID()}`; textSerial = 0; said = false; chunks.clear(); emit({ kind: 'delta', phase: 'start', messageId: acpTextId('text') });
+        acpPrompt(text, images);
       }
     },
     async approve(id, answer) {
@@ -713,15 +637,14 @@ export function createChatProtocol(agent, { write, emit, fail, transportResumeDe
       } else if (raw.method === 'cursor/ask_question') response = { outcome: answer.allow ? { outcome: 'answered', answers: p.questions.map(q => ({ questionId: q.id, selectedOptionIds: answer.answers?.[q.id] ?? [] })) } : { outcome: 'skipped' } };
       else response = { outcome: { outcome: answer.allow ? 'accepted' : 'rejected' } };
       const plan = raw.method === 'cursor/create_plan' && answer.allow && config?.permissionMode === 'plan' && typeof p.plan === 'string' && p.plan.trim() ? { text: p.plan } : null;
-      if (plan) cursorPlan = plan;
+      if (plan) acpPlan = plan;
       try { await send({ id: raw.id, result: response }); }
-      catch (error) { if (plan && cursorPlan === plan) cursorPlan = null; throw error; }
+      catch (error) { if (plan && acpPlan === plan) acpPlan = null; throw error; }
       approvals.delete(id);
     },
     async interrupt() {
-      clearTransportResumeTimer(); emit({ kind: 'delta', phase: 'reconnecting', active: false });
       if (agent === 'codex') { if (turnId) await request('turn/interrupt', { threadId: sessionId, turnId }); }
-      else { cursorPlan = null; await send({ method: 'session/cancel', params: { sessionId } }); }
+      else { acpPlan = null; await send({ method: 'session/cancel', params: { sessionId } }); }
     }
   };
 }

@@ -126,7 +126,7 @@ test('new keys: defaults avoid the reserved combos and every palette command can
   for (const reserved of ['mod+enter', 'mod+shift+enter', 'alt+arrowup', 'alt+arrowdown', 'mod+f', 'mod+home', 'mod+end', 'mod+shift+l', 'mod+l', 'mod+alt+l'])
     for (const def of appKeyDefs) for (const keys of [def.keys, def.mac]) if (keys && def.id !== 'zoom' && !(def.id === 'sendToChat' && reserved === 'mod+shift+l')) assert.ok(!combosOverlap(keys, reserved), `${def.id} takes ${reserved}`);
   // Commands with no default have '' (shown as nothing) and can be bound; the server accepts the ids.
-  for (const id of ['renameTab', 'moveTabUp', 'moveTabDown', 'detachPane', 'preset', 'equalize', 'branch', 'theme', 'tutorial', 'toggleTree', 'errors', 'usage', 'changelog', 'plugins', 'openFile', 'movePaneTo', 'mergeTab', 'swapPane', 'newclaude', 'splitcursor']) {
+  for (const id of ['renameTab', 'moveTabUp', 'moveTabDown', 'detachPane', 'preset', 'equalize', 'branch', 'theme', 'tutorial', 'toggleTree', 'errors', 'usage', 'changelog', 'plugins', 'openFile', 'movePaneTo', 'mergeTab', 'swapPane', 'newclaude', 'splitcodex']) {
     const def = appKeyDefs.find(item => item.id === id);
     assert.ok(def, id); assert.equal(def.keys, '', id); assert.equal(showAppKey({}, id), '');
     assert.equal(showAppKey({ [id]: 'ctrl+alt+k' }, id), 'Ctrl+Alt+K');

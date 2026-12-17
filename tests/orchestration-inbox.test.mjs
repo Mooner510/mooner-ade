@@ -28,7 +28,7 @@ async function rig(t) {
   const projects = new Map(), timers = [], changes = [];
   const fakeChat = (project, id, { agent, defaults = {} }) => {
     const events = [], approvals = []; let role = '', orch = '', status = 'idle';
-    const chat = { agent, sent: [], steer: agent !== 'cursor', busTag: () => `tag-${id}`, role: () => role, orch: () => orch, setRole: async (next, owner) => { role = next; orch = owner; }, setCompactWindow: async value => { chat.compactWindow = value; }, setIdleCompact: async value => { chat.idleCompact = value; },
+    const chat = { agent, sent: [], steer: agent !== 'grok', busTag: () => `tag-${id}`, role: () => role, orch: () => orch, setRole: async (next, owner) => { role = next; orch = owner; }, setCompactWindow: async value => { chat.compactWindow = value; }, setIdleCompact: async value => { chat.idleCompact = value; },
       state: () => ({ status, model: null, effort: null, permissionMode: defaults.permissionMode ?? 'default', cwd: project.root, sessionId: 's1', capabilities: { steer: chat.steer, permissionModes: ['default', 'auto'] } }),
       storedEvents: () => events, replay: () => ({ state: chat.state(), approvals: [...approvals] }), recentUserInstructions: () => [],
       rename: async () => {}, set: async () => {}, interrupt: async () => { status = 'idle'; },
@@ -228,7 +228,7 @@ test('a ledger written before the line existed reads as before', async t => {
 });
 
 test('an answer a busy chat cannot take is kept until its turn ends; a parked runner is continued; a retired one drops its questions', async t => {
-  const r = await rig(t), one = await r.runner('cursor');
+  const r = await rig(t), one = await r.runner('grok');
   one.chat.sent.length = 0;
   const made = await r.call('ask_user', { question: '계속할까요?' }, one.caller);
   one.chat.work();

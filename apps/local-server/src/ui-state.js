@@ -21,7 +21,7 @@ function validateSettings(settings, invalid) {
   if (settings.usageStyle !== undefined && !['bar', 'text'].includes(settings.usageStyle)) invalid();
   if (settings.usageShown !== undefined) {
     // Older clients can still submit saved Opus and Sonnet meter IDs.
-    const meters = { claude: ['session', 'weekly', 'fable', 'weekly-opus', 'weekly-sonnet', 'credit'], codex: ['session', 'weekly', 'credit'], cursor: ['auto', 'api', 'total', 'grok', 'on-demand'], grok: ['weekly', 'daily', 'monthly', 'period'] };
+    const meters = { claude: ['session', 'weekly', 'fable', 'weekly-opus', 'weekly-sonnet', 'credit'], codex: ['session', 'weekly', 'credit'], grok: ['weekly', 'daily', 'monthly', 'period'] };
     const shown = settings.usageShown;
     if (!shown || typeof shown !== 'object' || Array.isArray(shown)) invalid();
     for (const [provider, list] of Object.entries(shown)) {
@@ -47,7 +47,7 @@ function validateSettings(settings, invalid) {
   for (const name of ['soundDone', 'soundAttention']) if (settings[name] !== undefined && !(typeof settings[name] === 'string' && /^[a-z]{1,16}$/.test(settings[name]))) invalid();
   if (settings.terminalFont !== undefined && !(typeof settings.terminalFont === 'string' && settings.terminalFont.length <= 200)) invalid();
   if (settings.terminalShell !== undefined && !(typeof settings.terminalShell === 'string' && settings.terminalShell.length <= 512)) invalid();
-  for (const name of ['claudeArgs', 'codexArgs', 'cursorArgs', 'grokArgs']) if (settings[name] !== undefined && !validAgentArgs(settings[name])) invalid();
+  for (const name of ['claudeArgs', 'codexArgs', 'grokArgs']) if (settings[name] !== undefined && !validAgentArgs(settings[name])) invalid();
   if (settings.idleCompactMinK !== undefined && !validMinK(settings.idleCompactMinK)) invalid();
   if (settings.cacheWarn !== undefined && !(Number.isInteger(settings.cacheWarn) && settings.cacheWarn >= 5 && settings.cacheWarn <= 50)) invalid();
   if (settings.cacheSendWarnMinutes !== undefined && !(Number.isInteger(settings.cacheSendWarnMinutes) && settings.cacheSendWarnMinutes >= 1 && settings.cacheSendWarnMinutes <= 60)) invalid();
@@ -58,7 +58,7 @@ function validateSettings(settings, invalid) {
   if (settings.diffLayout !== undefined && !['auto', 'inline', 'split'].includes(settings.diffLayout)) invalid();
   for (const [name, min, max, whole] of [['letterSpacing', 0, 5, true], ['scrollSensitivity', 0.5, 5, false], ['minimumContrast', 1, 21, false], ['diffContextLines', 1, 20, true], ['contextTipK', 50, 1000, true], ['systemRefresh', 2, 60, true], ['reviewWidth', 320, 1600, true], ['tourVersion', 0, 1000, true]])
     if (settings[name] !== undefined && !(typeof settings[name] === 'number' && settings[name] >= min && settings[name] <= max && (!whole || Number.isInteger(settings[name])))) invalid();
-  for (const name of ['agentsOff', 'agentsMuted']) if (settings[name] !== undefined && !(Array.isArray(settings[name]) && settings[name].length <= 8 && settings[name].every(item => ['claude', 'codex', 'cursor', 'grok'].includes(item)))) invalid();
+  for (const name of ['agentsOff', 'agentsMuted']) if (settings[name] !== undefined && !(Array.isArray(settings[name]) && settings[name].length <= 8 && settings[name].every(item => ['claude', 'codex', 'grok'].includes(item)))) invalid();
   for (const name of ['chatKeys', 'appKeys']) if (settings[name] !== undefined && !(settings[name] && typeof settings[name] === 'object' && !Array.isArray(settings[name]) && Object.entries(settings[name]).length <= (name === 'appKeys' ? 64 : 16)
     && Object.entries(settings[name]).every(([id, combo]) => /^[a-zA-Z][a-zA-Z0-9]{0,23}$/.test(id) && typeof combo === 'string' && /^[a-z0-9+\[\]\\,.;'`=/-]{1,48}$/.test(combo)))) invalid();
   if (settings.termKeys !== undefined && !(settings.termKeys && typeof settings.termKeys === 'object' && !Array.isArray(settings.termKeys) && Object.entries(settings.termKeys).length <= 64
@@ -84,17 +84,29 @@ function validateSettings(settings, invalid) {
   if (settings.chatModesOff !== undefined) {
     if (!settings.chatModesOff || typeof settings.chatModesOff !== 'object' || Array.isArray(settings.chatModesOff) || Object.keys(settings.chatModesOff).length > 4) invalid();
     for (const [agent, list] of Object.entries(settings.chatModesOff)) {
-      if (!['claude', 'codex', 'cursor', 'grok'].includes(agent) || !Array.isArray(list) || list.length > 2 || list.some((mode, index) => !['default', 'acceptEdits'].includes(mode) || list.indexOf(mode) !== index) || ((agent === 'cursor' || agent === 'grok') && list.length)) invalid();
+      if (!['claude', 'codex', 'grok'].includes(agent) || !Array.isArray(list) || list.length > 2 || list.some((mode, index) => !['default', 'acceptEdits'].includes(mode) || list.indexOf(mode) !== index) || (agent === 'grok' && list.length)) invalid();
     }
   }
   if (settings.chatModelPins !== undefined) {
     if (!settings.chatModelPins || typeof settings.chatModelPins !== 'object' || Array.isArray(settings.chatModelPins)) invalid();
     if (Object.keys(settings.chatModelPins).length > 4) invalid();
     for (const [agent, list] of Object.entries(settings.chatModelPins)) {
-      if (!['claude', 'codex', 'cursor', 'grok'].includes(agent)) invalid();
+      if (!['claude', 'codex', 'grok'].includes(agent)) invalid();
       if (!Array.isArray(list) || list.length > 32 || list.some(item => typeof item !== 'string' || item.length > 128)) invalid();
     }
   }
+}
+
+// Cursor is no longer supported. What a saved file or an older window still holds for it (its launch arguments, its entries in the lists and maps
+// keyed by agent) is dropped on the way in, not refused: a settings save must not fail over a provider that is gone.
+const withoutCursor = value => value && typeof value === 'object' && !Array.isArray(value) ? Object.fromEntries(Object.entries(value).filter(([key]) => key !== 'cursor')) : value;
+export function withoutRetiredAgent(settings) {
+  if (!settings || typeof settings !== 'object' || Array.isArray(settings)) return settings;
+  const out = { ...settings };
+  delete out.cursorArgs;
+  for (const name of ['agentsOff', 'agentsMuted']) if (Array.isArray(out[name])) out[name] = out[name].filter(item => item !== 'cursor');
+  for (const name of ['chatModesOff', 'chatModelPins', 'usageShown', 'mcpTrust']) if (name in out) out[name] = withoutCursor(out[name]);
+  return out;
 }
 
 // App-wide state: which projects are open, which one is active, and settings shared by every project.
@@ -109,8 +121,9 @@ export function validateAppState(state) {
     ids.add(item.id);
   }
   if (typeof state.activeProjectId !== 'string' || state.activeProjectId.length > 128 || (state.activeProjectId && !ids.has(state.activeProjectId))) invalid();
-  if (state.settings !== undefined && state.settings !== null) validateSettings(state.settings, invalid);
-  return { version: 1, openProjects: state.openProjects.map(({ id, root }) => ({ id, root })), activeProjectId: state.activeProjectId, settings: state.settings ?? null };
+  const settings = state.settings === undefined || state.settings === null ? null : withoutRetiredAgent(state.settings);
+  if (settings !== null) validateSettings(settings, invalid);
+  return { version: 1, openProjects: state.openProjects.map(({ id, root }) => ({ id, root })), activeProjectId: state.activeProjectId, settings };
 }
 
 // Claim before rendering so refreshes and simultaneous windows cannot repeat a tip.
@@ -191,7 +204,7 @@ export function validateUi(ui) {
 // Settings the ADE control plugin (an agent) may not change: they decide what agents may do without asking, what runs at their launch,
 // which MCP servers are trusted, and what leaves this PC. A person changes them in Settings. (Plugins, updates, API keys and sign-ins
 // are not in app-state.json at all.)
-export const SETTINGS_LOCKED = new Set(['chatDefaultPermission', 'chatPermissionAutoSet', 'claudeArgs', 'codexArgs', 'cursorArgs', 'grokArgs', 'terminalShell', 'mcpTrust',
+export const SETTINGS_LOCKED = new Set(['chatDefaultPermission', 'chatPermissionAutoSet', 'claudeArgs', 'codexArgs', 'grokArgs', 'terminalShell', 'mcpTrust',
   'feedbackAgentTool', 'feedbackAiContext', 'wakatime', 'wakatimeAiSync', 'orchestration', 'claudeAiConnectors', 'claudeSyncedPlugins']); // orchestration: what an orchestrator and its runners may do on their own (docs/ORCHESTRATOR.md); claudeAiConnectors, claudeSyncedPlugins: which outside accounts the agents can reach
 // What a remote device (a phone, another PC's window) may save on this PC (`app/settings`): the settings of the one screen of settings, as they are on the
 // PC. Never the locked ones above, and never what only means something on the device that holds it (its zoom, its screen and layout, the widths of

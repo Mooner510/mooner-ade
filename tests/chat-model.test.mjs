@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { agentsOf, planSections, autoDenial, emptyPick, isResultText, pickOption, pickOther, processGroups, toolRuns, isHandoffWait, handoffArgs, handoffRunLine, questionAnswers, questionsAnswered, toolSummary, toolLabel, artifactsOf, classifyArtifactUrl, awaitingTools, approvalAgents, keepAgents, enqueueSendNow } from '../apps/web/src/chat-model.ts';
-import { contextEnds, contextWindow, contextGauge, contextPercent, contextReported, cursorSettingName, effortLabel, effortLevel, emptyView, fillFormat, fromReplay, cursorModelGroups, isChatSlashCommand, isCursorEffort, isCursorSwitch, modelDisplayName, modelAppearance, modelProvider, modelColor, modelQuickDefaults, modelQuickRows, modelRows, cvpActive, modelValue, parseChatSlashCommand, parseContextSetting, partialToolInput, permissionLabel, permissionModeColor, reduce, ro, settingsLine, shortModel, withSettingChange, hasStarted, turnAllowsMessageActions, turnDoneParts, turnTokenRows } from '../apps/web/src/chat-model.ts';
+import { contextEnds, contextWindow, contextGauge, contextPercent, contextReported, acpSettingName, effortLabel, effortLevel, emptyView, fillFormat, fromReplay, acpModelGroups, isChatSlashCommand, isAcpEffort, isAcpSwitch, modelDisplayName, modelAppearance, modelProvider, modelColor, modelQuickDefaults, modelQuickRows, modelRows, cvpActive, modelValue, parseChatSlashCommand, parseContextSetting, partialToolInput, permissionLabel, permissionModeColor, reduce, ro, settingsLine, shortModel, withSettingChange, hasStarted, turnAllowsMessageActions, turnDoneParts, turnTokenRows } from '../apps/web/src/chat-model.ts';
 
 const tool = id => ({ type: 'tool_use', id, name: 'Bash', input: {} }), say = text => ({ type: 'text', text });
 const flow = (...entries) => entries.map(entry => typeof entry === 'string' ? { block: say(entry), sub: false } : entry);
@@ -288,10 +288,10 @@ test('permission mode colors resolve to agent-scoped CSS variables', () => {
   assert.equal(permissionModeColor('ask'), 'var(--mode-ask, var(--muted))');
 });
 
-test('cursor names its modes 에이전트, 계획, 질문; other agents keep 기본', () => {
-  assert.equal(permissionLabel('default', 'cursor'), '에이전트');
-  assert.equal(permissionLabel('plan', 'cursor'), '계획');
-  assert.equal(permissionLabel('ask', 'cursor'), '질문');
+test('grok names its modes 에이전트, 계획, 질문; other agents keep 기본', () => {
+  assert.equal(permissionLabel('default', 'grok'), '에이전트');
+  assert.equal(permissionLabel('plan', 'grok'), '계획');
+  assert.equal(permissionLabel('ask', 'grok'), '질문');
   assert.equal(permissionLabel('default', 'claude'), '기본');
   assert.equal(permissionLabel('default'), '기본');
 });
@@ -417,30 +417,22 @@ test('Codex catalog rows with an empty family retain model colors from their IDs
   }
 });
 
-test('Cursor distinguishes own models from external providers and colors by provider', () => {
+test('Grok Build distinguishes xAI models from external providers and colors by provider', () => {
   const models = [
-    ['composer-2', 'cursor', 'Cursor'], ['claude-opus-4-6', 'anthropic', 'Anthropic'],
+    ['claude-opus-4-6', 'anthropic', 'Anthropic'],
     ['gpt-6.1-astra', 'openai', 'OpenAI'], ['gemini-3-pro', 'google', 'Google'],
     ['grok-code-fast-1', 'xai', 'xAI'], ['glm-5p3', 'zai', 'Z.ai'], ['muse-wonder-1.0', 'meta', 'Meta'], ['deepseek-v3', 'deepseek', 'DeepSeek'],
     ['kimi-k2', 'moonshot', 'Moonshot'], ['qwen3-coder', 'alibaba', 'Alibaba'], ['minimax-m2', 'minimax', 'MiniMax'],
   ];
   for (const [model, id, name] of models) {
-    const party = ['cursor', 'xai'].includes(id) ? 'First Party' : 'Third Party';
+    const party = id === 'xai' ? 'First Party' : 'Third Party';
     assert.deepEqual(modelProvider(model), { id, name, party });
-    assert.deepEqual(modelAppearance(model, 'cursor'), { color: `var(--provider-${party === 'First Party' ? 'cursor' : id})`, hint: `${party}, ${name}` });
+    assert.deepEqual(modelAppearance(model, 'grok'), { color: `var(--provider-${id})`, hint: `${party}, ${name}` });
   }
-  assert.equal(modelAppearance('claude-sonnet-5-5', 'cursor').color, modelAppearance('claude-opus-5-5', 'cursor').color);
+  assert.equal(modelAppearance('claude-sonnet-5-5', 'grok').color, modelAppearance('claude-opus-5-5', 'grok').color);
   assert.equal(modelAppearance('claude-opus-5-5', 'claude').color, 'var(--model-opus)');
-  assert.deepEqual(modelAppearance('auto-smart', 'cursor'), { color: 'var(--provider-cursor)', hint: 'First Party, Cursor' });
+  assert.deepEqual(modelAppearance('auto-smart', 'grok'), { color: 'var(--provider-xai)', hint: 'First Party, xAI' });
   for (const model of [null, 'unknown-model', 'console', 'solaris']) assert.equal(modelProvider(model), undefined);
-});
-
-
-test('Cursor First Party stays white and has a readable background in the light theme', async () => {
-  const { readFile } = await import('node:fs/promises');
-  const css = await readFile(new URL('../apps/web/src/style.css', import.meta.url), 'utf8');
-  assert.match(css, /--provider-cursor: #fff/);
-  assert.match(css, /:root\[data-scheme=light\].*--provider-cursor.*background: #292b30/);
 });
 
 
@@ -452,53 +444,43 @@ test('markdown columns stay at the message width, so a long id or URL breaks ins
   assert.ok(rule && /grid-template-columns: minmax\(0, 1fr\)/.test(rule[0]));
 });
 
-test('Cursor labels preserve model versions and group models by provider inside each party', () => {
+test('Grok Build labels preserve model versions and group models by provider inside each party', () => {
   for (const [id, name] of [['claude-sonnet-4', 'Claude Sonnet 4'], ['glm-5p3', 'GLM 5p3'], ['claude-opus-5-5', 'Claude Opus 5.5'], ['muse-spark-1.3', 'Muse Spark 1.3'], ['gpt-5.6-sol[fast=true]', 'GPT 5.6 Sol'], ['GPT-6-Luna', 'GPT 6 Luna']]) assert.equal(modelDisplayName(id), name);
   assert.equal(modelRows([{ id: 'gpt-6-luna', name: 'GPT-6-Luna', family: '', window: 0, main: true }], {})[0].label, 'GPT 6 Luna');
-  const ids = ['claude-sonnet-4', 'grok-4.7', 'glm-5p3', 'muse-wonder-1.0', 'claude-opus-5-5', 'composer-2.5', 'auto-smart'];
+  const ids = ['claude-sonnet-4', 'grok-4.7', 'glm-5p3', 'muse-wonder-1.0', 'claude-opus-5-5', 'auto-smart'];
   const rows = modelRows(ids.map(id => ({ id, name: id, family: '', main: true, window: 0 })), {});
-  assert.deepEqual(cursorModelGroups(rows, 'First Party').map(group => group.provider), ['Cursor', 'xAI']);
-  const third = cursorModelGroups(rows, 'Third Party');
+  assert.deepEqual(acpModelGroups(rows, 'First Party').map(group => group.provider), ['xAI']);
+  const third = acpModelGroups(rows, 'Third Party');
   assert.deepEqual(third.map(group => group.provider), ['Anthropic', 'Meta', 'Z.ai']);
   assert.equal(third[0].models.length, 2);
   assert.equal(third[2].models[0].label, 'GLM 5p3');
-  assert.deepEqual(cursorModelGroups(rows, 'First Party').flatMap(group => group.models).map(row => row.id).sort(), ['auto-smart', 'composer-2.5', 'grok-4.7']);
+  assert.deepEqual(acpModelGroups(rows, 'First Party').flatMap(group => group.models).map(row => row.id).sort(), ['auto-smart', 'grok-4.7']);
 });
 
 
-test('Cursor search matches providers and model names and keeps versions ordered within a family', () => {
+test('Grok Build search matches providers and model names and keeps versions ordered within a family', () => {
   const ids = ['claude-opus-4-6', 'claude-sonnet-5-5', 'claude-opus-4-8', 'claude-opus-4-7', 'glm-5p3'];
   const rows = modelRows(ids.map(id => ({ id, name: id, family: '', main: true, window: 0 })), {});
-  const groups = cursorModelGroups(rows, 'Third Party', ' ANTHROPIC ');
+  const groups = acpModelGroups(rows, 'Third Party', ' ANTHROPIC ');
   assert.deepEqual(groups.map(group => group.provider), ['Anthropic']);
   assert.deepEqual(groups[0].models.map(row => row.id), ['claude-opus-4-8', 'claude-opus-4-7', 'claude-opus-4-6', 'claude-sonnet-5-5']);
-  assert.deepEqual(cursorModelGroups(rows, 'Third Party', 'GLM')[0].models.map(row => row.label), ['GLM 5p3']);
-  assert.equal(cursorModelGroups(rows, 'Third Party', 'Claude Opus')[0].models.length, 3);
-  assert.deepEqual(cursorModelGroups(rows, 'Third Party', 'missing-model'), []);
+  assert.deepEqual(acpModelGroups(rows, 'Third Party', 'GLM')[0].models.map(row => row.label), ['GLM 5p3']);
+  assert.equal(acpModelGroups(rows, 'Third Party', 'Claude Opus')[0].models.length, 3);
+  assert.deepEqual(acpModelGroups(rows, 'Third Party', 'missing-model'), []);
 });
 
-test('Cursor effort, fast and max context stay distinct settings', () => {
-  assert.equal(isCursorEffort({ id: 'thinking' }), false);
-  assert.equal(isCursorEffort({ id: 'reasoning_effort' }), true);
-  assert.equal(isCursorSwitch({ id: 'fast', options: [{ value: 'false' }, { value: 'true' }] }), true);
-  assert.equal(isCursorSwitch({ id: 'max_mode', options: [{ value: 'false' }, { value: 'true' }] }), false);
+test('ACP effort, fast and max context stay distinct settings', () => {
+  assert.equal(isAcpEffort({ id: 'thinking' }), false);
+  assert.equal(isAcpEffort({ id: 'reasoning_effort' }), true);
+  assert.equal(isAcpSwitch({ id: 'fast', options: [{ value: 'false' }, { value: 'true' }] }), true);
+  assert.equal(isAcpSwitch({ id: 'max_mode', options: [{ value: 'false' }, { value: 'true' }] }), false);
   assert.equal(effortLevel('extra-high'), 'xhigh');
   assert.equal(effortLabel('extra-high'), '매우 높음');
   assert.equal(effortLabel('max'), '최대');
   assert.equal(effortLabel('persistent'), '지속');
   assert.deepEqual(contextEnds({ options: [{ value: '500k' }, { value: '256k' }] }), { off: '256k', on: '500k' });
   assert.equal(contextEnds({ options: [{ value: 'true' }, { value: 'false' }] }), null);
-  assert.equal(cursorSettingName({ id: 'context', name: 'Context' }), '컨텍스트');
-});
-
-test('reconnecting shows while Cursor transport resumes and clears on result', () => {
-  let view = reduce(emptyView(), { kind: 'user', text: 'hello' });
-  view = reduce(view, { kind: 'delta', phase: 'reconnecting', active: true });
-  assert.equal(view.reconnecting, true);
-  view = reduce(view, { kind: 'delta', phase: 'reconnecting', active: false });
-  assert.equal(view.reconnecting, false);
-  view = reduce(reduce(view, { kind: 'delta', phase: 'reconnecting', active: true }), { kind: 'result', status: 'success' });
-  assert.equal(view.reconnecting, false);
+  assert.equal(acpSettingName({ id: 'context', name: 'Context' }), '컨텍스트');
 });
 
 test("compacting shows while the CLI compacts and leaves a marker that keeps the history", () => {

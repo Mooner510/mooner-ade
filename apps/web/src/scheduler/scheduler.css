@@ -443,7 +443,7 @@ html.quick-dragging iframe { pointer-events: none !important; }
 .sched-decide-options .set-btn.primary { background: var(--accent); color: var(--accent-fg); border-color: var(--accent); font-weight: 600; }
 .sched-decide-options .set-btn.primary small { color: inherit; opacity: .75; font-size: 11px; }
 .sched-decide-compose .chat-send:not(:disabled) { color: var(--accent-fg); }
-.sched-decide-who [data-agent=claude] .icon { color: var(--brand-claude); } .sched-decide-who [data-agent=codex] .icon { color: var(--brand-codex); } .sched-decide-who [data-agent=cursor] .icon { color: var(--brand-cursor); }
+.sched-decide-who [data-agent=claude] .icon { color: var(--brand-claude); } .sched-decide-who [data-agent=codex] .icon { color: var(--brand-codex); }
 .sched-result-note { color: var(--muted); font-size: 12px; }
 .sched-result .sched-link { margin-left: auto; }
 @container sched (max-width: 560px) {

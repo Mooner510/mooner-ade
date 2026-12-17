@@ -40,7 +40,7 @@ export const ActsContext = createContext<Acts | null>(null);
 
 const LED: Record<UnitState, string | undefined> = { need: 'need', fresh: 'fresh', stop: 'stop', run: 'run', wait: undefined, done: 'ok' };
 // 에이전트 이름 왼쪽에 그 에이전트의 로고(ADE 다른 곳과 같은 아이콘과 색).
-const AgentMark = ({ agent, text }: { agent?: string; text: string }) => <span className="sp-agent" data-agent={agent}>{agent && ['claude', 'codex', 'cursor', 'grok'].includes(agent) && <Icon name={agent as 'claude'} size={11} />}{text}</span>;
+const AgentMark = ({ agent, text }: { agent?: string; text: string }) => <span className="sp-agent" data-agent={agent}>{agent && ['claude', 'codex', 'grok'].includes(agent) && <Icon name={agent as 'claude'} size={11} />}{text}</span>;
 const Led = ({ state }: { state?: UnitState }) => <i className="sp-led" data-s={state ? LED[state] : undefined} aria-hidden="true" />;
 const Vent = () => <i className="sp-vent" aria-hidden="true" />;
 

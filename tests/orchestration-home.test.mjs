@@ -68,7 +68,7 @@ test('an orchestrator is a chat of ADE\'s own project: made from the window, kep
 
   const made = await first.api('orch/create', { title: '메인', access: 'auto', defaults: { permissionMode: 'auto' } });
   assert.deepEqual([made.title, made.agent, made.config.access, made.config.adeChats, made.needs, made.active, made.status], ['메인', 'claude', 'auto', 'coordinate', 0, 0, 'idle']);
-  await first.api('orch/create', { agent: 'cursor' }, 400);
+  await first.api('orch/create', { agent: 'grok' }, 400);
   const empty = await first.api('orch/state');
   assert.match(empty.homeId, /^[0-9a-f]{64}$/);
   for (let tries = 0; tries < 100 && !heard.some(message => message.type === 'orch/changed'); tries++) await new Promise(resolve => setTimeout(resolve, 20));

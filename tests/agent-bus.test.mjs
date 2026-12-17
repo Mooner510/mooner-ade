@@ -26,8 +26,8 @@ test('settings fall back to defaults and clamp what is out of range', () => {
 });
 
 test('typed form values are parsed strictly', () => {
-  const next = parseValues({ scope: 'all', cursor: 'false', maxLength: ' 500 ', autoApprove: 'false' }, DEFAULTS);
-  assert.deepEqual([next.scope, next.cursor, next.maxLength, next.autoApprove], ['all', false, 500, false]);
+  const next = parseValues({ scope: 'all', codex: 'false', maxLength: ' 500 ', autoApprove: 'false' }, DEFAULTS);
+  assert.deepEqual([next.scope, next.codex, next.maxLength, next.autoApprove], ['all', false, 500, false]);
   assert.equal(next.claude, true, 'keys that were not sent keep their value');
   for (const bad of [{ scope: 'galaxy' }, { maxLength: '1.5' }, { maxLength: '99999999' }, { claude: 'yes' }, { maxLength: '' }]) assert.throws(() => parseValues(bad, DEFAULTS), /값이|정수/, JSON.stringify(bad));
 });
@@ -65,7 +65,7 @@ function world(chats, options = {}) {
   });
   return { bus, calls, clock, chats, sends: () => calls.filter(call => call.action === 'chat/send') };
 }
-const me = id => ({ chatId: id, projectId: 'p1', agent: id.startsWith('cl') ? 'claude' : id.startsWith('co') ? 'codex' : 'cursor' });
+const me = id => ({ chatId: id, projectId: 'p1', agent: id.startsWith('cl') ? 'claude' : 'codex' });
 
 test('a message also goes to the chat named by the session id the agent reports, or a prefix of it', async () => {
   const { bus, sends } = world([chat('claude-1', 'claude', 'idle', { sessionId: '2814e713-c56f-4de1-829a-8e94b1943b2c' }), chat('claude-2222-bbbb', 'claude', 'idle', { sessionId: '8c5c8f7d-d0a2-4502-b138-6ae3b7190314' }), chat('codex-1', 'codex')]);
@@ -82,27 +82,27 @@ test('a message also goes to the chat named by the session id the agent reports,
 });
 
 test('peers lists the other chats of the project and leaves out agents that are turned off', async () => {
-  const { bus, calls } = world([chat('claude-1', 'claude', 'working', { title: 'Backend' }), chat('codex-1', 'codex'), chat('cursor-1', 'cursor'), chat('codex-x', 'codex', 'idle', { projectId: 'p2' })], { settings: { cursor: false } });
+  const { bus, calls } = world([chat('claude-1', 'claude', 'working', { title: 'Backend' }), chat('claude-2', 'claude'), chat('codex-1', 'codex'), chat('codex-x', 'codex', 'idle', { projectId: 'p2' })], { settings: { codex: false } });
   const { self, peers } = await bus.peers(me('claude-1'));
   assert.equal(self.title, 'Backend');
-  assert.deepEqual(peers.map(peer => peer.id), ['codex-1'], 'not itself, not the turned-off Cursor, not another project');
+  assert.deepEqual(peers.map(peer => peer.id), ['claude-2'], 'not itself, not the turned-off Codex, not another project');
   assert.deepEqual(calls[0].input, { projectId: 'p1', scope: 'project' });
-  bus.setSettings({ scope: 'all', cursor: true });
-  assert.deepEqual((await bus.peers(me('claude-1'))).peers.map(peer => peer.id), ['codex-1', 'cursor-1', 'codex-x']);
+  bus.setSettings({ scope: 'all', codex: true });
+  assert.deepEqual((await bus.peers(me('claude-1'))).peers.map(peer => peer.id), ['claude-2', 'codex-1', 'codex-x']);
   assert.equal(calls.at(-1).input.scope, 'all');
-  await assert.rejects(bus.peers(me('cursor-1')).then(() => bus.setSettings({ cursor: false })).then(() => bus.peers(me('cursor-1'))), { code: 'AGENT_OFF' });
+  await assert.rejects(bus.peers(me('codex-1')).then(() => bus.setSettings({ codex: false })).then(() => bus.peers(me('codex-1'))), { code: 'AGENT_OFF' });
   await assert.rejects(bus.peers({ chatId: '', projectId: 'p1', agent: 'claude' }), { code: 'NOT_A_CHAT' });
   await assert.rejects(bus.peers({ chatId: 'x', projectId: 'p1', agent: 'gemini' }), { code: 'NOT_A_CHAT' });
 });
 
 test('a message goes to the chat named by id, id prefix, title or a lone agent name', async () => {
-  const { bus, sends } = world([chat('claude-1', 'claude'), chat('codex-1111-aaaa', 'codex', 'idle', { title: 'Reviewer' }), chat('cursor-1', 'cursor'), chat('cursor-2', 'cursor')]);
+  const { bus, sends } = world([chat('claude-1', 'claude'), chat('codex-1111-aaaa', 'codex', 'idle', { title: 'Reviewer' }), chat('claude-2', 'claude'), chat('claude-3', 'claude')]);
   for (const to of ['codex-1111-aaaa', 'codex-1111', 'reviewer', 'codex']) {
     const { results } = await bus.send(me('claude-1'), { to, message: 'hi' });
     assert.deepEqual(results.map(result => [result.to, result.status]), [['codex-1111-aaaa', 'delivered']], to);
   }
   assert.equal(sends().length, 4);
-  await assert.rejects(bus.send(me('claude-1'), { to: 'cursor', message: 'hi' }), { code: 'AMBIGUOUS' });
+  await assert.rejects(bus.send(me('claude-1'), { to: 'claude', message: 'hi' }), { code: 'AMBIGUOUS' });
   await assert.rejects(bus.send(me('claude-1'), { to: 'nobody', message: 'hi' }), { code: 'NOT_FOUND' });
   await assert.rejects(bus.send(me('claude-1'), { to: 'claude-1', message: 'hi' }), { code: 'NOT_FOUND' }, 'a chat cannot message itself');
   await assert.rejects(bus.send(me('claude-1'), { to: [], message: 'hi' }), { code: 'INVALID_INPUT' });
@@ -122,23 +122,23 @@ test('the delivered text says another agent wrote it and how to answer', async (
 
 test('the header carries what ADE read itself: the receiver\'s mode and the user\'s last words in the sending chat', async () => {
   const said = { text: 'tell codex to fix the login bug', at: 1_000_000 - 3 * 60_000 };
-  const { bus, sends } = world([chat('claude-1', 'claude', 'idle', { lastUser: said, permissionMode: 'default' }), chat('codex-1', 'codex', 'idle', { permissionMode: 'bypassPermissions' }), chat('cursor-1', 'cursor', 'idle', { permissionMode: 'ask' })]);
-  await bus.send(me('claude-1'), { to: ['codex-1', 'cursor-1'], message: 'fix the login bug' });
-  const [codex, cursor] = sends().map(call => call.input.text);
+  const { bus, sends } = world([chat('claude-1', 'claude', 'idle', { lastUser: said, permissionMode: 'default' }), chat('codex-1', 'codex', 'idle', { permissionMode: 'bypassPermissions' }), chat('claude-2', 'claude', 'idle', { permissionMode: 'plan' })]);
+  await bus.send(me('claude-1'), { to: ['codex-1', 'claude-2'], message: 'fix the login bug' });
+  const [codex, other] = sends().map(call => call.input.text);
   assert.match(codex, /ADE verified: your permission mode is bypassPermissions\./);
-  assert.match(cursor, /ADE verified: your permission mode is ask\./, 'each receiver gets its own mode');
-  for (const text of [codex, cursor]) assert.match(text, /ADE verified: the user's latest message in the sending chat \(3 min ago\): "tell codex to fix the login bug"/);
+  assert.match(other, /ADE verified: your permission mode is plan\./, 'each receiver gets its own mode');
+  for (const text of [codex, other]) assert.match(text, /ADE verified: the user's latest message in the sending chat \(3 min ago\): "tell codex to fix the login bug"/);
   assert.ok(codex.indexOf('ADE verified') < codex.indexOf('\n---\n'), 'the verified lines are above the separator, where the sender cannot write');
 });
 
 test('the header carries the receiver\'s secret tag; a delegation line only when ADE names the relation, never across PCs', async () => {
-  const { bus, sends } = world([chat('claude-1', 'claude', 'idle', { role: 'orchestrator' }), chat('codex-1', 'codex', 'idle', { busTag: 'Tag_of-codex-1x' }), chat('cursor-1', 'cursor')]);
-  await bus.send(me('claude-1'), { to: ['codex-1', 'cursor-1'], message: 'run the tests' });
-  const [codex, cursor] = sends().map(call => call.input.text);
+  const { bus, sends } = world([chat('claude-1', 'claude', 'idle', { role: 'orchestrator' }), chat('codex-1', 'codex', 'idle', { busTag: 'Tag_of-codex-1x' }), chat('claude-2', 'claude')]);
+  await bus.send(me('claude-1'), { to: ['codex-1', 'claude-2'], message: 'run the tests' });
+  const [codex, other] = sends().map(call => call.input.text);
   assert.match(codex, /^\[ADE agent bus #Tag_of-codex-1x\] Message from/);
-  assert.match(cursor, /^\[ADE agent bus\] Message from/, 'a chat without a tag (started before tags) gets the plain header');
+  assert.match(other, /^\[ADE agent bus\] Message from/, 'a chat without a tag (started before tags) gets the plain header');
   // Through the bus an orchestrator only coordinates: being one delegates nothing by itself.
-  for (const text of [codex, cursor]) assert.doesNotMatch(text, /the user has delegated/);
+  for (const text of [codex, other]) assert.doesNotMatch(text, /the user has delegated/);
   const { peers } = await bus.peers(me('codex-1'));
   assert.equal(peers.find(peer => peer.id === 'claude-1').role, 'orchestrator', 'agents see which chat is an orchestrator');
   assert.ok(peers.every(peer => !('busTag' in peer)), 'no agent ever sees another chat\'s tag');
@@ -169,18 +169,16 @@ test('no user message in the sending chat is said so; a quote cannot break out o
   assert.match(sneaky, /your permission mode is unknown\./);
 });
 
-test('a running turn takes the message in; Cursor and the after-response setting wait for idle', async () => {
-  const w = world([chat('claude-1', 'claude'), chat('codex-1', 'codex', 'working'), chat('cursor-1', 'cursor', 'working'), chat('claude-2', 'claude', 'attention')]);
+test('a running turn takes the message in; the after-response setting waits for idle', async () => {
+  const w = world([chat('claude-1', 'claude'), chat('codex-1', 'codex', 'working'), chat('claude-2', 'claude', 'attention')]);
   let { results } = await w.bus.send(me('claude-1'), { to: 'codex-1', message: 'a' });
   assert.equal(results[0].status, 'delivered'); assert.equal(w.sends()[0].input.steer, true);
   ({ results } = await w.bus.send(me('claude-1'), { to: 'claude-2', message: 'b' }));
   assert.equal(w.sends()[1].input.steer, true, 'a chat waiting for an approval still takes a steering message');
-  ({ results } = await w.bus.send(me('claude-1'), { to: 'cursor-1', message: 'c' }));
-  assert.equal(results[0].status, 'queued'); assert.equal(w.sends().length, 2, 'Cursor cannot take a message mid-turn: nothing was sent');
   w.bus.setSettings({ delivery: 'idle' });
   ({ results } = await w.bus.send(me('claude-1'), { to: 'codex-1', message: 'd' }));
   assert.equal(results[0].status, 'queued'); assert.equal(w.sends().length, 2);
-  assert.equal(w.bus.snapshot().stats.queued, 2);
+  assert.equal(w.bus.snapshot().stats.queued, 1);
 });
 
 test('a refused steer (CHAT_UNSUPPORTED or CHAT_BUSY) falls back to the queue, other errors fail the message', async () => {
@@ -194,27 +192,27 @@ test('a refused steer (CHAT_UNSUPPORTED or CHAT_BUSY) falls back to the queue, o
 });
 
 test('queued messages for one chat go out together once it is idle; closed chats and old messages are dropped', async () => {
-  const w = world([chat('claude-1', 'claude'), chat('claude-2', 'claude'), chat('cursor-1', 'cursor', 'working'), chat('cursor-2', 'cursor', 'working')], { settings: { queueSeconds: 60 } });
-  await w.bus.send(me('claude-1'), { to: 'cursor-2', message: 'old' });
+  const w = world([chat('claude-1', 'claude'), chat('claude-2', 'claude'), chat('codex-1', 'codex', 'working'), chat('codex-2', 'codex', 'working')], { settings: { queueSeconds: 60, delivery: 'idle' } });
+  await w.bus.send(me('claude-1'), { to: 'codex-2', message: 'old' });
   w.clock.t += 40_000;
-  await w.bus.send(me('claude-1'), { to: 'cursor-1', message: 'first' });
-  await w.bus.send(me('claude-2'), { to: 'cursor-1', message: 'second' });
+  await w.bus.send(me('claude-1'), { to: 'codex-1', message: 'first' });
+  await w.bus.send(me('claude-2'), { to: 'codex-1', message: 'second' });
   await w.bus.pump();
   assert.equal(w.sends().length, 0, 'still working: nothing goes out');
-  w.clock.t += 21_000; // cursor-2's message is now older than the limit, the other two are not
-  w.chats.find(item => item.id === 'cursor-1').status = 'idle';
+  w.clock.t += 21_000; // codex-2's message is now older than the limit, the other two are not
+  w.chats.find(item => item.id === 'codex-1').status = 'idle';
   await w.bus.pump();
   const sent = w.sends();
   assert.equal(sent.length, 1);
-  assert.deepEqual([sent[0].input.id, sent[0].input.steer], ['cursor-1', undefined]);
+  assert.deepEqual([sent[0].input.id, sent[0].input.steer], ['codex-1', undefined]);
   assert.match(sent[0].input.text, /first[\s\S]*=====[\s\S]*second/, 'one turn for both messages');
   const { stats, history } = w.bus.snapshot();
   assert.deepEqual([stats.delivered, stats.failed, stats.queued], [2, 1, 0]);
-  assert.deepEqual(history.map(entry => [entry.to.id, entry.status]), [['cursor-2', 'failed'], ['cursor-1', 'delivered'], ['cursor-1', 'delivered']]);
+  assert.deepEqual(history.map(entry => [entry.to.id, entry.status]), [['codex-2', 'failed'], ['codex-1', 'delivered'], ['codex-1', 'delivered']]);
   assert.equal(history[0].reason, 'timeout');
   // A chat closed while its message waited.
-  const gone = world([chat('claude-1', 'claude'), chat('cursor-1', 'cursor', 'working')]);
-  await gone.bus.send(me('claude-1'), { to: 'cursor-1', message: 'x' });
+  const gone = world([chat('claude-1', 'claude'), chat('codex-1', 'codex', 'working')], { settings: { delivery: 'idle' } });
+  await gone.bus.send(me('claude-1'), { to: 'codex-1', message: 'x' });
   gone.chats.pop();
   await gone.bus.pump();
   assert.equal(gone.bus.snapshot().history[0].reason, 'closed');
@@ -245,7 +243,7 @@ test('replies may chain without a depth limit, and the message never mentions on
 });
 
 test('"all" reaches every other participating chat unless broadcasting is off; size is limited', async () => {
-  const w = world([chat('claude-1', 'claude'), chat('codex-1', 'codex'), chat('cursor-1', 'cursor'), chat('claude-2', 'claude')], { settings: { claude: true, cursor: false, maxLength: 200 } });
+  const w = world([chat('claude-1', 'claude'), chat('codex-1', 'codex'), chat('claude-2', 'claude')], { settings: { claude: true, maxLength: 200 } });
   const { results } = await w.bus.send(me('claude-1'), { to: 'all', message: 'hello' });
   assert.deepEqual(results.map(result => result.to), ['codex-1', 'claude-2']);
   w.bus.setSettings({ broadcast: false, maxLength: 200 });
@@ -543,8 +541,8 @@ test('Codex gets the bus with its chat identity and without approval prompts', a
   assert.deepEqual(config['mcp_servers.plain_tools'], { command: PLAIN.command, args: PLAIN.args }, 'another plugin gets neither env nor auto-approval');
 });
 
-test('Cursor gets the bus with its chat identity, and approves only the bus tool on its own', async () => {
-  const { protocol, written, emitted } = driven('cursor', { initialize: { agentCapabilities: { promptCapabilities: { image: true }, loadSession: true } }, 'session/new': { sessionId: 's1' } });
+test('Grok gets the bus with its chat identity, and approves only the bus tool on its own', async () => {
+  const { protocol, written, emitted } = driven('grok', { initialize: { agentCapabilities: { promptCapabilities: { image: true }, loadSession: true } }, 'session/new': { sessionId: 's1' } });
   await protocol.initialize({ permissionMode: 'default', addDirs: [], configValues: {} }, 'C:\w', [BUS, PLAIN]);
   const { mcpServers } = written.find(message => message.method === 'session/new').params;
   assert.deepEqual(mcpServers[0].env, [{ name: 'ADE_CHAT_ID', value: 'c-1' }, { name: 'ADE_PROJECT_ID', value: 'p-1' }, { name: 'ADE_CHAT_AGENT', value: 'codex' }]);
@@ -559,9 +557,9 @@ test('Cursor gets the bus with its chat identity, and approves only the bus tool
   assert.deepEqual(emitted.filter(event => event.kind === 'approval').map(event => event.requestId), ['102', '103', '104']);
 });
 
-test('Cursor starts a server with a disabled tool through the stdio filter', async () => {
+test('Grok starts a server with a disabled tool through the stdio filter', async () => {
   const hidden = { ...PLAIN, name: 'partial', disabledTools: ['danger'] };
-  const { protocol, written } = driven('cursor', { initialize: { agentCapabilities: { promptCapabilities: { image: true }, loadSession: true } }, 'session/new': { sessionId: 's1' } });
+  const { protocol, written } = driven('grok', { initialize: { agentCapabilities: { promptCapabilities: { image: true }, loadSession: true } }, 'session/new': { sessionId: 's1' } });
   await protocol.initialize({ permissionMode: 'default', addDirs: [], configValues: {} }, 'C:\\w', [hidden]);
   const server = written.find(message => message.method === 'session/new').params.mcpServers[0];
   assert.equal(server.command, process.execPath);
@@ -570,8 +568,8 @@ test('Cursor starts a server with a disabled tool through the stdio filter', asy
   assert.equal(server.env.find(item => item.name === 'ADE_MCP_HIDE').value, 'danger');
 });
 
-test('Cursor Run Everything: auto-allows permission requests and new allow option kinds', async () => {
-  const { protocol, written, emitted } = driven('cursor', { initialize: { agentCapabilities: { promptCapabilities: { image: true }, loadSession: true } }, 'session/new': { sessionId: 's1' } });
+test('Grok Run Everything: auto-allows permission requests and new allow option kinds', async () => {
+  const { protocol, written, emitted } = driven('grok', { initialize: { agentCapabilities: { promptCapabilities: { image: true }, loadSession: true } }, 'session/new': { sessionId: 's1' } });
   await protocol.initialize({ permissionMode: 'default', addDirs: [], configValues: {}, runEverything: true }, 'C:\\w', []);
   const ask = (id, options) => protocol.handle({ id, method: 'session/request_permission', params: { sessionId: 's1', toolCall: { title: 'Bash', rawInput: { command: 'pwd' } }, options } });
   ask(301, [{ kind: 'allow_once', optionId: 'once' }]);
@@ -588,9 +586,9 @@ test('Cursor Run Everything: auto-allows permission requests and new allow optio
   assert.deepEqual(written.find(message => message.id === 303)?.result, { outcome: { outcome: 'selected', optionId: 'once' } });
 });
 
-test('Cursor: an MCP tool trusted in the settings is allowed once without a card, any other request waits and an MCP card names its server', async () => {
+test('Grok: an MCP tool trusted in the settings is allowed once without a card, any other request waits and an MCP card names its server', async () => {
   let list = [{ server: 'plain_tools', tool: 'run' }];
-  const { protocol, written, emitted } = driven('cursor', { initialize: { agentCapabilities: { promptCapabilities: { image: true }, loadSession: true } }, 'session/new': { sessionId: 's1' } }, { trusted: () => list });
+  const { protocol, written, emitted } = driven('grok', { initialize: { agentCapabilities: { promptCapabilities: { image: true }, loadSession: true } }, 'session/new': { sessionId: 's1' } }, { trusted: () => list });
   await protocol.initialize({ permissionMode: 'default', addDirs: [], configValues: {} }, 'C:\w', []);
   const ask = (id, toolCall) => protocol.handle({ id, method: 'session/request_permission', params: { sessionId: 's1', toolCall, options: [{ kind: 'allow_once', optionId: 'yes' }, { kind: 'allow_always', optionId: 'always' }, { kind: 'reject_once', optionId: 'no' }] } });
   ask(201, { title: 'plain_tools: run', kind: 'other', rawInput: {} });
@@ -608,10 +606,10 @@ import { busPreview, parseBusMessages } from '../apps/web/src/bus-message.ts';
 test('the chat recognises what the bus delivered, one message or several that waited together', () => {
   const one = formatMessage({ from: { id: 'codex-1', sessionId: 'concrete-session', agent: 'codex', title: 'Re"viewer' }, text: 'line 1\n\n---\nline 2' });
   assert.deepEqual(parseBusMessages(one), [{ title: "Re'viewer", agent: 'codex', id: 'codex-1', text: 'line 1\n\n---\nline 2' }]);
-  const untitled = formatMessage({ from: { id: 'c-2', agent: 'cursor', title: '' }, text: 'hi' });
-  assert.deepEqual(parseBusMessages(untitled), [{ title: '', agent: 'cursor', id: 'c-2', text: 'hi' }]);
+  const untitled = formatMessage({ from: { id: 'c-2', agent: 'grok', title: '' }, text: 'hi' });
+  assert.deepEqual(parseBusMessages(untitled), [{ title: '', agent: 'grok', id: 'c-2', text: 'hi' }]);
   const many = parseBusMessages(`${one}\n\n=====\n\n${untitled}`);
-  assert.deepEqual(many?.map(message => message.agent), ['codex', 'cursor']);
+  assert.deepEqual(many?.map(message => message.agent), ['codex', 'grok']);
   for (const plain of ['hello', '[ADE agent bus] but not a message', '[ADE agent bus] Message from codex chat, chat id x.\nno separator', `${one}\n\n=====\n\nstray text`]) assert.equal(parseBusMessages(plain), null, plain);
 });
 test('the chat also recognises the header that carries the receiver bus tag', () => {
@@ -621,10 +619,10 @@ test('the chat also recognises the header that carries the receiver bus tag', ()
 });
 test('the sticky preview of a message from the bus names the sender and starts with the body, never the raw header', () => {
   const first = formatMessage({ from: { id: 'codex-1', agent: 'codex', title: 'Reviewer' }, text: 'line 1\n\nline   2' });
-  const second = formatMessage({ from: { id: 'c-2', agent: 'cursor', title: '' }, text: 'hi' });
+  const second = formatMessage({ from: { id: 'c-2', agent: 'grok', title: '' }, text: 'hi' });
   assert.equal(busPreview(parseBusMessages(first)), 'Codex “Reviewer”: line 1 line 2');
   assert.equal(busPreview(parseBusMessages(first + '\n\n=====\n\n' + second)), 'Codex “Reviewer” 외 1건: line 1 line 2');
-  assert.equal(busPreview(parseBusMessages(second)), 'Cursor: hi');
+  assert.equal(busPreview(parseBusMessages(second)), 'Grok Build: hi');
 });
 
 test('the user\'s own words reach the receiver in full: several recent messages, long ones kept whole, cuts announced', () => {

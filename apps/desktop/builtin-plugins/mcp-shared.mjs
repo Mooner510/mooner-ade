@@ -27,7 +27,7 @@ export async function mcpReply(definition, message, ask) {
 }
 
 // The tools the user turned off for this server arrive in X-Ade-Hide (percent-encoded names, one per line): they stay out of tools/list and cannot be called.
-// Claude and Codex get the same list as their own rules; Cursor has no rule for it and used to start a filter process per chat and server.
+// Claude and Codex get the same list as their own rules.
 const TOOL_NAME = /^[A-Za-z0-9_.-]{1,128}$/;
 const toolNames = (request, name) => {
   try { return new Set(decodeURIComponent(String(request.headers[name] ?? '')).split('\n').filter(item => TOOL_NAME.test(item))); } catch { return new Set(); }

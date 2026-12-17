@@ -12,7 +12,7 @@ export const POLL_MS = 30_000; // = usage.js FORCE_GAP (tests/chat-limit.test.mj
 export const WINDOWS = { session: '5시간', weekly: '주간' };
 const RESET_SLACK = 10 * 60_000; // a window whose reset time moved by more than this has been reset (the API's own value jitters by seconds)
 
-// What this chat can be limited by: cost where the agent reports dollars (Claude; Cursor once it does), plan windows for Claude and Codex logins (not an API key, which bills dollars).
+// What this chat can be limited by: cost where the agent reports dollars (Claude), plan windows for Claude and Codex logins (not an API key, which bills dollars).
 export const limitOptions = ({ agent, cost, apiKey }) => ({ cost: cost === true, windows: (agent === 'claude' || agent === 'codex') && !apiKey ? Object.keys(WINDOWS) : [] });
 
 const windowRule = (value, options, name) => {

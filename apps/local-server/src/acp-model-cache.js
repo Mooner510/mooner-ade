@@ -1,10 +1,10 @@
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
-import { cursorEffortOption } from './chat-rpc.js';
+import { acpEffortOption } from './chat-rpc.js';
 
 const HOUR = 3_600_000;
-// Last catalog and the options each model actually advertised. The screen paints this while cursor-agent is still starting.
-export function createCursorModelCache({ file }) {
+// Last catalog and the options each model actually advertised. The screen paints this while the agent is still starting.
+export function createAcpModelCache({ file }) {
   let data = { entries: {} };
   let writing = Promise.resolve();
   const save = () => {
@@ -55,13 +55,13 @@ export function createCursorModelCache({ file }) {
 }
 
 // Options for `model` when that model was seen before. With no model yet, the last session's options. Catalog only when this model was never seen.
-export function cursorSurface(entry, model) {
+export function acpSurface(entry, model) {
   if (!entry || typeof entry !== 'object') return null;
   const catalog = Array.isArray(entry.catalog) ? entry.catalog : [];
   const known = model ? entry.byModel?.[model]?.configOptions : entry.configOptions;
   const configOptions = Array.isArray(known) ? known : [];
   if (!catalog.length && !configOptions.length) return null;
-  const effort = cursorEffortOption(configOptions);
+  const effort = acpEffortOption(configOptions);
   const modelOption = configOptions.find(option => option?.id === 'model' || option?.category === 'model');
   return {
     catalog,

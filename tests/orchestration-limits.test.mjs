@@ -202,7 +202,7 @@ test('the orchestrator\'s own rules: a total cost, a window for every account it
   assert.deepEqual(await stops(r), [['cost', 'all', '비용 $5.00']]);
   assert.equal(b.interrupted, 2);
   await assert.rejects(r.call('runner_send', { runner: codex.runner, message: '계속' }), error => error.code === 'SPEND_LIMIT' && /for this orchestrator as a whole/.test(error.message));
-  await assert.rejects(r.call('runner_start', { project: r.allowed, task: '셋', agent: 'cursor' }), { code: 'SPEND_LIMIT' });
+  await assert.rejects(r.call('runner_start', { project: r.allowed, task: '셋', agent: 'grok' }), { code: 'SPEND_LIMIT' });
   for (const id of [claude.runner, codex.runner]) await assert.rejects(r.limits.guard(r.entry.id, id), { code: 'SPEND_LIMIT' });
 
   // Another orchestrator is not bound by it.
@@ -219,7 +219,7 @@ test('usage tells an orchestrator what is left on every account and what holds',
   r.settings.credit = orchestrationSettings({ credit: { claude: { k_1: { allow: true, capUsd: 20 } } } }).credit;
   await assert.rejects(r.call('usage', { agent: 'gpt' }), { code: 'INVALID_INPUT' });
   const all = await r.call('usage');
-  assert.deepEqual(all.accounts.map(item => [item.agent, item.account, item.billing, item.default === true]), [['claude', 'cli', 'subscription', true], ['claude', 'k_1', 'api key (every use is credit)', false], ['codex', 'cli', 'subscription', true], ['cursor', 'cli', 'subscription', true]]);
+  assert.deepEqual(all.accounts.map(item => [item.agent, item.account, item.billing, item.default === true]), [['claude', 'cli', 'subscription', true], ['claude', 'k_1', 'api key (every use is credit)', false], ['codex', 'cli', 'subscription', true], ['grok', 'cli', 'subscription', true]]);
   const [plan, key, codex] = all.accounts;
   assert.deepEqual(plan.windows.map(item => [item.window, item.usedPercent, item.leftPercent, item.resetsInMinutes]), [['5시간', 40, 60, 120], ['주간', 70, 30, 3000]]);
   assert.match(plan.windows[0].resetsAt, /^\d{4}-\d\d-\d\dT/);

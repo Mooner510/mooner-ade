@@ -99,7 +99,6 @@ const chatEvents = new Map(Object.entries({
   capabilities: 'capabilities',
   command_output: 'text isError',
   compact: 'trigger preTokens postTokens',
-  cursor_checkpoint: 'uuid file',
   delta: 'phase tokens active messageId parentToolUseId usage final index text id name input detail',
   denial_allow: 'toolUseIds retry rules',
   divider: 'reason',
@@ -193,7 +192,7 @@ const settingFields = [
   'chatSendKey chatSmoothStream chatStatusItems chatStatusLeft chatStatusRight chatStatusSeparator',
   'chatThinkingOpen chatTipPending chatToolDisplay chatToolsOpen chatWidth claudeArgs claudeSession claudeSimpleModes cli',
   'clock12h clockSeconds codexArgs codexSimpleModes confirmClose confirmCloseChat confirmCloseProject contextTipK',
-  'copyOnSelect cursorArgs cursorBlink cursorStyle date defaultMode diffComputeMs diffContextLines',
+  'copyOnSelect cursorBlink cursorStyle date defaultMode diffComputeMs diffContextLines',
   'diffFoldUnchanged diffFont diffIgnoreWhitespace diffLayout diffRefresh dimInactivePanes enter',
   'feedbackAgentTool feedbackAiContext feedbackAiEffort feedbackAiModel followUpQueue fontSize',
   'gitBranchClick gitBranchDirs gitBranchTags gitBranchesPane gitBranchesWidth gitBrightness gitColumns',
@@ -253,7 +252,6 @@ const resultFields = new Map(Object.entries({
   'chat/models': 'models catalog configOptions',
   'chat/mcp': 'result servers',
   'chat/import-cli': 'id agent sessionId cwd',
-  'chat/import-cursor': 'id agent sessionId cwd',
   'ide/list': 'ides fileManager',
   'ide/open': '',
   'git/op': 'state stopped conflicts output restore stashed stashConflict restored stash skipped error',
@@ -344,12 +342,12 @@ export function result(action, value) {
   }
   if (action === 'app/state') return appState(value);
   if (action === 'recent' || action === 'recent/remove' || action === 'recent/pin') return map(value, item => pick(item, 'id root name openedAt pinned multiRepo lastOpenedAt at'));
-  if (action === 'chat/cursor-sessions' || action === 'terminal/chat-sessions' || action === 'chat/cli-sessions' || action === 'chat/sessions') {
+  if (action === 'terminal/chat-sessions' || action === 'chat/cli-sessions' || action === 'chat/sessions') {
     return map(value, item => pick(item, 'id sessionId title updatedAt running chatId cwd model agent startedAt imported exact file'));
   }
   if (action === 'agent-keys/status' || action === 'agent-keys/config') {
-    const out = pick(value, 'claude codex cursor cacheTtl');
-    for (const agent of ['claude', 'codex', 'cursor']) if (out?.[agent]) out[agent] = pick(out[agent], 'use key');
+    const out = pick(value, 'claude codex cacheTtl');
+    for (const agent of ['claude', 'codex']) if (out?.[agent]) out[agent] = pick(out[agent], 'use key');
     return out;
   }
   // The accounts a chat or the orchestration settings offer: names and what they bill, never where their sign-in is kept.

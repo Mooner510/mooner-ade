@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { execFile, spawn } from 'node:child_process';
 import { agentExitBenign, chatFolder, openChatSession, seedChat, probeAgentModels } from '../apps/local-server/src/chat.js';
-import { createCursorModelCache, cursorSurface } from '../apps/local-server/src/cursor-model-cache.js';
+import { createAcpModelCache, acpSurface } from '../apps/local-server/src/acp-model-cache.js';
 import { createApiSpend } from '../apps/local-server/src/api-spend.js';
 import { CODEX_KEY_ENV } from '../apps/local-server/src/agent-accounts.js';
 import { listCommands } from '../apps/local-server/src/slash-commands.js';
@@ -114,8 +114,8 @@ async function setup(t, agent, extraEnv = () => ({})) {
   t.after(async () => { await session.close(); await rm(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); });
   return { directory, events, options, get session() { return session; }, async reopen() { await session.close(); session = await openChatSession(options); return session; } };
 }
-test('Cursor sends ADE formatting instructions without adding them to chat messages', async t => {
-  const ctx = await setup(t, 'cursor', directory => ({ FAKE_CHAT_PROMPT_LOG: path.join(directory, 'wire.txt') }));
+test('Grok sends ADE formatting instructions without adding them to chat messages', async t => {
+  const ctx = await setup(t, 'grok', directory => ({ FAKE_CHAT_PROMPT_LOG: path.join(directory, 'wire.txt') }));
   const wire = () => readFile(ctx.options.env.FAKE_CHAT_PROMPT_LOG, 'utf8');
   await ctx.session.warm();
   ctx.session.setInteractiveUi(false);
@@ -184,10 +184,6 @@ test('Grok: Enter during a turn folds the line into it (interject) and the steer
   await assert.rejects(session.send('with picture', [{ mime: 'image/png', data: 'AAAA' }], { steer: true }), { code: 'CHAT_UNSUPPORTED' });
   assert.equal(events.filter(event => event.kind === 'user').length, 1, 'the line went into the running turn, not a new one');
 });
-test('Cursor still has no in-turn steer', async t => {
-  const { session } = await setup(t, 'cursor');
-  assert.equal(session.state().capabilities.steer, false);
-});
 test('Codex steers wait for a user-message echo in the same turn', async t => {
   const { session, events } = await setup(t, 'codex');
   const steerEvents = () => events.filter(event => event.kind === 'steer');
@@ -234,7 +230,7 @@ test('Codex async questions keep their choices in chat replay and allow steering
   assert.deepEqual(restored.replay().events.find(event => event.kind === 'message' && event.id === 'async-q1').blocks[0].questions, question.blocks[0].questions);
   assert.deepEqual(pendingAsyncQuestions(fromReplay(restored.replay()).items, new Set()), []);
 });
-for (const agent of ['codex', 'cursor']) {
+for (const agent of ['codex', 'grok']) {
   test(`${agent}: streaming, images, restart and exact session restore`, async t => {
     const ctx = await setup(t, agent), { session } = ctx;
     await session.send('hello', [{ mime: 'image/png', data: 'AAAA' }]);
@@ -249,7 +245,7 @@ for (const agent of ['codex', 'cursor']) {
     assert.equal(restored.state().sessionId, id);
     assert.equal(restored.replay().events.filter(e => e.kind === 'user').length, 2);
     assert.equal(JSON.parse(await readFile(path.join(ctx.directory, 'chat/chat/meta.json'))).agent, agent);
-    await assert.rejects(openChatSession({ ...ctx.options, agent: agent === 'codex' ? 'cursor' : 'codex' }), /에이전트가 다릅니다/);
+    await assert.rejects(openChatSession({ ...ctx.options, agent: agent === 'codex' ? 'grok' : 'codex' }), /에이전트가 다릅니다/);
   });
   test(`${agent}: approval, question validation, interrupt, reset and unsupported controls`, async t => {
     const { session, events } = await setup(t, agent);
@@ -265,13 +261,12 @@ for (const agent of ['codex', 'cursor']) {
     await until(() => session.state().status === 'idle');
     await session.send('hold');
     await assert.rejects(session.send('busy'), /이전 응답/);
-    if (agent === 'codex') { await session.send('steer', [], { steer: true }); await until(() => events.some(e => e.kind === 'steer' && e.phase === 'applied')); }
-    else await assert.rejects(session.send('steer', [], { steer: true }), /추가 지시/);
+    await session.send('steer', [], { steer: true }); await until(() => events.some(e => e.kind === 'steer' && e.phase === 'applied'));
     await assert.rejects(session.cancelSteer(), /개별 취소/);
     await session.interrupt(); await until(() => session.state().status === 'idle');
     assert.ok(events.some(e => e.kind === 'result' && e.status === 'interrupted'));
-    if (agent === 'cursor') { assert.throws(() => session.branchSnapshot('unknown'), /분기 기록/); await assert.rejects(session.set({ addDirs: [] }), /추가 작업 폴더/); }
-    if (agent === 'cursor') { await session.send('empty'); await until(() => session.state().status === 'idle'); assert.match(session.state().error, /표시할 응답 없이/); }
+    if (agent === 'grok') { assert.throws(() => session.branchSnapshot('unknown'), /분기 기록/); await assert.rejects(session.set({ addDirs: [] }), /추가 작업 폴더/); }
+    if (agent === 'grok') { await session.send('empty'); await until(() => session.state().status === 'idle'); assert.match(session.state().error, /표시할 응답 없이/); }
     await assert.rejects(session.set({ effort: 'made-up' }), /지원하지 않는 Effort/);
     await session.reset();
     assert.equal(session.state().sessionId, null); assert.equal(session.state().pending, 0);
@@ -299,7 +294,7 @@ for (const agent of ['codex', 'cursor']) {
     assert.ok(events.some(event => event.kind === 'message' && event.blocks?.some(block => block.text === '안녕')));
   });
 }
-test('Cursor: a session id with no store starts a new session instead of failing Invalid params', async () => {
+test('Grok: a session id with no store starts a new session instead of failing Invalid params', async () => {
   const events = [], sent = [];
   let protocol;
   const write = async line => {
@@ -311,14 +306,14 @@ test('Cursor: a session id with no store starts a new session instead of failing
       else if (message.id !== undefined) protocol.handle({ id: message.id, result: {} });
     });
   };
-  protocol = createChatProtocol('cursor', { write, emit: event => events.push(event) });
+  protocol = createChatProtocol('grok', { write, emit: event => events.push(event) });
   await protocol.initialize({ sessionId: 'gone', permissionMode: 'default' }, '/repo');
   assert.equal(events.find(event => event.kind === 'session').sessionId, 'fresh');
   assert.deepEqual(sent.filter(message => message.method === 'session/load' || message.method === 'session/new').map(message => message.method), ['session/load', 'session/new']);
 });
 
-test('Cursor and Grok: the history session/load replays is not streamed onto the chat again', async () => {
-  for (const agent of ['cursor', 'grok']) {
+test('Grok: the history session/load replays is not streamed onto the chat again', async () => {
+  for (const agent of ['grok']) {
     const events = [];
     let protocol;
     const update = (sessionUpdate, extra) => protocol.handle({ method: 'session/update', params: { sessionId: 'old', update: { sessionUpdate, ...extra } } });
@@ -347,7 +342,7 @@ test('Cursor and Grok: the history session/load replays is not streamed onto the
   }
 });
 
-test('Cursor: session/load Invalid params that is not a missing session still fails', async () => {
+test('Grok: session/load Invalid params that is not a missing session still fails', async () => {
   let protocol;
   const write = async line => {
     const message = JSON.parse(line);
@@ -357,7 +352,7 @@ test('Cursor: session/load Invalid params that is not a missing session still fa
       else if (message.id !== undefined) protocol.handle({ id: message.id, result: {} });
     });
   };
-  protocol = createChatProtocol('cursor', { write, emit: () => {} });
+  protocol = createChatProtocol('grok', { write, emit: () => {} });
   await assert.rejects(protocol.initialize({ sessionId: 'gone', permissionMode: 'default' }, '/repo'), error => error.code === 'AGENT_PROTOCOL' && /mcpServers\.0\.env is required/.test(error.message));
 });
 
@@ -366,6 +361,31 @@ test('agent exit 143 is treated like SIGTERM', () => {
   assert.equal(agentExitBenign(0, null), true);
   assert.equal(agentExitBenign(2, null), false);
   assert.equal(agentExitBenign(null, 'SIGTERM'), true);
+});
+test('a chat stored with the retired Cursor agent opens read-only, and a new Cursor chat cannot be made', async t => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'ade-chat-retired-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const events = [{ seq: 1, kind: 'user', text: '옛 질문' }, { seq: 2, kind: 'message', id: 'old-answer', blocks: [{ type: 'text', text: '옛 답' }] }];
+  await seedChat({ directory, id: 'old', events, meta: { agent: 'cursor', sessionId: 'a0000000-0000-4000-8000-000000000009', model: 'composer-test' } });
+  const session = await openChatSession({ directory, id: 'old', cwd: directory, agent: 'cursor', executable: process.execPath, executableArgs: [fixture, 'grok'], onEvent() {} });
+  t.after(() => session.close());
+  assert.equal(session.state().capabilities.retired, true);
+  assert.equal(session.state().agent, 'cursor');
+  const replay = session.replay();
+  assert.deepEqual(replay.events.filter(event => event.kind === 'user').map(event => event.text), ['옛 질문']);
+  assert.ok(replay.events.some(event => event.kind === 'message' && event.blocks?.[0]?.text === '옛 답'), 'the stored answer is still shown');
+  await assert.rejects(session.send('다시'), { code: 'CHAT_RETIRED' });
+  assert.equal(session.state().status, 'idle');
+  assert.equal(session.state().error ?? null, null);
+});
+test('a new chat cannot be made with the retired Cursor agent', async t => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'ade-chat-retired-new-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  // No stored chat means nothing to read: opening it must be refused, not hand out a chat that can only fail on its first message.
+  const opened = await openChatSession({ directory, id: 'fresh', cwd: directory, agent: 'cursor', executable: process.execPath, executableArgs: [fixture, 'grok'] }).then(session => session, error => error);
+  if (typeof opened.close === 'function') await opened.close();
+  assert.equal(opened.code, 'INVALID_INPUT');
+  assert.equal(existsSync(path.join(chatFolder(directory, 'fresh'), 'meta.json')), false, 'a refused chat leaves nothing behind');
 });
 test('Codex Branch and Rewind fork from the selected native turn and preserve the agent', async t => {
   const { session, directory, options } = await setup(t, 'codex');
@@ -1082,11 +1102,10 @@ test('worktree cwd survives restart and is retained when the chat is forgotten',
 });
 
 
-test('Cursor advertised options apply without a turn, persist, restore and refresh on model changes', async t => {
-  const ctx = await setup(t, 'cursor');
+test('Grok advertised options apply without a turn, persist, restore and refresh on model changes', async t => {
+  const ctx = await setup(t, 'grok');
   const session = ctx.session;
-  const info = await probeAgentModels(ctx.options);
-  session.loadCatalog(info.catalog, info.models[''], info.configOptions);
+  await session.warm(); // starts Grok's process without a turn: it publishes its model options
   assert.deepEqual(session.state().capabilities.efforts, ['low', 'high', 'max']);
   assert.equal(session.state().effort, 'high');
   assert.equal(session.state().capabilities.configOptions.find(option => option.id === 'max_mode').currentValue, 'false');
@@ -1098,7 +1117,7 @@ test('Cursor advertised options apply without a turn, persist, restore and refre
   assert.equal(session.state().effort, 'max');
   await assert.rejects(session.set({ configOption: { configId: 'fast', value: 'invalid' } }), /지원하지 않는 모델 옵션/);
   await assert.rejects(session.set({ configOption: { configId: 'unknown', value: 'true' } }), /지원하지 않는 모델 옵션/);
-  await assert.rejects(session.set({ configOption: { configId: 'model', value: info.catalog[0].id } }), /지원하지 않는 모델 옵션/);
+  await assert.rejects(session.set({ configOption: { configId: 'model', value: 'acp-test[effort=high,fast=false]' } }), /지원하지 않는 모델 옵션/);
   const restored = await ctx.reopen();
   await restored.send('restored'); await until(() => restored.state().status === 'idle');
   for (const [id, value] of [['fast', 'true'], ['context', '1m'], ['effort', 'max'], ['thinking', 'false'], ['max_mode', 'true'], ['future_option', 'b']]) assert.equal(restored.state().capabilities.configOptions.find(option => option.id === id).currentValue, value);
@@ -1118,10 +1137,10 @@ test('Cursor advertised options apply without a turn, persist, restore and refre
   assert.deepEqual(JSON.parse(await readFile(path.join(ctx.directory, 'chat/chat/meta.json'))).configValues, {});
 });
 
-test('Cursor: the picked model shows before the CLI answers, and the next message is not held behind that answer', async t => {
-  const directory = await mkdtemp(path.join(os.tmpdir(), 'ade-cursor-model-'));
+test('Grok: the picked model shows before the CLI answers, and the next message is not held behind that answer', async t => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'ade-grok-model-'));
   const events = [];
-  const session = await openChatSession({ directory, id: 'chat', cwd: directory, agent: 'cursor', executable: process.execPath, executableArgs: [fixture, 'cursor'], env: { HOLD_CONFIG: '1' }, onEvent: event => events.push(event) });
+  const session = await openChatSession({ directory, id: 'chat', cwd: directory, agent: 'grok', executable: process.execPath, executableArgs: [fixture, 'grok'], env: { HOLD_CONFIG: '1' }, onEvent: event => events.push(event) });
   t.after(async () => { await session.close(); await rm(directory, { recursive: true, force: true }); });
   await session.send('hello'); await until(() => session.state().status === 'idle');
   const hold = path.join(directory, '.hold-config'), go = path.join(directory, '.hold-config-go');
@@ -1139,10 +1158,10 @@ test('Cursor: the picked model shows before the CLI answers, and the next messag
   assert.deepEqual(session.state().capabilities.configOptions.map(option => option.id), ['model', 'fast']);
 });
 
-test('an idle Cursor chat ends its cursor-agent after the wait, with what it started, and the next message starts it again', { timeout: 30_000 }, async t => {
-  const directory = await mkdtemp(path.join(os.tmpdir(), 'ade-cursor-idle-'));
+test('an idle Grok chat ends its process after the wait, with what it started, and the next message starts it again', { timeout: 30_000 }, async t => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'ade-grok-idle-'));
   const spawned = [];
-  const session = await openChatSession({ directory, id: 'chat', cwd: directory, agent: 'cursor', executable: process.execPath, executableArgs: [fixture, 'cursor'], idleMs: 200, onEvent() {},
+  const session = await openChatSession({ directory, id: 'chat', cwd: directory, agent: 'grok', executable: process.execPath, executableArgs: [fixture, 'grok'], idleMs: 200, onEvent() {},
     spawnProcess: (file, args, options) => { const proc = spawn(file, args, options); spawned.push(proc); return proc; } });
   t.after(async () => { await session.close(); await rm(directory, { recursive: true, force: true }); });
   await session.send('hello'); await until(() => session.state().status === 'idle');
@@ -1155,7 +1174,7 @@ test('an idle Cursor chat ends its cursor-agent after the wait, with what it sta
 test('the idle stop is not shown as an error when the CLI ends with exit code 1 (taskkill on Windows)', { timeout: 30_000 }, async t => {
   const directory = await mkdtemp(path.join(os.tmpdir(), 'ade-idle-exit-'));
   const events = [], spawned = [];
-  const session = await openChatSession({ directory, id: 'chat', cwd: directory, agent: 'cursor', executable: process.execPath, executableArgs: [fixture, 'cursor'], idleMs: 200, onEvent: event => events.push(event),
+  const session = await openChatSession({ directory, id: 'chat', cwd: directory, agent: 'grok', executable: process.execPath, executableArgs: [fixture, 'grok'], idleMs: 200, onEvent: event => events.push(event),
     spawnProcess: (file, args, options) => {
       const proc = spawn(file, args, options), emit = proc.emit.bind(proc);
       proc.emit = (name, code, signal, ...rest) => name === 'close' ? emit(name, 1, null, ...rest) : emit(name, code, signal, ...rest); // what taskkill /F leaves behind
@@ -1168,42 +1187,42 @@ test('the idle stop is not shown as an error when the CLI ends with exit code 1 
   assert.equal(events.some(event => event.kind === 'error'), false);
 });
 
-const cursorModelId = 'cursor-test[effort=high,fast=false]';
-const cursorModelEntry = {
+const acpModelId = 'acp-test[effort=high,fast=false]'; // the fixture's catalog entry
+const acpModelEntry = {
   at: 1,
-  model: cursorModelId,
-  catalog: [{ id: cursorModelId, name: 'Cursor test', family: '', window: 0, main: true }, { id: 'composer-test', name: 'Composer test', family: '', window: 0, main: true }],
+  model: acpModelId,
+  catalog: [{ id: acpModelId, name: 'ACP test', family: '', window: 0, main: true }, { id: 'composer-test', name: 'Composer test', family: '', window: 0, main: true }],
   configOptions: [
-    { id: 'model', name: 'Model', category: 'model', type: 'select', currentValue: cursorModelId, options: [{ value: cursorModelId, name: 'Cursor test' }, { value: 'composer-test', name: 'Composer test' }] },
+    { id: 'model', name: 'Model', category: 'model', type: 'select', currentValue: acpModelId, options: [{ value: acpModelId, name: 'ACP test' }, { value: 'composer-test', name: 'Composer test' }] },
     { id: 'effort', name: 'Effort', category: 'thought_level', type: 'select', currentValue: 'high', options: [{ value: 'low', name: 'Low' }, { value: 'high', name: 'High' }, { value: 'max', name: 'Max' }] },
   ],
   byModel: {
-    [cursorModelId]: { at: 1, configOptions: null },
+    [acpModelId]: { at: 1, configOptions: null },
     'composer-test': { at: 2, configOptions: [
       { id: 'model', name: 'Model', category: 'model', type: 'select', currentValue: 'composer-test', options: [{ value: 'composer-test', name: 'Composer test' }] },
       { id: 'fast', name: 'Fast', category: 'model_config', type: 'select', currentValue: 'false', options: [{ value: 'false', name: 'Off' }, { value: 'true', name: 'Fast' }] },
     ] },
   },
 };
-cursorModelEntry.byModel[cursorModelId].configOptions = cursorModelEntry.configOptions;
+acpModelEntry.byModel[acpModelId].configOptions = acpModelEntry.configOptions;
 
-test('Cursor: a stored catalog fills the bar before the process starts, and a saved effort stays', async t => {
-  const directory = await mkdtemp(path.join(os.tmpdir(), 'ade-cursor-cache-'));
+test('Grok: a stored catalog fills the bar before the process starts, and a saved effort stays', async t => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'ade-grok-cache-'));
   const root = path.join(directory, 'chat', 'chat');
   await mkdir(root, { recursive: true });
-  await writeFile(path.join(root, 'meta.json'), JSON.stringify({ agent: 'cursor', model: cursorModelId, effort: 'low', permissionMode: 'plan' }));
-  const session = await openChatSession({ directory, id: 'chat', cwd: directory, agent: 'cursor', cursorModels: () => ({ get: () => cursorModelEntry, note() {} }) });
+  await writeFile(path.join(root, 'meta.json'), JSON.stringify({ agent: 'grok', model: acpModelId, effort: 'low', permissionMode: 'plan' }));
+  const session = await openChatSession({ directory, id: 'chat', cwd: directory, agent: 'grok', acpModels: () => ({ get: () => acpModelEntry, note() {} }) });
   t.after(async () => { await session.close(); await rm(directory, { recursive: true, force: true }); });
-  assert.equal(session.state().model, cursorModelId);
+  assert.equal(session.state().model, acpModelId);
   assert.equal(session.state().effort, 'low');
   assert.equal(session.state().permissionMode, 'plan');
-  assert.deepEqual(session.state().capabilities.catalog.map(item => item.id), [cursorModelId, 'composer-test']);
+  assert.deepEqual(session.state().capabilities.catalog.map(item => item.id), [acpModelId, 'composer-test']);
   assert.deepEqual(session.state().capabilities.efforts, ['low', 'high', 'max']);
 });
 
-test('Cursor: a model seen before shows its options before the CLI answers', async t => {
-  const directory = await mkdtemp(path.join(os.tmpdir(), 'ade-cursor-switch-'));
-  const session = await openChatSession({ directory, id: 'chat', cwd: directory, agent: 'cursor', executable: process.execPath, executableArgs: [fixture, 'cursor'], env: { HOLD_CONFIG: '1' }, cursorModels: () => ({ get: () => cursorModelEntry, note() {} }) });
+test('Grok: a model seen before shows its options before the CLI answers', async t => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'ade-grok-switch-'));
+  const session = await openChatSession({ directory, id: 'chat', cwd: directory, agent: 'grok', executable: process.execPath, executableArgs: [fixture, 'grok'], env: { HOLD_CONFIG: '1' }, acpModels: () => ({ get: () => acpModelEntry, note() {} }) });
   t.after(async () => { await session.close(); await rm(directory, { recursive: true, force: true }); });
   await session.send('hello'); await until(() => session.state().status === 'idle');
   const hold = path.join(directory, '.hold-config'), go = path.join(directory, '.hold-config-go');
@@ -1218,36 +1237,36 @@ test('Cursor: a model seen before shows its options before the CLI answers', asy
   assert.deepEqual(session.state().capabilities.configOptions.map(option => option.id), ['model', 'fast']);
 });
 
-test('cursor model cache reloads per-model options from disk', async t => {
-  const directory = await mkdtemp(path.join(os.tmpdir(), 'ade-cursor-disk-'));
+test('ACP model cache reloads per-model options from disk', async t => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'ade-acp-disk-'));
   t.after(() => rm(directory, { recursive: true, force: true }));
-  const file = path.join(directory, 'cursor-models.json');
-  const cache = createCursorModelCache({ file }), key = cache.key('/tmp/cursor', 'login');
+  const file = path.join(directory, 'acp-models.json');
+  const cache = createAcpModelCache({ file }), key = cache.key('/tmp/grok', 'login');
   cache.note(key, { model: 'a', catalog: [{ id: 'a', name: 'A' }], configOptions: [{ id: 'effort', type: 'select', currentValue: 'high', options: [{ value: 'low' }, { value: 'high' }] }] });
   cache.note(key, { model: 'b', catalog: [{ id: 'a', name: 'A' }, { id: 'b', name: 'B' }], configOptions: [{ id: 'fast', type: 'select', currentValue: 'false', options: [{ value: 'false' }, { value: 'true' }] }] });
-  assert.deepEqual(cursorSurface(cache.get(key), 'a').efforts, ['low', 'high']);
-  assert.deepEqual(cursorSurface(cache.get(key), 'b').configOptions.map(option => option.id), ['fast']);
-  assert.equal(cursorSurface(cache.get(key), 'unseen').configOptions.length, 0);
-  assert.equal(cursorSurface(cache.get(key), 'unseen').catalog.length, 2);
+  assert.deepEqual(acpSurface(cache.get(key), 'a').efforts, ['low', 'high']);
+  assert.deepEqual(acpSurface(cache.get(key), 'b').configOptions.map(option => option.id), ['fast']);
+  assert.equal(acpSurface(cache.get(key), 'unseen').configOptions.length, 0);
+  assert.equal(acpSurface(cache.get(key), 'unseen').catalog.length, 2);
   await cache.flush();
-  const again = createCursorModelCache({ file });
+  const again = createAcpModelCache({ file });
   await again.load();
   assert.equal(again.get(key).model, 'b');
-  assert.deepEqual(cursorSurface(again.get(key), 'a').efforts, ['low', 'high']);
+  assert.deepEqual(acpSurface(again.get(key), 'a').efforts, ['low', 'high']);
   assert.equal(again.fresh({ at: Date.now() - 3_600_001 }), false);
   assert.deepEqual(again.payload(again.get(key)).catalog.map(item => item.id), ['a', 'b']);
 });
 
-test('Cursor advertises agent/plan/ask and switches between them', async t => {
-  const ctx = await setup(t, 'cursor'), session = ctx.session;
+test('Grok advertises default/ask/plan and switches between them', async t => {
+  const ctx = await setup(t, 'grok'), session = ctx.session;
   const info = await probeAgentModels(ctx.options);
   session.loadCatalog(info.catalog, info.models[''], info.configOptions);
   assert.deepEqual(session.state().capabilities.permissionModes, ['default', 'ask', 'plan']);
   for (const permissionMode of ['plan', 'ask', 'default']) { await session.set({ permissionMode }); assert.equal(session.state().permissionMode, permissionMode); }
 });
 
-test('Cursor starts implementation in the same session only after the user approves the plan', async t => {
-  const { session, directory, events, reopen } = await setup(t, 'cursor');
+test('Grok starts implementation in the same session only after the user approves the plan', async t => {
+  const { session, directory, events, reopen } = await setup(t, 'grok');
   const built = path.join(directory, 'built.txt');
   await session.set({ permissionMode: 'plan' });
   const { sessionId } = session.state();
@@ -1268,11 +1287,11 @@ test('Cursor starts implementation in the same session only after the user appro
   assert.equal((await reopen()).state().permissionMode, 'default');
 });
 
-test('Cursor Run Everything applies at once (permission requests are accepted by the app); Sandbox is a launch flag applied by a restart', async t => {
-  const ctx = await setup(t, 'cursor'), session = ctx.session, replies = () => ctx.events.filter(e => e.kind === 'message').flatMap(e => e.blocks.map(b => b.text));
+test('Grok Run Everything applies at once (permission requests are accepted by the app) and there is no sandbox', async t => {
+  const ctx = await setup(t, 'grok'), session = ctx.session, replies = () => ctx.events.filter(e => e.kind === 'message').flatMap(e => e.blocks.map(b => b.text));
   const turn = async text => { await session.send(text); await until(() => session.state().status === 'idle'); return replies().at(-1); };
   assert.equal(session.state().capabilities.runEverything, true);
-  assert.deepEqual(session.state().capabilities.sandboxes, ['enabled', 'disabled']);
+  assert.deepEqual(session.state().capabilities.sandboxes, []);
   assert.equal(await turn('one'), '안녕');
   await session.set({ runEverything: true });
   assert.equal(session.state().runEverything, true);
@@ -1285,25 +1304,17 @@ test('Cursor Run Everything applies at once (permission requests are accepted by
   await session.set({ runEverything: true });
   await until(() => session.state().pending === 0, 'a request already waiting is accepted when it is switched on');
   await until(() => session.state().status === 'idle');
-  await session.set({ sandbox: 'disabled' });
-  assert.equal(session.state().sandbox, 'disabled');
-  assert.equal(await turn('three'), '안녕 [sandbox:disabled]');
-  await session.set({ runEverything: false, sandbox: null });
-  assert.equal(await turn('four'), '안녕', 'the flag is gone again');
+  await session.set({ runEverything: false });
+  assert.equal(await turn('three'), '안녕');
   const meta = JSON.parse(await readFile(path.join(ctx.directory, 'chat/chat/meta.json')));
   assert.ok(!meta.runEverything); assert.equal(meta.sandbox ?? null, null);
-  await assert.rejects(session.set({ sandbox: 'read-only' }), /지원하지 않는 샌드박스/);
+  await assert.rejects(session.set({ sandbox: 'read-only' }), /Codex/, 'Grok has no sandbox setting');
   await assert.rejects(session.set({ runEverything: 'yes' }), /Run Everything/);
-  // Sandbox changed mid-turn: stored now, the process is replaced after the turn.
-  await session.send('hold'); await session.set({ sandbox: 'enabled' });
-  assert.equal(session.state().restartPending, true);
-  await session.interrupt(); await until(() => session.state().status === 'idle');
-  assert.ok(!session.state().restartPending);
 });
 
-test('Run Everything is for the ACP agents only', async t => {
+test('Run Everything is for Grok Build only', async t => {
   const ctx = await setup(t, 'codex');
-  await assert.rejects(ctx.session.set({ runEverything: true }), /Cursor와 Grok Build에서만/);
+  await assert.rejects(ctx.session.set({ runEverything: true }), /Grok Build에서만/);
 });
 
 test('Claude: a permission mode picked after the first message survives /clear and reopening', async t => {
@@ -1328,20 +1339,20 @@ test('new chat defaults apply only to modes and efforts the agent supports', asy
   await codex.send('hello'); await until(() => codex.state().status === 'idle');
   assert.equal(codex.state().permissionMode, 'plan');
   assert.equal(codex.state().effort, null);
-  const skipped = await open('cursor-skip', 'cursor', { permissionMode: 'acceptEdits' });
+  const skipped = await open('grok-skip', 'grok', { permissionMode: 'acceptEdits' });
   assert.equal(skipped.state().permissionMode, 'default');
-  const cursor = await open('cursor', 'cursor', { permissionMode: 'plan', effort: 'max' });
-  assert.equal(cursor.state().permissionMode, 'plan');
-  await cursor.send('hello'); await until(() => cursor.state().status === 'idle');
-  assert.equal(cursor.state().effort, 'max');
-  assert.equal(cursor.state().permissionMode, 'plan');
+  const grok = await open('grok', 'grok', { permissionMode: 'plan', effort: 'max' });
+  assert.equal(grok.state().permissionMode, 'plan');
+  await grok.send('hello'); await until(() => grok.state().status === 'idle');
+  assert.equal(grok.state().effort, 'max');
+  assert.equal(grok.state().permissionMode, 'plan');
   await codex.close();
   await skipped.close();
-  await cursor.close();
+  await grok.close();
 });
 
-test('Cursor exposes context capability, window from config, and usage_update after a turn', async t => {
-  const ctx = await setup(t, 'cursor'), session = ctx.session;
+test('Grok exposes context capability, window from usage_update, and the context size after a turn', async t => {
+  const ctx = await setup(t, 'grok'), session = ctx.session;
   assert.equal(session.state().capabilities.context, true);
   await session.send('hello');
   await until(() => session.state().status === 'idle');
@@ -1349,10 +1360,10 @@ test('Cursor exposes context capability, window from config, and usage_update af
   assert.equal(session.state().contextWindow, 300_000);
 });
 
-test('Cursor reported token totals survive a child restart and a zero USD cost is available', async t => {
-  const directory = await mkdtemp(path.join(os.tmpdir(), 'ade-cursor-tokens-'));
-  const options = { directory, id: 'chat', cwd: directory, agent: 'cursor', executable: process.execPath, executableArgs: [fixture, 'cursor'],
-    env: { CURSOR_CONFIG_DIR: path.join(directory, 'cursor'), CURSOR_API_KEY: '', FAKE_CURSOR_USAGE: '1' } };
+test('Grok reported token totals survive a child restart and a zero USD cost is available', async t => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'ade-grok-tokens-'));
+  const options = { directory, id: 'chat', cwd: directory, agent: 'grok', executable: process.execPath, executableArgs: [fixture, 'grok'],
+    env: { FAKE_ACP_USAGE: '1' } };
   let session = await openChatSession(options);
   t.after(async () => { await session.close(); await rm(directory, { recursive: true, force: true }); });
   await session.send('first'); await until(() => session.state().status === 'idle');
@@ -1476,8 +1487,21 @@ test('an approval left open when the child dies is withdrawn on the screen, and 
   assert.equal(session.state().recoverable, true, 'the crashed request can be sent again');
 });
 
-test('Cursor: text before a tool keeps the id it streamed with, later text gets a new one, and repeated tool updates are stored only when they change', () => {
-  const events = [], protocol = createChatProtocol('cursor', { write: async () => {}, emit: event => events.push(event) });
+// A Grok protocol that has finished its handshake, so it knows its session id (`parent`) and drops what other sessions say.
+async function grokProtocol(options) {
+  let protocol;
+  const write = async line => {
+    const message = JSON.parse(line);
+    queueMicrotask(() => { if (message.id !== undefined) protocol.handle({ id: message.id, result: message.method === 'session/new' ? { sessionId: 'parent' } : message.method === 'initialize' ? { agentCapabilities: {} } : {} }); });
+    await options.write?.(line);
+  };
+  protocol = createChatProtocol('grok', { ...options, write });
+  await protocol.initialize({ permissionMode: 'default' }, '/repo');
+  return protocol;
+}
+
+test('Grok: text before a tool keeps the id it streamed with, later text gets a new one, and repeated tool updates are stored only when they change', () => {
+  const events = [], protocol = createChatProtocol('grok', { write: async () => {}, emit: event => events.push(event) });
   const update = value => protocol.handle({ jsonrpc: '2.0', method: 'session/update', params: { update: value } });
   update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Looking' } });
   update({ sessionUpdate: 'tool_call', toolCallId: 'c1', kind: 'execute', title: 'ls', rawInput: { command: 'ls' }, status: 'pending' });
@@ -1493,9 +1517,8 @@ test('Cursor: text before a tool keeps the id it streamed with, later text gets 
   assert.equal(events.filter(event => event.kind === 'tool_result').length, 1);
 });
 
-test('Cursor: a Task call and its subagent session become one agent with its own steps', () => {
-  const events = [], protocol = createChatProtocol('cursor', { write: async () => {}, emit: event => events.push(event) });
-  protocol.replayCursor('parent', []);
+test('Grok: a Task call and its subagent session become one agent with its own steps', async () => {
+  const events = [], protocol = await grokProtocol({ emit: event => events.push(event) });
   const update = (sessionId, value) => protocol.handle({ jsonrpc: '2.0', method: 'session/update', params: { ...(sessionId ? { sessionId } : {}), update: value } });
   update(null, { sessionUpdate: 'tool_call', toolCallId: 'task-1', kind: 'other', title: 'Task: 파일 찾기', status: 'in_progress', rawInput: { _toolName: 'task', description: '파일 찾기', prompt: 'src를 봐', subagentType: 'explore' } });
   update(null, { sessionUpdate: 'subagent_spawned', subagentSessionId: 'sub-1', name: 'explore', task: 'src를 봐', _meta: { cursor: { toolCallId: 'task-1' } } });
@@ -1516,65 +1539,28 @@ test('Cursor: a Task call and its subagent session become one agent with its own
   assert.ok(!events.some(event => event.text === '무시'));
 });
 
-test('Cursor: subagent history, a running state, a child permission, and a restarted session stay on that agent', () => {
+test('Grok: subagent output, a running state, a child permission, and a restarted session stay on that agent', async () => {
   const lines = [], events = [];
-  const protocol = createChatProtocol('cursor', { write: async line => { lines.push(JSON.parse(line)); }, emit: event => events.push(event) });
-  protocol.replayCursor('parent', [
+  const protocol = await grokProtocol({ write: async line => { lines.push(JSON.parse(line)); }, emit: event => events.push(event) });
+  for (const { sessionId, update } of [
     { sessionId: 'sub-1', update: { sessionUpdate: 'subagent_spawned', subagentSessionId: 'sub-1', name: 'explore', task: '찾기', _meta: { cursor: { toolCallId: 'task-1' } } } },
     { sessionId: 'sub-1', update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: '기록' } } },
     { sessionId: 'sub-1', update: { sessionUpdate: 'subagent_state_update', subagentSessionId: 'sub-1', state: 'running', _meta: { cursor: { toolCallId: 'task-1' } } } },
-  ]);
+  ]) protocol.handle({ jsonrpc: '2.0', method: 'session/update', params: { sessionId, update } });
   assert.ok(events.some(event => event.kind === 'task' && event.phase === 'start' && event.toolUseId === 'task-1'));
   assert.ok(events.some(event => event.kind === 'delta' && event.text === '기록' && event.parentToolUseId === 'task-1'));
   assert.equal(events.filter(event => event.kind === 'task' && event.phase === 'end').length, 0);
-  assert.ok(events.some(event => event.kind === 'message' && event.parentToolUseId === 'task-1' && event.blocks?.[0]?.text === '기록'));
   protocol.handle({ jsonrpc: '2.0', id: 7, method: 'session/request_permission', params: { sessionId: 'sub-1', toolCall: { title: 'Bash', rawInput: { command: 'ls' } }, options: [{ kind: 'allow_once', optionId: 'once' }] } });
   assert.ok(events.some(event => event.kind === 'approval' && event.phase === 'request' && event.requestId === '7'));
   protocol.handle({ jsonrpc: '2.0', id: 8, method: 'session/request_permission', params: { sessionId: 'other', toolCall: { title: 'Bash' }, options: [] } });
   assert.equal(lines.at(-1).error.code, -32602);
   const later = [];
-  const next = createChatProtocol('cursor', { write: async () => {}, emit: event => later.push(event) });
+  const next = createChatProtocol('grok', { write: async () => {}, emit: event => later.push(event) });
   next.restore(protocol.snapshot());
   next.handle({ jsonrpc: '2.0', method: 'session/update', params: { sessionId: 'sub-1', update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: '이어짐' } } } });
   assert.ok(later.some(event => event.text === '이어짐' && event.parentToolUseId === 'task-1'));
 });
 
-
-for (const [label, dropped] of [
-  ['unavailable', '\n\nError: RetriableError: [unavailable] HTTP 503'],
-  ['stream closed before turnEnded', '\n\nError: RetriableError: Stream ended without turnEnded — connection likely dropped mid-stream'],
-  ['dns', '\n\nError: RetriableError: [unavailable] getaddrinfo ENOTFOUND api2.cursor.sh'],
-]) {
-  test(`Cursor keeps the same turn open across repeated retriable backend drops (${label})`, async () => {
-    const lines = [], events = [];
-    const protocol = createChatProtocol('cursor', { write: line => { lines.push(line); return Promise.resolve(); }, emit: event => events.push(event), transportResumeDelay: () => 0 });
-    const update = text => protocol.handle({ jsonrpc: '2.0', method: 'session/update', params: { update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text } } } });
-    const finish = async () => { protocol.handle({ jsonrpc: '2.0', id: JSON.parse(lines.at(-1)).id, result: { stopReason: 'end_turn' } }); await new Promise(resolve => setImmediate(resolve)); };
-    await protocol.send('hello', []);
-    update('작업 중');
-    update(dropped);
-    await finish();
-    const prompts = lines.filter(line => line.includes('session/prompt'));
-    assert.equal(prompts.length, 2, 'the dropped turn is resumed');
-    assert.equal(events.filter(event => event.kind === 'result').length, 0, 'the turn stays open across the resume');
-    assert.ok(!events.some(event => JSON.stringify(event).includes('RetriableError')), 'the raw error is not stored');
-    assert.ok(events.some(event => event.kind === 'message' && event.blocks?.[0]?.text === '작업 중'));
-    assert.ok(events.some(event => event.kind === 'delta' && event.phase === 'reconnecting' && event.active === true));
-    update('이어서 끝');
-    await finish();
-    assert.equal(events.filter(event => event.kind === 'result').at(-1).status, 'success');
-    await protocol.send('again', []);
-    update(dropped);
-    await finish();
-    update(dropped);
-    await finish();
-    assert.equal(events.filter(event => event.kind === 'result').length, 1, 'repeated drops still keep the turn open');
-    assert.ok(lines.filter(line => line.includes('session/prompt')).length >= 4);
-    update('끝');
-    await finish();
-    assert.equal(events.filter(event => event.kind === 'result').at(-1).status, 'success');
-  });
-}
 
 test('Claude: the picked model and Effort survive a reopen, and a chat keeps the model it ran with when the global default changes', async t => {
   const directory = await mkdtemp(path.join(os.tmpdir(), 'ade-chat-pin-')), configDir = path.join(directory, 'claude-config'), folder = chatFolder(directory, 'pin'), launches = [];
@@ -1672,7 +1658,7 @@ test('Claude in the pty-host: reopening a chat reconciles its background shells 
   assert.deepEqual(jobs(), [['toolu_gone', 'stopped'], ['toolu_watch', 'done']]);
 });
 
-for (const agent of ['codex', 'cursor']) {
+for (const agent of ['codex', 'grok']) {
   test(`${agent} in the pty-host: a running turn survives the replacement and can still be interrupted`, { timeout: 30_000 }, async t => {
     const ctx = await hostedChat(t, { agent, executable: process.execPath, executableArgs: [fixture, agent] });
     await ctx.session.send('hold'); await until(() => ctx.session.state().status === 'working');
@@ -1916,21 +1902,21 @@ test('Codex compaction reports token counts only when the item has them', () => 
   assert.deepEqual(events.filter(event => event.kind === 'compact').map(event => [event.preTokens, event.postTokens]), [[null, null], [10, 4]]);
   protocol.dispose();
 });
-test('Cursor: a rejected remembered model opens on the CLI default and is forgotten', async t => {
+test('Grok: a rejected remembered model opens on the CLI default and is forgotten', async t => {
   const directory = await mkdtemp(path.join(os.tmpdir(), 'ade-chat-model-'));
   let session;
   t.after(async () => { await session?.close(); await rm(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); });
-  await writeFile(path.join(directory, 'last-picks.json'), JSON.stringify({ cursor: { model: 'no-such-model', effort: 'high', permissionMode: 'plan' } }));
-  session = await openChatSession({ directory, id: 'fresh', cwd: directory, agent: 'cursor', executable: process.execPath, executableArgs: [fixture, 'cursor'], defaults: { model: 'no-such-model', effort: 'high', permissionMode: 'plan' } });
+  await writeFile(path.join(directory, 'last-picks.json'), JSON.stringify({ grok: { model: 'no-such-model', effort: 'high', permissionMode: 'plan' } }));
+  session = await openChatSession({ directory, id: 'fresh', cwd: directory, agent: 'grok', executable: process.execPath, executableArgs: [fixture, 'grok'], defaults: { model: 'no-such-model', effort: 'high', permissionMode: 'plan' } });
   await session.warm();
-  assert.equal(session.state().model, 'cursor-test[effort=high,fast=false]');
+  assert.equal(session.state().model, 'acp-test[effort=high,fast=false]');
   const meta = JSON.parse(await readFile(path.join(directory, 'chat', 'fresh', 'meta.json'), 'utf8'));
   assert.equal(meta.model, undefined);
   assert.equal(meta.effort, undefined);
   const picks = JSON.parse(await readFile(path.join(directory, 'last-picks.json'), 'utf8'));
-  assert.equal(picks.cursor.model, undefined);
-  assert.equal(picks.cursor.effort, undefined);
-  assert.equal(picks.cursor.permissionMode, 'plan');
+  assert.equal(picks.grok.model, undefined);
+  assert.equal(picks.grok.effort, undefined);
+  assert.equal(picks.grok.permissionMode, 'plan');
 });
 
 test('a new chat takes the last sandbox, network and Run Everything, and bypassPermissions only when allowed', async t => {
@@ -1938,7 +1924,7 @@ test('a new chat takes the last sandbox, network and Run Everything, and bypassP
     ['codex', { permissionMode: 'bypassPermissions', allowBypass: true, sandbox: 'workspace-write', network: true }, ['bypassPermissions', 'workspace-write', true, false]],
     ['codex', { permissionMode: 'bypassPermissions', sandbox: 'nope', network: true }, ['default', null, true, false]],
     ['claude', { permissionMode: 'bypassPermissions', allowBypass: true, sandbox: 'workspace-write', network: true, runEverything: true }, ['bypassPermissions', null, false, false]],
-    ['cursor', { permissionMode: 'plan', sandbox: 'disabled', network: true, runEverything: true }, ['plan', 'disabled', false, true]],
+    ['grok', { permissionMode: 'plan', sandbox: 'disabled', network: true, runEverything: true }, ['plan', null, false, true]],
     ['grok', { runEverything: true, sandbox: 'enabled' }, ['default', null, false, true]]]) {
     const directory = await mkdtemp(path.join(os.tmpdir(), 'ade-chat-defaults-'));
     const session = await openChatSession({ directory, id: 'fresh', cwd: directory, agent, executable: process.execPath, executableArgs: [fixture, agent], env: {}, defaults });
@@ -1948,8 +1934,8 @@ test('a new chat takes the last sandbox, network and Run Everything, and bypassP
   }
 });
 
-test('Codex and Cursor: an open chat switches login and keeps the session', async t => {
-  for (const agent of ['codex', 'cursor']) {
+test('Codex and Grok: an open chat switches login and keeps the session', async t => {
+  for (const agent of ['codex', 'grok']) {
     const { session } = await setup(t, agent);
     await session.send('hello');
     await until(() => session.state().status === 'idle');
@@ -1962,8 +1948,8 @@ test('Codex and Cursor: an open chat switches login and keeps the session', asyn
   }
 });
 
-test('a refusal note leaves Codex or Cursor as a later user message', async t => {
-  for (const agent of ['codex', 'cursor']) {
+test('a refusal note leaves Codex or Grok as a later user message', async t => {
+  for (const agent of ['codex', 'grok']) {
     const { session, events } = await setup(t, agent);
     await session.send('approval');
     await until(() => session.state().status === 'attention');
@@ -1973,7 +1959,7 @@ test('a refusal note leaves Codex or Cursor as a later user message', async t =>
   }
 });
 
-for (const agent of ['claude', 'codex', 'cursor']) {
+for (const agent of ['claude', 'codex', 'grok']) {
   test(`${agent} chat keeps the name from /rename after the app restarts`, { timeout: 20_000 }, async t => {
     const ctx = await setup(t, agent);
     assert.equal(ctx.session.rename('  내 세션  ').title, '내 세션');
@@ -2001,21 +1987,13 @@ test('/rename also names the Claude transcript, so the CLI lists it', { timeout:
   assert.equal((await readFile(transcript, 'utf8')).split('\n').filter(line => line.includes('"customTitle"')).length, 1);
 });
 
-test('/rename names the Codex thread and the Cursor store', async t => {
+test('/rename names the Codex thread', async t => {
   const sent = [];
   const protocol = createChatProtocol('codex', { write: async line => { const message = JSON.parse(line); sent.push(message); queueMicrotask(() => protocol.handle({ id: message.id, result: message.method === 'thread/start' ? { thread: { id: 't1' }, model: 'm' } : message.method === 'model/list' || message.method === 'skills/list' ? { data: [] } : {} })); }, emit: () => {} });
   await protocol.initialize({ permissionMode: 'default', addDirs: [] }, '/repo');
   await protocol.rename('내 세션');
   assert.deepEqual(sent.find(message => message.method === 'thread/name/set').params, { threadId: 't1', name: '내 세션' });
 
-  const { DatabaseSync } = await import('node:sqlite'), { renameCursorSession } = await import('../apps/local-server/src/cursor-sessions.js');
-  const directory = await mkdtemp(path.join(os.tmpdir(), 'ade-cursor-name-')); t.after(() => rm(directory, { recursive: true, force: true }));
-  const file = path.join(directory, 'store.db'), id = 'a0000000-0000-4000-8000-000000000003', db = new DatabaseSync(file);
-  db.exec('CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT)');
-  db.prepare("INSERT INTO meta VALUES ('0', ?)").run(Buffer.from(JSON.stringify({ agentId: id, name: 'old', other: 1 })).toString('hex')); db.close();
-  assert.equal(await renameCursorSession(file, '내 세션'), true);
-  const read = new DatabaseSync(file, { readOnly: true }), meta = JSON.parse(Buffer.from(read.prepare("SELECT value FROM meta WHERE key='0'").get().value, 'hex').toString('utf8')); read.close();
-  assert.deepEqual(meta, { agentId: id, name: '내 세션', other: 1 });
 });
 
 test('a tool result carries how long the call took, measured from its tool use', async t => {

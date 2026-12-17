@@ -119,10 +119,10 @@ export function createExecutor({ store, host, now = Date.now, newId = randomUUID
     };
     setTimer(tick, watchEvery).unref?.();
   }
-  const permissionOf = ({ agent, mode }) => mode === 'plan' ? { permissionMode: 'plan' } : mode === 'ask' ? { permissionMode: 'ask' }
-    : agent === 'cursor' ? { permissionMode: 'default', runEverything: mode === 'bypass' } : { permissionMode: mode === 'bypass' ? 'bypassPermissions' : 'auto' };
+  const permissionOf = ({ mode }) => mode === 'plan' ? { permissionMode: 'plan' } : mode === 'ask' ? { permissionMode: 'ask' } : { permissionMode: mode === 'bypass' ? 'bypassPermissions' : 'auto' };
   // Opens (or, for a kept tag, reopens) a chat with what the node names: provider, model, Effort, mode, account, folder.
   async function openSession(workflow, spec, { tag, keep = false, title }) {
+    if (spec.agent === 'cursor') throw nodeError('Cursor는 더 이상 지원하지 않습니다. 이 단계의 AI 에이전트를 바꾸세요.');
     const root = workflow.scope.type === 'project' ? workflow.scope.root : spec.folder, cwd = spec.folder || root;
     const kept = keep && tag ? (await store.sessionsOf(workflow.id))[tag] : null;
     const project = await host.chatProject(kept?.root ?? root);
@@ -141,10 +141,8 @@ export function createExecutor({ store, host, now = Date.now, newId = randomUUID
     if (spec.model || spec.effort) await set({ ...(spec.model && { model: spec.model }), ...(spec.effort && { effort: spec.effort }) });
     // Idle compact is forced on for a scheduler chat: what it leaves behind is read hours later, past the prompt cache.
     if (spec.agent === 'claude') { try { await chat.setIdleCompact?.(true); } catch { /* an old chat: left as it is */ } }
-    const { runEverything, ...permission } = permissionOf(spec);
-    await set(permission);
+    await set(permissionOf(spec));
     if (spec.agent === 'codex') await set({ sandbox: 'danger-full-access' });
-    if (spec.agent === 'cursor') { await set({ sandbox: 'disabled' }); await set({ runEverything: runEverything === true }); }
     if (fresh && spec.worktree) await set({ worktree: true });
     const session = { tag, project, chatId, root: kept?.root ?? root, agent: spec.agent, keep, queue: Promise.resolve(), ok: true };
     if (keep && tag) await store.setSession(workflow.id, tag, { projectId: project.id, chatId, root: session.root, agent: spec.agent, at: now() });

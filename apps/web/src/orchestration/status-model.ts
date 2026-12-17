@@ -4,7 +4,7 @@ import type { Board } from './store';
 
 export type UsageWindowLine = { window: string; key?: string; usedPercent: number; leftPercent: number; resetsAt?: string; resetsInMinutes?: number };
 export type UsageAccount = {
-  agent: 'claude' | 'codex' | 'cursor' | 'grok'; account: string; name: string; default?: boolean; billing: string; plan?: string; windows?: UsageWindowLine[];
+  agent: 'claude' | 'codex' | 'grok'; account: string; name: string; default?: boolean; billing: string; plan?: string; windows?: UsageWindowLine[];
   credit?: { allowed: boolean; capUsd?: number; spentUsd?: number }; error?: string; note?: string; stopped?: string[];
   // stale: the provider did not answer this time, so the windows are the last good reading (readMinutesAgo old): the real use is at least that high.
   stale?: boolean; readMinutesAgo?: number;
@@ -48,7 +48,7 @@ export function runnerCounts(board: Board | null, max: number) {
 }
 
 // The detail panel: each provider once, with all of its accounts under it (in the order the server lists them, the default first within a provider).
-export const PROVIDER_ORDER = ['claude', 'codex', 'grok', 'cursor'] as const;
+export const PROVIDER_ORDER = ['claude', 'codex', 'grok'] as const;
 export function accountsByProvider(accounts: UsageAccount[]) {
   return PROVIDER_ORDER.map(agent => ({ agent, accounts: [...accounts.filter(item => item.agent === agent)].sort((a, b) => Number(Boolean(b.default)) - Number(Boolean(a.default))) })).filter(group => group.accounts.length);
 }

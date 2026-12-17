@@ -18,11 +18,11 @@ test('a hand-off target is { agent, model, effort? } or null, nothing else', () 
   for (const bad of [undefined, 'x', [], {}, { agent: 'gemini', model: 'x' }, { agent: 'claude' }, { agent: 'claude', model: 'bad model!' }, { agent: 'claude', model: 'sonnet', effort: 'ultra' }, { agent: 'cursor', model: 'gpt-5', effort: 'low' }]) assert.equal(validPlanHandoff(bad), false, JSON.stringify(bad));
   assert.deepEqual(cleanPlanHandoff({ agent: 'claude', model: 'sonnet', evil: 1 }), { agent: 'claude', model: 'sonnet' });
   assert.equal(cleanPlanHandoff({ agent: 'x', model: 'y' }), null);
-  assert.deepEqual([handoffMode('claude'), handoffMode('codex'), handoffMode('cursor')], ['auto', 'auto', 'default']);
+  assert.deepEqual([handoffMode('claude'), handoffMode('codex')], ['auto', 'auto']);
 });
 
-test('only Claude and Cursor have a plan to approve; the request is recognised by tool and text', () => {
-  assert.deepEqual(['claude', 'cursor', 'codex'].map(planFlowAgent), [true, true, false]);
+test('only Claude has a plan to approve; the request is recognised by tool and text', () => {
+  assert.deepEqual(['claude', 'cursor', 'codex', 'grok'].map(planFlowAgent), [true, false, false, false]);
   assert.equal(chatCapabilities('claude').planFlow, true);
   assert.equal(chatCapabilities('codex').planFlow, false);
   const ask = (tool, plan) => ({ kind: 'approval', phase: 'request', requestId: 'r', tool, input: { plan } });
@@ -154,12 +154,12 @@ test('계획서 전달 needs a target, and a failed hand-off leaves the plan wai
 
 test('자동 계획 with a target hands the plan over by itself; a failure shows the plan card with the reason', { timeout: 20_000 }, async t => {
   const handed = [];
-  const ok = await open(t, 'auto-handoff', { defaults: { autoPlan: true, planHandoff: { agent: 'cursor', model: 'gpt-5' } }, options: { onPlanHandoff: async input => { handed.push(input); return { id: 'c1', agent: 'cursor' }; } } });
+  const ok = await open(t, 'auto-handoff', { defaults: { autoPlan: true, planHandoff: { agent: 'codex', model: 'gpt-5.5' } }, options: { onPlanHandoff: async input => { handed.push(input); return { id: 'c1', agent: 'codex' }; } } });
   await ok.send('planask');
   await until(() => ok.replay().events.some(event => event.kind === 'plan_flow'));
   assert.equal(ok.replay().events.find(event => event.kind === 'plan_flow').phase, 'handoff');
   assert.equal(handed.length, 1);
-  const bad = await open(t, 'auto-handoff-fail', { defaults: { autoPlan: true, planHandoff: { agent: 'cursor', model: 'gpt-5' } }, options: { onPlanHandoff: async () => { throw new Error('연결할 수 없습니다'); } } });
+  const bad = await open(t, 'auto-handoff-fail', { defaults: { autoPlan: true, planHandoff: { agent: 'codex', model: 'gpt-5.5' } }, options: { onPlanHandoff: async () => { throw new Error('연결할 수 없습니다'); } } });
   await bad.send('planask');
   await until(() => bad.state().pending === 1);
   const events = bad.replay().events;

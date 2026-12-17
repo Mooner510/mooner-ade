@@ -39,10 +39,10 @@ test('a goal counts however it is reached: click, key or palette', () => {
 test('Chat opens as a chat pane, then switches to the same agent CLI in place', () => {
   let tour = play('chat', [{ type: 'newTab' }]);
   assert.equal(activeTab(tour).pane, null, 'a new tab starts on the launcher page');
-  tour = play('chat', [{ type: 'launch', target: activeTab(tour).id, agent: 'cursor', chat: true }], tour);
+  tour = play('chat', [{ type: 'launch', target: activeTab(tour).id, agent: 'codex', chat: true }], tour);
   const leaf = activeTab(tour).pane;
   assert.equal(leaf.kind, 'chat');
-  assert.equal(leaf.agent, 'cursor');
+  assert.equal(leaf.agent, 'codex');
   assert.equal(tour.claude, null, 'a chat is not the scripted CLI agent');
   assert.equal(stepDone(step('chat'), tour), true, 'the showcase step only needs the chat open');
   assert.equal(stepDone(step('cli'), tour), false);
@@ -50,7 +50,7 @@ test('Chat opens as a chat pane, then switches to the same agent CLI in place', 
   assert.equal(activeTab(tour).pane.kind, 'terminal');
   assert.equal(activeTab(tour).pane.id, leaf.id, 'same pane, same place');
   assert.equal(tour.claude.leaf, leaf.id, 'the switched CLI answers the alert lesson');
-  assert.match(tour.lines[leaf.id].join('\n'), /Cursor Agent/);
+  assert.match(tour.lines[leaf.id].join('\n'), /Codex/);
   assert.equal(stepDone(step('cli'), tour), true);
   assert.equal(reduce(tour, { type: 'toCli', id: 'l-web' }), tour, 'only a chat switches');
 });
@@ -91,7 +91,7 @@ test('required tabs cannot be closed or merged; the palette lesson is one gestur
 });
 
 test('the CLI sandbox still takes requests, follow-ups and loose input', () => {
-  let tour = play('chat', [{ type: 'launch', target: '', agent: 'cursor' }]);
+  let tour = play('chat', [{ type: 'launch', target: '', agent: 'codex' }]);
   const leaf = tour.claude.leaf;
   tour = play('free', [{ type: 'submit', leaf, text: '' }, { type: 'submit', leaf, text: '' }], tour);
   assert.equal(tour.claude.queue.length, 1, 'Enter on an empty prompt sends an example, then queues one');

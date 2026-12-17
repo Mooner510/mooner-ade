@@ -1,18 +1,21 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { chatAgents, chatCapabilities, createChatProtocol, isAcpAgent } from '../apps/local-server/src/chat-rpc.js';
+import { chatAgents, chatCapabilities, createChatProtocol, isAcpAgent, isRetiredAgent } from '../apps/local-server/src/chat-rpc.js';
 import { validateAppState } from '../apps/local-server/src/ui-state.js';
 
 const app = settings => ({ openProjects: [], activeProjectId: '', settings });
 
-test('Grok Build is an ACP agent with its own name; Cursor-only features stay Cursor-only', () => {
-  assert.deepEqual(chatAgents, ['claude', 'codex', 'cursor', 'grok']);
-  assert.deepEqual(['claude', 'codex', 'cursor', 'grok'].map(isAcpAgent), [false, false, true, true]);
+test('Grok Build is the only ACP agent; Cursor is retired and offers nothing', () => {
+  assert.deepEqual(chatAgents, ['claude', 'codex', 'grok']);
+  assert.deepEqual(['claude', 'codex', 'cursor', 'grok'].map(isAcpAgent), [false, false, false, true]);
+  assert.deepEqual(['claude', 'cursor'].map(isRetiredAgent), [false, true]);
   const grok = JSON.stringify(chatCapabilities('grok'));
   assert.ok(grok.includes('Grok Build'));
   assert.ok(!grok.includes('Cursor'));
   assert.deepEqual(chatCapabilities('grok').sandboxes, []);
-  assert.ok(chatCapabilities('cursor').sandboxes.length > 0);
+  const retired = chatCapabilities('cursor');
+  assert.equal(retired.retired, true);
+  assert.deepEqual([retired.sandboxes, retired.efforts, retired.steer, retired.runEverything], [[], [], false, false], 'a retired agent offers nothing');
 });
 
 test('saved app state keeps grok in per-provider lists and refuses unknown providers', () => {

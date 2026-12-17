@@ -384,7 +384,7 @@ test('a notice of ADE says who did what, one line each, and falls back to the co
 });
 
 // Seen in a real run (2026-12-07): "grok-4.7-medium" ran as "grok-4.7" at the default effort because effort could not be named for an ACP agent,
-// a runner in a folder full of the user's uncommitted work made a worktree of its own, and a Cursor runner's cost showed as $0.
+// a runner in a folder full of the user's uncommitted work made a worktree of its own, and a Grok Build runner's cost showed as $0.
 test('Grok Build runners take an effort; a model the agent did not take is told at once; a folder with work in progress gets a worktree', async t => {
   const r = await rig(t, { git: async () => ({ branch: 'fix/wip', dirty: 24, unpushed: 0, files: [] }) });
   const made = await r.call('runner_start', { project: r.allowed, task: '원격 기능 정리', agent: 'grok', model: 'grok-4.7', effort: 'medium' });
@@ -393,7 +393,7 @@ test('Grok Build runners take an effort; a model the agent did not take is told 
   assert.equal(chat.worktree, true, 'the folder holds 24 uncommitted files: the runner gets its own worktree');
   assert.match(made.worktreeRule, /24 uncommitted files[^\n]*worktree false/);
   // Asked for in so many words: the shared folder, work in progress or not.
-  const shared = await r.call('runner_start', { project: r.allowed, task: '그 변경을 읽어라', agent: 'cursor', worktree: false });
+  const shared = await r.call('runner_start', { project: r.allowed, task: '그 변경을 읽어라', agent: 'grok', worktree: false });
   assert.equal(r.projects.get('p-allowed').chats.get(shared.runner).worktree, undefined);
   assert.equal(shared.worktreeRule, undefined);
 
