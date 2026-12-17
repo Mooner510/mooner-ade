@@ -60,7 +60,7 @@ async function setup(t) {
   const { db } = await route('sched/db/create', { db: { template: 'mine' } });
   const { issue } = await route('sched/issue/save', { db: db.id, issue: { title: 'OPS-1 회신', status: 'doing' } });
   const get = async () => (await route('sched/issue/get', { db: db.id, id: issue.id })).issue;
-  const runTimers = async () => { for (const timer of timers.splice(0)) if (!timer.cleared) await timer.fn(); await new Promise(resolve => setTimeout(resolve, 50)); };
+  const runTimers = async () => { for (const timer of timers.splice(0)) if (!timer.cleared) await timer.fn(); };
   return { root, folder, store, executor, issues, drafts, route, mcp, db, issue, get, runTimers };
 }
 
@@ -203,4 +203,54 @@ test('an issue.draft node writes a version on the run\'s issue', async t => {
   const [draft] = got.drafts;
   assert.deepEqual([draft.channel, draft.target.args.chat_id, draft.versions[0].by], ['teams', '19:abc', `workflow:${workflow.id}`]);
   assert.equal((await route('sched/draft/get', { db: db.id, issue: issue.id, id: draft.id })).body, 'OPS-1 회신 확인했습니다');
+});
+
+test('a local Jira draft can be addressed, reviewed and posted without asking an agent', async t => {
+  const { db, issue, route, mcp } = await setup(t);
+  const ref = { db: db.id, issue: issue.id };
+  const { draft } = await route('sched/draft/save', { ...ref, channel: 'jira-issue', title: '등록', body: '' });
+  ref.id = draft.id;
+  const fields = { project_key: 'OPS', issue_type: 'Task', summary: '검토 요청', tool: 'other' };
+  const { target } = await route('sched/draft/edit', { ...ref, fields, body: '최종본' });
+  assert.deepEqual(target.args, { project_key: 'OPS', issue_type: 'Task', summary: '검토 요청' });
+  const post = reviewed => route('sched/draft/exec', { ...ref, reviewed, confirm: true });
+  await assert.rejects(post({ body: '이전', target }), /바뀌었습니다/);
+  await assert.rejects(post({ body: '최종본', target: { ...target, args: {} } }), /바뀌었습니다/);
+  assert.equal(mcp.calls.length, 0);
+  await post({ body: '최종본', target });
+  assert.deepEqual(mcp.calls, [{ server: 'onestore', tool: 'jira_create_issue', args: { ...target.args, description: '최종본' } }]);
+  await assert.rejects(route('sched/draft/edit', { ...ref, body: '수정' }), /이미 실행/);
+});
+
+test('Outlook keeps long messages intact, reads the source link and accepts an edited address', async t => {
+  const { db, issue, mcp, route } = await setup(t);
+  const ref = { db: db.id, issue: issue.id };
+  const { draft } = await route('sched/draft/save', { ...ref, channel: 'mail' });
+  const body = '본문'.repeat(12000);
+  await route('sched/draft/edit', { ...ref, id: draft.id, body, fields: { to: 'test@example.org', subject: '수정한 제목' } });
+  const result = await route('sched/draft/outlook', { ...ref, id: draft.id });
+  const message = mcp.messages.get(result.messageId);
+  assert.equal(message.subject, '수정한 제목');
+  assert.equal(message.to[0].emailAddress.address, 'test@example.org');
+  assert.equal(draftText(message.body.content), body);
+  const reply = await route('sched/draft/save', { ...ref, channel: 'mail', target: { replyTo: result.messageId } });
+  const lookup = { ...ref, id: reply.draft.id };
+  await assert.rejects(route('sched/draft/source', lookup, 'scheduler'), /지원하지/);
+  assert.equal((await route('sched/draft/source', lookup)).url, message.webLink);
+});
+
+test('an issue keeps the creating node even after a later run, and only an active scheduler chat can claim it', async t => {
+  const { route, db, store, executor, issues } = await setup(t);
+  const ref = { projectId: 'p1', chatId: 'original' };
+  const origin = { workflowId: 'flow0001', runId: 'first001', node: 'make' };
+  executor.activeNode = value => value?.chatId === 'original' ? origin : undefined;
+  store.get = async id => ({ id, nodes: [{ id: 'make', type: 'ai', agent: 'claude' }] });
+  store.run = async (_, id) => ({ id, nodes: { make: { chat: id === origin.runId ? ref : { ...ref, chatId: 'later' } } } });
+  const create = plugin => route('sched/issue/save', { db: db.id, issue: { title: '처리', _creator: ref } }, plugin);
+  const { issue } = await create('scheduler');
+  await issues.update(db.id, issue.id, current => { current.history.push({ kind: 'run', workflowId: origin.workflowId, runId: 'second01' }); });
+  const detail = await route('sched/issue/get', { db: db.id, id: issue.id });
+  assert.equal(detail.chat.creator, true);
+  assert.equal(detail.chat.chat.chatId, 'original');
+  assert.equal((await route('sched/issue/get', { db: db.id, id: (await create()).issue.id })).chat, null);
 });

@@ -34,7 +34,7 @@ async function onMessage(message) {
     else if (method === 'ping') output({ id, result: {} });
     else if (method === 'tools/list') output({ id, result: { tools: definitions() } });
     else if (method === 'tools/call') {
-      try { output({ id, result: toolResult(await ask({ op: 'call', name: String(params?.name ?? ''), args: params?.arguments ?? {} })) }); }
+      try { output({ id, result: toolResult(await ask({ op: 'call', self: { chatId: process.env.ADE_CHAT_ID, projectId: process.env.ADE_PROJECT_ID }, name: String(params?.name ?? ''), args: params?.arguments ?? {} })) }); }
       catch (error) { output({ id, result: { isError: true, content: [{ type: 'text', text: error.message }] } }); }
     } else output({ id, error: { code: -32601, message: `Method not found: ${method}` } });
   } catch (error) { output({ id, error: { code: error.rpc ?? -32603, message: error.message } }); }

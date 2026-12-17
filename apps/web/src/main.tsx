@@ -76,7 +76,7 @@ import { SchedulerView, newWorkflow } from './scheduler/SchedulerView';
 import { SchedulerList } from './scheduler/SchedulerList';
 import { QuickBar, schedPaletteEntries, WidgetLayer } from './scheduler/QuickRun';
 import { ConfirmHost } from './scheduler/RunControl';
-import { needsOf, onSchedChanged, schedEditable, schedHere, useScheduler } from './scheduler/store';
+import { needsOf, onSchedChanged, schedEditable, schedHere, setSchedLive, useScheduler } from './scheduler/store';
 import { edgeHaptic, haptic, hapticTarget, setHapticEnabled } from './haptic';
 import type { ChatAgent } from './api';
 // Opened on demand, so they are loaded then and not with the first screen (a phone gets every file over a slow link).
@@ -182,6 +182,7 @@ function useHub(enabled: boolean, onSettings: (changed: Partial<Settings>) => vo
     }, open => {
       const opening = ++generation;
       state.current.open = false;
+      setSchedLive(open);
       if (!open) { setConnection('연결 끊김, 재연결 중'); return; }
       setConnection('연결됨');
       remoteUpdateReconnected();

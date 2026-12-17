@@ -6,7 +6,8 @@ import { api, basename, type ChatAgent } from '../api';
 import { ChatSurface } from '../ChatSurface';
 import { agentNames, type Settings } from '../Editor';
 import { errorText } from '../errors';
-import { Icon, IconButton, type IconName } from '../Icon';
+import { Icon, IconButton } from '../Icon';
+import { SchedulerIcon } from './SchedulerIcon';
 import { Markdown } from '../Markdown';
 import { setDrawer, useMobile } from '../mobile';
 import { useFileChips, useLinkChips } from '../orchestration/chips';
@@ -15,12 +16,14 @@ import type { Hub } from '../Workspace';
 import { Dropdown, Modal } from '../views';
 import { Artifacts } from './Artifacts';
 import { ChatReader, ReaderEnvContext, type ReaderEnv } from './ChatReader';
-import { DbPage, NewDbDialog } from './IssueDb';
+import { HomeFailuresSection } from './HomeFailures';
+import { InboxList, useInbox } from './HomeInbox';
+import { DbPage, IssueDetail, NewDbDialog } from './IssueDb';
 import { ButtonBoard, Placements } from './QuickRun';
 import { askConfirm, RunControl, schedReport, useNow } from './RunControl';
 import { ScheduleEditor } from './ScheduleEditor';
 import {
-  dueText, pageOf, schedAsk, schedCall, schedEditable, schedRunnable, STATUS_LABEL, took, TRIGGER_LABEL, useCoalesced, useSchedChanges, when, workflowIcon,
+  dueText, pageOf, schedAsk, schedCall, schedEditable, schedRunnable, STATUS_LABEL, took, TRIGGER_LABEL, schedResync, useCoalesced, useSchedChanges, useSchedLive, when,
   type ChatRef, type Home, type HomeAsk, type HomeAsked, type IssueTrigger, type NodeRun, type Run, type RunStatus, type SchedState, type Schedule, type Workflow, type WfNode
 } from './store';
 import { blankWorkflow, nodeTitle } from './WorkflowEditor';
@@ -32,7 +35,6 @@ const loading = <p className="sched-empty" role="status">불러오는 중…</p>
 // ---- small parts other screens use ----
 const TONE: Record<string, string> = { running: 'work', done: 'done', failed: 'fail', timeout: 'fail', stopped: 'rest', skipped: 'rest', interrupted: 'rest' };
 export const statusChip = (status: RunStatus) => <span className="sched-status" data-tone={TONE[status]}>{STATUS_LABEL[status]}</span>;
-const scopeLabel = (workflow: Workflow) => workflow.scope.type === 'project' ? basename(workflow.scope.root) : '전역';
 // Opens the editor for a new workflow (the sidebar's +) or a new issue DB.
 export const newWorkflow = () => dispatchEvent(new CustomEvent('ade:sched-edit', { detail: null }));
 export const newDb = () => dispatchEvent(new CustomEvent('ade:sched-new-db'));
@@ -83,8 +85,33 @@ function useHome() {
   return home;
 }
 function HomePage({ state, projects, onSelect }: { state: SchedState; projects: string[]; onSelect(id: string): void }) {
-  const home = useHome(), mobile = useMobile();
+  const home = useHome(), mobile = useMobile(), inbox = useInbox(state), [open, setOpen] = useState<{ db: string; id: string } | null>(null);
+  // As on a DB page: the issue's screen takes the focus when it opens (so Esc reaches it), and the row it came from gets it back.
+  const frame = useRef<HTMLDivElement>(null), opened = useRef(open?.id);
+  useEffect(() => {
+    if (open) frame.current?.querySelector<HTMLElement>('.issue-detail')?.focus({ preventScroll: true });
+    else if (opened.current) document.querySelector<HTMLElement>(`.issue-inbox .issue-entry[data-issue-id="${CSS.escape(opened.current)}"] .issue-row`)?.focus();
+    opened.current = open?.id;
+  }, [open?.id]);
   if (!home) return loading;
+  // An issue opens in the inbox as it does in its DB: its screen takes the place of the list, with the way back and to the next one in this list.
+  const openDb = open ? inbox.dbs[open.db] : undefined;
+  if (open && openDb) {
+    const position = inbox.order.findIndex(item => item.id === open.id), go = (index: number) => { const next = inbox.order[index]; if (next) setOpen({ db: next.db, id: next.id }); };
+    return <div ref={frame} className="issue-db" onKeyDown={event => {
+      if (event.nativeEvent.isComposing || event.defaultPrevented || event.altKey || event.metaKey || event.ctrlKey || !(event.target instanceof HTMLElement)) return;
+      if (event.key === 'Escape' && !event.target.closest('input, textarea, select, [contenteditable], dialog, .issue-talk, [role=menu], .issue-new-draft')) { event.preventDefault(); setOpen(null); }
+    }}>
+      <IssueDetail key={open.id} db={openDb} issueId={open.id} state={state} onClose={() => setOpen(null)} navigation={<>
+        <button type="button" className="issue-back" onClick={() => setOpen(null)} title="받은 함으로 돌아가기 (Esc)"><Icon name="arrowLeft" size={16} /><span>받은 함</span></button>
+        <Icon name="chevronRight" size={13} />
+        <span className="issue-nav">
+          <IconButton icon="arrowUp" label="이전 이슈" disabled={position <= 0} onClick={() => go(position - 1)} />
+          <IconButton icon="arrowDown" label="다음 이슈" disabled={position < 0 || position + 1 >= inbox.order.length} onClick={() => go(position + 1)} />
+        </span>
+      </>} />
+    </div>;
+  }
   const answerAsk = (item: HomeAsk) => (answer: { option?: string; text?: string }) => schedCall('sched/ask/answer', { id: item.workflowId, runId: item.runId, node: item.nodeId, ...answer });
   const answerIssue = (item: HomeAsked) => (answer: { option?: string; text?: string }) => schedCall('sched/issue/answer', { db: item.db, id: item.id, ...answer });
   const asks = home.waiting.length + home.asked.length, empty = !asks && !home.mine.length && !home.failures.length;
@@ -106,25 +133,8 @@ function HomePage({ state, projects, onSelect }: { state: SchedState; projects: 
         </li>)}
       </ul>
     </section>}
-    {home.mine.length > 0 && <section className="sched-section" aria-label="내 차례">
-      <header className="sched-overview-head"><h2>내 차례</h2><em className="sched-count">{home.mine.length}</em></header>
-      <ul className="sched-home-list">{home.mine.map(item => {
-        const due = item.due ? dueText(item.due) : null;
-        return <li key={`${item.db}:${item.id}`}><button type="button" className="sched-home-row" onClick={() => onSelect(`db:${item.db}:${item.id}`)}>
-          <span className="issue-status" data-color={item.statusColor ?? 'gray'}>{item.statusName}</span>
-          <span className="sched-home-text"><b>{item.title}</b>{item.next && <small>{item.next}</small>}</span>
-          {item.failed && <span className="issue-failed" title={item.failed.error}><Icon name="error" size={11} />실행 실패</span>}
-          {due && <small className="issue-due" data-late={due.late || undefined} data-today={due.today || undefined}>{due.text}</small>}
-          <small className="sched-home-where">{item.dbName}</small>
-        </button></li>;
-      })}</ul>
-    </section>}
-    {home.failures.length > 0 && <section className="sched-section" aria-label="최근 실패">
-      <header className="sched-overview-head"><h2>최근 실패</h2><em className="sched-count" data-tone="fail">{home.failures.length}</em></header>
-      <ul className="sched-home-list">{home.failures.map(item => <li key={item.run.id}><button type="button" className="sched-home-row" onClick={() => onSelect(`wf:${item.workflowId}:${item.run.id}`)}>
-        {statusChip(item.run.status)}<span className="sched-home-where">{item.name}</span><span className="sched-home-text">{item.run.failure ? `${item.run.failure.node}: ${item.run.failure.error}` : item.run.error ?? item.run.lastLine ?? ''}</span><small>{when(item.startedAt)}</small>
-      </button></li>)}</ul>
-    </section>}
+    {(home.mine.length > 0 || JSON.stringify(inbox.view.filter) !== '{"mine":true}') && <InboxList inbox={inbox} onOpen={(db, id) => setOpen({ db, id })} />}
+    {home.failures.length > 0 && <HomeFailuresSection failures={home.failures} state={state} onSelect={onSelect} chip={statusChip} />}
     <ButtonBoard state={state} roots={projects} mobile={mobile} />
   </div>;
 }
@@ -166,7 +176,7 @@ function RunDetail({ workflow, runId, onBack, settings }: { workflow: Workflow; 
   const [run, setRun] = useState<Run | null>(null), [error, setError] = useState(''), [picked, setPicked] = useState(''), [whole, setWhole] = useState<string | null>(null);
   const load = useCallback(() => api<{ run: Run }>('sched/run-log', { id: workflow.id, runId, view: 'run' }).then(value => { setRun(value.run); setError(''); }, cause => setError(errorText(cause))), [workflow.id, runId]);
   useEffect(() => { setRun(null); setPicked(''); setWhole(null); void load(); }, [load]);
-  useSchedChanges(useCallback(change => { if (change.workflowId === workflow.id && change.run?.id === runId) setRun(now => ({ ...now, ...change.run! })); }, [workflow.id, runId]));
+  useSchedChanges(useCallback(change => { if (change.resync) void load(); else if (change.workflowId === workflow.id && change.run?.id === runId) setRun(now => ({ ...now, ...change.run! })); }, [workflow.id, runId, load]));
   const running = run?.status === 'running', now = useNow(running);
   // A failed run is looked at once it is open: it leaves the home's 최근 실패.
   useEffect(() => { if (run && (run.status === 'failed' || run.status === 'timeout') && !run.seen && schedEditable) void schedCall('sched/run/seen', { id: workflow.id, runId: run.id }).catch(() => {}); }, [run?.status, run?.seen, workflow.id, run?.id]);
@@ -205,21 +215,28 @@ function RunDetail({ workflow, runId, onBack, settings }: { workflow: Workflow; 
 }
 
 // ---- a workflow's page ----
-function Runs({ workflow, onOpen }: { workflow: Workflow; onOpen(runId: string): void }) {
+function Runs({ workflow, status, setStatus, onOpen }: { workflow: Workflow; status: string; setStatus(value: string): void; onOpen(runId: string): void }) {
   const [runs, setRuns] = useState<Run[] | null>(null);
   const load = useCallback(() => api<{ runs: Run[] }>('sched/runs', { id: workflow.id, limit: 100 }).then(value => setRuns(value.runs), () => setRuns([])), [workflow.id]);
   useEffect(() => { void load(); }, [load]);
   const later = useCoalesced(load);
-  useSchedChanges(useCallback(change => { if (change.workflowId === workflow.id && (!change.run || change.run.status !== 'running' || !runs?.some(item => item.id === change.run!.id))) later(); }, [workflow.id, later, runs]));
+  useSchedChanges(useCallback(change => { if (change.resync || (change.workflowId === workflow.id && (!change.run || change.run.status !== 'running' || !runs?.some(item => item.id === change.run!.id)))) later(); }, [workflow.id, later, runs]));
   if (!runs) return loading;
   if (!runs.length) return <p className="sched-empty">아직 실행한 적이 없습니다.</p>;
-  return <ul className="sched-runs">{runs.map(run => <li key={run.id}><button type="button" onClick={() => onOpen(run.id)}>
+  const shown = runs.filter(run => !status || run.status === status);
+  return <div className="sched-history">
+    <div className="issue-tool-row">
+      <Dropdown label="실행 상태" value={status} options={[{ value: '', label: '모든 상태' }, ...Object.entries(STATUS_LABEL).map(([value, label]) => ({ value, label }))]} onChange={setStatus} />
+      <small className="issue-tool-count" role="status">최근 {runs.length}건 중 {shown.length}건</small>
+    </div>
+    {!shown.length && <p className="sched-empty">이 상태의 실행 기록이 없습니다.</p>}
+    <ul className="sched-runs">{shown.map(run => <li key={run.id}><button type="button" onClick={() => onOpen(run.id)}>
     {statusChip(run.status)}
     <span className="sched-run-when">{when(run.startedAt)}</span>
     <span className="sched-run-by">{TRIGGER_LABEL[run.trigger] ?? run.trigger}</span>
     <span className="sched-run-line">{run.failure ? `${run.failure.node}: ${run.failure.error}` : run.issue?.title ?? run.error ?? run.reason ?? run.message ?? run.lastLine ?? ''}</span>
     <span className="sched-run-took">{run.endedAt ? took(run.endedAt - run.startedAt) : ''}</span>
-  </button></li>)}</ul>;
+  </button></li>)}</ul></div>;
 }
 function Num({ label, hint, value, onChange, max, unit }: { label: string; hint?: string; value: number; onChange(value: number): void; max: number; unit: string }) {
   const [draft, setDraft] = useState(String(value));
@@ -279,25 +296,21 @@ const TAB_LABEL: Record<TabId, string> = { graph: '그래프', runs: '기록', s
 function WorkflowPage({ workflow, state, runId, onSelect, settings }: { workflow: Workflow; state: SchedState; runId?: string; onSelect(id: string): void; settings: SurfaceSettings }) {
   const summary = state.summary[workflow.id], procs = state.procs.filter(item => item.workflowId === workflow.id), mobile = useMobile();
   const tabs: TabId[] = ['graph', 'runs', 'settings', ...(procs.length ? ['procs' as TabId] : [])];
+  const [runStatus, setRunStatus] = useState('');
   const [tab, setTab] = useState<TabId>(runId ? 'runs' : 'graph'), shown = runId ? 'runs' : tabs.includes(tab) ? tab : 'graph';
   const go = (next: TabId) => { setTab(next); if (runId) onSelect(`wf:${workflow.id}`); };
-  const onTabKey = (event: KeyboardEvent) => { const at = tabs.indexOf(shown); const next = event.key === 'ArrowRight' ? tabs[(at + 1) % tabs.length] : event.key === 'ArrowLeft' ? tabs[(at - 1 + tabs.length) % tabs.length] : null; if (next) { event.preventDefault(); go(next); } };
-  const next = state.schedules.filter(item => item.workflowId === workflow.id && item.enabled).map(item => state.scheduleStatus[item.id]?.next).filter((at): at is number => Boolean(at)).sort()[0];
+  const onTabKey = (event: KeyboardEvent) => { const at = tabs.indexOf(shown); const next = event.key === 'ArrowRight' ? tabs[(at + 1) % tabs.length] : event.key === 'ArrowLeft' ? tabs[(at - 1 + tabs.length) % tabs.length] : null; if (next) { event.preventDefault(); go(next); event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]')[tabs.indexOf(next)]?.focus(); } };
   return <div className="sched-detail" data-tabs="">
     <header className="sched-detail-head">
-      <span className="sched-detail-icon"><Icon name={workflowIcon(workflow) as IconName} size={18} /></span>
-      <span className="sched-detail-title"><h2>{workflow.name}</h2><small>{scopeLabel(workflow)}{workflow.createdBy === 'agent' ? ', AI 에이전트가 만듦' : ''}{next ? `, 다음 ${when(next)}` : ''}</small>
-        {workflow.description && <span className="sched-detail-desc">{workflow.description}</span>}</span>
-      <span className="spacer" />
+      <div className="sched-tabs" role="tablist" aria-label="워크플로 내용" onKeyDown={onTabKey}>
+        {tabs.map(id => <button key={id} type="button" role="tab" aria-selected={shown === id} tabIndex={shown === id ? 0 : -1} onClick={() => go(id)}>{TAB_LABEL[id]}{id === 'procs' ? ` ${procs.length}` : ''}</button>)}
+      </div>
       <RunControl workflow={workflow} summary={summary} />
       {schedEditable && !mobile && <IconButton icon="edit" label="편집" onClick={() => editWorkflow(workflow.id)} />}
     </header>
-    <div className="sched-tabs" role="tablist" aria-label="워크플로 내용" onKeyDown={onTabKey}>
-      {tabs.map(id => <button key={id} type="button" role="tab" aria-selected={shown === id} tabIndex={shown === id ? 0 : -1} onClick={() => go(id)}>{TAB_LABEL[id]}{id === 'procs' ? ` ${procs.length}` : ''}</button>)}
-    </div>
     <div className="sched-tab-panel" role="tabpanel" data-fill={shown === 'graph' || undefined}>
       {shown === 'graph' && <Suspense fallback={loading}><LastRunGraph workflow={workflow} lastId={summary?.last?.id} /></Suspense>}
-      {shown === 'runs' && (runId ? <RunDetail key={runId} workflow={workflow} runId={runId} settings={settings} onBack={() => onSelect(`wf:${workflow.id}`)} /> : <Runs workflow={workflow} onOpen={id => onSelect(`wf:${workflow.id}:${id}`)} />)}
+      {shown === 'runs' && (runId ? <RunDetail key={runId} workflow={workflow} runId={runId} settings={settings} onBack={() => onSelect(`wf:${workflow.id}`)} /> : <Runs workflow={workflow} status={runStatus} setStatus={setRunStatus} onOpen={id => onSelect(`wf:${workflow.id}:${id}`)} />)}
       {shown === 'settings' && <WorkflowSettings workflow={workflow} state={state} />}
       {shown === 'procs' && <ul className="sched-instances">{procs.map(item => <li key={item.id}><span className="sched-dot" data-tone="work" />
         <span className="sched-inst-main"><b>{item.name || item.nodeId}, {when(item.startedAt)}부터</b><small>{item.pid ? `PID ${item.pid}` : ''}{item.cwd ? ` ${item.cwd}` : ''}</small>{item.lastLine && <code>{item.lastLine}</code>}</span>
@@ -309,8 +322,9 @@ function WorkflowPage({ workflow, state, runId, onSelect, settings }: { workflow
 // The graph with how the last run went on it.
 function LastRunGraph({ workflow, lastId }: { workflow: Workflow; lastId?: string }) {
   const [nodes, setNodes] = useState<Record<string, NodeRun> | undefined>(undefined);
-  useEffect(() => { if (!lastId) { setNodes(undefined); return; } void api<{ run: Run }>('sched/run-log', { id: workflow.id, runId: lastId, view: 'run' }).then(value => setNodes(value.run.nodes), () => {}); }, [workflow.id, lastId]);
-  useSchedChanges(useCallback(change => { if (change.workflowId === workflow.id && change.run?.nodes) setNodes(change.run.nodes); }, [workflow.id]));
+  const load = useCallback(() => { if (lastId) void api<{ run: Run }>('sched/run-log', { id: workflow.id, runId: lastId, view: 'run' }).then(value => setNodes(value.run.nodes), () => {}); }, [workflow.id, lastId]);
+  useEffect(() => { if (!lastId) { setNodes(undefined); return; } load(); }, [lastId, load]);
+  useSchedChanges(useCallback(change => { if (change.resync) load(); else if (change.workflowId === workflow.id && change.run?.nodes) setNodes(change.run.nodes); }, [workflow.id, load]));
   return <WorkflowGraph workflow={workflow} run={nodes} fill />;
 }
 
@@ -349,15 +363,21 @@ export function SchedulerView({ active, state, error, selected, onSelect, projec
   const page = useMemo(() => pageOf(selected), [selected]);
   const workflow = page.kind === 'workflow' ? state?.workflows.find(item => item.id === page.id) ?? null : null;
   const db = page.kind === 'db' ? state?.dbs.find(item => item.id === page.id) ?? null : null;
-  const mobile = useMobile();
+  const mobile = useMobile(), live = useSchedLive();
+  const title = workflow?.name ?? db?.name ?? '스케줄러';
+  const heading = <h2 className="sched-page-title" title={title}>
+    <SchedulerIcon kind={workflow ? 'workflow' : db ? 'db' : 'home'} value={workflow?.icon ?? db?.icon} />
+    <span>{title}</span>
+  </h2>;
   return <ReaderEnvContext.Provider value={env}><section className="sched-view" hidden={!active} aria-label="스케줄러" data-feedback-region="스케줄러">
     {/* On a phone the sidebar is a drawer, and the way back to ADE is in it: this bar opens it. */}
     {mobile && <header className="sched-mhead">
       <IconButton icon="panelLeft" className="bar-icon mobile-menu" label="스케줄러 목록과 모드 전환" tip="header" onClick={() => setDrawer(open => !open)} />
-      <strong className="sched-mhead-title">{workflow?.name ?? db?.name ?? '스케줄러'}</strong>
+      {heading}
       {headerTools}
     </header>}
-    {!mobile && <header className="tabbar sched-topbar" data-feedback-region="상단 바"><span className="drag-space" />{headerTools}</header>}
+    {!mobile && <header className="tabbar sched-topbar" data-feedback-region="상단 바">{heading}<span className="drag-space" />{headerTools}</header>}
+    {!live && state && <p className="sched-offline" role="status"><Icon name="wifi" size={13} />서버와 연결이 끊겨 화면이 최신이 아닐 수 있습니다. 다시 연결되면 저절로 맞춥니다.<button type="button" onClick={schedResync}>지금 다시 읽기</button></p>}
     {!state ? <div className="sched-welcome">{error ? <p className="setting-note orch-set-error">{error}</p> : <p>불러오는 중…</p>}</div>
       : workflow ? <WorkflowPage key={workflow.id} workflow={workflow} state={state} runId={page.kind === 'workflow' ? page.run : undefined} onSelect={onSelect} settings={settings} />
       : db ? <DbPage key={db.id} dbId={db.id} issueId={page.kind === 'db' ? page.issue : undefined} state={state} onSelect={onSelect} />

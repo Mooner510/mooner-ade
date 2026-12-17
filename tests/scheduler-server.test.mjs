@@ -63,8 +63,30 @@ test('the server keeps workflows, runs them, waits on an ask, and a kept process
   assert.deepEqual((await api('sched/home')).waiting, []);
   // A failed run stays on the home page until the person has seen it.
   assert.deepEqual((await api('sched/home')).failures.map(item => item.workflowId), [build.id]);
+  assert.equal((await api('sched/home')).failures[0].recovered, undefined);
   await api('sched/run/seen', { id: build.id, runId: waited.run.id });
   assert.deepEqual((await api('sched/home')).failures, []);
+  // A failure the same workflow's later good run has mended is marked `recovered`, so the home can say it may be fixed already.
+  const { workflow: mend } = await api('sched/workflow/upsert', { workflow: shell('mend', 'exit 3') });
+  const broke = await api('sched/run', { id: mend.id });
+  assert.equal((await api('sched/wait', { id: mend.id, runId: broke.id, wait: 20 })).run.status, 'failed');
+  assert.equal((await api('sched/home')).failures[0].recovered, undefined);
+  await api('sched/workflow/upsert', { workflow: { ...shell('mend', 'exit 0'), id: mend.id } });
+  const fixed = await api('sched/run', { id: mend.id });
+  assert.equal((await api('sched/wait', { id: mend.id, runId: fixed.id, wait: 20 })).run.status, 'done');
+  assert.equal((await api('sched/home')).failures[0].recovered, true);
+  await api('sched/workflow/delete', { id: mend.id });
+  // An issue a run works on says so in its brief (a list, the home) until the run ends, so a row can show that the AI is at it.
+  const { db: liveDb } = await api('sched/db/create', { db: { name: 'live', template: 'mine' } });
+  const { issue: busyIssue } = await api('sched/issue/save', { db: liveDb.id, issue: { title: 'W', status: 'todo' } });
+  const { workflow: slowWork } = await api('sched/workflow/upsert', { workflow: shell('slowwork', 'sleep 1') });
+  const working = await api('sched/run', { id: slowWork.id, issue: { db: liveDb.id, id: busyIssue.id } });
+  assert.deepEqual((await api('sched/issue/find', { db: liveDb.id })).issues[0].working.map(item => item.runId), [working.id]);
+  assert.equal((await api('sched/home')).mine.find(item => item.id === busyIssue.id).working[0].workflowId, slowWork.id);
+  await api('sched/wait', { id: slowWork.id, runId: working.id, wait: 20 });
+  assert.equal((await api('sched/issue/find', { db: liveDb.id })).issues[0].working, undefined);
+  await api('sched/workflow/delete', { id: slowWork.id });
+  await api('sched/db/delete', { id: liveDb.id });
   for (const made of [build, slow, asking]) await api('sched/workflow/delete', { id: made.id });
   // A workflow keeps `state.<name>` between runs; the server shows what it keeps and forgets it on request.
   const { workflow: keeper } = await api('sched/workflow/upsert', { workflow: flow('keeper', [{ id: 'k', type: 'set', assign: [{ var: 'state.told', op: 'append', value: 'T-1,T-2' }, { var: 'state.runs', op: 'add', value: '1' }] }]) });
