@@ -26,7 +26,7 @@ export const chatAgents = ['claude', 'codex', 'cursor', 'grok'];
 export const isAcpAgent = agent => agent === 'cursor' || agent === 'grok';
 export function chatCapabilities(agent) {
   const cursor = isAcpAgent(agent), name = agent === 'grok' ? 'Grok Build' : 'Cursor';
-  return { images: true, steer: !cursor, cancelSteer: agent === 'claude', branch: !cursor, rewind: !cursor, worktree: true, addDirs: !cursor,
+  return { images: true, steer: !cursor || agent === 'grok', cancelSteer: agent === 'claude', branch: !cursor, rewind: !cursor, worktree: true, addDirs: !cursor,
     terminal: true, terminalToChat: true, cost: agent === 'claude', tokens: !cursor || agent === 'grok', context: true,
     permissionModes: cursor ? ['default', 'ask', 'plan'] : ['default', 'acceptEdits', 'plan', 'auto', 'bypassPermissions'],
     planFlow: agent !== 'codex',
@@ -272,6 +272,8 @@ export function createChatProtocol(agent, { write, emit, fail, transportResumeDe
       else if (method === 'serverRequest/resolved') { const id = String(params.requestId); approvals.delete(id); emit({ kind: 'approval', phase: 'cancel', requestId: id }); }
       return;
     }
+    // Grok says when it takes an interjected line into the running turn: the card of that steer becomes a message of the thread.
+    if (agent === 'grok' && method === '_x.ai/session/interjection' && (!params.sessionId || params.sessionId === sessionId)) { emit({ kind: 'steer_echo', text: String(params.text ?? '') }); return; }
     if (method !== 'session/update') return;
     const update = params.update ?? {}, type = update.sessionUpdate;
     if (loadingSession && REPLAYED_UPDATES.has(type)) return;
@@ -672,7 +674,7 @@ export function createChatProtocol(agent, { write, emit, fail, transportResumeDe
     async send(text, images, { steer = false, clientUserMessageId } = {}) {
       if (images.length && !capabilities.images) throw fault('CHAT_UNSUPPORTED', '선택한 모델은 이미지 입력을 지원하지 않습니다.', 409);
       if (agent === 'codex') {
-        if (/^\/compact\s*$/.test(text)) { startedAt = Date.now(); compacting = true; await request('thread/compact/start', { threadId: sessionId }); return; }
+        if (/^\/compact(?:\s|$)/.test(text)) { startedAt = Date.now(); compacting = true; await request('thread/compact/start', { threadId: sessionId }); return; }
         const command = /^\/([^\s]+)(?:\s+([\s\S]*))?$/.exec(text), skill = command && skills.get(command[1]);
         if (command && !skill) throw fault('CHAT_UNSUPPORTED', '이 Codex 명령은 터미널에서 사용하세요. 채팅에서는 /compact, 스킬과 ADE 명령을 지원합니다.', 409);
         const input = [...images.map(image => ({ type: 'image', url: `data:${image.mime};base64,${image.data}` })), { type: 'text', text }];
@@ -680,7 +682,14 @@ export function createChatProtocol(agent, { write, emit, fail, transportResumeDe
         if (steer) { if (!turnId) throw fault('CHAT_BUSY', '실행 중인 턴이 없습니다.', 409); await request('turn/steer', { threadId: sessionId, expectedTurnId: turnId, input, clientUserMessageId }); }
         else { startedAt = Date.now(); const response = await request('turn/start', { threadId: sessionId, input, ...codexPermissions(config.permissionMode, config.cwd, config.addDirs, ...sandboxOf(config)), ...(config.model && { model: config.model }), ...(config.effort && { effort: config.effort }) }); turnId = response.turn.id; }
       } else {
-        if (steer) throw fault('CHAT_UNSUPPORTED', capabilities.limitations.steer, 409);
+        if (steer) {
+          // Cursor's ACP has no way to add to a running turn. Grok Build folds a line into it (`_x.ai/interject`, answered `queued`), the way Claude Code steers.
+          if (agent !== 'grok') throw fault('CHAT_UNSUPPORTED', capabilities.limitations.steer, 409);
+          if (images.length) throw fault('CHAT_UNSUPPORTED', 'Grok Build는 응답 중 끼워 넣는 지시에 이미지를 붙일 수 없습니다.', 409);
+          const answer = await request('_x.ai/interject', { sessionId, text }), status = String(answer?.result?.status ?? answer?.status ?? 'queued');
+          if (/reject|fail|error|^no_|not_/i.test(status)) throw fault('CHAT_BUSY', `Grok Build가 지시를 받지 못했습니다(${status}).`, 409);
+          return;
+        }
         clearTransportResumeTimer(); transportResumes = 0; transportDropped = false; dropDetail = '';
         startedAt = Date.now(); turnId = `cursor-${randomUUID()}`; textSerial = 0; said = false; chunks.clear(); emit({ kind: 'delta', phase: 'start', messageId: cursorTextId('text') });
         cursorPrompt(text, images);

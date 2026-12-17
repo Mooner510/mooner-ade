@@ -1397,7 +1397,8 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
       return pick(selectedModel) || pick(aliases[''] ?? null) || modelChoices.find(option => option.value !== MORE_MODELS)?.value || ''; })(),
     busy = state.status === 'working' || state.status === 'attention',
     // Cursor ACP has no in-turn steer: a second session/prompt cancels the running turn. Enter does that and sends at once; Tab still waits.
-    foldIn = caps?.steer !== false && !isAcpAgent(agent) && !(agent === 'codex' && view.compacting);
+    // While /compact runs no provider takes a line into the turn, so Enter is a steer everywhere (as in Claude Code): the server holds it and sends it when the compaction ends.
+    foldIn = view.compacting && (agent === 'codex' || agent === 'cursor') || caps?.steer !== false && (!isAcpAgent(agent) || agent === 'grok' && !images.length);
 
   // Set while a provider switch is under way (close, re-render, the new agent's open); the buttons stay locked so quick clicks cannot interleave sessions.
   const [providerSwap, setProviderSwap] = useState(false);

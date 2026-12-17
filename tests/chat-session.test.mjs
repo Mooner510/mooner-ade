@@ -149,6 +149,45 @@ test('Codex manual compact remains busy until its turn completes', async t => {
   await session.send('follow-up'); await until(() => session.state().status === 'idle');
   assert.ok(events.some(event => event.kind === 'user' && event.text === 'follow-up'));
 });
+test('Codex: a line typed as a steer during /compact waits as a steer and goes out as the next turn when the compaction ends', async t => {
+  const { session, events } = await setup(t, 'codex');
+  await session.send('/compact');
+  await until(() => events.some(event => event.kind === 'delta' && event.phase === 'compacting' && event.active));
+  assert.deepEqual(await session.send('first', [], { steer: true }), { steered: true, held: true });
+  await session.send('second', [], { steer: true });
+  const queued = events.filter(event => event.kind === 'steer' && event.phase === 'queued');
+  assert.deepEqual(queued.map(event => [event.text, event.held]), [['first', 'compact'], ['second', 'compact']], 'shown as waiting steers');
+  assert.equal(events.filter(event => event.kind === 'user').length, 1, 'nothing is sent into the compaction turn');
+  await until(() => events.some(event => event.kind === 'user' && event.text === 'first\n\nsecond'));
+  await until(() => session.state().status === 'idle');
+  assert.deepEqual(events.filter(event => event.kind === 'steer' && event.phase === 'cancelled').map(event => [event.text, event.resent]), [['first', true], ['second', true]], 'the cards give way to the real message, without returning the text to the input');
+  assert.ok(events.findIndex(event => event.kind === 'result') < events.findIndex(event => event.kind === 'user' && event.text === 'first\n\nsecond'), 'sent after the compaction ended');
+});
+test('Codex: ↑ takes the last steer held during /compact back, and /compact with instructions says they are not used', async t => {
+  const { session, events } = await setup(t, 'codex');
+  await session.send('/compact keep the API notes');
+  assert.ok(events.some(event => event.kind === 'command_output' && /지침/.test(event.text)));
+  await session.send('mine', [], { steer: true });
+  assert.equal(await session.cancelSteer(), true);
+  assert.deepEqual(events.filter(event => event.kind === 'steer' && event.phase === 'cancelled').map(event => [event.text, event.resent]), [['mine', undefined]]);
+  await until(() => session.state().status === 'idle');
+  assert.equal(events.filter(event => event.kind === 'user').length, 1, 'a withdrawn line is not sent');
+});
+test('Grok: Enter during a turn folds the line into it (interject) and the steer card becomes a message when Grok takes it in', async t => {
+  const { session, events } = await setup(t, 'grok');
+  assert.equal(session.state().capabilities.steer, true);
+  await session.send('hold');
+  await until(() => session.state().status === 'working');
+  assert.deepEqual(await session.send('also this', [], { steer: true }), { steered: true });
+  const phases = events.filter(event => event.kind === 'steer').map(event => event.phase);
+  assert.deepEqual(phases, ['queued', 'applied'], 'queued, then applied when the interjection notification arrives');
+  await assert.rejects(session.send('with picture', [{ mime: 'image/png', data: 'AAAA' }], { steer: true }), { code: 'CHAT_UNSUPPORTED' });
+  assert.equal(events.filter(event => event.kind === 'user').length, 1, 'the line went into the running turn, not a new one');
+});
+test('Cursor still has no in-turn steer', async t => {
+  const { session } = await setup(t, 'cursor');
+  assert.equal(session.state().capabilities.steer, false);
+});
 test('Codex steers wait for a user-message echo in the same turn', async t => {
   const { session, events } = await setup(t, 'codex');
   const steerEvents = () => events.filter(event => event.kind === 'steer');
@@ -688,6 +727,21 @@ for (const [label, usage, expected] of [
     assert.equal(session.state().contextTokens, 155);
   });
 }
+
+test('Claude: an error note after a reply (synthetic, all-zero usage) does not reset the context reading, also after reopening', async t => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'ade-chat-error-context-'));
+  const events = [
+    { kind: 'message', role: 'assistant', model: 'claude-opus-5-5', usage: { input: 1_000, cacheRead: 35_000, cacheCreate: 5_000, output: 1_000 } },
+    { kind: 'message', role: 'assistant', model: '<synthetic>', usage: { input: 0, cacheRead: 0, cacheCreate: 0, output: 0 } },
+    { kind: 'error', message: 'API Error: 400' },
+  ].map((event, index) => ({ ...event, seq: index + 1 }));
+  const options = { directory, id: 'error-context', cwd: directory, executable: process.execPath, executableArgs: [fileURLToPath(new URL('./fixtures/fake-claude-usage-stream.mjs', import.meta.url))] };
+  await seedChat({ ...options, events, meta: { sessionId: 'usage-session', configDir: directory } });
+  const session = await openChatSession(options);
+  t.after(async () => { await session.close(); await rm(directory, { recursive: true, force: true }); });
+  assert.equal(session.state().contextTokens, 42_000);
+  assert.equal(session.replay().state.contextTokens, 42_000);
+});
 
 test('Claude: a chat with its own Auto Compact window gets it in its settings file, shows it, and restarts to change it', async t => {
   const saved = { CLAUDE_CODE_AUTO_COMPACT_WINDOW: process.env.CLAUDE_CODE_AUTO_COMPACT_WINDOW, DISABLE_AUTO_COMPACT: process.env.DISABLE_AUTO_COMPACT };

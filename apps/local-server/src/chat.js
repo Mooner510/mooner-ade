@@ -479,6 +479,8 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
   let limitNow = {}, limitTimer = null, limitBypass = false;
   // Messages sent while a limit rule was reached wait here (shown as steering messages) and go out as one turn once the rule no longer holds. Memory only.
   // The words are kept in meta (a restart keeps the waiting messages); pictures are not, so a restart drops them.
+  // Codex and Cursor take nothing into a compaction turn (Codex refuses a steer there, Cursor's runs in a process of its own). A line typed meanwhile waits here as a steer and goes out as the next turn once the compaction ends, like Claude Code's queued input.
+  let compactHeld = [], compactOn = false;
   let limitHeld = (meta.limitHeld ?? []).map(item => ({ uuid: item.uuid, text: item.text, images: [], previews: [] })), heldTimer = null, heldFlushing = false;
   const saveHeld = () => { meta.limitHeld = limitHeld.length ? limitHeld.map(({ uuid, text }) => ({ uuid, text })) : undefined; void saveMeta().catch(reportStorage); };
   let groupView = null;
@@ -818,6 +820,19 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
     emit({ kind: 'steer', phase: 'applied', uuid, text: steer.text, images: steer.images, previews: steer.previews, shells: steer.shells });
     return true;
   }
+  const compactHolding = () => compactOn && (agent === 'codex' || agent === 'cursor');
+  function dropCompactHeld(emitCancelled = true) {
+    if (emitCancelled) for (const item of compactHeld) emit({ kind: 'steer', phase: 'cancelled', uuid: item.uuid, text: item.text });
+    compactHeld = [];
+  }
+  // The compaction has ended: what was typed during it goes out now, in order, as one turn (the cards leave as the message takes their place).
+  function flushCompactHeld() {
+    if (!compactHeld.length || closed || turnOpen) return;
+    const items = compactHeld; compactHeld = [];
+    for (const item of items) emit({ kind: 'steer', phase: 'cancelled', uuid: item.uuid, text: item.text, resent: true });
+    const text = items.map(item => item.text).join('\n\n'), images = items.flatMap(item => item.images), previews = items.flatMap(item => item.previews);
+    chatApi.send(text, images, { previews }).catch(error => { emit({ kind: 'steer', phase: 'cancelled', uuid: '', text }); publish(); }); // not sent: the text goes back into the input box
+  }
   function dropSteers(emitCancelled = true) {
     for (const [uuid, item] of steers) if (emitCancelled) emit({ kind: 'steer', phase: 'cancelled', uuid, text: item.text });
     steers.clear();
@@ -911,6 +926,10 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
         return;
       }
       if (event.kind === 'peer_message') { recordPeerMessage(event); return; }
+      if (event.kind === 'steer_echo') {
+        for (const [uuid, steer] of steers) if (steer.sentText === event.text) { applySteer(uuid); break; }
+        return;
+      }
       if (event.kind === 'codex_user_echo') {
         if (event.clientId) { applySteer(event.clientId); return; }
         // Older app-servers omit clientId. Skip the initial prompt's echo and match the remaining echoes in send order.
@@ -1086,7 +1105,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
         // A turn the CLI reported no plan headers for still moves the account. Read it once here; the 3-minute cache would otherwise keep the old number until a click.
         if (!sawHeaders && !state.apiKey) { try { onTurnUsage?.(meta.account, usageDir()); } catch { /* a reading is never worth a turn */ } }
         sawHeaders = false;
-        if (agent === 'codex') dropSteers();
+        if (agent === 'codex' || agent === 'grok') dropSteers();
         if (agent === 'claude' && inflight && isClaudeCompact(inflight.text)) inflight = null;
         if (agent === 'cursor' && state.sessionId) {
           const sessionId = state.sessionId, last = retainedEvents().findLast(item => item.kind === 'message');
@@ -1104,11 +1123,12 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
             emit({ kind: 'usage', ...value }); void saveMeta().catch(reportStorage); publish();
           }).catch(() => {});
         }
-        clearTimeout(activityTimer); reopened = false; compacting = false;
+        clearTimeout(activityTimer); reopened = false; compacting = false; compactOn = false;
         // The turn's cost is known now (Claude reports it only here): a cost limit reached by it stops the chat before the turn counts as over.
         if (meta.limit && !meta.limit.stop && !limitBypass) { const hit = limitStep(limitCost(), null); if (hit) stopByLimit(hit, { interrupt: false }); }
         for (const stream of streamIds.keys()) if (!stream || !subLive.has(streamIds.get(stream))) streamIds.delete(stream);
         toolInputSize.clear(); resetLive(); turnOpen = steers.size > 0; state.turnStartedAt = null; setStatus(); limitAfterResult();
+        if (compactHeld.length) queueMicrotask(flushCompactHeld);
         if (followText && !turnOpen) {
           const saying = followText;
           followText = '';
@@ -1465,7 +1485,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
     proc.once('close', (code, signal) => {
       if (child !== proc) return;
       const wasTurn = turnOpen;
-      child = null; protocol?.dispose(); protocol = null; turnOpen = false; reopened = false; compacting = false; clearTimeout(activityTimer); clearApprovals(); controls.clear(); dropSteers(); streamIds.clear(); toolInputSize.clear(); state.liveTasks = []; foregroundTasks.clear(); subTools.clear(); // A turn cut off before its result still spent these tokens.
+      child = null; protocol?.dispose(); protocol = null; turnOpen = false; reopened = false; compacting = false; clearTimeout(activityTimer); clearApprovals(); controls.clear(); dropSteers(); compactOn = false; dropCompactHeld(); streamIds.clear(); toolInputSize.clear(); state.liveTasks = []; foregroundTasks.clear(); subTools.clear(); // A turn cut off before its result still spent these tokens.
       subLive.clear(); resetLive(); liveCost?.attach(false);
       // The idle stop is ADE's own doing: on Windows taskkill ends the CLI with exit code 1, which is not a failure to show.
       const abort = !closed && idleStopped !== proc && !agentExitBenign(code, signal);
@@ -1949,10 +1969,16 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
       // A bus message names this chat's secret tag for the agent only; the thread (and every device or export that reads it) shows the plain header.
       const text = meta.busTag ? prepared.replaceAll(`[ADE agent bus #${meta.busTag}]`, '[ADE agent bus]').replaceAll(`[ADE orchestration #${meta.busTag}]`, '[ADE orchestration]') : prepared;
       live();
+      if (steer && turnOpen && compactHolding()) {
+        const uuid = randomUUID(), data = images;
+        compactHeld.push({ uuid, text, images: data, previews });
+        emit({ kind: 'steer', phase: 'queued', uuid, text, images: data.length, previews, held: 'compact', ...author, ...(validMessageUuid(clientMessageId) && { clientMessageId }) });
+        return { steered: true, held: true };
+      }
       if (turnOpen && steer && child) {
         if (!state.capabilities.steer) throw fault('CHAT_UNSUPPORTED', state.capabilities.limitations.steer, 409);
         const uuid = randomUUID(), sendText = takeShellContext(text) + agentText, shells = shellTaken;
-        steers.set(uuid, { text, images: images.length, previews, data: images, ...(agent === 'codex' && { sentText: sendText, shells }) });
+        steers.set(uuid, { text, images: images.length, previews, data: images, ...((agent === 'codex' || agent === 'grok') && { sentText: sendText, shells }) });
         emit({ kind: 'steer', phase: 'queued', uuid, text, images: images.length, previews, shells, ...author, ...(validMessageUuid(clientMessageId) && { clientMessageId }) });
         try {
           if (protocol) await protocol.send(sendText, images, { steer: true, clientUserMessageId: uuid });
@@ -1978,10 +2004,13 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
       state.error = null; turnOpen = true; reopened = false; turnSeq += 1; sawHeaders = false; stopIdleCompact();
       // What the user ran with `!` since their last message goes ahead of this one (the thread still shows only what they typed).
       const lead = await takePrimer(), sendText = takeShellContext(text) + takeWorktreeNote() + takeTagNote(agentText) + lead + agentText, shells = shellTaken;
-      const codexCompact = agent === 'codex' && /^\/compact\s*$/.test(text);
-      if (codexCompact) { emit({ kind: 'delta', phase: 'compacting', active: true }); setStatus(); }
+      const codexCompact = agent === 'codex' && /^\/compact(?:\s|$)/.test(text);
+      if (codexCompact) { compactOn = true; emit({ kind: 'delta', phase: 'compacting', active: true }); setStatus(); }
       // The message is shown right away; starting the process, a model change still in flight, or the previous turn's checkpoint must not delay it.
-      emit({ kind: 'user', text, images: images.length, previews, shells, ...author }); inflight = { text: sendText, images, uuid: randomUUID(), acked: false, produced: false, retried: false, idle };
+      emit({ kind: 'user', text, images: images.length, previews, shells, ...author });
+      // Claude Code's `/compact <instructions>` steers the summary; Codex and Cursor compact without them, and say so instead of dropping the words silently.
+      if ((codexCompact || (agent === 'cursor' && isCursorSummarizeCommand(text))) && /^\/\w+\s+\S/.test(text.trim())) emit({ kind: 'command_output', text: `${agent === 'codex' ? 'Codex' : 'Cursor'}는 압축 지침을 받지 않아 지침 없이 압축합니다.`, isError: false });
+      inflight = { text: sendText, images, uuid: randomUUID(), acked: false, produced: false, retried: false, idle };
       setStatus();
       try {
         if (agent === 'cursor') { await new Promise(resolve => setImmediate(resolve)); await cursorSnapshot; }
@@ -1997,7 +2026,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
           if (images.length) throw fault('CHAT_UNSUPPORTED', '컨텍스트 압축 명령에는 이미지를 붙일 수 없습니다.', 409);
           const sessionId = state.sessionId ?? meta.sessionId;
           const preTokens = state.contextTokens, startedAt = Date.now();
-          cursorManualCompact = true;
+          cursorManualCompact = true; compactOn = true;
           emit({ kind: 'delta', phase: 'compacting', active: true });
           restart();
           try {
@@ -2017,7 +2046,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
             try { await start(); } catch { restart(); }
             setStatus();
             throw error;
-          } finally { cursorManualCompact = false; }
+          } finally { cursorManualCompact = false; compactOn = false; queueMicrotask(flushCompactHeld); }
           turnOpen = false;
           setStatus();
           if (agent === 'cursor') startCursorStorePoll(Date.now() + 45_000);
@@ -2026,7 +2055,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
         if (protocol) await protocol.send(sendText, images);
         else await write(userLine(sendText, images, inflight.uuid));
       }
-      catch (error) { turnOpen = false; if (codexCompact) emit({ kind: 'delta', phase: 'compacting', active: false }); if (protocol) restart(); setStatus(); throw error; }
+      catch (error) { turnOpen = false; if (codexCompact) { compactOn = false; emit({ kind: 'delta', phase: 'compacting', active: false }); } if (protocol) restart(); setStatus(); queueMicrotask(flushCompactHeld); throw error; }
       setStatus();
     },
     async approve(requestId, answer) {
@@ -2440,6 +2469,8 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
     async cancelSteer() {
       live();
       // A message held for a limit comes back first (↑): the rule stays, the text returns to the input box.
+      const compactItem = compactHeld.pop();
+      if (compactItem) { emit({ kind: 'steer', phase: 'cancelled', uuid: compactItem.uuid, text: compactItem.text }); return true; }
       const heldItem = limitHeld.pop();
       if (heldItem) { saveHeld(); syncHeldPoll(); emit({ kind: 'steer', phase: 'cancelled', uuid: heldItem.uuid, text: heldItem.text }); return true; }
       if (!state.capabilities.cancelSteer) throw fault('CHAT_UNSUPPORTED', state.capabilities.limitations.cancelSteer, 409);
@@ -2462,7 +2493,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
       if (state.sessionId && !swap) await seedChat({ directory, id: randomUUID(), events: retainedEvents(), meta: { ...snapshotMeta(), limit: undefined, limitHeld: undefined, busTag: undefined, tagIn: undefined, tagSent: undefined, packPrompt: undefined, primerDue: undefined, role: undefined, orch: undefined }, preserveCost: Boolean(claudeUsage) });
       restart();
       meta.resumeAt = undefined; meta.fork = false;
-      clearApprovals(); dropSteers(false); turnOpen = false; meta.sessionId = undefined; meta.tagSent = undefined; meta.sessionAllow = undefined; meta.allowTools = undefined; meta.costBase = 0; if (meta.limit?.stop) delete meta.limit.stop; state.sessionId = null; state.costUsd = agent === 'claude' ? 0 : null; state.contextTokens = 0; state.tokens = zero(); resetLive(); state.turns = 0; state.durationMs = 0;
+      clearApprovals(); dropSteers(false); dropCompactHeld(false); turnOpen = false; meta.sessionId = undefined; meta.tagSent = undefined; meta.sessionAllow = undefined; meta.allowTools = undefined; meta.costBase = 0; if (meta.limit?.stop) delete meta.limit.stop; state.sessionId = null; state.costUsd = agent === 'claude' ? 0 : null; state.contextTokens = 0; state.tokens = zero(); resetLive(); state.turns = 0; state.durationMs = 0;
       mirroredName = '';
       lastCliCost = 0;
       lastModelTokens = null;
@@ -2489,7 +2520,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
       if (closed) return;
       await endShells();
       closed = true; unsubscribeSpend?.(); clearTimeout(idleTimer); clearTimeout(activityTimer); clearTimeout(publishTimer); clearTimeout(cacheLater); clearInterval(limitTimer); clearInterval(heldTimer); stopIdleCompact(); stopCursorStorePoll();
-      if (agent === 'codex') dropSteers();
+      if (agent === 'codex' || agent === 'grok') dropSteers();
       if (child) {
         const proc = dropChild(); setTimeout(() => { if (proc.exitCode === null) proc.kill('SIGKILL'); }, 3000).unref();
         // Closed means the child is gone: on Windows a still-exiting child keeps its folder locked, so the caller (or a test) could not delete it right after close.

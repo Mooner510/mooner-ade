@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { cursorMessageText } from '../../apps/local-server/src/chat-prompt.js';
 
-const cursor = process.argv.includes('cursor'), send = value => process.stdout.write(JSON.stringify(value) + '\n');
+const grok = process.argv.includes('grok'), cursor = process.argv.includes('cursor') || grok, send = value => process.stdout.write(JSON.stringify(value) + '\n');
 const reply = (id, result) => send({ id, result });
 const notify = (method, params) => send({ method, params });
 let sessionId = randomUUID(), turnId, promptId, requestId, count = 0;
@@ -149,6 +149,10 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
     reply(raw.id, { turnId });
     if (requestId) queuedSteers.push(p);
     else userMessage(p.input, p.clientUserMessageId);
+  }
+  else if (raw.method === '_x.ai/interject') {
+    if (!grok || p.sessionId !== sessionId) throw new Error('interject must name the session of a Grok chat');
+    notify('_x.ai/session/interjection', { sessionId, text: p.text }); reply(raw.id, { result: { status: 'queued' } });
   }
   else if (raw.method === 'turn/interrupt') { reply(raw.id, {}); finish('interrupted'); }
   else if (raw.method === 'session/cancel') finish('interrupted');
