@@ -2,7 +2,7 @@
 // the read-only view that a workflow's page and a run show, with each node's state of that run drawn on it.
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
-  addEdge, Background, BaseEdge, Controls, Handle, MarkerType, MiniMap, Panel, Position, ReactFlow, ReactFlowProvider, useEdgesState, useEdges, useNodesInitialized, useNodesState, useNodesStore, useReactFlow,
+  addEdge, Background, BaseEdge, Controls, Handle, MarkerType, MiniMap, Panel, Position, ReactFlow, ReactFlowProvider, useEdgesState, useEdges, useNodesInitialized, useNodesState, useNodesStore, useReactFlow, useViewportStore,
   type Connection, type Edge as FlowEdge, type EdgeProps, type Node as FlowNode, type NodeProps, type NodesStore
 } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
@@ -189,6 +189,26 @@ function useSized() {
   return [box, sized] as const;
 }
 
+// The read-only graph fits when it opens and again when its pane changes size (a window dragged narrower, the sidebar opened), else the nodes stay cut off.
+// In a narrow pane a whole graph would be unreadable: it keeps a readable size and starts at its first node (the rest is panned to).
+const READABLE = 0.55;
+function RefitOnResize() {
+  const flow = useReactFlow(), size = useViewportStore(state => `${Math.round(state.width)}x${Math.round(state.height)}`);
+  useEffect(() => {
+    const [width, height] = size.split('x').map(Number);
+    if (!width || !height) return;
+    const timer = setTimeout(() => {
+      const nodes = flow.getNodes();
+      if (!nodes.length) return;
+      const box = flow.getNodesBounds(nodes), fit = Math.min(width / (box.width * 1.16), height / (box.height * 1.16), 1);
+      if (width >= 700 || fit >= READABLE) void flow.fitView({ padding: '8%', maxZoom: 1 });
+      else void flow.setViewport({ zoom: READABLE, x: 24 - box.x * READABLE, y: height / 2 - (box.y + box.height / 2) * READABLE });
+    }, 450);
+    return () => clearTimeout(timer);
+  }, [size, flow]);
+  return null;
+}
+
 // The graph as it is, with a run's node states on it. `fill` takes the height its tab leaves, with zoom controls. `onPick`: a node clicked.
 export function WorkflowGraph({ workflow, run, height = 300, fill = false, onPick }: { workflow: Pick<Workflow, 'nodes' | 'edges'>; run?: Record<string, NodeRun>; height?: number; fill?: boolean; onPick?(nodeId: string): void }) {
   const lookup = useLookups(true);
@@ -201,7 +221,7 @@ export function WorkflowGraph({ workflow, run, height = 300, fill = false, onPic
   return <Lookup.Provider value={lookup}><Routes.Provider value={routes}><div className={`wf-graph${fill ? ' fill' : ''}`} style={fill ? undefined : { height }} ref={box}>
     {sized && <ReactFlow nodes={nodes} edges={edges} nodeTypes={NODE_TYPES} edgeTypes={EDGE_TYPES} onNodesChange={onNodesChange} fitView fitViewOptions={{ padding: '8%', maxZoom: 1 }} nodesDraggable={false} nodesConnectable={false} elementsSelectable={Boolean(onPick)}
       onNodeClick={onPick ? (_, node) => onPick(node.id) : undefined} proOptions={{ hideAttribution: true }} minZoom={0.2}>
-      <Background gap={16} size={1} /><WireRouter onRoutes={setRoutes} /><Tidy workflow={workflow} onPlaces={setPlaces} />
+      <Background gap={16} size={1} /><WireRouter onRoutes={setRoutes} /><Tidy workflow={workflow} onPlaces={setPlaces} /><RefitOnResize />
       {fill && <Controls showInteractive={false} />}
     </ReactFlow>}
   </div></Routes.Provider></Lookup.Provider>;
