@@ -30,6 +30,7 @@ try {
   for (const [name, data] of [['cmp-before', png(640, 400, login(false))], ['cmp-after', png(640, 400, login(true))], ['cmp-tall-before', png(300, 640, tallScreen(false))], ['cmp-tall-after', png(300, 640, tallScreen(true))]]) await writeFile(join(s.repo, 'media', `${name}.png`), data);
   await c.send('Page.navigate', { url: `${s.origin}/#token=${s.token}` });
   await sleep(2500);
+  await c.ev(`localStorage.removeItem('ade-compare-mode'); return 1`);
   await c.waitFor(`[...document.querySelectorAll('button')].some(b => b.textContent.trim() === '건너뛰기')`);
   await c.ev(`[...document.querySelectorAll('button')].find(b => b.textContent.trim() === '건너뛰기').click()`); await sleep(1000);
   await c.ev(`[...document.querySelectorAll('button')].find(b => b.textContent.includes('/tmp/') || b.textContent.startsWith('repo') && b.textContent.includes('/Users')).click()`); await sleep(2000);
@@ -86,8 +87,31 @@ try {
   await c.click(stage2.x + stage2.w * 0.7, stage2.y + stage2.h * 0.7); await sleep(150);
   assert.deepEqual(await visible(), ['after'], 'a tap on the picture flips');
   await shot('compare-3-flip');
+  // The way of looking is one choice for every pair: flip was picked on the first, so the others flip too (the missing one has no modes), and it is kept.
+  assert.deepEqual(await c.ev(`return [...document.querySelectorAll('.ba')].map(e => e.querySelector('.ba-stage')?.dataset.mode ?? 'side')`), ['flip', 'flip', 'side'], 'every pair follows the one choice');
+  assert.deepEqual(await c.ev(`return [...document.querySelectorAll('.ba-modes')].map(e => e.querySelector('[aria-pressed=true]').textContent)`), ['전환', '전환']);
+  assert.equal(await c.ev(`return localStorage.getItem('ade-compare-mode')`), 'flip', 'kept for the next start');
+  // 3b. The zoom icon: the pair large in a window of its own, in the mode it is in, closed by Esc or the close button.
+  assert.equal(await c.ev(`return !!document.querySelector('dialog.compare-modal')`), false);
+  await c.ev(`${ba(0)}.querySelector('.ba-zoom').click()`); await sleep(500);
+  assert.equal(await c.ev(`return !!document.querySelector('dialog.compare-modal[open]')`), true, 'the zoom icon opens the large view');
+  const big = await c.ev(`const d = document.querySelector('dialog.compare-modal'), s = d.querySelector('.ba-stage'), r = s.getBoundingClientRect(), o = ${ba(0)}.querySelector('.ba-stage').getBoundingClientRect(); return { mode: s.dataset.mode, w: r.width, small: o.width, title: d.querySelector('.ba-title')?.textContent, close: !!d.querySelector('button[aria-label="닫기"]'), zoom: !!d.querySelector('.ba-zoom') }`);
+  assert.equal(big.mode, 'flip', 'the large view is in the same mode'); assert.ok(big.w > big.small * 1.3, `larger than the card: ${big.w} vs ${big.small}`);
+  assert.deepEqual([big.title, big.close, big.zoom], ['로그인 화면', true, false]);
+  await shot('compare-3b-zoomed');
+  // a change of mode inside the large view is the same choice
+  await c.ev(`[...document.querySelector('dialog.compare-modal').querySelectorAll('.ba-modes button')].find(b => b.textContent === '나란히').click()`); await sleep(300);
+  assert.equal(await c.ev(`return localStorage.getItem('ade-compare-mode')`), 'side');
+  assert.equal(await c.ev(`return document.querySelectorAll('dialog.compare-modal .ba-side').length`), 2, 'both sides in the large view, whole');
+  await c.key('Escape', 'Escape'); await sleep(500);
+  assert.equal(await c.ev(`return !!document.querySelector('dialog.compare-modal')`), false, 'Esc closes it');
+  await c.ev(`${ba(0)}.querySelector('.ba-zoom').click()`); await sleep(400);
+  await c.ev(`document.querySelector('dialog.compare-modal button[aria-label="닫기"]').click()`); await sleep(500);
+  assert.equal(await c.ev(`return !!document.querySelector('dialog.compare-modal')`), false, 'the close button closes it');
+  await mode(0, '전환'); await show(1);
   // 4. A tall pair with labels: the stage keeps the picture's shape (no bars around it), and the labels replace 이전 / 이후.
   await show(1);
+  await mode(1, '나란히');
   assert.deepEqual(await c.ev(`return [...${ba(1)}.querySelectorAll('.ba-side .ba-chip')].map(e => e.textContent)`), ['수정 전', '수정 후']);
   await mode(1, '슬라이더');
   const tall = await rect(1, '.ba-stage');
