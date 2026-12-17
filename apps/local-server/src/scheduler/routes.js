@@ -78,7 +78,7 @@ export function createSchedRoutes({ store, executor, engine = null, site = null,
     if (issues && /^sched\/(db|issue|draft)\//.test(action)) return issues.route(action, input, plugin);
     switch (action) {
       // The first page: questions that wait for an answer, the issues it is the person's turn on, failed runs nobody looked at.
-      case 'sched/home': return { waiting: await executor.waiting(), asked: await issues?.asked() ?? [], mine: await issues?.mine() ?? [], failures: await failures() };
+      case 'sched/home': return { waiting: await executor.waiting(), asked: await issues?.asked() ?? [], mine: await issues?.mine() ?? [], failures: await failures(), userConfirmations: await issues?.recentConfirmations() ?? [] };
       // Every workflow with what runs now and how each last ended; for the window also the schedules, buttons and issue DBs.
       case 'sched/list': {
         if (plugin && plugin !== REMOTE && plugin !== AGENT) return { workflows: await store.list(), summary: await executor.summary() };

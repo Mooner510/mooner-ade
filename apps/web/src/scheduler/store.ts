@@ -108,8 +108,9 @@ export type IssueFailed = { workflowId: string; runId: string; name?: string; er
 export type IssueBrief = {
   id: string; db: string; key?: string; title: string; status: string; statusName: string; priority: Priority; due?: string; next?: string;
   sources: Source[]; fields: Record<string, unknown>; ask?: { text: string }; failed?: IssueFailed; moved?: boolean; drafts: number; allowAi?: boolean; createdAt: number; updatedAt: number;
-  working?: WorkingRun[];
+  working?: WorkingRun[]; userConfirmations?: UserConfirmation[];
 };
+export type UserConfirmation = { id: string; at: number; status: string; reason: string; source: 'user-confirmed-in-chat' | 'user-confirmed-in-issue'; chatId?: string; confirmedAt?: string; askId?: string; protected?: boolean };
 // A run that works on an issue right now (server executor.js runsOfIssue).
 export type WorkingRun = { workflowId: string; runId: string; name: string; startedAt: number };
 export type DraftMeta = {
@@ -119,7 +120,7 @@ export type DraftMeta = {
   // A send that is out now (server drafts.js exec; another window's too) and the last send that did not go.
   sending?: number; failed?: { at: number; by: string; error: string };
 };
-export type HistoryItem = { at: number; by: string; who?: string; kind: string; text?: string; from?: string; to?: string; why?: string; question?: string; draft?: string; workflowId?: string; runId?: string; status?: string; allow?: boolean };
+export type HistoryItem = { at: number; by: string; who?: string; kind: string; text?: string; from?: string; to?: string; why?: string; question?: string; draft?: string; workflowId?: string; runId?: string; status?: string; allow?: boolean; confirmation?: UserConfirmation };
 export type Issue = Omit<IssueBrief, 'ask' | 'moved' | 'drafts'> & {
   body: string; ask?: { id: string; text: string; options: { id: string; label: string }[]; input: boolean; at: number; by: string }; drafts: DraftMeta[]; artifacts: IssueFile[]; result?: IssueResult;
   history: HistoryItem[]; moves: { at: number; from: string; to: string; acked?: boolean }[]; tells?: { id: string; at: number; text: string }[]; createdBy: string;
