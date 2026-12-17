@@ -160,3 +160,15 @@ test('wires of a graph that reads downwards leave at the bottom and enter at the
     for (const [id, box] of Object.entries(boxes)) if (id !== wire.from && id !== wire.to) assert.ok(!segs(points).some(s => cuts(s, box)), `${wire.id} runs through ${id}`);
   }
 });
+
+test('a wire between handles a few pixels out of line runs straight instead of making a small step, also on a graph that reads downwards', () => {
+  const near = routeWires({ a: { x: 0, y: 0, w: 200, h: 60 }, b: { x: 320, y: 3, w: 200, h: 60 } }, [{ id: 'w', from: 'a', to: 'b', sx: 200, sy: 30, tx: 320, ty: 33 }]).get('w').points;
+  assert.equal(near.length, 2, 'two points: a straight line');
+  assert.equal(near[0].y, near[1].y);
+  const farther = routeWires({ a: { x: 0, y: 0, w: 200, h: 60 }, b: { x: 320, y: 40, w: 200, h: 60 } }, [{ id: 'w', from: 'a', to: 'b', sx: 200, sy: 30, tx: 320, ty: 70 }]).get('w').points;
+  assert.ok(farther.length > 2, 'a real offset still steps');
+  // top to bottom: nodes of width 200 and 201 have their centres half a pixel apart (after rounding, one pixel)
+  const down = routeWiresDown({ a: { x: 0, y: 0, w: 200, h: 60 }, b: { x: -1, y: 140, w: 202, h: 60 } }, [{ id: 'w', from: 'a', to: 'b', sx: 100, sy: 60, tx: 103, ty: 140 }]).get('w').points;
+  assert.equal(down.length, 2);
+  assert.equal(down[0].x, down[1].x, 'vertical');
+});
