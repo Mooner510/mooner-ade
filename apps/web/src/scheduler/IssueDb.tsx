@@ -485,7 +485,7 @@ export function IssueDetail({ db, issueId, state, navigation, onClose }: { db: I
             {status?.done && <button type="button" className="set-btn" onClick={onClose}>목록으로</button>}
           </footer>}
         </div>
-        {chat ? <IssueTalk key={chat.at.runId} chat={chat} open={talking} onOpen={() => setTalking(true)} onClose={() => setTalking(false)} />
+        {chat ? <IssueTalk key={chat.at.runId} chat={chat} open={talking} onOpen={say => { setTalking(true); if (say) sayToChat(chat.chat.chatId, say.text, say.send); }} onClose={() => setTalking(false)} />
           : editable && <TellAi db={db} issue={issue} workflows={data.workflows} running={running} text={tell} setText={setTell} onTold={load} />}
       </div>
       <IssuePreview source={{ db: db.id, issue: issue.id }} files={issue.artifacts ?? []} preview={preview} />
@@ -525,14 +525,18 @@ function TellAi({ db, issue, workflows, running, text, setText, onTold }: { db: 
       .then(() => { setText(''); onTold(); return start && chosen ? schedCall('sched/run', { id: chosen.id, issue: { db: db.id, id: issue.id } }).then(() => toast('play_arrow', `${chosen.label || chosen.name}을 시작했습니다`)) : undefined; })
       .catch(schedReport).finally(() => setBusy(false));
   };
-  return <form className="issue-tell" data-linked={Boolean(chosen) || undefined} onSubmit={event => { event.preventDefault(); send(Boolean(chosen) && !running); }}>
+  // The same composer as ADE's chat (the chat-composer classes): the words go to the AI of this issue, with the run buttons under them.
+  return <form className="issue-tell-dock" data-linked={Boolean(chosen) || undefined} style={{ '--agent': 'var(--accent)' } as React.CSSProperties} onSubmit={event => { event.preventDefault(); send(Boolean(chosen) && !running); }}>
     {waiting > 0 && <small className="issue-tell-wait">AI가 다음 실행에서 읽을 지시 {waiting}개가 기다리고 있어요.</small>}
-    <textarea aria-label="AI에게 지시" rows={1} value={text} placeholder={chosen ? '이 이슈에서 AI가 할 일을 입력하세요…' : '다음 실행 때 AI에게 전달할 지시…'} onChange={event => setText(event.target.value)} onKeyDown={event => { if (event.key === 'Enter' && !event.nativeEvent.isComposing && (event.metaKey || event.ctrlKey)) { event.preventDefault(); send(Boolean(chosen) && !running); } }} />
-    <div className="issue-tell-bar">
-      {workflows.length > 1 && <Dropdown label="실행할 워크플로" value={pick} options={workflows.map(item => ({ value: item.id, label: item.label || item.name }))} onChange={setPick} />}
-      <span className="spacer" />
-      <button type="button" className="set-btn" disabled={!text.trim() || busy} onClick={() => send(false)}>지시만 남기기</button>
-      {chosen && <button type="submit" className="set-btn primary" disabled={!text.trim() || busy || running}><Icon name="play" size={12} />{running ? '실행 중' : '지시하고 실행'}</button>}
+    <div className="chat-composer"><div className="chat-input-row"><div className="chat-input-field">
+      <textarea aria-label="AI에게 지시" rows={1} value={text} placeholder={chosen ? '이 이슈에서 AI가 할 일을 입력하세요…' : '다음 실행 때 AI에게 전달할 지시…'} onChange={event => setText(event.target.value)} onKeyDown={event => { if (event.key === 'Enter' && !event.nativeEvent.isComposing && (event.metaKey || event.ctrlKey)) { event.preventDefault(); send(Boolean(chosen) && !running); } }} />
+      </div></div>
+      <div className="issue-tell-bar">
+        {workflows.length > 1 && <Dropdown label="실행할 워크플로" value={pick} options={workflows.map(item => ({ value: item.id, label: item.label || item.name }))} onChange={setPick} />}
+        <span className="spacer" />
+        <button type="button" className="set-btn" disabled={!text.trim() || busy} onClick={() => send(false)}>지시만 남기기</button>
+        {chosen && <button type="submit" className="set-btn primary" disabled={!text.trim() || busy || running}><Icon name="play" size={12} />{running ? '실행 중' : '지시하고 실행'}</button>}
+      </div>
     </div>
   </form>;
 }
