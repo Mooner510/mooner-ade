@@ -9,7 +9,7 @@ test('switching is silent; the first message on another login than the last turn
   assert.deepEqual(authSendWarning(chat(), idle), { from: 'login', to: 'key', tokens: 52_000, cache: true }); // CLI -> API
   assert.deepEqual(authSendWarning(chat({ auth: 'login', lastAuth: 'key' }), idle), { from: 'key', to: 'login', tokens: 52_000, cache: true }); // API -> CLI
   assert.equal(authSendWarning(chat({ agent: 'codex' }), idle).cache, false);
-  assert.equal(authSendWarning(chat({ agent: 'cursor' }), idle).cache, false);
+  assert.equal(authSendWarning(chat({ agent: 'grok' }), idle), undefined, 'Grok Build has no accounts to switch');
 });
 
 test('no question without a turn to lose, for the same login, or while a turn runs', () => {

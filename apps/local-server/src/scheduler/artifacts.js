@@ -6,7 +6,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { readZip } from './zip.js';
 
-export const ARTIFACT_LIMITS = { count: 30, previewBytes: 12 * 1024 * 1024, zipBytes: 60 * 1024 * 1024, textChars: 1_000_000, pageBytes: 20 * 1024 * 1024, assetBytes: 4 * 1024 * 1024 };
+export const ARTIFACT_LIMITS = { count: 30, copyBytes: 8 * 1024 * 1024, copyTotalBytes: 40 * 1024 * 1024, previewBytes: 12 * 1024 * 1024, zipBytes: 60 * 1024 * 1024, textChars: 1_000_000, pageBytes: 20 * 1024 * 1024, assetBytes: 4 * 1024 * 1024 };
 const MIME = {
   png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', avif: 'image/avif', svg: 'image/svg+xml', ico: 'image/x-icon',
   md: 'text/markdown', markdown: 'text/markdown', txt: 'text/plain', log: 'text/plain', json: 'application/json', csv: 'text/csv', css: 'text/css', js: 'text/javascript',
@@ -55,6 +55,53 @@ export async function collectArtifacts(raw, { home, cwd }) {
     kept.push({ path: real, name: path.basename(real), size: dir ? 0 : stat.size, kind: dir ? 'dir' : kindOf(real), mime: dir ? 'inode/directory' : mimeOf(real), base });
   }
   return kept;
+}
+// The files a run made, copied into `dir` when the run ends, so that a later run that writes the same path does not take the past run's file away. Only files
+// (no folders: they are a work folder that lives on), each up to copyBytes and all together up to copyTotalBytes. Resolves to the same list, each copied
+// one with `copy` (its name in `dir`); one that cannot be copied is kept as it was.
+// A file's bytes, refused as soon as they are more than `max` (a file that grows while it is read).
+async function readBounded(handle, max) {
+  const parts = [];
+  let total = 0;
+  for (;;) {
+    const buffer = Buffer.allocUnsafe(64 * 1024), { bytesRead } = await handle.read(buffer, 0, buffer.length, null);
+    if (!bytesRead) return Buffer.concat(parts);
+    total += bytesRead;
+    if (total > max) return null;
+    parts.push(buffer.subarray(0, bytesRead));
+  }
+}
+export async function snapshotArtifacts(list, dir) {
+  let left = ARTIFACT_LIMITS.copyTotalBytes;
+  const out = [];
+  for (const [index, item] of list.entries()) {
+    // The path must still be the file the run named (not a link put there since, not outside its folder or behind a dot): the same test the window applies.
+    if (item.kind === 'dir' || !await sameFile(item)) { out.push(item); continue; }
+    let handle;
+    try {
+      handle = await fs.open(item.path, 'r');
+      const stat = await handle.stat();
+      if (!stat.isFile() || stat.size > ARTIFACT_LIMITS.copyBytes || stat.size > left) { out.push(item); continue; }
+      const data = await readBounded(handle, Math.min(ARTIFACT_LIMITS.copyBytes, left));
+      if (!data) { out.push(item); continue; }
+      const name = `${index}-${path.basename(item.path).replace(/[^\p{L}\p{N}._ -]/gu, '_').replace(/^\.+/, '_')}`.slice(0, 120);
+      await fs.mkdir(dir, { recursive: true, mode: 0o700 });
+      await fs.writeFile(path.join(dir, name), data, { mode: 0o600 });
+      left -= data.length;
+      out.push({ ...item, size: data.length, mtime: Math.round(stat.mtimeMs), copy: name });
+    } catch { out.push(item); }
+    finally { await handle?.close().catch(() => {}); }
+  }
+  return out;
+}
+// The copy of a kept file as a kept file of its own (its real path inside `dir`), or null when there is none; `live`: whether the original still is what the run made.
+export async function copyOf(artifact, dir) {
+  if (typeof artifact?.copy !== 'string' || !artifact.copy || artifact.copy.includes('/') || artifact.copy.includes('\\') || artifact.copy.startsWith('.')) return null;
+  const base = await realOr(dir), real = base && await realOr(path.join(base, artifact.copy));
+  if (!real || !inside(base, real)) return null;
+  const copy = { ...artifact, path: real, base };
+  const now = await fs.stat(artifact.path).catch(() => null);
+  return { artifact: copy, live: !now ? 'gone' : now.size === artifact.size && Math.round(now.mtimeMs) === artifact.mtime && await sameFile(artifact) ? 'same' : 'changed' };
 }
 export const sameFile = async artifact => {
   const real = await realOr(artifact.path);

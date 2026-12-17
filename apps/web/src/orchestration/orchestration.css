@@ -645,7 +645,7 @@ dialog.orch-config { width: min(620px, 94vw); padding: 14px 0 0; }
 
 /* The colours of an AI agent and of its model (TopicParts.tsx tintOf), blended softly: the orchestrator's behind the screen (above), a runner's on its topic
    card, the open topic, its task and its conversation. The agent's colour from one corner, the model's from the other; no model known, the agent's alone. */
-[data-pa=claude] { --pa: var(--brand-claude); } [data-pa=codex] { --pa: var(--brand-codex); } [data-pa=cursor] { --pa: var(--brand-cursor); } [data-pa=grok] { --pa: var(--brand-grok); }
+[data-pa=claude] { --pa: var(--brand-claude); } [data-pa=codex] { --pa: var(--brand-codex); } [data-pa=grok] { --pa: var(--brand-grok); }
 [data-pm=mythos] { --pm: var(--model-mythos); } [data-pm=fable] { --pm: var(--model-fable); } [data-pm=opus] { --pm: var(--model-opus); } [data-pm=sonnet] { --pm: var(--model-sonnet); } [data-pm=haiku] { --pm: var(--model-haiku); }
 [data-pm=astra] { --pm: var(--model-astra); } [data-pm=sol] { --pm: var(--model-sol); } [data-pm=terra] { --pm: var(--model-terra); } [data-pm=luna] { --pm: var(--model-luna); }
 .tp-blk[data-pa], .tp-view[data-pa], .orch-drawer[data-pa] { --tint-a: color-mix(in srgb, var(--pa) 8%, transparent); --tint-m: color-mix(in srgb, var(--pm, var(--pa)) 10%, transparent); }

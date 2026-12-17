@@ -82,7 +82,7 @@ test('mail the runner did not read becomes its next turn, with the notice saying
   assert.match(r.chat.sent.map(sent => sent.text).join('\n'), /ADE then gave it the 1 amendment you sent while it worked, as its next turn/);
 });
 
-test('after the delay a held amendment is folded into the turn as an amendment; stops goes in at once; a cursor runner waits for its turn end', async t => {
+test('after the delay a held amendment is folded into the turn as an amendment; stops goes in at once; a grok runner waits for its turn end', async t => {
   const r = await orchRig(t);
   const { id, chat } = await working(r);
   await r.call('runner_amend', { runner: id, message: '로그인 말고 가입 화면부터', impact: 'changes' });
@@ -105,15 +105,15 @@ test('after the delay a held amendment is folded into the turn as an amendment; 
   assert.match(stopped.text, /It asks you to stop something\. Finish the edit you are in/);
   assert.deepEqual((await journalOf(r, 'steer')).map(line => line.why), ['amend-late', 'amend-stop']);
 
-  // A cursor runner takes no message mid-turn: an amendment waits for its turn to end, a stop must use runner_stop.
-  const cursor = await working(r, { agent: 'cursor' });
-  assert.equal((await r.call('runner_amend', { runner: cursor.id, message: '이것도', impact: 'adds' })).status, 'queued');
-  await assert.rejects(r.call('runner_amend', { runner: cursor.id, message: '멈춰', impact: 'stops' }), { code: 'CHAT_BUSY' });
-  const before = cursor.chat.sent.length; r.tick(MAIL.delayMs + 1000); await r.fire();
-  assert.equal(cursor.chat.sent.length, before, 'a late amendment is not steered into a cursor turn');
-  cursor.chat.rest(); r.runners.onChatEvent('p-allowed', cursor.id, { kind: 'result', status: 'success', costUsd: 0 });
-  await r.until(() => cursor.chat.sent.length > before);
-  assert.match(cursor.chat.sent.at(-1).text, /\(adds\) 이것도/);
+  // A grok runner takes no message mid-turn: an amendment waits for its turn to end, a stop must use runner_stop.
+  const grok = await working(r, { agent: 'grok' });
+  assert.equal((await r.call('runner_amend', { runner: grok.id, message: '이것도', impact: 'adds' })).status, 'queued');
+  await assert.rejects(r.call('runner_amend', { runner: grok.id, message: '멈춰', impact: 'stops' }), { code: 'CHAT_BUSY' });
+  const before = grok.chat.sent.length; r.tick(MAIL.delayMs + 1000); await r.fire();
+  assert.equal(grok.chat.sent.length, before, 'a late amendment is not steered into a grok turn');
+  grok.chat.rest(); r.runners.onChatEvent('p-allowed', grok.id, { kind: 'result', status: 'success', costUsd: 0 });
+  await r.until(() => grok.chat.sent.length > before);
+  assert.match(grok.chat.sent.at(-1).text, /\(adds\) 이것도/);
 });
 
 test('contextMode off keeps the old behavior: a message to a working runner is folded into its turn at once, and nothing is held', async t => {
@@ -127,7 +127,7 @@ test('contextMode off keeps the old behavior: a message to a working runner is f
     assert.equal((await r.call('runner_amend', { runner: id, message: '더', impact: 'adds' })).status, 'steered', 'runner_amend is runner_send there');
     assert.equal((await r.store.ledger(r.entry.id)).mail, undefined, 'nothing was held');
     assert.deepEqual((await journalOf(r, 'steer')).map(line => line.why), ['send', 'send'], 'the steers are counted');
-    await assert.rejects(working(r, { agent: 'cursor' }).then(cursor => r.call('runner_send', { runner: cursor.id, message: 'x' })), { code: 'CHAT_BUSY' }, 'a cursor runner still takes nothing mid-turn');
+    await assert.rejects(working(r, { agent: 'grok' }).then(grok => r.call('runner_send', { runner: grok.id, message: 'x' })), { code: 'CHAT_BUSY' }, 'a grok runner still takes nothing mid-turn');
   }
 });
 

@@ -78,7 +78,7 @@ export function sendQueueLabel(queue: { now?: boolean }[], orchestrator = false)
 
 /** The small line over a steering message that the running turn has not taken in yet. */
 // A message sent while a limit rule is reached: it waits as a steering message and goes out by itself when the rule clears.
-export const heldSteerLabel = (rule: string): string => `스티어링, 제한(${rule})이 풀리면 자동 전송, ↑ 수정`;
+export const heldSteerLabel = (rule: string): string => rule === 'compact' ? '스티어링, 압축이 끝나면 자동 전송, ↑ 수정' : `스티어링, 제한(${rule})이 풀리면 자동 전송, ↑ 수정`;
 export function steerLabel(canCancel: boolean, orchestrator = false): string {
   if (orchestrator) return canCancel ? '지금 턴에 반영 대기 중, ↑ 수정, Esc 바로 보내기' : '지금 턴에 반영 대기 중';
   return canCancel ? '스티어링, ↑ 수정, Esc 바로 보내기' : '스티어링, 반영 대기 중';

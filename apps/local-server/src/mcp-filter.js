@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Cursor ACP cannot leave a single MCP tool out, so a server with tools turned off is started through this filter.
+// An ACP agent cannot leave a single MCP tool out, so a server with tools turned off is started through this filter.
 // It speaks newline-delimited JSON-RPC, the same stdio transport ADE's own MCP servers use, and forwards everything else unchanged.
 import { spawn } from 'node:child_process';
 import path from 'node:path';

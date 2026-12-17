@@ -1,5 +1,5 @@
 // Chat worktrees: a chat can run in its own git worktree (its own branch), leave it, come back, merge it into the repository it came from,
-// and let it go. ADE makes the worktree itself for every agent (Claude, Codex, Cursor), so it always knows the folder, the branch, the
+// and let it go. ADE makes the worktree itself for every agent (Claude, Codex, Grok Build), so it always knows the folder, the branch, the
 // repository it belongs to and the commit it started from. Every git call goes through runtime.js (argv only, the repository's hooks and
 // fsmonitor off) and never rewrites history: merges are fast-forward or a merge commit, never squash or rebase.
 import { promises as fs } from 'node:fs';

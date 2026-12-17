@@ -25,9 +25,11 @@ const settings0512 = {
 
 test('app state saved by 0.5.12 is accepted as it is, and the settings the page adds on top of it (0.6.0 keys) are accepted too', () => {
   const state = { openProjects: [{ id: 'p1', root: 'C:\\work\\repo' }, { id: 'p2', root: 'C:\\work\\notes' }], activeProjectId: 'p2', settings: settings0512 };
-  assert.deepEqual(validateAppState(state).settings, settings0512, 'nothing of the old settings is dropped or rewritten');
+  // The one thing dropped is the launch arguments of the retired Cursor CLI.
+  const { cursorArgs, ...rest0512 } = settings0512;
+  assert.deepEqual(validateAppState(state).settings, rest0512, 'nothing of the old settings is dropped or rewritten, except the retired Cursor launch arguments');
   // What the 0.6.0 page saves back after migrateSettings: the old keys, the shortcut moved from `review` to `gitLog`, and the new keys with their defaults.
-  const migrated = { ...settings0512, appKeys: { gitLog: 'ctrl+alt+d' }, theme: 'light', gitTipPending: true, termKeys: {}, usageStyle: 'bar', usageShown: { claude: ['session', 'weekly', 'fable', 'credit'], codex: ['session', 'weekly', 'credit'], cursor: ['auto', 'api', 'total'] },
+  const migrated = { ...rest0512, appKeys: { gitLog: 'ctrl+alt+d' }, theme: 'light', gitTipPending: true, termKeys: {}, usageStyle: 'bar', usageShown: { claude: ['session', 'weekly', 'fable', 'credit'], codex: ['session', 'weekly', 'credit'] },
     chatFileChipLabel: 'path', gitLogHeight: 380, gitLogDock: false, gitLogLimit: 5000, gitSort: 'date', gitColumns: ['author', 'date'], gitFavorites: ['main', 'master', 'origin/main', 'origin/master'], gitProtected: 'main, master', gitBranchClick: 'none', gitUpdateMethod: 'merge' };
   assert.deepEqual(validateAppState({ ...state, settings: migrated }).settings, migrated);
   // A theme id that no longer exists would still be accepted by the server (the page maps it to dark), and 0.5.12's two ids are plain ids.

@@ -409,7 +409,7 @@ test('a model or effort above the user\'s runner default needs a reason, as opus
   assert.deepEqual(aboveDefault('claude', { model: 'claude-haiku-5-5', effort: 'low' }, { model: 'haiku', effort: 'low' }), []);
   assert.deepEqual(aboveDefault('claude', { model: 'sonnet' }, { model: '', effort: 'medium' }), [], 'the CLI\'s own default model is not ranked');
   assert.deepEqual(aboveDefault('codex', { effort: 'high' }, { model: '', effort: 'low' }), ['effort high (default low)']);
-  assert.deepEqual(aboveDefault('cursor', { effort: 'high' }, undefined), []);
+  assert.deepEqual(aboveDefault('grok', { effort: 'high' }, undefined), []);
   const decisions = (await r.store.readJournal(r.entry.id, 50)).filter(item => item.kind === 'decision');
   assert.match(decisions.at(-1).text, /high \(여러 모듈의 경합 조건\)/, 'the reason is kept');
 });

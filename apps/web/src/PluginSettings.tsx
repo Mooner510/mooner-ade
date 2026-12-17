@@ -81,6 +81,8 @@ export type PluginInfo = {
   error: string | null; terminal: boolean; mcp: string | null; mcpChatOnly?: boolean; workspace?: boolean; view: PluginView | null; badge?: PluginBadge | null;
   // A plugin that ships with the app: no approval, no "plugins on" switch, only its own on/off (`builtinEnabled`).
   builtin?: boolean; builtinEnabled?: boolean;
+  // A built-in's downloaded copy: `running` the version started from one, `waiting` a newer one that starts after the next restart, `from` the version inside the app.
+  builtinUpdate?: { running: string | null; waiting: string | null; from: string | null };
   header?: boolean;
   // Declared `console` and running: it can be opened as a tab (ConsolePane).
   console?: boolean;
@@ -95,7 +97,7 @@ export type PluginsState = { available: boolean; problem: 'unavailable' | 'unrea
 export type PluginsBridge = {
   state(): Promise<PluginsState>; onState(listener: (state: PluginsState) => void): () => void;
   setEnabled(on: boolean): Promise<PluginsState>; setBuiltin(id: string, on: boolean): Promise<PluginsState>; rescan(): Promise<PluginsState>; approve(folder: string): Promise<PluginsState>;
-  revoke(id: string, options?: { forget?: boolean }): Promise<PluginsState>; restart(id: string): Promise<PluginsState>;
+  revoke(id: string, options?: { forget?: boolean }): Promise<PluginsState>; restart(id: string): Promise<PluginsState>; revertBuiltin?(id: string): Promise<PluginsState>;
   action(id: string, action: string, values: Record<string, string>, item?: string): Promise<PluginsState>; openFolder(): Promise<PluginsState>;
   setMcp(id: string, change: { tool?: string; enabled: boolean }): Promise<PluginsState>; refreshTools(id: string): Promise<PluginsState>;
   pickZip(): Promise<PluginsState>; installZip(file: string): Promise<PluginsState>; onOpen?(listener: () => void): () => void; onOpenChat?(listener: (notice: PluginChatNotice) => void): () => void; onNotice?(listener: (notice: PluginChatNotice) => void): () => void;
@@ -266,7 +268,7 @@ const needsUser = (plugin: PluginInfo) => needsAction(plugin) || Boolean(plugin.
 // One list from what MoonerADE knows (approved, running) and what the plugin declared (plugin.json `setup`) and reports
 // (view.setup). `pending`: the plugin is not running, so how far its own steps got is not known yet.
 type GuideStatus = SetupStatus | 'pending';
-type AdeStep = 'approve' | 'enable' | 'start' | 'restart' | 'builtin';
+type AdeStep = 'approve' | 'enable' | 'start' | 'restart' | 'builtin' | 'apply' | 'revert';
 // `background`: a restart of a plugin that was running; shown with its spinner but never made the step to do now.
 type GuideStep = { id: string; label: string; detail: string; status: GuideStatus; optional: boolean; view?: ViewStep; ade?: AdeStep; background?: boolean };
 // `stale`: the view the plugin showed before it started again. While it starts (and until its first view arrives) its own steps
@@ -650,6 +652,8 @@ function PluginDetail({ plugin, marketNotes, enabled, busy, notice, run, bridge,
     if (step === 'approve') return button('approve', plugin.state === 'changed' ? (enabled ? '다시 승인' : '켜고 다시 승인') : (enabled ? '승인하고 실행' : '켜고 승인'), approve, { primary: true, icon: 'check' });
     if (step === 'enable') return button('enable', '플러그인 사용 켜기', () => bridge.setEnabled(true), { primary: true, icon: 'check' });
     if (step === 'builtin') return button('builtin', '켜기', () => bridge.setBuiltin(id, true), { primary: true, icon: 'check' });
+    if (step === 'apply') return button('apply', '지금 적용', () => bridge.restart(id), { icon: 'refresh' });
+    if (step === 'revert') return bridge.revertBuiltin ? button('revert', '앱 안 버전으로 되돌리기', () => bridge.revertBuiltin!(id), { icon: 'refresh' }) : null;
     return button('restart', step === 'start' ? '시작' : '다시 시작', () => bridge.restart(id), { icon: 'refresh' });
   };
 
@@ -711,6 +715,10 @@ function PluginDetail({ plugin, marketNotes, enabled, busy, notice, run, bridge,
     {plugin.state === 'invalid' && <Callout tone="error">{plugin.error ?? '플러그인을 읽을 수 없습니다.'}<small>plugin.json과 폴더 구성을 고친 뒤 목록의 다시 읽기를 누르세요.</small></Callout>}
     {plugin.state === 'incompatible' && <Callout tone="error">{plugin.error}</Callout>}
     {plugin.apiStatus === 'deprecated' && <Callout tone="warn">플러그인 API v{plugin.apiVersion} 지원이 종료될 예정입니다. 호환되는 새 버전이 있으면 업데이트하세요.</Callout>}
+    {plugin.builtin && plugin.builtinUpdate && (plugin.builtinUpdate.waiting || plugin.builtinUpdate.from) && <section className="plugin-builtin-update" aria-label="내장 업데이트">
+      {plugin.builtinUpdate.from && <div className="plugin-builtin-update-row"><span>앱에 들어 있는 v{plugin.builtinUpdate.from}보다 새로운 v{plugin.version}으로 실행 중입니다.</span>{adeButton('revert')}</div>}
+      {plugin.builtinUpdate.waiting && <div className="plugin-builtin-update-row"><span>새 버전 v{plugin.builtinUpdate.waiting}을 받았습니다. 다음 앱 시작 때 적용됩니다.</span>{adeButton('apply')}</div>}
+    </section>}
     {view?.status && <StatusLine status={view.status} />}
 
     <ResultSlot.Provider value={slot}>
@@ -1031,7 +1039,7 @@ function McpTools({ plugin, busy, run, bridge }: { plugin: PluginInfo; busy: str
           <input type="checkbox" role="switch" aria-label="MCP 서버 사용" checked={serverOn} disabled={working} onChange={event => set({ enabled: event.target.checked }, 'mcp')} />
         </div>
       </div>
-      {serverOn && list && onCount < list.length && <p className="plugin-muted">도구 {list.length}개 중 {onCount}개 사용, 끈 도구가 있으면 Cursor 채팅에는 이 서버를 주지 않습니다</p>}
+      {serverOn && list && onCount < list.length && <p className="plugin-muted">도구 {list.length}개 중 {onCount}개 사용</p>}
       {tools?.status === 'error' && <Callout tone="error">{tools.error ?? '도구 목록을 불러오지 못했습니다.'}</Callout>}
       {body}
     </div>

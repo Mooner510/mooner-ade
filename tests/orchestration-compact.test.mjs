@@ -28,14 +28,14 @@ test('a runner starts with the setting\'s window, or the one its orchestrator na
   for (const wrong of [1000, 3_000_000, 388.5, '388k', -1]) await assert.rejects(r.call('runner_start', { project: r.allowed, task: '틀림', compact_window: wrong }), { code: 'INVALID_INPUT' }, String(wrong));
   assert.deepEqual([LIMITS.compactMin, LIMITS.compactMax], [50_000, 2_000_000]);
 
-  // Each agent as far as it can be set: codex takes a window but cannot turn compacting off, cursor has nothing to set.
+  // Each agent as far as it can be set: codex takes a window but cannot turn compacting off, grok has nothing to set.
   const codex = await r.call('runner_start', { project: r.allowed, task: '코덱스', agent: 'codex' });
   assert.deepEqual([codex.compact_window, chatOf(r, codex.runner).compactWindow, chatOf(r, codex.runner).idleCompact], [COMPACT_WINDOW, COMPACT_WINDOW, undefined]);
   await assert.rejects(r.call('runner_start', { project: r.allowed, task: '코덱스 끔', agent: 'codex', compact_window: 0 }), error => error.code === 'INVALID_INPUT' && /cannot turn auto compact off/.test(error.message));
   const second = await r.orchestrator('둘째');
-  const cursor = await second.call('runner_start', { project: r.allowed, task: '커서', agent: 'cursor', compact_window: 500_000 });
-  assert.equal(cursor.compact_window, 'not adjustable for this agent');
-  assert.equal(chatOf(r, cursor.runner).compactWindow, undefined);
+  const grok = await second.call('runner_start', { project: r.allowed, task: '그록', agent: 'grok', compact_window: 500_000 });
+  assert.equal(grok.compact_window, 'not adjustable for this agent');
+  assert.equal(chatOf(r, grok.runner).compactWindow, undefined);
 
   // The user's setting: no window at all, and no idle compacting. A codex runner then starts with its agent's own.
   r.settings.compact = { window: 0, idle: false };
@@ -66,8 +66,8 @@ test('runner_set changes the window and idle compacting; overview shows them', a
   await assert.rejects(r.call('runner_set', { runner: codex.runner, idle_compact: true }), error => error.code === 'INVALID_INPUT' && /Only a claude runner/.test(error.message));
   await assert.rejects(r.call('runner_set', { runner: codex.runner, compact_window: 0 }), { code: 'INVALID_INPUT' });
   assert.equal((await r.call('runner_set', { runner: codex.runner, compact_window: 300_000 })).compactWindow, 300_000);
-  const cursor = await r.call('runner_start', { project: r.allowed, task: '커서', agent: 'cursor' });
-  await assert.rejects(r.call('runner_set', { runner: cursor.runner, compact_window: 300_000 }), error => error.code === 'INVALID_INPUT' && /runner_compact/.test(error.message));
+  const grok = await r.call('runner_start', { project: r.allowed, task: '그록', agent: 'grok' });
+  await assert.rejects(r.call('runner_set', { runner: grok.runner, compact_window: 300_000 }), error => error.code === 'INVALID_INPUT' && /runner_compact/.test(error.message));
 });
 
 test('runner_compact between tasks, and every compaction is written down with its size before and after', async t => {

@@ -61,6 +61,7 @@ const glyphs = {
   download: 'download',
   update: 'update',
   key: 'key',
+  lock: 'lock',
   link: 'link',
   copy: 'content_copy',
   arrowUp: 'arrow_upward',

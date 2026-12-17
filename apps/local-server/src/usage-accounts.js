@@ -1,4 +1,4 @@
-// Stable ids for the Claude, Codex, Cursor and Grok Build logins a chat actually used.
+// Stable ids for the Claude, Codex and Grok Build logins a chat actually used.
 // The ledger stores the key, never a token, an API key or a credential file.
 import { createHash } from 'node:crypto';
 import fs from 'node:fs/promises';
@@ -9,7 +9,7 @@ const hash = value => createHash('sha256').update(String(value ?? '')).digest('h
 const text = (value, max) => typeof value === 'string' ? value.replace(/[\u0000-\u001f]/g, '').trim().slice(0, max) : '';
 const pick = (object, path) => path.split('.').reduce((current, key) => current?.[key], object);
 
-export const providers = ['claude', 'codex', 'cursor', 'grok'];
+export const providers = ['claude', 'codex', 'grok'];
 
 // A Claude login is one person in one organization: the same e-mail can belong to a personal plan and to a company's Team plan, and each has its own
 // limits and bill. The key names both (`claude:<account>/<organization>`); a key without an organization (`claude:<account>`) is how the person alone was
@@ -24,7 +24,7 @@ export const dirAccountKey = (provider, configDir) => `unknown:${provider}:${has
 
 export const keyAccountKey = (provider, configDir) => `unknown:key:${provider}:${hash(configDir || 'default')}`;
 
-// `profile` is whatever the provider login can say without the secret: Claude's OAuth profile, Codex account_id, Cursor user id.
+// `profile` is whatever the provider login can say without the secret: Claude's OAuth profile, Codex account_id.
 export function identityFromProfile(provider, profile, configDir = '') {
   const plan = text(profile?.organization?.plan_display_name || profile?.plan, 80);
   if (provider === 'claude') {
@@ -33,7 +33,6 @@ export function identityFromProfile(provider, profile, configDir = '') {
     if (accountId && orgId) return { accountKey: claudeAccountKey(accountId, orgId), legacyKey: claudeAccountKey(accountId), label: plan ? `Claude (${plan})` : `Claude (${accountId.slice(0, 8)})`, plan, org, stable: true, provider, auth: 'login' };
   }
   const stableId = provider === 'codex' ? text(profile?.accountId, 120)
-    : provider === 'cursor' ? text(profile?.userId, 120)
       : text(pick(profile, 'account.uuid') || pick(profile, 'account.id') || pick(profile, 'organization.uuid') || pick(profile, 'organization.id'), 120);
   const name = names[provider] || provider;
   if (stableId) return { accountKey: `${provider}:${stableId}`, label: plan ? `${name} (${plan})` : `${name} (${stableId.slice(0, 8)})`, plan, ...(provider === 'claude' && { org: text(pick(profile, 'organization.name'), 80) }), stable: true, provider, auth: 'login' };

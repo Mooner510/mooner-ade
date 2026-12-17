@@ -180,7 +180,7 @@ try {
   });
   await check('a terminal opened in the window runs on the other PC, and the events stream is open', async () => {
     // The workspace may still be loading its project when the button first shows: press again until the call goes out.
-    // A new project shows the launcher (terminal, Claude, Codex, Cursor); "터미널 zsh" starts a plain shell on the other PC.
+    // A new project shows the launcher (terminal, Claude, Codex, Grok Build); "터미널 zsh" starts a plain shell on the other PC.
     await win.waitFor('[...document.querySelectorAll("button")].some(item => /터미널/.test(item.textContent) && /zsh|bash|sh|PowerShell|cmd/i.test(item.textContent))', 30000);
     await win.ev(`const button = [...document.querySelectorAll("button")].find(item => /터미널/.test(item.textContent) && /zsh|bash|sh|PowerShell|cmd/i.test(item.textContent)); button.click();`);
     await win.waitFor('Boolean(document.querySelector(".xterm"))', 30000).catch(async () => { throw new Error(`no terminal in the page; console: ${win.logs.slice(-6).join(' || ')}; text: ${(await win.ev('return document.body.innerText.replace(/\\s+/g, " ").slice(0, 700)'))}`); });

@@ -1,6 +1,6 @@
 // What the ADE control tools can ask the window for. Shared by the host (which checks) and the MCP server (which lists them to the agent).
 // The window's commands an agent may run (Workspace.tsx allCommands; `new<agent>`/`split<agent>` start an agent in the user's default mode).
-export const COMMANDS = ['newTab', 'launcher', 'newclaude', 'newcodex', 'newcursor', 'splitclaude', 'splitcodex', 'splitcursor', 'splitRight', 'splitDown',
+export const COMMANDS = ['newTab', 'launcher', 'newclaude', 'newcodex', 'splitclaude', 'splitcodex', 'splitRight', 'splitDown',
   'closeTab', 'renameTab', 'nextTab', 'prevTab', 'moveTabUp', 'moveTabDown', 'detachPane', 'closePane', 'preset', 'zoom', 'equalize', 'focusNext', 'focusPrev', 'focusChat',
   'movePaneTo', 'mergeTab', 'swapPane', 'openFile', 'nextEditorTab', 'prevEditorTab', 'toggleTree', 'errors', 'gitLog', 'branch', 'chatWorktrees', 'palette', 'theme', 'feedback', 'feedbackCapture',
   'usage', 'plugins', 'settings', 'changelog', 'keyGuide', 'tutorial', 'toggleProjects', 'nextProject', 'prevProject', 'addProject', 'closeProject', 'nextAttention', 'prevAttention'];

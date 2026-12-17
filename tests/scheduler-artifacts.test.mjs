@@ -1,13 +1,14 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import fs, { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import zlib from 'node:zlib';
-import { artifactMarks, collectArtifacts, inlineHtml, previewArtifact } from '../apps/local-server/src/scheduler/artifacts.js';
+import { artifactMarks, collectArtifacts, copyOf, inlineHtml, previewArtifact, snapshotArtifacts, ARTIFACT_LIMITS } from '../apps/local-server/src/scheduler/artifacts.js';
 import { readZip } from '../apps/local-server/src/scheduler/zip.js';
 import { createSchedulerStore } from '../apps/local-server/src/scheduler/store.js';
 import { createExecutor } from '../apps/local-server/src/scheduler/executor.js';
+import { createSchedRoutes } from '../apps/local-server/src/scheduler/routes.js';
 
 // A run's files (docs/SCHEDULER.md "산출물"): which paths a run may attach, how a bundle is read, and what the window is shown.
 const posix = process.platform !== 'win32';
@@ -124,4 +125,114 @@ test('stored ZIP entries cannot bypass the uncompressed size limit with a forged
   const central = bytes.indexOf(Buffer.from([0x50, 0x4b, 0x01, 0x02]));
   bytes.writeUInt32LE(1, central + 24);
   assert.equal(readZip(bytes).read('a.txt'), null);
+});
+
+// A run that writes the same path again must not take the past run's file away: the file is copied when the run ends and shown from the copy.
+test('snapshotArtifacts copies files at the end and copyOf shows the past content after the original is written over', async () => {
+  const home = realpathSync(mkdtempSync(path.join(tmpdir(), 'snap-')));
+  try {
+    const report = path.join(home, 'last_report.md'), folder = path.join(home, 'work');
+    mkdirSync(folder);
+    writeFileSync(report, '# 10시 보고');
+    const list = await collectArtifacts([report, folder], { home, cwd: home });
+    const dir = path.join(home, 'data', 'runs', 'wf', 'run1.files');
+    const kept = await snapshotArtifacts(list, dir);
+    assert.equal(kept.length, 2);
+    assert.match(kept[0].copy, /^0-last_report\.md$/);
+    assert.equal(kept[1].copy, undefined, 'a folder is not copied');
+    const same = await copyOf(kept[0], dir);
+    assert.equal(same.live, 'same');
+    writeFileSync(report, '# 10시 반 보고, 더 길어졌습니다');
+    const changed = await copyOf(kept[0], dir);
+    assert.equal(changed.live, 'changed');
+    const view = await previewArtifact(changed.artifact);
+    assert.equal(view.type, 'markdown');
+    assert.equal(view.text, '# 10시 보고', 'the copy keeps what the run made');
+    rmSync(report);
+    assert.equal((await copyOf(kept[0], dir)).live, 'gone');
+    assert.equal(await copyOf(kept[1], dir), null);
+    assert.equal(await copyOf({ ...kept[0], copy: '../../x' }, dir), null);
+    assert.equal(await copyOf({ ...kept[0], copy: '.hidden' }, dir), null);
+  } finally { rmSync(home, { recursive: true, force: true }); }
+});
+
+test('snapshotArtifacts leaves a file over the size limit as it was', async () => {
+  const home = realpathSync(mkdtempSync(path.join(tmpdir(), 'snap-')));
+  try {
+    const big = path.join(home, 'big.txt');
+    writeFileSync(big, Buffer.alloc(ARTIFACT_LIMITS.copyBytes + 1, 97));
+    const kept = await snapshotArtifacts(await collectArtifacts([big], { home, cwd: home }), path.join(home, 'files'));
+    assert.equal(kept[0].copy, undefined);
+  } finally { rmSync(home, { recursive: true, force: true }); }
+});
+
+test('a run keeps a copy of its file: the next run that writes the same path leaves the first run\'s content intact, and trimming removes the copy', { skip: !posix }, async t => {
+  const { root, home, work } = setup(t);
+  const store = createSchedulerStore({ root: path.join(root, 'data'), retention: { runs: 2, outputBytes: 1024 * 1024 } });
+  const host = { home: () => home, shell: () => ({ id: '/bin/sh', path: '/bin/sh' }), env: () => process.env, changed: () => {}, notify: () => {} };
+  const executor = createExecutor({ store, host, pollMs: 20 });
+  t.after(() => executor.shutdown());
+  const flow = await store.upsert({ name: 'report', scope: { type: 'global' }, nodes: [
+    { id: 's', type: 'start' },
+    { id: 'm', type: 'shell', name: 'write', script: 'n=$(cat count 2>/dev/null || echo 0); n=$((n+1)); echo $n > count; echo "run $n" > last.md\necho "ADE_ARTIFACT: last.md"', cwd: work }
+  ], edges: [{ from: 's', to: 'm' }] });
+  const finished = async () => { const started = await executor.start(flow.id); return until(async () => { const item = await store.run(flow.id, started.id); return item?.status !== 'running' && item; }); };
+  const first = await finished(), second = await finished();
+  assert.equal(first.status, 'done', first.error);
+  assert.match(first.artifacts[0].copy, /^0-last\.md$/);
+  const kept = await copyOf(first.artifacts[0], store.snapshotDir(flow.id, first.id));
+  assert.equal(kept.live, 'changed', 'the second run wrote the same path again');
+  assert.equal((await previewArtifact(kept.artifact)).text.trim(), 'run 1');
+  assert.equal((await previewArtifact((await copyOf(second.artifacts[0], store.snapshotDir(flow.id, second.id))).artifact)).text.trim(), 'run 2');
+  await finished(); // a third run is past the limit of 2: the first one and its copy go
+  await until(async () => !(await store.run(flow.id, first.id)));
+  await until(async () => !(await copyOf(first.artifacts[0], store.snapshotDir(flow.id, first.id))));
+});
+
+test('snapshotArtifacts does not follow a link put where the run\'s file was, and keeps the copy private', { skip: !posix }, async () => {
+  const home = realpathSync(mkdtempSync(path.join(tmpdir(), 'snap-'))), outside = realpathSync(mkdtempSync(path.join(tmpdir(), 'snap-out-')));
+  try {
+    const report = path.join(home, 'report.md'), secret = path.join(outside, 'secret.txt');
+    writeFileSync(report, '# report');
+    writeFileSync(secret, 'top secret');
+    const list = await collectArtifacts([report], { home, cwd: home });
+    rmSync(report);
+    symlinkSync(secret, report);
+    const dir = path.join(home, 'data', 'run.files');
+    const kept = await snapshotArtifacts(list, dir);
+    assert.equal(kept[0].copy, undefined, 'not copied: the path is not the file the run named any more');
+    assert.equal(existsSync(dir) ? readdirSync(dir).length : 0, 0);
+    rmSync(report);
+    writeFileSync(report, '# report');
+    const again = await snapshotArtifacts(await collectArtifacts([report], { home, cwd: home }), dir);
+    assert.ok(again[0].copy);
+    assert.equal(statSync(path.join(dir, again[0].copy)).mode & 0o077, 0, 'only the owner can read the copy');
+  } finally { rmSync(home, { recursive: true, force: true }); rmSync(outside, { recursive: true, force: true }); }
+});
+
+// The window's request for a file of a run: the original while it is still what the run made, the run's copy once it was written over, never a copy for an issue's file.
+test('sched/artifact shows the original while it is unchanged, the copy once it was written over, and no copy for an issue or a malformed run id', { skip: !posix }, async () => {
+  const home = realpathSync(mkdtempSync(path.join(tmpdir(), 'snap-')));
+  try {
+    const report = path.join(home, 'page.md'), snaps = path.join(home, 'snaps');
+    const workflowId = 'aaaaaaaa-1111-2222-3333-444444444444', runId = 'bbbbbbbb-1111-2222-3333-444444444444';
+    const snapshotDir = (id, run) => path.join(snaps, `${id}-${run}`);
+    writeFileSync(report, 'run one');
+    const kept = await snapshotArtifacts(await collectArtifacts([report], { home, cwd: home }), snapshotDir(workflowId, runId));
+    const store = { run: async (id, run) => id === workflowId && run === runId ? { artifacts: kept } : null, snapshotDir };
+    const route = createSchedRoutes({ store, executor: {}, issues: { issue: async () => ({ artifacts: kept }) } });
+    const ask = input => route('sched/artifact', { id: workflowId, runId, index: 0, ...input });
+    const same = await ask({});
+    assert.equal(same.text, 'run one');
+    assert.equal(same.snapshot, undefined, 'the original is shown while it is unchanged');
+    writeFileSync(report, 'run two, longer');
+    const changed = await ask({});
+    assert.equal(changed.text, 'run one', 'the run\'s own content');
+    assert.equal(changed.snapshot, 'changed');
+    rmSync(report);
+    assert.equal((await ask({})).snapshot, 'gone');
+    writeFileSync(report, 'run three');
+    assert.equal((await route('sched/artifact', { db: 'dddddddd-1111-2222-3333-444444444444', issue: 'iiiiiiii-1111-2222-3333-444444444444', index: 0, id: workflowId, runId })).text, 'run three', 'an issue\'s file never takes a run\'s copy');
+    await assert.rejects(route('sched/artifact', { id: workflowId, runId: '../../x', index: 0 }), /찾을 수 없습니다/);
+  } finally { rmSync(home, { recursive: true, force: true }); }
 });

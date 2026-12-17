@@ -1,26 +1,26 @@
-// What a finished plan can do on its own (Plan mode of Claude and Cursor): approve itself (자동 계획), or be handed to another model or provider with a short
+// What a finished plan can do on its own (Plan mode of Claude): approve itself (자동 계획), or be handed to another model or provider with a short
 // digest of what the planning learned (계획서 전달), so the model that builds it does not read the same files again. Pure, so node tests load it.
 import { EFFORTS } from './chat-claude.js';
 
-const AGENTS = ['claude', 'codex', 'cursor'];
+const AGENTS = ['claude', 'codex'];
 const MODEL = /^[\w.\[\],=:-]{1,200}$/;
-/** Claude's ExitPlanMode and Cursor's create_plan ('계획 승인') both end planning with a plan to approve. */
+/** Claude's ExitPlanMode and the ACP create_plan ('계획 승인') both end planning with a plan to approve. */
 export const PLAN_TOOLS = ['ExitPlanMode', '계획 승인'];
 export const isPlanRequest = event => event?.kind === 'approval' && event.phase === 'request' && PLAN_TOOLS.includes(event.tool) && typeof event.input?.plan === 'string' && event.input.plan.trim().length > 0;
 /** Codex's Plan mode is a read-only sandbox with no plan to approve, so neither feature applies to it. */
-export const planFlowAgent = agent => agent === 'claude' || agent === 'cursor';
+export const planFlowAgent = agent => agent === 'claude';
 
 /** `{ agent, model, effort? }` or null (off). Anything else is refused. */
 export function validPlanHandoff(value) {
   if (value === null) return true;
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
   if (!AGENTS.includes(value.agent) || typeof value.model !== 'string' || !MODEL.test(value.model)) return false;
-  return value.effort === undefined || (value.agent !== 'cursor' && EFFORTS.includes(value.effort));
+  return value.effort === undefined || EFFORTS.includes(value.effort);
 }
 export const cleanPlanHandoff = value => value && validPlanHandoff(value) ? { agent: value.agent, model: value.model, ...(value.effort && { effort: value.effort }) } : null;
 
-/** The mode the new chat works in: Auto where the agent has one, else what the agent offers closest to it (Cursor's own agent mode is 'default'). */
-export const handoffMode = agent => agent === 'cursor' ? 'default' : 'auto';
+/** The mode the new chat works in: Auto. */
+export const handoffMode = () => 'auto';
 
 const clip = (text, max) => { const value = String(text ?? '').trim(); return value.length > max ? `${value.slice(0, max).trimEnd()}…` : value; };
 const READERS = new Set(['Read', 'Grep', 'Glob', 'LS', 'NotebookRead', 'Edit', 'MultiEdit', 'Write', 'NotebookEdit']);

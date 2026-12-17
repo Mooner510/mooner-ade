@@ -1,9 +1,9 @@
 // How a chat reports its CLI ending on its own, and how an old false report of ADE's own idle stop is read (issue #53).
 
-// The idle stop (chat.js IDLE_MS, CURSOR_IDLE_MS) ends the CLI with taskkill on Windows, whose exit code 1 older versions stored as an error.
+// The idle stop (chat.js IDLE_MS, ACP_IDLE_MS) ends the CLI with taskkill on Windows, whose exit code 1 older versions stored as an error.
 const IDLE_STOP_MS = { claude: 10 * 60_000, codex: 10 * 60_000, cursor: 30 * 60_000 };
 const IDLE_EXIT_SLACK_MS = { before: 1_000, after: 10_000 };
-const OLD_EXIT_TEXT = /^(claude|codex|cursor)가 종료되었습니다 \(1\)\. 설치와 로그인을 확인하세요\.$/;
+const OLD_EXIT_TEXT = /^(claude|codex)가 종료되었습니다 \(1\)\. 설치와 로그인을 확인하세요\.$/;
 
 // An error event of that old wording, stored right after a `result` (so no turn was open) by the idle timer: the gap to the result is the idle wait, give or take
 // the kill. Nothing else is accepted: another wording, another code, another event in between or another gap is a real error and stays.

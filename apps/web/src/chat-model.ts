@@ -16,8 +16,8 @@ export type ChatSegmentTitles = { custom?: string; ai?: string; agent?: string }
 export type LimitWindow = 'session' | 'weekly';
 export type ChatLimit = { cost?: number; share?: { window: LimitWindow; percent: number }; usage?: { window: LimitWindow; percent: number }; compact: boolean; stop: string | null; now: { cost?: number; share?: number; usage?: number } };
 /** The model that builds an approved plan, in a new chat (server chat-plan.js): a Provider and a model of it. */
-// Cursor and Grok Build are both driven over ACP: they share the model picker, the permission modes and the way a message is sent while a reply runs.
-export const isAcpAgent = (agent?: string) => agent === 'cursor' || agent === 'grok';
+// Grok Build is driven over ACP: its model picker, permission modes and the way a message is sent while a reply runs.
+export const isAcpAgent = (agent?: string) => agent === 'grok';
 export type PlanHandoff = { agent: ChatAgent; model: string; effort?: string };
 /** What the hand-over card offers (server orchestration/suggest.js proposal): the other chats of the project and where they go. */
 export type OrchSuggest = { candidates: { chatId: string; title: string; status: string }[]; orchestrators?: { id: string; title: string; here: boolean }[]; orchId?: string; orchTitle?: string };
@@ -107,7 +107,7 @@ export type ChatView = {
   activeTaskCalls?: AssistantItem[]; // calls outside the loaded transcript, used by the tracker
   blocked?: Record<string, BlockedAction>; // auto mode's refusals since the user's last message that they have not retried yet
   denied?: Record<string, true>; // tool calls the user refused at their approval card (their error result is a refusal, not a failure)
-  thinkingTokens: number; compacting: boolean; reconnecting: boolean; steers: { uuid: string; text: string; images: number; previews?: string[]; pending?: true; held?: string }[]; approvals: Approval[]; seq: number; state: ChatState; ready: boolean;
+  thinkingTokens: number; compacting: boolean; steers: { uuid: string; text: string; images: number; previews?: string[]; pending?: true; held?: string }[]; approvals: Approval[]; seq: number; state: ChatState; ready: boolean;
 };
 export const emptyState = (): ChatState => ({ status: 'idle', model: null, effort: null, worktree: false, addDirs: [], permissionMode: 'default', sessionId: null, costUsd: 0, turns: 0, durationMs: 0, contextTokens: 0, contextWindow: null, autoCompact: null,
   tokens: { input: 0, output: 0, cacheRead: 0, cacheCreate: 0 }, slashCommands: [], tools: [], pending: 0, error: null, startedAt: Date.now(), segmentTitles: {}, chatTitle: '' });
@@ -132,7 +132,7 @@ export const resolveChatTitle = (titles: ChatSegmentTitles = {}, users: { kind: 
   return first ? first.slice(0, 80) : '';
 };
 const refreshViewTitle = (view: ChatView, segmentTitles: ChatSegmentTitles) => ({ ...view, state: { ...view.state, segmentTitles, chatTitle: resolveChatTitle(segmentTitles, titleUsersFromItems(view.items)) } });
-export const emptyView = (): ChatView => ({ items: [], results: {}, live: {}, liveId: null, tasks: {}, thinkingTokens: 0, compacting: false, reconnecting: false, steers: [], approvals: [], seq: 0, state: emptyState(), ready: false });
+export const emptyView = (): ChatView => ({ items: [], results: {}, live: {}, liveId: null, tasks: {}, thinkingTokens: 0, compacting: false, steers: [], approvals: [], seq: 0, state: emptyState(), ready: false });
 
 const MAX_ITEMS = 2000, MAX_TOOL_JSON = 8192;
 // Array#findLastIndex without the ES2023 lib.
@@ -485,7 +485,6 @@ export function reduce(view: ChatView, event: any): ChatView {
       }
       if (event.phase === 'thinkingTokens') return { ...view, thinkingTokens: Number(event.tokens) || 0 };
       if (event.phase === 'compacting') return { ...view, compacting: event.active === true };
-      if (event.phase === 'reconnecting') return { ...view, reconnecting: event.active === true };
       if (!['text', 'thinking', 'tool', 'toolInput'].includes(event.phase)) return view;
       const messageId = String(event.messageId ?? view.liveId ?? 'live-0'), at = findAssistant(view.items, messageId);
       const base: AssistantItem = at >= 0 ? view.items[at] as AssistantItem
@@ -516,7 +515,7 @@ export function reduce(view: ChatView, event: any): ChatView {
         const text = event.status === 'interrupted' ? '응답을 중단했습니다.' : '응답에 실패했습니다.';
         for (const item of view.items) if (item.kind === 'assistant') for (const block of item.blocks) if (block.type === 'tool_use' && !results[block.id]) { if (results === view.results && !replayOwned.has(results)) results = { ...results }; results[block.id] = { content: text, isError: true }; }
       }
-      view = { ...view, items: settleItems(view.items), results, compacting: false, reconnecting: false, live: {}, liveId: null, thinkingTokens: 0 };
+      view = { ...view, items: settleItems(view.items), results, compacting: false, live: {}, liveId: null, thinkingTokens: 0 };
       view = stampDone(view, event);
       if (event.status === 'interrupted') return { ...append(view, { kind: 'note', key, text: '응답을 중단했습니다.', fresh }), approvals: [] };
       if (event.status === 'failed') {
@@ -655,15 +654,14 @@ export const modelColor = (model: string | null | undefined) => {
   const family = modelFamily(model);
   return family ? `var(--model-${family})` : undefined;
 };
-// Cursor groups Composer, Auto and Grok as First Party; Grok's provider remains xAI.
+// Grok's own models (and its Auto) are First Party, the rest of its catalog Third Party.
 export function modelProvider(model: string | null | undefined) {
   if (!model) return undefined;
   const providers = [
-    ['cursor', 'Cursor', /(?:^|[^a-z])(?:composer|auto)(?![a-z])/i],
     ['anthropic', 'Anthropic', /(?:^|[^a-z])(?:claude|mythos|fable|opus|sonnet|haiku)(?![a-z])/i],
     ['openai', 'OpenAI', /(?:^|[^a-z])(?:openai|gpt|codex|o[134]|astra|sol|terra|luna)(?![a-z])/i],
     ['google', 'Google', /(?:^|[^a-z])(?:google|gemini)(?![a-z])/i],
-    ['xai', 'xAI', /(?:^|[^a-z])(?:xai|grok)(?![a-z])/i],
+    ['xai', 'xAI', /(?:^|[^a-z])(?:xai|grok|auto)(?![a-z])/i],
     ['deepseek', 'DeepSeek', /(?:^|[^a-z])deepseek(?![a-z])/i],
     ['moonshot', 'Moonshot', /(?:^|[^a-z])(?:moonshot|kimi)(?![a-z])/i],
     ['alibaba', 'Alibaba', /(?:^|[^a-z])(?:alibaba|qwen)(?![a-z])/i],
@@ -674,11 +672,11 @@ export function modelProvider(model: string | null | undefined) {
     ['minimax', 'MiniMax', /(?:^|[^a-z])minimax(?![a-z])/i],
   ] as const;
   const provider = providers.find(([, , pattern]) => pattern.test(model));
-  return provider ? { id: provider[0], name: provider[1], party: ['cursor', 'xai'].includes(provider[0]) ? 'First Party' : 'Third Party' } : undefined;
+  return provider ? { id: provider[0], name: provider[1], party: provider[0] === 'xai' ? 'First Party' : 'Third Party' } : undefined;
 }
 export function modelAppearance(model: string | null | undefined, agent?: string) {
   const provider = modelProvider(model);
-  return isAcpAgent(agent) ? { color: provider ? provider.party === 'First Party' ? 'var(--provider-cursor)' : `var(--provider-${provider.id})` : undefined,
+  return isAcpAgent(agent) ? { color: provider ? `var(--provider-${provider.id})` : undefined,
     hint: provider ? `${provider.party}, ${provider.name}` : 'Provider 미확인' }
     : { color: modelColor(model), hint: undefined };
 }
@@ -692,7 +690,7 @@ export function modelDisplayName(model: string | null | undefined): string {
     .split(/[-\s]+/).map(part => names[part.toLowerCase()] ?? (/^[a-z]/i.test(part) ? part[0].toUpperCase() + part.slice(1) : part)).join(' ');
 }
 export const displayModel = (model: string | null | undefined, agent?: string) => isAcpAgent(agent) ? modelDisplayName(model) : shortModel(model ?? null);
-export function cursorModelGroups(rows: ModelRow[], party: string, query = '') {
+export function acpModelGroups(rows: ModelRow[], party: string, query = '') {
   const groups = new Map<string, ModelRow[]>();
   for (const row of rows) {
     const provider = modelProvider(row.id);
@@ -757,11 +755,11 @@ const pickTopPerGroup = (rows: ModelRow[], group: (row: ModelRow) => string, kee
   }
   return [...fixed, ...[...groups.values()].map(group => group.sort(rowNewestFirst)[0])];
 };
-// Quick menu: Claude keeps CLI `main` rows; Codex one top model per family; Cursor one top per third-party provider plus every Cursor provider model.
+// Quick menu: Claude keeps CLI `main` rows; Codex one top model per family; Grok Build one top per provider plus every xAI model.
 export function modelQuickDefaults(rows: ModelRow[], agent: ChatAgent): ModelRow[] {
   if (agent === 'claude') return rows.filter(row => row.main);
   if (agent === 'codex') return pickTopPerGroup(rows, codexFamily);
-  return pickTopPerGroup(rows, row => modelProvider(row.id)?.id ?? 'other', row => modelProvider(row.id)?.id === 'cursor');
+  return pickTopPerGroup(rows, row => modelProvider(row.id)?.id ?? 'other', row => modelProvider(row.id)?.id === 'xai');
 }
 export function modelQuickRows(rows: ModelRow[], agent: ChatAgent, pins: string[] = []): ModelRow[] {
   const byValue = new Map(rows.map(row => [row.value, row])), defaults = modelQuickDefaults(rows, agent), seen = new Set<string>();
@@ -782,21 +780,21 @@ export const effortLevel = (value: string | null | undefined) => {
   const level = (value ?? '').toLowerCase().replace(/[\s_]+/g, '-');
   return level === 'extra-high' || level === 'x-high' ? 'xhigh' : level;
 };
-export const isCursorEffort = (option: { id: string }) => /^(effort|reasoning|reasoning_effort)$/i.test(option.id);
-export const isCursorMax = (option: { id: string }) => /^max([_-]?mode)?$/i.test(option.id);
-export const isCursorSwitch = (option: { id: string; options: { value: string }[] }) => !isCursorEffort(option) && !isCursorMax(option) && option.options.length === 2 && option.options.every(item => item.value === 'true' || item.value === 'false');
+export const isAcpEffort = (option: { id: string }) => /^(effort|reasoning|reasoning_effort)$/i.test(option.id);
+export const isAcpMax = (option: { id: string }) => /^max([_-]?mode)?$/i.test(option.id);
+export const isAcpSwitch = (option: { id: string; options: { value: string }[] }) => !isAcpEffort(option) && !isAcpMax(option) && option.options.length === 2 && option.options.every(item => item.value === 'true' || item.value === 'false');
 const contextRank = (value: string) => { const match = /^(\d+(?:\.\d+)?)([km])$/i.exec(value.trim()); return match ? Number(match[1]) * (match[2].toLowerCase() === 'm' ? 1_000_000 : 1_000) : 0; };
 export const parseContextSetting = (value: string | null | undefined) => contextRank((value ?? '').trim());
-// Claude reports from the first turn; Codex/Cursor only after usage_update or a known window from config.
+// Claude reports from the first turn; Codex/Grok Build only after usage_update or a known window from config.
 export const contextReported = (state: Pick<ChatState, 'agent' | 'contextTokens' | 'contextWindow'>) =>
   state.contextTokens !== null && (state.agent === 'claude' || state.contextTokens > 0 || (state.contextWindow ?? 0) > 0);
 export const contextPendingText = '다음 응답에서 컨텍스트가 갱신됩니다';
-// The largest advertised context window is what MAX selects. ACP has no separate max-mode flag (cursor-agent 2026.11).
+// The largest advertised context window is what MAX selects. ACP has no separate max-mode flag.
 export function contextEnds(option: { options: { value: string }[] }) {
   const ranked = option.options.map(item => ({ value: item.value, rank: contextRank(item.value) })).filter(item => item.rank > 0).sort((a, b) => a.rank - b.rank);
   return ranked.length < 2 || ranked[0].rank === ranked[ranked.length - 1].rank ? null : { off: ranked[0].value, on: ranked[ranked.length - 1].value };
 }
-export const cursorSettingName = (option: { id: string; name: string }) => ({ context: '컨텍스트', optimize_for: '최적화' } as Record<string, string>)[option.id] ?? option.name;
+export const acpSettingName = (option: { id: string; name: string }) => ({ context: '컨텍스트', optimize_for: '최적화' } as Record<string, string>)[option.id] ?? option.name;
 export const maxOnValue = (option: { options: { value: string }[] }) => option.options.find(item => /^(true|on|max)$/i.test(item.value))?.value ?? option.options.at(-1)?.value ?? '';
 export const maxOffValue = (option: { options: { value: string }[] }) => option.options.find(item => item.value !== maxOnValue(option))?.value ?? option.options[0]?.value ?? '';
 export const maxSelected = (option: { currentValue: string; options: { value: string }[] }) => option.currentValue === maxOnValue(option);
@@ -847,14 +845,14 @@ export function limitLine(event: { status?: string; limit?: string | null; utili
   return { text, tones: [{ value: name, color: hit ? 'var(--del)' : 'var(--warn)', icon: 'speed' }] };
 }
 export const permissionLabels: Record<string, string> = { default: '기본', acceptEdits: '편집 허용', plan: '계획', auto: '자동', bypassPermissions: 'Bypass', ask: '질문' };
-// Cursor's default mode is the Agent mode (ACP id `agent`, stored as `default`). Claude and Codex keep "기본".
-const cursorPermissionLabels: Record<string, string> = { default: '에이전트' };
-export const permissionLabel = (mode: string, agent?: string) => (isAcpAgent(agent) ? cursorPermissionLabels[mode] : undefined) ?? permissionLabels[mode] ?? mode;
-// 설정 › 채팅 › 권한 모드: which modes the picker offers, per Provider. Plan, Auto (Cursor's agent mode), Bypass and Ask (Cursor only) always stay; only these can be hidden.
+// An ACP agent's default mode is the Agent mode (ACP id `agent`, stored as `default`). Claude and Codex keep "기본".
+const acpPermissionLabels: Record<string, string> = { default: '에이전트' };
+export const permissionLabel = (mode: string, agent?: string) => (isAcpAgent(agent) ? acpPermissionLabels[mode] : undefined) ?? permissionLabels[mode] ?? mode;
+// 설정 › 채팅 › 권한 모드: which modes the picker offers, per Provider. Plan, Auto (the ACP agent mode), Bypass and Ask (ACP only) always stay; only these can be hidden.
 // The mode a chat is in is always listed, so the picker never shows a value it cannot name.
 export const hideableModes = (agent?: string) => isAcpAgent(agent) ? [] : ['default', 'acceptEdits'];
-// The simplified picker (설정 › AI 도구 › Claude·Codex › 모드 간소화, on by default): Auto, Plan, Bypass in that order. Cursor and Grok Build have no Auto mode,
-// so they always list Agent, Ask, Plan (their ACP offers exactly these three: Cursor's Debug and Multitask exist only inside its IDE, not over ACP).
+// The simplified picker (설정 › AI 도구 › Claude·Codex › 모드 간소화, on by default): Auto, Plan, Bypass in that order. Grok Build has no Auto mode,
+// so it always lists Agent, Ask, Plan (its ACP offers exactly these three).
 export const simpleModeOrder = (agent?: string) => isAcpAgent(agent) ? ['default', 'ask', 'plan'] : ['auto', 'plan', 'bypassPermissions'];
 export const shownModes = (offered: string[], agent: string | undefined, off: readonly string[] | undefined, current?: string, simple = false) => {
   const order = simpleModeOrder(agent), acp = isAcpAgent(agent);
@@ -870,7 +868,7 @@ export const shownModes = (offered: string[], agent: string | undefined, off: re
 // picker (모드 간소화) leaves one: auto. Without auto mode the edit choice stays, as the primary one. The buttons and the keys use this same answer.
 export const planApprovals = (modes: readonly string[]) => { const auto = modes.includes('auto'); return { auto, edits: modes.includes('acceptEdits') || !auto }; };
 export const modeIcons: Record<string, string> = { default: 'front_hand', acceptEdits: 'edit_note', plan: 'assignment', auto: 'bolt', bypassPermissions: 'lock_open', ask: 'help' };
-// Resolved on the chat pane via agent-scoped `--mode-*` vars in style.css (Claude Code theme.ts, Codex TUI, Cursor CLI).
+// Resolved on the chat pane via agent-scoped `--mode-*` vars in style.css (Claude Code theme.ts, Codex TUI).
 export const permissionModeColor = (mode: string) => `var(--mode-${mode}, var(--muted))`;
 export const statusLabelsKo: Record<ChatState['status'], string> = { idle: '대기 중', working: '응답 중', attention: '승인 대기', closed: '종료' };
 
@@ -1039,16 +1037,16 @@ export const displayCost = (confirmed: number, live = 0) => `${live > 0 ? '≈' 
 // One name for what a tool is called in the UI (internal ones read as what they do).
 // The server handoff wait (mooner server): the agent has left a script for the user to run with sudo and waits for the run. That is a request to the
 // user, so it is drawn as a card of its own (HandoffWaitCard) with the line to run, never folded away under "과정" or into a bundle.
-// Claude and Codex name it `mcp__<server>__handoff_wait`; Cursor drops the prefix (`<server>__handoff_wait`) and wraps the arguments in `tool_input`.
+// Claude and Codex name it `mcp__<server>__handoff_wait`; an ACP agent drops the prefix (`<server>__handoff_wait`) and wraps the arguments in `tool_input`.
 export const isHandoffWait = (name: string) => /^(?:mcp__)?[^\s]+__handoff_wait$/.test(name);
-// The tool's own arguments: Cursor puts them under `tool_input`, the others pass them as the input.
+// The tool's own arguments: an ACP agent puts them under `tool_input`, the others pass them as the input.
 export const handoffArgs = (input: Record<string, unknown>): Record<string, unknown> => input.tool_input && typeof input.tool_input === 'object' ? input.tool_input as Record<string, unknown> : input;
 // The line the user runs: the script lives at /home/ai/handoff/<name>.sh (names are lowercase letters, digits and "-"); anything else is not shown as a command.
 export const handoffRunLine = (name: unknown) => typeof name === 'string' && /^[a-z0-9][a-z0-9-]{1,48}$/.test(name) ? `sudo bash /home/ai/handoff/${name}.sh` : null;
 const isMessageTool = (name: string, input: any) => (name === 'SendMessage' || name === 'mcp__agent_bus__send_message') && typeof input?.message === 'string' && (typeof input.to === 'string' || Array.isArray(input.to));
 export const toolLabel = (name: string) => name === 'SendMessage' || name === 'mcp__agent_bus__send_message' ? '메시지 전송' : name === 'SubagentHandback' ? '보고' : mcpTool(name) ? `${mcpTool(name)!.server}: ${mcpTool(name)!.tool}` : name;
 
-// An MCP tool is called `mcp__<server>__<tool>` (Cursor drops the prefix: `<server>__<tool>`): shown as the server ("Claude Docs") and the tool
+// An MCP tool is called `mcp__<server>__<tool>` (an ACP agent drops the prefix: `<server>__<tool>`): shown as the server ("Claude Docs") and the tool
 // ("sched list"), not the raw id. A name with a space is a plain title ("Read File"), never an MCP id.
 const spaced = (value: string) => value.replace(/[_-]+/g, ' ').trim();
 export function mcpTool(name: string): { server: string; tool: string } | null {
@@ -1306,11 +1304,11 @@ export function toolSummary(name: string, input: any, root = ''): string {
     // Scheduling: the cron line and what it will say ("57 8 * * * · 테스트 알림 · 반복"); a job is named by its id.
     case 'CronCreate': return line([text(input?.cron), text(input?.prompt), input?.recurring ? '반복' : ''].filter(Boolean).join(', '));
     case 'CronDelete': case 'TaskStop': return line(text(input?.id) || text(input?.task_id) || text(input?.shell_id));
-    // A Codex patch (changes) or a Cursor edit (description, locations): what it changes, by file.
+    // A Codex patch (changes) or an ACP edit (description, locations): what it changes, by file.
     case 'Patch': { const files: string[] = Array.isArray(input?.changes) ? input.changes.map((item: any) => text(item?.path)) : Array.isArray(input?.locations) ? input.locations.map((item: any) => text(item?.path)) : [];
       return line(text(input?.description) || files.filter(Boolean).map(file => relativePath(file, root)).join(', ')); }
     case 'NotebookEdit': return line([relativePath(text(input?.notebook_path), root), text(input?.edit_mode) === 'insert' ? '셀 추가' : text(input?.edit_mode) === 'delete' ? '셀 삭제' : ''].filter(Boolean).join(', '));
-    // Cursor wraps an MCP call as { variant: 'MCPTool', tool_name, tool_input, description: <the raw id> }: the summary reads the call's own input, never the id again.
+    // An ACP agent wraps an MCP call as { variant: 'MCPTool', tool_name, tool_input, description: <the raw id> }: the summary reads the call's own input, never the id again.
     default: if (mcpTool(name)) { const hit = mcpSummary(input?.tool_input && typeof input.tool_input === 'object' ? input.tool_input : input); return hit === name ? '' : hit; }
       // A tool called with no input (CronList, ListAgents, EnterPlanMode) has nothing to summarize: no "{}".
       return line(text(input?.description) || text(input?.command) || text(input?.path) || text(input?.query) || (input && Object.keys(input).length ? JSON.stringify(input) : ''));
@@ -1430,7 +1428,7 @@ export function toolInputFields(input: unknown, root = ''): ToolField[] {
   });
 }
 
-// ---- answering a question (Claude's AskUserQuestion, Codex's requestUserInput, Cursor's ask_question) ----
+// ---- answering a question (Claude's AskUserQuestion, Codex's requestUserInput, the ACP ask_question) ----
 // A person's picks for one question: the options chosen, and their own wording ("직접 입력"; null = not used, '' = chosen but still empty).
 export type QuestionPick = { options: string[]; other: string | null };
 export const emptyPick = (question: ChatQuestion): QuestionPick => ({ options: [], other: question.options?.length ? null : '' }); // a question with no options is only a text box
@@ -1548,7 +1546,7 @@ export function turnAllowsMessageActions(turn: Item[]): boolean {
   return assistants.some(item => item.blocks.some(inferenceBlock));
 }
 
-// Cursor cannot fold a line into the running turn. Enter queues it ahead of Follow-ups already waiting, and behind any earlier "send now" lines.
+// Grok Build cannot fold a picture into the running turn. Enter queues it ahead of Follow-ups already waiting, and behind any earlier "send now" lines.
 export function enqueueSendNow<T extends { now?: boolean }>(items: T[], item: T): T[] {
   const at = items.findIndex(entry => !entry.now);
   const index = at < 0 ? items.length : at;

@@ -145,7 +145,7 @@ test('extra folders of a runner stay inside the projects', async t => {
   const r = await orchRig(t), src = path.join(r.allowed, 'src');
   await assert.rejects(r.call('runner_start', { project: r.allowed, task: 'x', add_dirs: [r.other] }), { code: 'FORBIDDEN' });
   await assert.rejects(r.call('runner_start', { project: r.allowed, task: 'x', add_dirs: Array(9).fill(src) }), { code: 'INVALID_INPUT' });
-  await assert.rejects(r.call('runner_start', { project: r.allowed, task: 'x', agent: 'cursor', add_dirs: [src] }), { code: 'INVALID_INPUT' });
+  await assert.rejects(r.call('runner_start', { project: r.allowed, task: 'x', agent: 'grok', add_dirs: [src] }), { code: 'INVALID_INPUT' });
   assert.equal((await r.store.ledger(r.entry.id)).runners.length, 0);
   const made = await r.call('runner_start', { project: r.allowed, task: 'x', add_dirs: [src, src, r.allowed] });
   assert.deepEqual(made.add_dirs, [src], 'once each, and never the project itself');

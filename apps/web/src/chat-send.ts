@@ -2,7 +2,7 @@
 // tests/chat-send.test.mjs can load this file directly (no imports, no DOM).
 //
 // Line references follow Claude Code's own @-mention form, `@src/a.ts#5-10` (what its IDE extensions insert for a selection; the CLI reads
-// the range). Codex and Cursor get the same text and read it as a path plus a line range. A path with spaces is `@"a b.ts"`, as the
+// the range). Codex and Grok get the same text and read it as a path plus a line range. A path with spaces is `@"a b.ts"`, as the
 // composer already writes dropped files.
 
 export const PASTE_FILE_BYTES = 50 * 1024;

@@ -78,10 +78,10 @@ export const chatStatusDefs: Record<string, Def> = {
   cost: { label: '비용', icon: 'payments', format: '{cost}', values: ({ state }) => ({ cost: state.group ? displayCost(state.group.costUsd, state.liveCostUsd) : state.costUsd === null ? '미제공' : displayCost(state.costUsd, state.liveCostUsd) }),
     hint: '이 채팅의 누적 비용(USD). Claude의 집계 중인 토큰은 공개 요금으로 추정하고, 결과가 도착하면 보고 금액을 반영합니다.',
     tip: ({ state }) => state.group ? groupCostTip(state.group) : state.liveCostUsd ? costEstimateTip(state.costUsd ?? 0, state.liveCostUsd) : costTip(state, '이 채팅에서 든 비용 (USD)', true) },
-  // Until a turn has been measured (and always on an API key, or for Codex/Cursor) the item names what this chat is billed against; the measured share replaces it.
+  // Until a turn has been measured (and always on an API key, or for Codex) the item names what this chat is billed against; the measured share replaces it.
   share: { label: '사용량 기여도', icon: 'speed', format: '{share}', values: ({ state, share }) => ({ share: usageBasis(state, share) }),
     tip: ({ state }) => costTip(state, '사용량 기여도', false),
-    hint: 'API 키 채팅은 ‘API Usage’(토큰 과금), CLI 로그인 채팅은 측정 전 ‘Plan Usage’로 표시하고, 측정되면 이 채팅이 플랜 한도에서 차지한 %p(추정)로 바뀝니다. Claude/Codex는 5시간과 주간, Cursor는 이 채팅 모델의 풀과 전체입니다.' },
+    hint: 'API 키 채팅은 ‘API Usage’(토큰 과금), CLI 로그인 채팅은 측정 전 ‘Plan Usage’로 표시하고, 측정되면 이 채팅이 플랜 한도에서 차지한 %p(추정)로 바뀝니다. Claude/Codex는 5시간과 주간입니다.' },
   turns: { label: '턴 수', icon: 'forum', format: '{turns}턴', values: ({ state }) => ({ turns: String(state.turns) }) },
   duration: { label: '누적 소요 시간', icon: 'timer', format: '{time}', values: ({ state }) => ({ time: duration(state.durationMs) }), tip: () => '누적 응답 시간' },
   session: { label: '세션 ID', icon: 'tag', format: '{short}', values: ({ state }) => state.sessionId ? { short: state.sessionId.slice(0, 8), id: state.sessionId } : null,
@@ -161,7 +161,7 @@ function SwapText({ name, children }: { name: string; children: ReactNode }) {
 // What Settings > AI 툴 holds for one agent (agent-accounts/status): the CLI login first, then the keys and logins added there. No secret: a key shows its last four.
 export type AccountKind = 'cli' | 'key' | 'token' | 'claude-login' | 'codex-login';
 export type AgentAccount = { id: string; kind: AccountKind; label: string; hint: string; identity?: { email?: string; plan?: string; org?: string }; locked?: boolean; unusable?: string };
-export type AgentAccounts = { storage: 'keychain' | 'file'; locked: boolean; recovered?: string; cacheTtl: CacheTtl; agents: Record<'claude' | 'codex' | 'cursor', { defaultId: string; accounts: AgentAccount[] }>; use?: Record<string, Record<string, number>> };
+export type AgentAccounts = { storage: 'keychain' | 'file'; locked: boolean; recovered?: string; cacheTtl: CacheTtl; agents: Record<'claude' | 'codex', { defaultId: string; accounts: AgentAccount[] }>; use?: Record<string, Record<string, number>> };
 export { accountKindWord };
 export const accountIcon: Record<AccountKind | 'missing', string> = { cli: 'terminal', key: 'key', token: 'workspace_premium', 'claude-login': 'workspace_premium', 'codex-login': 'workspace_premium', missing: 'error' };
 // The second line under an account's name: its e-mail or key, and what it bills.
@@ -176,7 +176,7 @@ export const accountDetail = (account: { kind: string; label?: string; hint?: st
 // Claude's prompt-cache lifetime (Settings > AI 툴 too): 자동 leaves it to the CLI, the others force it. It applies to chats started or relaunched afterwards.
 function UsageButton({ state, share, align, onSettings, onAccount }: { state: ChatState; share?: string | null; align: 'left' | 'right'; onSettings?(): void; onAccount(account: string): void }) {
   const pop = useRef<HTMLSpanElement>(null), popId = useId(), [open, setOpen] = useState(false), [list, setList] = useState<AgentAccount[] | null>(null), [ttl, setTtl] = useState<CacheTtl>('auto');
-  const key = state.apiKey === true, agent = state.agent === 'codex' || state.agent === 'cursor' ? state.agent : 'claude', locked = state.status !== 'idle', spent = state.apiCostUsd ?? 0;
+  const key = state.apiKey === true, agent = state.agent === 'codex' ? state.agent : 'claude', locked = state.status !== 'idle', spent = state.apiCostUsd ?? 0;
   const live = state.liveCostUsd ?? 0;
   const current = state.account ?? null, split = costSplit(state.tokens, state.costUsd, state.model);
   const choose = (id: string) => { if (!locked && id !== current?.id) { onAccount(id); pop.current?.hidePopover(); } };

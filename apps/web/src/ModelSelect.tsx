@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { ChatAgent } from './api';
-import { baseCatalog, cursorModelGroups, displayModel, effortLabel, effortLevel, effortStyle, efforts as STANDARD_EFFORTS, isAcpAgent, modelAppearance, modelRows, modelValue, type CatalogModel, type ModelRow } from './chat-model';
+import { baseCatalog, acpModelGroups, displayModel, effortLabel, effortLevel, effortStyle, efforts as STANDARD_EFFORTS, isAcpAgent, modelAppearance, modelRows, modelValue, type CatalogModel, type ModelRow } from './chat-model';
 import { Dropdown } from './views';
 
 // The model and Effort pickers every settings page shares with the chat: the same list (everything the Provider's CLI reports, newest first), the same colors
@@ -24,7 +24,7 @@ function load(agent: PickerAgent, call: Call): Promise<AgentModels> {
   return entry.promise;
 }
 
-// Cursor and Grok run through ACP: they own their Effort (set in the chat), so these pages offer none for them.
+// Grok runs through ACP: it owns its Effort (set in the chat), so these pages offer none for it.
 /** The Provider's models, asked of the local server. `list` is null until it answers; `failed` is set when it could not. */
 export function useAgentModels(agent: PickerAgent, call: Call) {
   const [state, setState] = useState<{ list: AgentModels | null; failed: boolean }>(() => ({ list: held.get(agent)?.value ?? null, failed: false }));
@@ -40,11 +40,11 @@ export function useAgentModels(agent: PickerAgent, call: Call) {
 const catalogOf = (agent: PickerAgent, list: AgentModels | null): CatalogModel[] => list?.catalog.length ? list.catalog : agent === 'claude' ? baseCatalog(list?.models) : [];
 const appearance = (agent: PickerAgent, row: Pick<ModelRow, 'family' | 'id' | 'label'>) => modelAppearance(`${row.family} ${row.id} ${row.label}`, agent);
 
-/** Every model the Provider lists, in the chat's colors. Cursor's list is split by Provider (First Party first), as in the chat's model window. */
+/** Every model the Provider lists, in the chat's colors. The ACP (Grok) list is split by Provider (First Party first), as in the chat's model window. */
 export function modelChoices(agent: PickerAgent, list: AgentModels | null): PickOption[] {
   const rows = modelRows(catalogOf(agent, list), list?.models ?? {});
-  if (agent !== 'cursor') return rows.map(row => ({ value: row.value, label: row.label, ...appearance(agent, row) }));
-  return ['First Party', 'Third Party'].flatMap(party => cursorModelGroups(rows, party).flatMap(group => group.models.map((row, index) => ({ value: row.value, label: row.label, ...appearance(agent, row), ...(index === 0 && { divider: true }) }))))
+  if (!isAcpAgent(agent)) return rows.map(row => ({ value: row.value, label: row.label, ...appearance(agent, row) }));
+  return ['First Party', 'Third Party'].flatMap(party => acpModelGroups(rows, party).flatMap(group => group.models.map((row, index) => ({ value: row.value, label: row.label, ...appearance(agent, row), ...(index === 0 && { divider: true }) }))))
     .map((option, index) => index === 0 ? { ...option, divider: undefined } : option);
 }
 
@@ -57,7 +57,7 @@ export function modelSelectOptions(agent: PickerAgent, list: AgentModels | null,
 
 const ORDER = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra', 'persistent'];
 const rank = (level: string) => { const at = ORDER.indexOf(effortLevel(level)); return at < 0 ? ORDER.length : at; };
-/** The Effort levels a model takes: its own list when the Provider reports one, else the Claude set (Codex before its list arrives: the same). Cursor has none. `only` narrows to what the caller can save. */
+/** The Effort levels a model takes: its own list when the Provider reports one, else the Claude set (Codex before its list arrives: the same). ACP (Grok) has none. `only` narrows to what the caller can save. */
 export function effortChoices(agent: PickerAgent, list: AgentModels | null, model: string, only?: readonly string[]): string[] {
   if (isAcpAgent(agent)) return [];
   const catalog = catalogOf(agent, list), aliases = list?.models ?? {}, value = model ? modelValue(model, aliases) : '';
@@ -83,7 +83,7 @@ export function ModelSelect({ agent, value, onChange, call, label = '모델', cl
 }
 
 type EffortProps = { agent: PickerAgent; model: string; value: string; onChange(effort: string): void; call: Call; label?: string; className?: string; only?: readonly string[]; defaultLabel?: string; locked?: string };
-/** Nothing for a Provider with no Effort of its own (Cursor, Grok). */
+/** Nothing for a Provider with no Effort of its own (Grok). */
 export function EffortSelect({ agent, model, value, onChange, call, label = 'Effort', className = '', only, defaultLabel, locked }: EffortProps) {
   const { list } = useAgentModels(agent, call);
   const options = useMemo<PickOption[]>(() => {

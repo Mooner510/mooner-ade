@@ -38,7 +38,7 @@ test('claude.ai connectors: off adds the switch for Claude only, on or unknown a
   assert.deepEqual(claudeAiConnectorsEnv('claude', false), { ENABLE_CLAUDEAI_MCP_SERVERS: 'false' });
   assert.deepEqual(claudeAiConnectorsEnv('claude', true), {});
   assert.deepEqual(claudeAiConnectorsEnv('claude', undefined), {}, 'an unread setting never turns them off');
-  for (const agent of ['codex', 'cursor', 'grok']) assert.deepEqual(claudeAiConnectorsEnv(agent, false), {}, `${agent} has no claude.ai connectors`);
+  for (const agent of ['codex', 'grok']) assert.deepEqual(claudeAiConnectorsEnv(agent, false), {}, `${agent} has no claude.ai connectors`);
 });
 
 test('the claude.ai connectors setting is saved only as a true or false', () => {

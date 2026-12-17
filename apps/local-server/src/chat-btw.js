@@ -2,18 +2,16 @@
 // running, and the question and answer never enter the chat's history), always on the cheap model:
 //   claude  resumes the session as a fork (`--fork-session` + `--no-session-persistence`), no tools
 //   codex   `codex exec fork --ephemeral` of the thread, read-only
-//   cursor  has no fork (`--resume` would write into the real chat), so a fresh `--mode ask` run gets the conversation as text in the prompt
 
 import { fault } from './files.js';
 import { LOGIN_HINT, loginProblem } from './feedback-agent.js';
 import { spawnAgent } from './agent-spawn.js';
 import { killAgentTree } from './agent-tree.js';
 
-/** What /btw runs on unless told otherwise: Haiku 5.5 · low, GPT-6 Luna · low, Composer 2.5 without Fast. */
+/** What /btw runs on unless told otherwise: Haiku 5.5 · low, GPT-6 Luna · low. */
 export const BTW_DEFAULTS = {
   claude: { model: 'claude-haiku-5-5', effort: 'low' },
-  codex: { model: 'gpt-6-luna', effort: 'low' },
-  cursor: { model: 'composer-2.5[fast=false]', effort: '' }
+  codex: { model: 'gpt-6-luna', effort: 'low' }
 };
 export const BTW_AGENTS = Object.keys(BTW_DEFAULTS);
 
@@ -24,24 +22,7 @@ export const BTW_RULE = [
   '- 질문과 같은 언어로 답하세요.'
 ].join('\n');
 
-const DIGEST_CHARS = 14_000;
-// Cursor only: the conversation as plain text (newest end kept), from the events ADE stores for the chat. Tool calls and thinking are left out.
-export function conversationDigest(events = [], max = DIGEST_CHARS) {
-  const lines = [];
-  for (const event of events) {
-    if (event?.kind === 'divider') lines.length = 0; // /clear: what came before is no longer the conversation
-    else if (event?.kind === 'user' && typeof event.text === 'string' && event.text.trim() && !event.text.trim().startsWith('/')) lines.push(`사용자: ${event.text.trim()}`);
-    else if (event?.kind === 'message' && !event.parentToolUseId) {
-      const text = (event.blocks ?? []).filter(block => block?.type === 'text' && typeof block.text === 'string').map(block => block.text.trim()).filter(Boolean).join('\n');
-      if (text) lines.push(`에이전트: ${text}`);
-    }
-  }
-  let out = lines.join('\n\n');
-  if (out.length > max) out = `…(앞부분 생략)\n${out.slice(out.length - max)}`;
-  return out;
-}
-
-export const btwPrompt = (question, digest = '') => `${BTW_RULE}\n\n${digest ? `지금까지의 대화:\n"""\n${digest}\n"""\n\n` : ''}질문:\n${String(question).trim()}`;
+export const btwPrompt = question => `${BTW_RULE}\n\n질문:\n${String(question).trim()}`;
 
 const ANSI = /\x1b\[[0-9;?]*[ -/]*[@-~]/g;
 // { args, input }: input is what goes to stdin (null: the prompt is in the arguments).
@@ -58,7 +39,7 @@ export function buildBtwCommand({ agent, sessionId, model, effort, prompt }) {
     // The prompt is read from stdin (`-`), so the question is never an option.
     return { input: prompt, args: ['exec', ...(sessionId ? ['fork', sessionId] : []), ...common, '-'] };
   }
-  return { input: null, args: ['-p', '--mode', 'ask', '--trust', '--model', useModel, '--output-format', 'text', '--', prompt] };
+  throw fault('CHAT_UNSUPPORTED', '이 에이전트는 /btw를 지원하지 않습니다.', 409);
 }
 
 const loginText = value => loginProblem(value) || /not logged in|log in|authenticat|login required/i.test(value);
@@ -70,11 +51,11 @@ export function parseBtwOutput(agent, stdout) {
     return { ok: !value.is_error && typeof value.result === 'string', text: String(value.result ?? ''), costUsd: Number.isFinite(value.total_cost_usd) ? value.total_cost_usd : null,
       ...(usage && { tokens: { input: usage.input_tokens ?? 0, output: usage.output_tokens ?? 0, cacheRead: usage.cache_read_input_tokens ?? 0, cacheCreate: usage.cache_creation_input_tokens ?? 0 } }) };
   }
-  return { ok: true, text: stdout.replace(ANSI, '').replace(/^[^\n]*cursor-retrieval:.*\n?/m, '').trim(), costUsd: null };
+  return { ok: true, text: stdout.replace(ANSI, '').trim(), costUsd: null };
 }
 
-export function runBtw({ agent = 'claude', executable = agent === 'cursor' ? 'cursor-agent' : agent, executableArgs = [], sessionId, model, effort, question, digest = '', cwd, env = {}, spawnProcess = spawnAgent, timeoutMs = 120_000, signal }) {
-  const { args: own, input } = buildBtwCommand({ agent, sessionId, model, effort, prompt: btwPrompt(question, agent === 'cursor' ? digest : '') });
+export function runBtw({ agent = 'claude', executable = agent, executableArgs = [], sessionId, model, effort, question, cwd, env = {}, spawnProcess = spawnAgent, timeoutMs = 120_000, signal }) {
+  const { args: own, input } = buildBtwCommand({ agent, sessionId, model, effort, prompt: btwPrompt(question) });
   const args = [...executableArgs, ...own];
   return new Promise((resolve, reject) => {
     let stdout = '', stderr = '', done = false, proc;

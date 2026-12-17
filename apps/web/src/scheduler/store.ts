@@ -4,7 +4,8 @@ import { useCallback, useEffect, useRef, useSyncExternalStore } from 'react';
 import { api } from '../api';
 import { can, isRemote } from '../transport';
 
-export type SchedAgent = 'claude' | 'codex' | 'cursor';
+// A saved node may still name 'cursor' (support ended): it loads, the editor offers a switch, and it fails when it runs.
+export type SchedAgent = 'claude' | 'codex';
 export type SchedMode = 'plan' | 'ask' | 'auto' | 'bypass';
 // Conditions (server conditions.js): what a branch, a loop or a wait checks.
 export type CondItem = { subject: string; op: string; node?: string; text?: string; path?: string; var?: string; port?: number; host?: string; file?: string; value?: string };
@@ -64,14 +65,14 @@ export type Run = {
   issue?: IssueRef; artifacts?: Artifact[]; seen?: number; resumable?: boolean; resumedFrom?: string;
 };
 // A file a run made (server artifacts.js) and what the window is shown of it (`sched/artifact`).
-export type Artifact = { path: string; name: string; size: number; kind: 'image' | 'markdown' | 'html' | 'zip' | 'text' | 'other' | 'dir'; mime: string };
+export type Artifact = { path: string; name: string; size: number; kind: 'image' | 'markdown' | 'html' | 'zip' | 'text' | 'other' | 'dir'; mime: string; copy?: string; mtime?: number };
 // A file linked to an issue (server issues.js attach, a run's files, a DB's folder rule): who linked it and from where.
 export type IssueFile = Artifact & { at?: number; by?: string; from?: { workflowId?: string; runId?: string; rule?: boolean } };
 // Where the server finds a kept file: a run's ({ id, runId }) or an issue's ({ db, issue }).
 export type FileSource = { id: string; runId: string } | { db: string; issue: string };
-export type Preview =
+export type Preview = (
   | { type: 'image'; name: string; mime: string; data: string } | { type: 'markdown' | 'text'; name: string; text: string } | { type: 'page'; name: string; html: string }
-  | { type: 'zip'; name: string; entries: { name: string; size: number }[]; total: number; page: string | null } | { type: 'dir'; name: string; entries: { name: string; size: number; at?: number }[]; total: number; page: string | null } | { type: 'none'; name: string; size?: number; reason?: string };
+  | { type: 'zip'; name: string; entries: { name: string; size: number }[]; total: number; page: string | null } | { type: 'dir'; name: string; entries: { name: string; size: number; at?: number }[]; total: number; page: string | null } | { type: 'none'; name: string; size?: number; reason?: string } ) & { snapshot?: 'same' | 'changed' | 'gone' };
 export type Summary = { running: number; last?: { id: string; status: RunStatus; startedAt: number; endedAt?: number; error?: string }; asking?: number; procs?: number; cooldownUntil?: number };
 export type Proc = { id: string; workflowId: string; runId: string; nodeId: string; name: string; pid?: number; startedAt: number; cwd?: string; lastLine: string };
 export type LimitWindow = { count: number; unit: 'minute' | 'hour' | 'day' | 'week' | 'month'; mode: 'calendar' | 'sliding'; size?: number };
@@ -203,7 +204,7 @@ export const STATUS_LABEL: Record<RunStatus, string> = { running: '실행 중', 
 export const TRIGGER_LABEL: Record<string, string> = { button: '버튼', schedule: '스케줄', agent: 'AI 에이전트', remote: '원격', plugin: '플러그인', event: '이슈 이벤트', resume: '이어서' };
 export const WHERE_LABEL: Record<Where, string> = { top: '상단 바', status: '상태 바', sidebar: '사이드바', composer: '채팅 입력부', pane: 'pane 머리', board: '버튼 보드', widget: '떠 있는 위젯' };
 export const MODE_LABEL: Record<SchedMode, string> = { plan: '계획', ask: '질문', auto: '자동', bypass: 'Bypass' };
-export const AGENT_LABEL: Record<SchedAgent, string> = { claude: 'Claude', codex: 'Codex', cursor: 'Cursor' };
+export const AGENT_LABEL: Record<SchedAgent, string> = { claude: 'Claude', codex: 'Codex' };
 export const PRIORITY: { id: Priority; name: string }[] = [{ id: 'none', name: '없음' }, { id: 'low', name: '낮음' }, { id: 'normal', name: '보통' }, { id: 'high', name: '높음' }, { id: 'urgent', name: '긴급' }];
 export const priorityName = (id: string) => PRIORITY.find(item => item.id === id)?.name ?? id;
 export const SOURCE_LABEL: Record<SourceType, string> = { mail: '메일', teams: 'Teams', jira: 'Jira', confluence: 'Confluence', calendar: '일정', link: '링크' };

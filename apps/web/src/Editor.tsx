@@ -21,9 +21,9 @@ export type Settings = {
   sidebarWidth: number; statusItems: string[]; statusLeft: string[]; statusRight: string[]; usageColors: boolean; notifyDone: boolean; notifyApproval: boolean; notifySound: boolean; soundDone: string; soundAttention: string; soundVolume: number; soundVolumeExtended: boolean; diffRefresh: number; wakatime: boolean; wakatimeAiSync: boolean;
   terminalShell: string; claudeSession: boolean;
   // 모드 간소화 (Claude, Codex): the chat's permission-mode picker lists only Auto, Plan, Bypass; off lists every mode (chatModesOff can still hide 기본 and 편집 허용).
-  claudeSimpleModes: boolean; codexSimpleModes: boolean; usageStyle: UsageStyle; usageShown: Record<'claude' | 'codex' | 'cursor' | 'grok', string[]>;
+  claudeSimpleModes: boolean; codexSimpleModes: boolean; usageStyle: UsageStyle; usageShown: Record<'claude' | 'codex' | 'grok', string[]>;
   // AI tools: `agentsOff` hides an agent from the launchers, `agentsMuted` silences its alerts; *Args are appended to its launch command.
-  agentsOff: string[]; agentsMuted: string[]; claudeArgs: string; codexArgs: string; cursorArgs: string; grokArgs: string; notifyLooking: boolean;
+  agentsOff: string[]; agentsMuted: string[]; claudeArgs: string; codexArgs: string; grokArgs: string; notifyLooking: boolean;
   // cacheColdWarn asks before a message goes to a Claude whose prompt cache already expired; cacheSendWarn also asks while it has cacheSendWarnMinutes or less left.
   cacheTimer: boolean; cacheWarn: number; cacheColdWarn: boolean; cacheSendWarn: boolean; cacheSendWarnMinutes: number; followUpQueue: boolean; interactiveUi: boolean;
   // worktreeGuide: a new Claude chat is told to move into a git worktree by itself when other chats work in the repository (off: it stays where the user started it).
@@ -91,15 +91,13 @@ export type Settings = {
   // `coldWarnSet`: the one-time turn-on of cacheColdWarn has run (the quiet-defaults move above switched the whole warning off, expired caches included).
   coldWarnSet: boolean;
 };
-export const agentNames = { claude: 'Claude Code', codex: 'Codex', cursor: 'Cursor CLI', grok: 'Grok Build' } as const;
-// Cursor Agent is being phased out: Grok Build replaces it. It keeps working (existing chats, settings, terminals) but is listed last and marked legacy.
-export const legacyAgent = 'cursor' as const;
-export const agentArgs = (settings: Settings, agent: string) => ({ claude: settings.claudeArgs, codex: settings.codexArgs, cursor: settings.cursorArgs, grok: settings.grokArgs } as Record<string, string>)[agent]?.trim() ?? '';
+export const agentNames = { claude: 'Claude Code', codex: 'Codex', grok: 'Grok Build' } as const;
+export const agentArgs = (settings: Settings, agent: string) => ({ claude: settings.claudeArgs, codex: settings.codexArgs, grok: settings.grokArgs } as Record<string, string>)[agent]?.trim() ?? '';
 // statusItems is the shown set; statusLeft/statusRight hold every item's side and order, shown or not, so hiding one keeps its place.
-const defaultLeft = ['connection', 'path', 'branch'], defaultRight = ['cpu', 'memory', 'claudeusage', 'codexusage', 'cursorusage', 'grokusage', 'wakatime', 'clock', 'readiness'];
+const defaultLeft = ['connection', 'path', 'branch'], defaultRight = ['cpu', 'memory', 'claudeusage', 'codexusage', 'grokusage', 'wakatime', 'clock', 'readiness'];
 export const statusItemIds = [...defaultLeft, ...defaultRight];
 // Items that were fixed or did not exist before the layout could be edited; saved settings from then get them shown.
-const addedWithLayout = ['connection', 'readiness', 'claudeusage', 'codexusage', 'cursorusage'];
+const addedWithLayout = ['connection', 'readiness', 'claudeusage', 'codexusage'];
 export function statusLayout(settings: Pick<Settings, 'statusLeft' | 'statusRight'>) {
   const known = new Set(statusItemIds), seen = new Set<string>();
   const keep = (list: string[] = []) => list.filter(id => known.has(id) && !seen.has(id) && seen.add(id));
@@ -177,7 +175,6 @@ export function migrateSettings(saved: Partial<Settings>): Settings {
   next.usageShown = {
     claude: usageMetersOf('claude', Array.isArray(saved.usageShown?.claude) ? saved.usageShown : undefined),
     codex: Array.isArray(saved.usageShown?.codex) ? saved.usageShown.codex : [...defaultUsageMeters.codex],
-    cursor: Array.isArray(saved.usageShown?.cursor) ? saved.usageShown.cursor : [...defaultUsageMeters.cursor],
     grok: Array.isArray(saved.usageShown?.grok) ? saved.usageShown.grok : [...defaultUsageMeters.grok]
   };
   // 'grokusage' arrived with Grok Build: a saved layout that does not list it yet gets it shown once, and listed, so hiding it later sticks.
@@ -186,17 +183,21 @@ export function migrateSettings(saved: Partial<Settings>): Settings {
     if (Array.isArray(saved.statusItems) && !saved.statusItems.includes('grokusage')) next.statusItems = [...saved.statusItems, 'grokusage'];
   }
   const trusted = (list: unknown): McpTrust[] => Array.isArray(list) ? list.filter(item => typeof item?.server === 'string' && item.server && (item.tool === undefined || typeof item.tool === 'string')).map(item => ({ server: item.server, ...(item.tool !== undefined && { tool: item.tool }) })) : [];
-  next.mcpTrust = { claude: trusted(saved.mcpTrust?.claude), codex: trusted(saved.mcpTrust?.codex), cursor: trusted(saved.mcpTrust?.cursor), grok: trusted(saved.mcpTrust?.grok) };
+  next.mcpTrust = { claude: trusted(saved.mcpTrust?.claude), codex: trusted(saved.mcpTrust?.codex), grok: trusted(saved.mcpTrust?.grok) };
+  // The Cursor provider is gone: its status item and settings keys in an older saved object are dropped without a word.
+  const dropRetired = (list: string[]) => Array.isArray(list) ? list.filter(id => id !== 'cursorusage') : list;
+  next.statusItems = dropRetired(next.statusItems); next.statusLeft = dropRetired(next.statusLeft); next.statusRight = dropRetired(next.statusRight);
+  delete (next as { cursorArgs?: unknown }).cursorArgs;
   return next;
 }
 // xterm's own default, so an empty-looking field means "unchanged".
 const defaultWordSeparator = ' ()[]{}\',"`─‘’“”|';
 export const defaultSettings: Settings = {
-  mcpTrust: { claude: [], codex: [], cursor: [], grok: [] },
+  mcpTrust: { claude: [], codex: [], grok: [] },
   theme: 'dark', chatDarker: false, fontSize: 13, terminalFontSize: 13, wordWrap: true, dimInactivePanes: true,
   terminalFont: '', lineHeight: 1.2, scrollback: 10000, cursorStyle: 'bar', cursorBlink: true, copyOnSelect: false,
-  sidebarWidth: 252, statusItems: [...statusItemIds], statusLeft: defaultLeft, statusRight: defaultRight, usageColors: true, usageStyle: 'bar', usageShown: { claude: [...defaultUsageMeters.claude], codex: [...defaultUsageMeters.codex], cursor: [...defaultUsageMeters.cursor], grok: [...defaultUsageMeters.grok] }, notifyDone: true, notifyApproval: true, notifySound: true, soundDone: 'marimba', soundAttention: 'alert', soundVolume: 60, soundVolumeExtended: false, diffRefresh: 30, wakatime: false, wakatimeAiSync: false, terminalShell: '', claudeSession: true,
-  agentsOff: [], agentsMuted: [], claudeArgs: '', codexArgs: '', cursorArgs: '', grokArgs: '', notifyLooking: false, cacheTimer: true, cacheWarn: 20, cacheColdWarn: true, cacheSendWarn: false, cacheSendWarnMinutes: 10, followUpQueue: true, interactiveUi: true, worktreeGuide: false, artifactAlways: false, claudeAiConnectors: true, claudeSyncedPlugins: true, usageRefresh: 120, idleCompact: false, idleCompactMinK: 200, chatKeys: {}, appKeys: {}, termKeys: {}, keymap: 'ade', defaultMode: 'chat', chatTipPending: true, tips: true, hintsSeen: [],
+  sidebarWidth: 252, statusItems: [...statusItemIds], statusLeft: defaultLeft, statusRight: defaultRight, usageColors: true, usageStyle: 'bar', usageShown: { claude: [...defaultUsageMeters.claude], codex: [...defaultUsageMeters.codex], grok: [...defaultUsageMeters.grok] }, notifyDone: true, notifyApproval: true, notifySound: true, soundDone: 'marimba', soundAttention: 'alert', soundVolume: 60, soundVolumeExtended: false, diffRefresh: 30, wakatime: false, wakatimeAiSync: false, terminalShell: '', claudeSession: true,
+  agentsOff: [], agentsMuted: [], claudeArgs: '', codexArgs: '', grokArgs: '', notifyLooking: false, cacheTimer: true, cacheWarn: 20, cacheColdWarn: true, cacheSendWarn: false, cacheSendWarnMinutes: 10, followUpQueue: true, interactiveUi: true, worktreeGuide: false, artifactAlways: false, claudeAiConnectors: true, claudeSyncedPlugins: true, usageRefresh: 120, idleCompact: false, idleCompactMinK: 200, chatKeys: {}, appKeys: {}, termKeys: {}, keymap: 'ade', defaultMode: 'chat', chatTipPending: true, tips: true, hintsSeen: [],
   tmuxGuide: 'auto', tmuxPrefix: 'b',
   appMode: 'ade', orchestrationLayout: 'board', orchestrationChatWidth: CHAT_WIDTH.fallback, orchestration: defaultOrchestration,
   attentionBadge: true, hapticFeedback: true,

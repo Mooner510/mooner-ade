@@ -56,7 +56,7 @@ export function UsageAssessment({ report, copy }: { report?: UsageReport; copy?:
         {!!item.examples?.length && <details className="assessment-examples">
           <summary>쓰기량이 큰 턴 {item.examples.length}개 보기</summary>
           <ul>{item.examples.map((e, index) => <li key={index}>
-            <b>{e.title}</b><span>{exampleWhen(e)} · {e.provider === 'claude' ? 'Claude Code' : e.provider === 'codex' ? 'Codex' : 'Cursor'}</span>
+            <b>{e.title}</b><span>{exampleWhen(e)} · {e.provider === 'claude' ? 'Claude Code' : e.provider === 'codex' ? 'Codex' : e.provider === 'grok' ? 'Grok Build' : e.provider}</span>
             <strong>{exampleAmount(e)}</strong>
           </li>)}</ul>
         </details>}

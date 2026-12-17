@@ -12,7 +12,7 @@ test('what a chat can be limited by: cost where dollars are reported, windows fo
   assert.deepEqual(limitOptions({ agent: 'claude', cost: true, apiKey: false }), both);
   assert.deepEqual(limitOptions({ agent: 'claude', cost: true, apiKey: true }), { cost: true, windows: [] });
   assert.deepEqual(limitOptions({ agent: 'codex', cost: false, apiKey: false }), { cost: false, windows: ['session', 'weekly'] });
-  assert.deepEqual(limitOptions({ agent: 'cursor', cost: false, apiKey: false }), { cost: false, windows: [] });
+  assert.deepEqual(limitOptions({ agent: 'grok', cost: false, apiKey: false }), { cost: false, windows: [] });
 });
 
 test('normalize: keeps what is valid, drops an empty limit, refuses what the chat cannot measure', () => {

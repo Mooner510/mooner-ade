@@ -54,7 +54,7 @@ export async function readTerminalSession(directory, id, agent) {
 
 // A chat's conversation as the restore source of a new terminal: `terminalAgentCommand(..., restoreId)` then builds `claude --resume <session>`.
 export async function seedTerminalSession(directory, id, sessionId, agent = 'claude') {
-  if (!['claude', 'codex', 'cursor', 'grok'].includes(agent)) throw fault('INVALID_INPUT', '잘못된 에이전트입니다.');
+  if (!['claude', 'codex', 'grok'].includes(agent)) throw fault('INVALID_INPUT', '잘못된 에이전트입니다.');
   if (!uuid.test(sessionId ?? '')) throw fault('INVALID_INPUT', '잘못된 세션 ID입니다.');
   const root = folder(directory, id);
   await fs.mkdir(root, { recursive: true, mode: 0o700 });
@@ -78,12 +78,18 @@ export const setChatKey = sign => { chatKey = sign; };
 // A shared server gets the chat's ids too (never the key), but only as the headers of each call: the gateway turns them into `_meta["ade/chat"]` of a tools/call,
 // so a tool can tell which chat asked (a notice that opens that chat) while the process still holds no chat of its own.
 const chatIds = context => ({ ADE_CHAT_ID: String(context.chatId ?? ''), ADE_PROJECT_ID: String(context.projectId ?? ''), ADE_CHAT_AGENT: String(context.agent ?? '') });
-export const chatMcpServers = (context = {}) => agentMcpServers.map(server => server.chatOnly
+// An orchestrator hands the work out (docs/ORCHESTRATOR.md "역할"): it gets the servers it does that with, without the tools that act by themselves (a merge of
+// worktrees, a restart of the app). Every other server, the user's plugins and the scheduler included, is for its runners.
+export const ORCHESTRATOR_MCP = Object.freeze({ orchestrator: [], ade_feedback: [], ade_control: Object.freeze(['ade_restart']),
+  agent_bus: Object.freeze(['merge_my_worktree', 'integrate_worktrees', 'merge_check', 'worktree_diff', 'worktree_status']) });
+const serversFor = role => role !== 'orchestrator' ? agentMcpServers : agentMcpServers.filter(server => Object.hasOwn(ORCHESTRATOR_MCP, server.name))
+  .map(server => ({ ...server, disabledTools: [...new Set([...server.disabledTools ?? [], ...ORCHESTRATOR_MCP[server.name]])] }));
+export const chatMcpServers = (context = {}) => serversFor(context.role).map(server => server.chatOnly
   ? { ...server, env: { ...chatIds(context), ...(chatKey && context.chatId && context.projectId && { ADE_CHAT_KEY: chatKey(String(context.projectId), String(context.chatId)) }) } }
   : typeof context.cwd === 'string' && context.cwd && mcpGateway?.shares(server) ? { ...server, http: mcpGateway.http(server.name), gatewayCwd: context.cwd, ...(context.chatId && context.projectId && { gatewayChat: chatIds(context) }) } : server);
 // Servers whose tools may run without a permission prompt. Only built-in plugins can ask for it (see pluginTerminal).
 // Tools of a built-in server that change a repository (the agent bus' worktree merges): never approved automatically, even when the server's
-// other tools are. Claude gets them as `ask` rules (they beat its `allow`), Codex as a per-tool approval mode, Cursor by the request title.
+// other tools are. Claude gets them as `ask` rules (they beat its `allow`), Codex as a per-tool approval mode, Grok Build by the request title.
 export const ASK_MCP_TOOLS = Object.freeze({ agent_bus: Object.freeze(['merge_my_worktree', 'integrate_worktrees']) });
 export const askMcpTools = server => server?.autoApprove ? ASK_MCP_TOOLS[server.name] ?? [] : [];
 export const askMcpTitle = title => typeof title === 'string' && Object.values(ASK_MCP_TOOLS).flat().some(tool => title.includes(tool));
@@ -121,17 +127,11 @@ export const deniedMcpTools = (servers = agentMcpServers) => servers.flatMap(ser
 const toml = value => `'${value.replaceAll('\\', '/')}'`;
 
 export async function terminalAgentCommand(directory, id, agent, restoreId, shellTracksSessions = false) {
-  if (!['claude', 'codex', 'cursor', 'grok'].includes(agent)) throw fault('INVALID_INPUT', '잘못된 에이전트입니다.');
+  if (!['claude', 'codex', 'grok'].includes(agent)) throw fault('INVALID_INPUT', '잘못된 에이전트입니다.');
   // Grok Build resumes by session id (`grok --resume <id>`); without one it lists nothing and opens a new session. Its own config (MCP servers included) stays as the user has it.
   if (agent === 'grok') {
     const sessionId = restoreId === undefined ? undefined : await readTerminalSession(directory, restoreId, agent);
     return sessionId ? `grok --resume ${sessionId}` : 'grok';
-  }
-  // shortcut: Cursor CLI has no per-run hook or log option to learn its chat ID, so a restore opens its picker.
-  if (agent === 'cursor') {
-    // cursor-agent has no --mcp-config. A terminal keeps the user's own .cursor/mcp.json; chat attaches ADE's servers on the ACP session.
-    const sessionId = restoreId === undefined ? undefined : await readTerminalSession(directory, restoreId, agent);
-    return restoreId === undefined ? 'cursor-agent' : `cursor-agent --resume${sessionId ? ` ${sessionId}` : ''}`;
   }
   const root = folder(directory, id);
   const sessionId = restoreId === undefined ? undefined : await readTerminalSession(directory, restoreId, agent);
