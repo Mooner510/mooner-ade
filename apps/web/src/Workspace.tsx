@@ -3,7 +3,7 @@ export { matches } from './shortcuts';
 import { openSettingsSection } from './app-events';
 import { sections, type Section } from './settings-sections';
 import { forwardRef, Fragment, memo, useCallback, useEffect, useId, useImperativeHandle, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type Dispatch, type ReactNode, type SetStateAction } from 'react';
-import { api, ApiError, basename, beside, chatLeaf, dropRetired, editorLeaf, equalize, findLeaf, isDiffTab, isLeaf, isTerminal, leafList, leaves, mapLeaf, newId, pruneDead, remove, split, type Leaf, type Pane } from './api';
+import { api, ApiError, basename, beside, chatLeaf, dropRetired, editorLeaf, equalize, findLeaf, isDiffTab, isLeaf, isRetiredAgent, isTerminal, leafList, leaves, mapLeaf, newId, pruneDead, remove, split, type Leaf, type Pane } from './api';
 import { agentArgs, defaultSettings, preloadMonaco, statusLayout, usageHue, type Settings } from './Editor';
 import { nextTheme } from './themes';
 import { createPortal } from 'react-dom';
@@ -143,13 +143,13 @@ const WakaTimeStat = memo(function WakaTimeStat() {
   const sent = status.lastSent ? `마지막 전송 ${new Date(status.lastSent).toLocaleTimeString()}` : '아직 전송 전';
   return <span className={`stat ${status.lastError ? 'warn' : ''}`} title={`WakaTime 오늘 기록\n${sent}${status.lastError ? '\n전송 오류' : ''}`}><Icon name="clock" size={13} />{status.today ? compactDuration(status.today) : '—'}</span>;
 });
-const usageNames = { claude: 'Claude Code', codex: 'Codex', cursor: 'Cursor', grok: 'Grok Build' };
+const usageNames = { claude: 'Claude Code', codex: 'Codex', grok: 'Grok Build' };
 // The 5-hour and weekly plan limits of the login this project's agent CLI uses; clicking asks the server for a fresh reading.
 const UsageStat = memo(function UsageStat({ provider, colors, projectId, active, showSession, refresh, meters, style = 'bar', account: chatAccount, accountInfo, chatId }: { provider: Usage['provider']; colors: boolean; projectId: string; active: boolean; showSession: boolean; refresh: number; meters?: string[]; style?: UsageStyle; account?: string; accountInfo?: ChatAccount; chatId?: string }) {
   const { usage, loading, load } = useUsage(provider, projectId, active, refresh, chatAccount, chatId), panel = `usage-${useId()}`;
   const chosen = meters ?? defaultUsageMeters[provider];
   // Plans without a 5-hour window (Claude Ultra) still get a 0% reading from the API, so the setting hides it everywhere.
-  const sessionOn = provider === 'cursor' || showSession;
+  const sessionOn = showSession;
   const allWindows = !usage ? [] : usage.windows.filter(item => item.key !== 'session' || sessionOn);
   const compact = barWindows(allWindows, chosen, true);
   // Not installed or not signed in here (no login found) and a failed first reading both leave no windows: show nothing instead of a dead "—".
@@ -219,8 +219,8 @@ function MobileStatus({ settings, projectId, active, connection, branch, onBranc
   const [open, setOpen] = useState(false);
   const typing = useKeyboardOpen();
   // Only the agent of the focused pane, as on the desktop.
-  const providers = (['claude', 'codex', 'cursor'] as const).filter(provider => provider === activeProvider);
-  const sessionOn = (provider: UsageProvider) => provider === 'cursor' || provider === 'codex' || settings.claudeSession;
+  const providers = (['claude', 'codex', 'grok'] as const).filter(provider => provider === activeProvider);
+  const sessionOn = (provider: UsageProvider) => provider === 'codex' || provider === 'grok' || settings.claudeSession;
   // The strip stays mounted and folds away while the on-screen keyboard is up (the slot animates, mobile.css); inert keeps it out of reach meanwhile.
   return <div className="m-status-slot" data-hidden={typing || undefined}><div className="m-status-clip"><footer className="statusbar m-status" data-feedback-region="상태바" inert={typing}>
     {connection !== '연결됨' && <span className="conn" role="status"><Icon name="wifi" size={13} />{connection}</span>}
@@ -381,7 +381,7 @@ export const Workspace = memo(forwardRef<WorkspaceHandle, WorkspaceProps>(functi
     if (typeof id !== 'string') return;
     if (typeof fields.target === 'string' && !focusCommandTarget(fields.target)) return;
     if (id === 'focus') return;
-    const opening = /^(new|split)(claude|codex|cursor)$/.exec(id), asked = message as { model?: unknown; effort?: unknown; background?: unknown };
+    const opening = /^(new|split)(claude|codex)$/.exec(id), asked = message as { model?: unknown; effort?: unknown; background?: unknown };
     if (opening && asked.background === true) {
       run(() => openChatInBackground(opening[2] as Agent, opening[1] === 'new' ? 'tab' : 'split', typeof asked.model === 'string' ? asked.model : undefined, typeof asked.effort === 'string' ? asked.effort : undefined));
       return;
@@ -722,7 +722,7 @@ export const Workspace = memo(forwardRef<WorkspaceHandle, WorkspaceProps>(functi
   const leafLabel = (leaf: Leaf, fallbackTitle?: string) => {
     if (leaf.kind === 'editor') return leaf.active ? basename(leaf.active.startsWith('file:') ? leaf.active.slice(5) : leaf.active.split(':').pop() || leaf.active) : '편집기';
     if (leaf.kind === 'launcher') return '새 창';
-    if (leaf.kind === 'chat') return titles[leaf.id] || `${leaf.agent === 'codex' ? 'Codex' : leaf.agent === 'cursor' ? 'Cursor' : leaf.agent === 'grok' ? 'Grok Build' : 'Claude'} 채팅`;
+    if (leaf.kind === 'chat') return titles[leaf.id] || `${leaf.agent === 'codex' ? 'Codex' : leaf.agent === 'cursor' ? 'Cursor (지원 종료)' : leaf.agent === 'grok' ? 'Grok Build' : 'Claude'} 채팅`;
     if (leaf.kind === 'console') return consolePlugins?.find(plugin => plugin.id === leaf.plugin)?.name ?? '콘솔';
     const title = titles[leaf.id] || fallbackTitle, cwd = project?.terminals.find(terminal => terminal.id === leaf.id)?.cwd;
     // Windows shells title themselves with their executable path; show just the program name.
@@ -788,7 +788,7 @@ export const Workspace = memo(forwardRef<WorkspaceHandle, WorkspaceProps>(functi
         try {
           const agent = leaf.agent ? { agent: leaf.agent, restoreId: leaf.id, args: agentArgs(settingsRef.current, leaf.agent) } : {};
           const result = await call<{ id: string; command?: string }>('terminal/open', { ...agent, ...(leaf.cwd ? { path: leaf.cwd } : {}) }).catch(() => call<{ id: string; command?: string }>('terminal/open', agent));
-          if (result.command && leaf.agent) { refs.pending.current.set(result.id, result.command); setLaunched(previous => ({ ...previous, [result.id]: leaf.agent! })); }
+          if (result.command && leaf.agent) { refs.pending.current.set(result.id, result.command); setLaunched(previous => ({ ...previous, [result.id]: leaf.agent as Agent })); }
           renamed.set(leaf.id, result.id); live.add(result.id);
           return [leaf.id, result.id] as const;
         } catch (cause) { report(cause); failed.add(leaf.id); return null; }
@@ -871,7 +871,7 @@ export const Workspace = memo(forwardRef<WorkspaceHandle, WorkspaceProps>(functi
               const data = (previous?.data || '') + message.data;
               bus.current.buffers.set(message.id, { ...message, data: data.length > 524288 ? data.slice(-262144) : data, stream: previous?.stream, offset: previous?.offset === undefined ? undefined : previous.offset + message.data.length });
               bus.current.listeners.get(message.id)?.(message);
-              // A launcher command (claude, codex, cursor-agent) is typed once the shell has printed its first output.
+              // A launcher command (claude, codex, grok) is typed once the shell has printed its first output.
               const command = refs.pending.current.get(message.id);
               if (command !== undefined) { refs.pending.current.delete(message.id); setTimeout(() => send({ type: 'terminal/input', id: message.id, data: `${command}\r` }), 150); }
             }
@@ -1055,15 +1055,8 @@ export const Workspace = memo(forwardRef<WorkspaceHandle, WorkspaceProps>(functi
   }
   async function terminalToChatNow(id: string) {
     const chosen = agentOf(id), stop = chosen !== 'claude';
-    let sessionId: string | undefined;
-    if (chosen === 'cursor') {
-      const sessions = await call<{ sessionId: string; title: string; updatedAt: number }[]>('terminal/chat-sessions', { id });
-      if (!sessions.length) throw new Error('이 폴더의 Cursor 대화 기록이 없습니다. Cursor에서 응답을 완료한 뒤 다시 시도하세요.');
-      sessionId = (await pick('Chat으로 이어갈 Cursor 대화를 선택하세요. 원본은 보존하고 복사본으로 이어갑니다.', sessions.map(item => ({ id: item.sessionId, label: item.title, icon: 'chat', detail: new Date(item.updatedAt).toLocaleString('ko-KR') })))) ?? undefined;
-      if (!sessionId) return;
-    }
     if (!(await ask.confirm(stop ? '진행 중인 작업과 터미널의 미전송 입력을 중단하고 같은 대화를 Chat으로 이어갈까요?' : '터미널의 미전송 입력은 사라집니다. 같은 대화를 Chat으로 이어갈까요?'))) return;
-    const leaf = chatLeaf(), { cwd, agent } = await call<{ cwd: string; agent: Agent }>('terminal/to-chat', { id, newId: leaf.id, stop, ...(sessionId && { sessionId }) }), tree = treeOf(id);
+    const leaf = chatLeaf(), { cwd, agent } = await call<{ cwd: string; agent: Agent }>('terminal/to-chat', { id, newId: leaf.id, stop }), tree = treeOf(id);
     if (tree) commitFor(id, mapLeaf(tree, id, () => ({ ...leaf, cwd, agent })));
     refs.pending.current.delete(id); bus.current.buffers.delete(id); bus.current.listeners.delete(id); bus.current.sizes.delete(id); bus.current.sizeListeners.delete(id);
     clearAttention(id); setWorking(previous => { const next = new Set(previous); next.delete(id); return next; });
@@ -1078,14 +1071,14 @@ export const Workspace = memo(forwardRef<WorkspaceHandle, WorkspaceProps>(functi
     try { await chatToTerminalNow(id, fresh); } finally { switching.current.delete(id); }
   }
   async function chatToTerminalNow(id: string, fresh: boolean) {
-    const leafNow = findLeaf(treeOf(id), id), chosen: Agent = leafNow?.kind === 'chat' ? leafNow.agent ?? 'claude' : 'claude';
+    const leafNow = findLeaf(treeOf(id), id), chosen: Agent = leafNow?.kind === 'chat' && !isRetiredAgent(leafNow.agent) ? leafNow.agent ?? 'claude' : 'claude';
     const background = !fresh && bgChats.current.has(id);
     if (background && !(await ask.confirm('백그라운드 작업이 실행 중입니다. 터미널로 전환하면 작업이 종료됩니다. 전환할까요?'))) return;
     const info = fresh
       ? { agent: chosen, restoreId: '', cwd: leafNow?.kind === 'chat' ? leafNow.cwd ?? '' : '', configDir: undefined as string | undefined }
       : await call<{ agent: Agent; restoreId: string; cwd: string; configDir?: string; account?: string }>('chat/to-terminal', { id, ...(background && { force: true }) });
     const result = await call<{ id: string; command?: string }>('terminal/open', { ...(info.cwd ? { path: info.cwd } : {}), agent: info.agent, args: agentArgs(settings, info.agent), ...(info.restoreId ? { restoreId: info.restoreId } : {}), ...(info.configDir && { configDir: info.configDir }), ...('account' in info && info.account && { account: info.account }) });
-    refs.pending.current.set(result.id, result.command || (info.agent === 'cursor' ? 'cursor-agent' : info.agent)); setLaunched(previous => ({ ...previous, [result.id]: info.agent }));
+    refs.pending.current.set(result.id, result.command || info.agent); setLaunched(previous => ({ ...previous, [result.id]: info.agent }));
     const tree = treeOf(id);
     if (!tree) { await call('terminal/close', { id: result.id }); return; }
     commitFor(id, mapLeaf(tree, id, () => ({ id: result.id, kind: 'terminal' })));
@@ -1132,11 +1125,11 @@ export const Workspace = memo(forwardRef<WorkspaceHandle, WorkspaceProps>(functi
     if (opened) { selectTab(opened.id); setFocusLeaf(id); return; }
     await takeOver(from, { id, kind: 'chat', agent });
   }
-  // A conversation made with the plain CLI becomes a new chat tab. Claude reads its transcript; Cursor copies the session and does not change the original.
+  // A conversation made with the plain CLI becomes a new chat tab. Claude reads its transcript.
   async function importCliChat(sessionId: string, from?: string, agent: Agent = 'claude') {
     if (!from && refs.paneTabs.current.length >= 16) throw new Error('프로젝트당 최대 16개 탭을 열 수 있습니다.');
     const leaf = chatLeaf(undefined, agent);
-    await call(agent === 'cursor' ? 'chat/import-cursor' : 'chat/import-cli', { sessionId, newId: leaf.id });
+    await call('chat/import-cli', { sessionId, newId: leaf.id });
     await takeOver(from, leaf);
   }
   async function launch(command: string, where: 'tab' | 'split') {
@@ -1288,7 +1281,7 @@ export const Workspace = memo(forwardRef<WorkspaceHandle, WorkspaceProps>(functi
   }
   function onAgentEvent(id: string, event: AgentEventKind | 'asyncQuestion', silent = false) {
     const owner = tabOf(id), leaf = findLeaf(owner?.pane ?? null, id);
-    const agent = leaf?.kind === 'chat' ? leaf.agent ?? 'claude' : agentOf(id);
+    const agent = leaf?.kind === 'chat' ? (isRetiredAgent(leaf.agent) ? undefined : leaf.agent ?? 'claude') : agentOf(id);
     if (!agent || !owner) return;
     const kind = event === 'asyncQuestion' ? 'attention' : event;
     const looking = refs.active.current && document.hasFocus() && refs.focus.current === id && refs.activeTab.current === owner.id;
@@ -1444,7 +1437,7 @@ export const Workspace = memo(forwardRef<WorkspaceHandle, WorkspaceProps>(functi
     if (where === 'tab' && refs.paneTabs.current.length >= 16) throw new Error('프로젝트당 최대 16개 탭을 열 수 있습니다.');
     const leaf = chatLeaf(undefined, agent);
     const pickedEffort = effort ?? (settings.chatDefaultEffort !== 'auto' ? settings.chatDefaultEffort : undefined);
-    await call('chat/open', { id: leaf.id, agent, defaults: { ...(settings.chatDefaultPermission !== 'cli' ? { permissionMode: settings.chatDefaultPermission } : {}), ...(pickedEffort && agent !== 'cursor' ? { effort: pickedEffort } : {}) }, ...(model ? { model } : {}), ...(effort ? { effort } : {}) });
+    await call('chat/open', { id: leaf.id, agent, defaults: { ...(settings.chatDefaultPermission !== 'cli' ? { permissionMode: settings.chatDefaultPermission } : {}), ...(pickedEffort ? { effort: pickedEffort } : {}) }, ...(model ? { model } : {}), ...(effort ? { effort } : {}) });
     if (where === 'tab') { await takeOver(undefined, leaf, !show); return; }
     const current = activePane();
     if (!current) { await takeOver(undefined, leaf, !show); return; }
@@ -1581,16 +1574,14 @@ export const Workspace = memo(forwardRef<WorkspaceHandle, WorkspaceProps>(functi
     const choice = await pick(where === 'tab' ? '새 탭에서 실행' : '오른쪽 pane에서 실행', [...launchers.map(item => ({ id: item.id, label: item.label, icon: item.icon, detail: item.detail })), ...chosen.map(item => ({ id: `${item.id}:options`, label: `${item.label} — 모델·Effort 선택…`, icon: item.icon }))]);
     const item = launchers.find(entry => entry.id === choice);
     if (item) { await launch(item.command, where); return; }
-    const agent = /^(claude|codex|cursor):options$/.exec(choice ?? '')?.[1] as Agent | undefined;
+    const agent = /^(claude|codex):options$/.exec(choice ?? '')?.[1] as Agent | undefined;
     if (!agent) return;
     const model = (await ask.input(`${agent} 모델 (비우면 기본값${agent === 'claude' ? ', 예: opus, sonnet, haiku' : ''})`, ''))?.trim();
     if (model === undefined) return;
     let effort: string | undefined;
-    if (agent !== 'cursor') {
-      const level = await pick('Effort', [{ id: 'default', label: '기본값', icon: 'settings' as const }, ...['low', 'medium', 'high', 'xhigh', 'max'].map(id => ({ id, label: id, icon: 'settings' as const }))]);
-      if (!level) return;
-      if (level !== 'default') effort = level;
-    }
+    const level = await pick('Effort', [{ id: 'default', label: '기본값', icon: 'settings' as const }, ...['low', 'medium', 'high', 'xhigh', 'max'].map(id => ({ id, label: id, icon: 'settings' as const }))]);
+    if (!level) return;
+    if (level !== 'default') effort = level;
     await openChatInBackground(agent, where, model || undefined, effort, true);
   }
   const navCommands: Command[] = [
@@ -1617,7 +1608,7 @@ export const Workspace = memo(forwardRef<WorkspaceHandle, WorkspaceProps>(functi
     tabs: () => refs.paneTabs.current, activeTab: () => refs.activeTab.current, focus: () => refs.focus.current, roots: sendRoots,
     reveal: (tabId, chatId) => { if (refs.activeTab.current !== tabId) selectTab(tabId); setZoom(value => value && value !== chatId ? '' : value); setFocusLeaf(chatId); },
     // No chat yet: a new one with the first agent that is not hidden, beside the pane the selection came from (the selection stays in view).
-    openChat: () => { setZoom(''); addChatLeaf(refs.focus.current, 'row', undefined, (['claude', 'codex', 'cursor'] as const).find(agent => !hiddenAgents.includes(agent)) ?? 'claude'); return refs.focus.current; }
+    openChat: () => { setZoom(''); addChatLeaf(refs.focus.current, 'row', undefined, (['claude', 'codex', 'grok'] as const).find(agent => !hiddenAgents.includes(agent)) ?? 'claude'); return refs.focus.current; }
   };
   const sendHostRef = useRef(sendHost); sendHostRef.current = sendHost;
   useEffect(() => { if (active) setActiveRoots(sendRoots()); }, [active, project, gitRepositoryId]);
@@ -1712,7 +1703,7 @@ export const Workspace = memo(forwardRef<WorkspaceHandle, WorkspaceProps>(functi
   const chatCardOn = useTipNotice(`chat-mode:${root}`, [['chatmode', active && project && chatModeTipDue(settings, findLeaf(activePane(), focus)?.kind, project.terminals.some(terminal => terminal.id === focus && !terminal.exited) ? agentOf(focus) : undefined)]]);
   const gitCard = useExit(Boolean(gitCardOn)), chatCard = useExit(Boolean(chatCardOn)), gitSheet = useExit(gitOpen);
   // Panes stay mounted across tab switches. Give them stable callbacks that still read the current workspace when invoked.
-  const actions = { closeTab, togglePinTab, closeGroup, pick, onChatState, closeTerminal, chatToTerminal, branchChat, resumeChat, importCliChat, switchChatAgent, onAgentEvent, splitTerminal, fillLauncher, terminalToChat, setFocusLeaf, startWorktreeMerge };
+  const actions = { addChatLeaf, closeTab, togglePinTab, closeGroup, pick, onChatState, closeTerminal, chatToTerminal, branchChat, resumeChat, importCliChat, switchChatAgent, onAgentEvent, splitTerminal, fillLauncher, terminalToChat, setFocusLeaf, startWorktreeMerge };
   const paneActions = useRef(actions);
   paneActions.current = actions;
   const onTitle = useCallback((id: string, title: string) => setTitles(previous => previous[id] === title ? previous : { ...previous, [id]: title }), []);
@@ -1745,6 +1736,7 @@ export const Workspace = memo(forwardRef<WorkspaceHandle, WorkspaceProps>(functi
     isOpen: id => paneTabs.some(tab => findLeaf(tab.pane, id)),
     importCliChat: (sessionId, from, agent) => paneActions.current.importCliChat(sessionId, from, agent),
     switchAgent: (id, agent, forget) => paneActions.current.switchChatAgent(id, agent, forget).catch(cause => { report(cause); return false; }),
+    newChat: (anchorId, agent) => paneActions.current.addChatLeaf(anchorId, 'row', undefined, agent),
     subscribe: (id, handler) => { chatBus.current.set(id, handler); return () => { if (chatBus.current.get(id) === handler) chatBus.current.delete(id); }; }
   }), [call, settings, root, project?.root, project?.id, onTitle, onOpenSettings, setSettings, report, paneTabs, worktreeMerge, mergeNotices, recordActivity]);
   const { live, cwds } = useMemo(() => {
@@ -1846,7 +1838,7 @@ export const Workspace = memo(forwardRef<WorkspaceHandle, WorkspaceProps>(functi
   // terminal whose agent CLI is running (the project's CLI login). An editor, a plain shell or a launcher has none, so the last one shown stays
   // (opening a file must not make the chip vanish); before any, nothing is shown.
   const focusLeaf = findLeaf(activePane(), focus);
-  const focusProvider: Usage['provider'] | undefined = focusLeaf?.kind === 'chat' ? focusLeaf.agent ?? 'claude' : focusLeaf && isTerminal(focusLeaf) ? agentOf(focusLeaf.id) as Usage['provider'] | undefined : undefined;
+  const focusProvider: Usage['provider'] | undefined = focusLeaf?.kind === 'chat' ? (isRetiredAgent(focusLeaf.agent) ? undefined : focusLeaf.agent ?? 'claude') : focusLeaf && isTerminal(focusLeaf) ? agentOf(focusLeaf.id) as Usage['provider'] | undefined : undefined;
   if (focusProvider) refs.lastUsage.current = { provider: focusProvider, ...(focusLeaf?.kind === 'chat' && { chat: focusLeaf.id }) };
   const usageNow = refs.lastUsage.current, usageChat = usageNow?.chat ? chatAccountInfo[usageNow.chat] : undefined;
   const activeUsage = usageNow && settings.statusItems.includes(`${usageNow.provider}usage`) ? usageNow.provider : undefined;
@@ -1861,7 +1853,6 @@ export const Workspace = memo(forwardRef<WorkspaceHandle, WorkspaceProps>(functi
     memory: <SystemStat kind="memory" />,
     claudeusage: activeUsage === 'claude' && <UsageStat provider="claude" {...usageAccount('claude')} colors={settings.usageColors} projectId={project.id} active={active} showSession={settings.claudeSession} refresh={settings.usageRefresh} meters={settings.usageShown.claude} style={settings.usageStyle} />,
     codexusage: activeUsage === 'codex' && <UsageStat provider="codex" {...usageAccount('codex')} colors={settings.usageColors} projectId={project.id} active={active} showSession refresh={settings.usageRefresh} meters={settings.usageShown.codex} style={settings.usageStyle} />,
-    cursorusage: activeUsage === 'cursor' && <UsageStat provider="cursor" {...usageAccount('cursor')} colors={settings.usageColors} projectId={project.id} active={active} showSession refresh={settings.usageRefresh} meters={settings.usageShown.cursor} style={settings.usageStyle} />,
     grokusage: activeUsage === 'grok' && <UsageStat provider="grok" {...usageAccount('grok')} colors={settings.usageColors} projectId={project.id} active={active} showSession refresh={settings.usageRefresh} meters={settings.usageShown.grok} style={settings.usageStyle} />,
     // Only the project on screen: every open project keeps its status bar mounted (hidden), and each would otherwise poll and tick.
     wakatime: settings.wakatime && active && <WakaTimeStat />,
@@ -1951,7 +1942,7 @@ export const Workspace = memo(forwardRef<WorkspaceHandle, WorkspaceProps>(functi
     {chatCard.mounted && createPortal(<aside className="chat-mode-tip notice-card" aria-label="Chat 모드 안내" data-closing={chatCard.closing || undefined}>
       <img src="/chat-mode-preview.png" alt="Chat 모드에서 도구 실행, 코드 변경 diff, 결과 요약이 대화로 정리된 화면" width="960" height="632" />
       <div className="chat-mode-tip-body">
-        <strong>{{ claude: 'Claude', codex: 'Codex', cursor: 'Cursor', grok: 'Grok Build' }[agentOf(focus) ?? 'claude']}를 Chat으로 써 보세요</strong>
+        <strong>{{ claude: 'Claude', codex: 'Codex', grok: 'Grok Build' }[agentOf(focus) ?? 'claude']}를 Chat으로 써 보세요</strong>
         <p>요청과 코드 변경을 대화 화면에서 한눈에 봐요. CLI로는 언제든 돌아올 수 있어요.</p>
         <div className="chat-mode-tip-actions">
           <button className="primary" onClick={() => run(() => launch(`ade:chat:${agentOf(focus)}`, 'tab'))}>Chat으로 열기<Icon name="arrowRight" size={14} /></button>

@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createMcpGateway } from '../apps/local-server/src/mcp-gateway.js';
 import { chatLaunchFiles } from '../apps/local-server/src/chat-launch-files.js';
-import { cursorMcpServers } from '../apps/local-server/src/chat-rpc.js';
+import { acpMcpServers } from '../apps/local-server/src/chat-rpc.js';
 import { chatMcpServers, mcpHttpHeaders, mcpServers, setAgentMcpServers, setMcpGateway } from '../apps/local-server/src/terminal-sessions.js';
 
 const FAKE = path.resolve(import.meta.dirname, 'fixtures/fake-mcp-server.mjs');
@@ -142,9 +142,9 @@ test('chats get a shared server as a URL with their folder; chat-only servers, t
   assert.deepEqual([config.plain.type, config.own_http.type], ['http', 'http']);
   assert.equal(config.agent_bus.type, 'stdio');
   // Cursor has no rule for a turned-off tool: the endpoint hides it (X-Ade-Hide), so a shared server needs no filter process there either.
-  const cursor = cursorMcpServers([shared], true)[0];
+  const cursor = acpMcpServers([shared], true)[0];
   assert.deepEqual([cursor.type, cursor.headers.find(header => header.name === 'X-Ade-Hide').value], ['http', 'x']);
-  assert.equal(cursorMcpServers([shared], false)[0].command, process.execPath, 'an older cursor-agent still gets the stdio filter');
+  assert.equal(acpMcpServers([shared], false)[0].command, process.execPath, 'an older cursor-agent still gets the stdio filter');
   setMcpGateway(null);
   assert.equal(chatMcpServers({ cwd })[0].http, undefined, 'without the gateway (ADE_MCP_SHARE=0) every chat starts its own');
 });

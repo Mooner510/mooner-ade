@@ -1,0 +1,7 @@
+/* The notice that stands in for the composer of a chat whose provider (Cursor) is no longer supported. */
+.chat-retired { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 0 12px 10px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--hover); color: var(--muted); font-size: 12.5px; line-height: 1.5; }
+.chat-retired > span { min-width: 0; }
+.chat-retired b { display: block; margin-bottom: 1px; color: var(--fg); font-weight: 600; }
+.chat-retired button { display: inline-flex; flex: none; align-items: center; gap: 6px; padding: 6px 11px; border: 1px solid var(--border-strong); border-radius: 7px; background: transparent; color: var(--fg); font-size: 12px; cursor: pointer; }
+.chat-retired button:hover { background: var(--selected); }
+@media (max-width: 520px) { .chat-retired { flex-direction: column; align-items: stretch; } .chat-retired button { justify-content: center; } }

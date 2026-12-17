@@ -13,13 +13,9 @@ function agentCommand(command) {
   const args = command.match(/"[^"]*"|'[^']*'|\S+/g) || [], name = executable(args[0] || '');
   if (/^(claude|codex)(\.exe)?$/.test(name)) return name.split('.')[0];
   if (/^grok(\.exe)?$/.test(name)) return GROK_COMMANDS.has(args[1] ?? '') ? null : 'grok';
-  // Cursor's launcher execs its bundled node with argv[0] kept as `cursor-agent` or the `agent` alias.
-  if (/^cursor-agent(\.exe)?$/.test(name)) return 'cursor';
-  if (name === 'agent' && args.slice(1, 3).some(arg => /(?:^|\/)cursor-agent\/versions\/[^/]+\/index\.js$/.test(arg.replace(/^['"]|['"]$/g, '').replaceAll('\\', '/')))) return 'cursor';
   // npm installations run the CLI script through node; prompt arguments are never agent evidence.
   if (!/^(node|nodejs|bun)(\.exe)?$/.test(name)) return null;
   const script = (args[1] || '').replace(/^['"]|['"]$/g, '').replaceAll('\\', '/');
-  if (/(?:^|\/)cursor-agent\/versions\/[^/]+\/index\.js$/.test(script)) return 'cursor';
   if (/(?:^|\/)@anthropic-ai\/claude-code\/(?:cli\.js|[^/]+\/claude\.exe)$/.test(script)) return 'claude';
   if (/(?:^|\/)@openai\/codex\/bin\/codex\.js$/.test(script)) return 'codex';
   return null;

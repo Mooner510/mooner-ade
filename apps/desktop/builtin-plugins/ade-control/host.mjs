@@ -16,7 +16,7 @@ const toApp = io.send;
 const log = (level, message) => toApp({ type: 'log', level, message });
 const fail = (message, code = 'INVALID_INPUT') => Object.assign(new Error(message), { code });
 
-const AGENTS = ['claude', 'codex', 'cursor'];
+const AGENTS = ['claude', 'codex'];
 
 let link = null, server = null, httpServer = null, appVersion = '', apiId = 0, sessionOpen = false, idleTimer = null;
 const pendingApi = new Map(), recent = [], notified = new Map();
@@ -147,7 +147,7 @@ async function handle(request) {
         if (target) { await assertTarget(projectId, target); extra.target = target; }
         if (typeof args.title === 'string') extra.title = args.title;
         // A chat opened for the agent stays in the background, and may name its model and effort.
-        const opening = /^(?:new|split)(claude|codex|cursor)$/.exec(command);
+        const opening = /^(?:new|split)(claude|codex)$/.exec(command);
         if ((args.model !== undefined || args.effort !== undefined) && !opening) throw fail('model and effort are only for new<agent> and split<agent>.');
         if (opening) {
           const picked = chatOptions(opening[1], args);

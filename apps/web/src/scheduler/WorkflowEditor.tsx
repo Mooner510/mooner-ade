@@ -296,14 +296,18 @@ function useTools(root: string) {
 function AiSpec({ node, set, global }: { node: WfNode; set(change: Partial<WfNode>): void; global: boolean }) {
   const [accounts, setAccounts] = useState<AgentAccounts | null>(null);
   useEffect(() => { void api<AgentAccounts>('agent-accounts/status').then(setAccounts, () => setAccounts(null)); }, []);
-  const agent = (node.agent ?? 'claude') as SchedAgent, list = accounts?.agents[agent]?.accounts ?? [];
-  const modes = [{ value: 'plan', label: '계획' }, ...(agent === 'cursor' ? [{ value: 'ask', label: '질문' }] : []), { value: 'auto', label: '자동' }, { value: 'bypass', label: 'Bypass' }];
+  // A saved node may still name Cursor (support ended): it stays in the list as an unknown option so the user can see it and switch away.
+  const retired = (node.agent as string | undefined) === 'cursor', agent: SchedAgent = retired ? 'claude' : (node.agent ?? 'claude'), list = accounts?.agents[agent]?.accounts ?? [];
+  const modes = [{ value: 'plan', label: '계획' }, { value: 'auto', label: '자동' }, { value: 'bypass', label: 'Bypass' }];
+  const agents = [...(retired ? [{ value: 'cursor', label: 'Cursor (지원 종료)', icon: 'cursor' }] : []), ...(['claude', 'codex'] as SchedAgent[]).map(item => ({ value: item, label: agentNames[item], icon: item }))];
   return <>
-    <Field label="AI 에이전트"><Dropdown label="AI 에이전트" value={agent} options={(['claude', 'codex', 'cursor'] as SchedAgent[]).map(item => ({ value: item, label: agentNames[item], icon: item }))} onChange={next => set({ agent: next as SchedAgent, model: '', effort: next === 'cursor' ? '' : node.effort, mode: node.mode === 'ask' && next !== 'cursor' ? 'auto' : node.mode, account: '' })} /></Field>
+    <Field label="AI 에이전트"><Dropdown label="AI 에이전트" value={retired ? 'cursor' : agent} options={agents} onChange={next => { if (next !== 'cursor') set({ agent: next as SchedAgent, model: '', effort: node.effort, mode: node.mode === 'ask' ? 'auto' : node.mode, account: '' }); }} /></Field>
+    {!retired && <>
     <Field label="모델"><ModelSelect agent={agent} call={api} defaultLabel="기본 모델" value={node.model ?? ''} onChange={(model, models) => set({ model, effort: fitEffort(agent, models, model, node.effort ?? '', efforts, '') })} /></Field>
-    {agent !== 'cursor' && <Field label="Effort"><EffortSelect agent={agent} call={api} model={node.model ?? ''} only={efforts} defaultLabel="기본" value={node.effort ?? ''} onChange={effort => set({ effort })} /></Field>}
+    <Field label="Effort"><EffortSelect agent={agent} call={api} model={node.model ?? ''} only={efforts} defaultLabel="기본" value={node.effort ?? ''} onChange={effort => set({ effort })} /></Field>
     <Field label="권한 모드"><Dropdown label="권한 모드" value={node.mode ?? 'auto'} options={modes} onChange={mode => set({ mode })} /></Field>
     <Field label="계정"><Dropdown label="계정" value={node.account ?? ''} options={[{ value: '', label: '기본 계정' }, ...list.map(account => ({ value: account.id, label: account.label || account.id }))]} onChange={account => set({ account })} /></Field>
+    </>}
     <FolderField label="작업 폴더" value={node.folder} placeholder={global ? '필수: 폴더를 고르세요' : '비우면 프로젝트 폴더'} onChange={folder => set({ folder })} />
     <Check label="워크트리에서 실행" checked={node.worktree === true} onChange={worktree => set({ worktree })} />
   </>;

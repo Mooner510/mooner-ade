@@ -5,8 +5,8 @@ import { writeIfChanged } from './file-util.js';
 // No AI agent leaves its own signature (Co-Authored-By trailer, "Generated with ..." line) in a user's commits or PRs.
 // Two layers, because no single switch covers every agent:
 //  1. Claude: its settings say not to add the trailer / PR line at all (merged into the --settings file ADE already passes).
-//  2. Every chat agent (Claude, Codex, Cursor, Grok Build): the process gets a git hooks directory through its environment only. Its commit-msg hook removes
-//     the signature lines (Cursor adds its trailer to the `git commit` call itself, before any hook), then each hook hands over to the
+//  2. Every chat agent (Claude, Codex, Grok Build): the process gets a git hooks directory through its environment only. Its commit-msg hook removes
+//     the signature lines (an agent may add its trailer to the `git commit` call itself, before any hook), then each hook hands over to the
 //     repository's own hook of the same name, so husky and friends keep working. Nobody's git config is changed, and terminals are untouched.
 export const ATTRIBUTION_OFF = { attribution: { commit: '', pr: '', sessionUrl: false } };
 

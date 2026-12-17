@@ -1,10 +1,10 @@
 // The agent bus settings: their defaults, how a saved or typed value is checked, and the form the settings page draws.
 // Every value is a plain boolean, string or integer; the settings page sends and shows them as strings.
-export const AGENTS = ['claude', 'codex', 'cursor'];
-export const AGENT_NAMES = { claude: 'Claude Code', codex: 'Codex', cursor: 'Cursor' };
+export const AGENTS = ['claude', 'codex'];
+export const AGENT_NAMES = { claude: 'Claude Code', codex: 'Codex' };
 
 export const DEFAULTS = Object.freeze({
-  scope: 'project', claude: true, codex: true, cursor: true, delivery: 'steer', broadcast: true, autoApprove: true,
+  scope: 'project', claude: true, codex: true, delivery: 'steer', broadcast: true, autoApprove: true,
   maxLength: 8000, queueSeconds: 300, logContent: false,
   // PCs connected through 원격 접속 whose chats the agents here may list and message, and that may message these chats (peer id -> on or off). A PC with
   // no entry is off, except one connected for message only (scope `peer`), which is on: the person who approved that connection asked for exactly this
@@ -35,7 +35,7 @@ export function cleanSettings(value) {
 }
 
 const LABELS = {
-  scope: '메시지를 보낼 수 있는 범위', claude: 'Claude Code 채팅 참여', codex: 'Codex 채팅 참여', cursor: 'Cursor 채팅 참여', delivery: '작업 중인 채팅에 전달하는 방식',
+  scope: '메시지를 보낼 수 있는 범위', claude: 'Claude Code 채팅 참여', codex: 'Codex 채팅 참여', delivery: '작업 중인 채팅에 전달하는 방식',
   broadcast: '전체 전달(all) 허용', autoApprove: '에이전트 도구 호출 자동 허용',
   maxLength: '메시지 최대 길이(글자)', queueSeconds: '대기 메시지 보관 시간(초)', logContent: '기록에 메시지 내용 남기기'
 };
@@ -72,8 +72,7 @@ export function fieldsFor(settings, pcs = {}, scopes = {}) {
     field('scope', 'select', settings, { options: [{ value: 'project', label: '같은 프로젝트의 채팅만' }, { value: 'all', label: '열려 있는 모든 프로젝트의 채팅' }], hint: '에이전트가 list_peers로 찾고 메시지를 보낼 수 있는 채팅의 범위입니다.' }),
     field('claude', 'switch', settings, { hint: '끄면 이 에이전트는 메시지를 보내지도 받지도 않습니다.' }),
     field('codex', 'switch', settings),
-    field('cursor', 'switch', settings),
-    field('delivery', 'select', settings, { options: [{ value: 'steer', label: '작업 중이면 바로 끼워 넣기' }, { value: 'idle', label: '응답이 끝난 뒤에만' }], hint: 'Cursor는 작업 중 끼워 넣기를 지원하지 않아 응답이 끝난 뒤 전달합니다. 못 받은 메시지는 아래 보관 시간 동안 대기합니다.' }),
+    field('delivery', 'select', settings, { options: [{ value: 'steer', label: '작업 중이면 바로 끼워 넣기' }, { value: 'idle', label: '응답이 끝난 뒤에만' }], hint: '못 받은 메시지는 아래 보관 시간 동안 대기합니다.' }),
     field('broadcast', 'switch', settings, { hint: 'to에 "all"을 쓰면 보내는 채팅을 뺀 모든 참여 채팅에 한 번에 전달합니다.' }),
     field('autoApprove', 'switch', settings, { hint: '켜면 메시지·조회 도구(list_peers, send_message, request_peer, worktree_status 등)가 권한 확인 없이 실행됩니다. 저장소를 바꾸는 merge_my_worktree와 integrate_worktrees는 켜도 항상 확인합니다. 바꾼 값은 새로 시작하는 채팅부터 적용됩니다.' }),
     field('maxLength', 'number', settings, { hint: '이보다 긴 메시지는 거부합니다. 긴 내용은 파일에 쓰고 경로를 보내게 하세요.' }),

@@ -143,7 +143,7 @@ export function createBus({ api, remote = null, files = null, settings = DEFAULT
   const checkSelf = self => {
     // A scheduler step the local server vouched for (host.mjs): it has no agent of its own to switch off.
     if (self?.scheduler === true && self.chatId && self.projectId) return;
-    if (!self || !AGENTS.includes(self.agent) || !self.chatId || !self.projectId) throw new BusError('This tool only works inside an ADE chat tab (Claude, Codex or Cursor).', 'NOT_A_CHAT');
+    if (!self || !AGENTS.includes(self.agent) || !self.chatId || !self.projectId) throw new BusError('This tool only works inside an ADE chat tab (Claude or Codex).', 'NOT_A_CHAT');
     if (!config[self.agent]) throw new BusError('The agent bus is turned off for this agent in the ADE plugin settings.', 'AGENT_OFF');
   };
   // The chats of the PCs that are on in the settings and connected right now, and one diagnosis per PC (`pcs`) that says why a PC shows no chat:
@@ -242,8 +242,8 @@ export function createBus({ api, remote = null, files = null, settings = DEFAULT
     if (targets.length > 1 && targets.some(peer => peer.remote)) throw new BusError('A chat on another PC can only be messaged on its own. Send to that one chat (its id from list_peers) in a call of its own.', 'ONE_REMOTE_CHAT');
     return targets;
   }
-  // 'sent', or 'busy' when it has to wait. A running turn takes a message in when the agent supports it (Claude, Codex); Cursor, and the
-  // "after the response" setting, wait for the chat to be idle.
+  // 'sent', or 'busy' when it has to wait. A running turn takes a message in when the agent supports it (Claude, Codex); the
+  // "after the response" setting waits for the chat to be idle.
   async function attempt(target, body) {
     if (target.remote) {
       // `body` is the payload for the other PC: it builds the message itself and decides whether the chat can take it now.
@@ -251,7 +251,7 @@ export function createBus({ api, remote = null, files = null, settings = DEFAULT
       catch (error) { if (error?.code === 'CHAT_BUSY' || error?.code === 'CHAT_UNSUPPORTED') return 'busy'; throw error; }
     }
     const working = target.status === 'working' || target.status === 'attention';
-    if (working && (config.delivery === 'idle' || target.agent === 'cursor')) return 'busy';
+    if (working && config.delivery === 'idle') return 'busy';
     try {
       await api('chat/send', { projectId: target.projectId, id: target.id, text: body, ...(working && { steer: true }) });
       return 'sent';
@@ -417,7 +417,7 @@ ${note.trim()}` : '';
     const attachments = cleanFiles(input.files);
     if (attachments.length && !files) throw new BusError('This PC does not take files.', 'INVALID_INPUT');
     const working = target.status === 'working' || target.status === 'attention';
-    if (working && (config.delivery === 'idle' || target.agent === 'cursor')) return { status: 'busy' };
+    if (working && config.delivery === 'idle') return { status: 'busy' };
     // Decided here, by the PC whose chat it is: a cold cache holds the first message; the same one from the same chat within CONFIRM_MS goes through.
     if (coldMinutes(target, t) !== null && !confirmed(pair, text, t)) { record(who, target, 'rejected', { reason: 'cache', length: text.length, pc: peer.name }); return { status: 'cold' }; }
     const saved = attachments.length ? await files.save(peer, attachments) : [];

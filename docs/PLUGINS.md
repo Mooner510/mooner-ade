@@ -49,7 +49,7 @@ v2는 v1의 모듈을, v3는 v1·v2의 모듈을, v4는 v3의 모듈을, v5는 v
 
 지금 들어 있는 것:
 
-- **에이전트 버스**(`agent-bus`) — 채팅의 Claude·Codex·Cursor 에이전트가 서로 메시지를 주고받습니다. [AGENT_BUS.md](AGENT_BUS.md) 참고.
+- **에이전트 버스**(`agent-bus`) — 채팅의 Claude·Codex 에이전트가 서로 메시지를 주고받습니다. [AGENT_BUS.md](AGENT_BUS.md) 참고.
 - **ADE 조작**(`ade-control`, API v3) — 채팅의 에이전트가 MCP 도구(`ade_control`)로 MoonerADE를 조작합니다. 아래 [ADE 조작](#ade-조작-ade-control).
 - **오케스트레이터**(`orchestrator`) — 오케스트레이션 모드의 오케스트레이터와 러너가 쓰는 도구를 나릅니다. 도구의 목록과 동작은 로컬 서버가 채팅의 역할로 정합니다. [ORCHESTRATOR.md](ORCHESTRATOR.md) 참고.
 - **스케줄러**(`scheduler`) — 채팅의 에이전트가 스케줄러 워크플로를 만들고 실행하고 기록을 읽으며, 이슈 DB의 이슈와 초안을 다룹니다. Bypass 모드와 바깥 실행(Jira, Teams)은 사용자가 정합니다. [SCHEDULER.md](SCHEDULER.md) 참고.
@@ -110,7 +110,7 @@ v2는 v1의 모듈을, v3는 v1·v2의 모듈을, v4는 v3의 모듈을, v5는 v
   끄고 켤 수 있습니다. 바꾼 설정은 새로 시작하는 에이전트부터 적용됩니다.
   - 서버를 끄면 터미널과 채팅의 에이전트에 그 서버를 주지 않습니다.
   - 도구를 끄면 Claude Code에는 `--settings`의 `permissions.deny`(`mcp__<서버>__<도구>`)로, Codex에는
-    `mcp_servers.<서버>.disabled_tools`로 전합니다. Cursor(ACP)는 도구 하나만 뺄 수 없어, 끈 도구가 있는 서버는 주지 않습니다.
+    `mcp_servers.<서버>.disabled_tools`로 전합니다. Grok Build(ACP)는 도구 하나만 뺄 수 없어, 끈 도구가 있는 서버는 `mcp-filter.js`를 거쳐 그 도구 이름만 목록에서 빼고 호출을 거부합니다.
   - 이 선택은 `plugins.json`에 저장되고, 플러그인을 다시 승인하거나 업데이트해도 남습니다.
 - **정보**: id, 버전, 폴더, SHA-256. **사용 중지**는 맨 아래에 있습니다.
 
@@ -308,7 +308,7 @@ Hub가 출처이고, GitHub는 Hub를 모르는 옛 MoonerADE와 Hub에 로그�
   새 탭 줄이나 별도 화면은 만들지 않습니다. 버튼을 누르면 피드백처럼 오른쪽 패널이 열려 기존 `view`의 입력칸·목록·버튼을 같은
   렌더러로 보여 주며, HTML이나 플러그인 스크립트는 실행하지 않습니다. 중지·승인 취소 시 버튼과 패널은 사라집니다. 버튼은 프로젝트를 연 작업 화면의 상단 바에 있습니다.
 - `mcp.chatOnly: true`는 MCP 서버를 **채팅의 에이전트에게만** 주고 터미널에는 주지 않는다는 뜻입니다. 이 서버는 자기가 섬기는 채팅을
-  환경 변수 `ADE_CHAT_ID`, `ADE_PROJECT_ID`, `ADE_CHAT_AGENT`(claude, codex, cursor)로 받습니다. 이 변수는 채팅에서만 생깁니다.
+  환경 변수 `ADE_CHAT_ID`, `ADE_PROJECT_ID`, `ADE_CHAT_AGENT`(claude, codex, grok)로 받습니다. 이 변수는 채팅에서만 생깁니다.
 - **stdio MCP 서버는 MoonerADE가 프로젝트 폴더마다 한 번만 띄우고 그 폴더의 모든 채팅이 HTTP로 함께 씁니다**(`apps/local-server/src/mcp-gateway.js`). 설정이나 `terminal` 메시지로 고르지 않으며(예전 `mcpShared`는 무시됩니다), 채팅마다 따로 프로세스가 뜨지 않습니다. 서버 프로세스는 어느 채팅이 부르는지 모르므로(호출마다 `_meta`로 알 수 있을 뿐입니다) 채팅 상태, 로그인, 브라우저 세션을 서버 메모리에 두면 채팅끼리 섞입니다. 어느 채팅인지 알아야 하는 서버만 매니페스트의 `mcp.chatOnly: true`로 선언하세요. 그 서버는 채팅마다 환경변수(`ADE_CHAT_*`)와 함께 따로 뜹니다.
   - **호출한 채팅 알아내기**: 서버 프로세스는 채팅을 모르지만, 채팅의 `tools/call`마다 MoonerADE가 `params._meta["ade/chat"] = { id, projectId, agent }`를 붙여 줍니다(채팅 설정 파일의 `X-Ade-Chat`·`X-Ade-Project`·`X-Ade-Agent` 헤더에서 옵니다. 도구 호출이 같은 키를 직접 넣어도 지워지고 MoonerADE의 값만 남습니다. 서명 키는 주지 않습니다). 이 값을 알림의 `chat`·`projectId`에 넣으면 알림을 눌렀을 때 그 채팅으로 갑니다. 터미널의 에이전트는 자기 프로세스로 서버를 띄우므로 환경 변수 `ADE_PANE_ID`(그 터미널 pane의 id)와 `ADE_PROJECT_ID`를 씁니다.
   - 첫 호출에 시작하고 10분 동안 아무도 부르지 않으면 멈추며, 다음 호출에 다시 시작합니다. 서버는 그 폴더에서 실행되고(`process.cwd()`), 환경 변수는 앱과 플러그인 것입니다. 어느 채팅이 부르는지는 `tools/call`의 `_meta`로만 알려 줍니다(아래).

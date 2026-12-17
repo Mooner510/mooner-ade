@@ -33,7 +33,7 @@ import { activeTab, agentDock, closable, BG, DASH, PANEL, RIGHT, RULE, initialTo
 // `setup`: start with the theme and font screen (first run); a replay goes straight to the tour. Every step but the last has "건너뛰기". `onDone` runs as the tour starts to fade.
 type Props = { settings: Settings; onSettings(next: Settings): void; setup: boolean; onDone(skipped?: boolean): void };
 
-const agentOf = (command: string): Agent | '' => command === 'claude' ? 'claude' : command === 'codex' ? 'codex' : command === 'cursor-agent' ? 'cursor' : '';
+const agentOf = (command: string): Agent | '' => command === 'claude' ? 'claude' : command === 'codex' ? 'codex' : '';
 const summary: [string, string][] = [
   ['새 탭', 'mod+shift+t'], ['탭 번호로 이동', 'alt+1'], ['좌우 분할', 'ctrl+shift+d'], ['상하 분할', 'ctrl+shift+e'],
   ['Pane 최대화', 'mod+shift+enter'], ['Git 커밋 그래프', 'mod+shift+g'], ['명령 팔레트', 'mod+shift+p'], ['프로젝트 번호로 이동', 'mod+alt+1']
@@ -324,6 +324,7 @@ export function Tutorial({ settings, onSettings, setup, onDone }: Props) {
     onClose: id => closable(tourRef.current, id) ? dispatch({ type: 'closePane', id }) : note(`이 채팅은${refuse}`), onOpenSettings: () => dispatch({ type: 'settings', open: true }),
     pick: async () => null, fail: cause => note(cause instanceof Error ? cause.message : String(cause)), branchChat: async () => {}, resumeChat: async () => {}, isOpen: () => false, importCliChat: async () => {},
     toTerminal: id => dispatch({ type: 'toCli', id }), switchAgent: async () => { note('둘러보기에서는 연 에이전트를 그대로 써요.'); return false; },
+    newChat: () => note('둘러보기에서는 새 채팅을 열 수 없어요.'),
     // A practice chat is not the user trying Chat: the app's "try Chat" card stays. Its terminal button does count as seeing that one-time hint (the lesson taught it).
     onSettingsChange: next => onSettings({ ...next, chatTipPending: settings.chatTipPending, interactiveUi: settings.interactiveUi, tips: settings.tips })
   }), [settings, onSettings]);

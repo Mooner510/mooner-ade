@@ -12,20 +12,20 @@ import { validateAppState } from '../apps/local-server/src/ui-state.js';
 const bundle = await createRequire(createRequire(import.meta.url).resolve('vite', { paths: ['apps/web'] }))('esbuild').build({ stdin: { contents: "export { defaultSettings, migrateSettings } from './apps/web/src/Editor';", resolveDir: process.cwd(), loader: 'ts' }, bundle: true, external: ['monaco-editor'], platform: 'neutral', format: 'esm', write: false, jsx: 'automatic' });
 const { defaultSettings, migrateSettings } = await import(`data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].text).toString('base64')}`);
 
-test('설정 › 권한 모드: only 기본 and 편집 허용 can be hidden, and never for Cursor', () => {
+test('설정 › 권한 모드: only 기본 and 편집 허용 can be hidden, and never for Grok Build', () => {
   assert.deepEqual(hideableModes('claude'), ['default', 'acceptEdits']);
   assert.deepEqual(hideableModes('codex'), ['default', 'acceptEdits']);
-  assert.deepEqual(hideableModes('cursor'), []);
+  assert.deepEqual(hideableModes('grok'), []);
   const claude = ['default', 'acceptEdits', 'plan', 'auto', 'bypassPermissions'];
   assert.deepEqual(shownModes(claude, 'claude', ['default', 'acceptEdits'], 'auto'), ['plan', 'auto', 'bypassPermissions']);
   assert.deepEqual(shownModes(claude, 'claude', ['acceptEdits'], 'default'), ['default', 'plan', 'auto', 'bypassPermissions']);
   assert.deepEqual(shownModes(claude, 'claude', ['default'], 'default'), claude, 'the mode the chat is in stays listed');
   assert.deepEqual(shownModes(claude, 'claude', ['plan', 'auto', 'bypassPermissions', 'bogus'], 'default'), claude, 'what cannot be hidden is never hidden');
-  assert.deepEqual(shownModes(['default', 'plan', 'ask'], 'cursor', ['default', 'plan'], 'plan'), ['default', 'ask', 'plan']);
+  assert.deepEqual(shownModes(['default', 'plan', 'ask'], 'grok', ['default', 'plan'], 'plan'), ['default', 'ask', 'plan']);
   assert.deepEqual(shownModes(claude, 'claude', undefined, 'plan'), claude);
 });
 
-test('모드 간소화: Claude and Codex list Auto, Plan, Bypass; Cursor and Grok list Agent, Ask, Plan; off restores every mode', () => {
+test('모드 간소화: Claude and Codex list Auto, Plan, Bypass; Grok lists Agent, Ask, Plan; off restores every mode', () => {
   const claude = ['default', 'acceptEdits', 'plan', 'auto', 'bypassPermissions'];
   for (const agent of ['claude', 'codex']) {
     assert.deepEqual(shownModes(claude, agent, undefined, 'auto', true), ['auto', 'plan', 'bypassPermissions']);
@@ -34,11 +34,11 @@ test('모드 간소화: Claude and Codex list Auto, Plan, Bypass; Cursor and Gro
     assert.deepEqual(shownModes(claude, agent, undefined, 'auto', false), claude);
     assert.deepEqual(shownModes(claude, agent, ['default', 'acceptEdits'], 'auto', false), ['plan', 'auto', 'bypassPermissions']);
   }
-  for (const agent of ['cursor', 'grok']) for (const simple of [true, false]) {
+  for (const agent of ['grok']) for (const simple of [true, false]) {
     assert.deepEqual(shownModes(['default', 'plan', 'ask'], agent, undefined, 'plan', simple), ['default', 'ask', 'plan']);
     assert.deepEqual(shownModes(['plan', 'ask', 'default'], agent, undefined, 'ask', simple), ['default', 'ask', 'plan']);
   }
-  assert.deepEqual(shownModes(['plan', 'debug', 'default'], 'cursor', undefined, 'default'), ['default', 'plan', 'debug'], 'a mode ACP adds later is kept, after the three');
+  assert.deepEqual(shownModes(['plan', 'debug', 'default'], 'grok', undefined, 'default'), ['default', 'plan', 'debug'], 'a mode ACP adds later is kept, after the three');
 });
 
 test('모드 간소화 leaves one plan approval (auto) and the full picker keeps both', () => {
@@ -64,8 +64,8 @@ test('chatModesOff is a setting that defaults to nothing hidden and refuses what
   assert.deepEqual(migrateSettings({}).chatModesOff, {});
   assert.deepEqual(migrateSettings({ chatModesOff: { codex: ['default'] } }).chatModesOff, { codex: ['default'] });
   const app = settings => ({ openProjects: [], activeProjectId: '', settings });
-  validateAppState(app({ chatModesOff: { claude: ['default', 'acceptEdits'], codex: ['acceptEdits'], cursor: [] } }));
-  for (const bad of [{ chatModesOff: { claude: ['plan'] } }, { chatModesOff: { claude: ['auto'] } }, { chatModesOff: { claude: ['bypassPermissions'] } }, { chatModesOff: { cursor: ['default'] } }, { chatModesOff: { claude: ['default', 'default'] } }, { chatModesOff: { gemini: [] } }, { chatModesOff: [] }, { chatModesOff: { claude: 'default' } }])
+  validateAppState(app({ chatModesOff: { claude: ['default', 'acceptEdits'], codex: ['acceptEdits'], grok: [], cursor: ['default'] } }));
+  for (const bad of [{ chatModesOff: { claude: ['plan'] } }, { chatModesOff: { claude: ['auto'] } }, { chatModesOff: { claude: ['bypassPermissions'] } }, { chatModesOff: { grok: ['default'] } }, { chatModesOff: { claude: ['default', 'default'] } }, { chatModesOff: { gemini: [] } }, { chatModesOff: [] }, { chatModesOff: { claude: 'default' } }])
     assert.throws(() => validateAppState(app(bad)), { code: 'INVALID_INPUT' }, JSON.stringify(bad));
 });
 
@@ -104,18 +104,17 @@ test('the plan record, the switches and the model picker render', async t => {
     export const auto = renderToStaticMarkup(<PlanFlowCard item={{ kind: 'plan_flow', key: 'a', phase: 'auto', plan: '# 로그인 고치기\\n\\n1. 구현', mode: 'auto', at }} />);
     export const handed = renderToStaticMarkup(<PlanFlowCard item={{ kind: 'plan_flow', key: 'b', phase: 'handoff', plan: '# 계획', target: { agent: 'codex', model: 'gpt-5.5' }, at }} />);
     export const off = renderToStaticMarkup(<PlanFlowControls auto={false} target={null} onAuto={() => {}} onTarget={() => {}} />);
-    export const on = renderToStaticMarkup(<PlanFlowControls auto target={{ agent: 'cursor', model: 'composer-2' }} onAuto={() => {}} onTarget={() => {}} />);
+    export const on = renderToStaticMarkup(<PlanFlowControls auto target={{ agent: 'codex', model: 'gpt-5.5' }} onAuto={() => {}} onTarget={() => {}} />);
     export const modal = renderToStaticMarkup(<PlanHandoffModal current={{ agent: 'claude', model: 'sonnet' }} source="claude" call={async () => ({})} onSave={() => {}} onClose={() => {}} />);
     export const fresh = renderToStaticMarkup(<PlanHandoffModal current={null} source="claude" call={async () => ({})} onSave={() => {}} onClose={() => {}} />);
     export const label = handoffLabel({ agent: 'codex', model: 'gpt-5.5' });
-    export const cursorModal = renderToStaticMarkup(<PlanHandoffModal current={{ agent: 'cursor', model: 'composer-2' }} source="claude" call={async () => ({})} onSave={() => {}} onClose={() => {}} />);
     export const withEffort = handoffLabel({ agent: 'codex', model: 'gpt-5.5', effort: 'high' });
     export const claudeFallback = modelChoices('claude', null).map(item => item.value);
     const codex = { models: {}, catalog: [{ id: 'gpt-5.5-sol', name: 'GPT-5.5 Sol', family: 'sol', window: 0, main: true, efforts: ['high', 'low', 'xhigh'] }, { id: 'gpt-5.5-luna', name: 'GPT-5.5 Luna', family: 'luna', window: 0, main: false }] };
     export const codexList = modelChoices('codex', codex);
     export const codexOptions = modelSelectOptions('codex', codex, 'gpt-old', '기본 모델').map(item => item.value);
-    export const codexEfforts = effortChoices('codex', codex, 'gpt-5.5-sol'), plainEfforts = effortChoices('claude', null, 'sonnet'), narrowed = effortChoices('codex', codex, 'gpt-5.5-sol', ['low', 'medium', 'high']), cursorEfforts = effortChoices('cursor', null, 'composer-2');
-    export const kept = fitEffort('codex', codex, 'gpt-5.5-sol', 'xhigh', undefined), moved = fitEffort('codex', codex, 'gpt-5.5-sol', 'max', undefined), cleared = fitEffort('codex', codex, 'gpt-5.5-sol', 'max', undefined, ''), cursorFit = fitEffort('cursor', null, 'composer-2', 'high');
+    export const codexEfforts = effortChoices('codex', codex, 'gpt-5.5-sol'), plainEfforts = effortChoices('claude', null, 'sonnet'), narrowed = effortChoices('codex', codex, 'gpt-5.5-sol', ['low', 'medium', 'high']), grokEfforts = effortChoices('grok', null, 'grok-4.7');
+    export const kept = fitEffort('codex', codex, 'gpt-5.5-sol', 'xhigh', undefined), moved = fitEffort('codex', codex, 'gpt-5.5-sol', 'max', undefined), cleared = fitEffort('codex', codex, 'gpt-5.5-sol', 'max', undefined, ''), grokFit = fitEffort('grok', null, 'grok-4.7', 'high');
     export const today = planFlowTime(at, new Date(2026, 11, 6, 20, 0)), another = planFlowTime(at, new Date(2026, 11, 8, 9, 0));
   `, loader: 'tsx', resolveDir: fileURLToPath(new URL('../apps/web/src', import.meta.url)) }, bundle: true, external: ['monaco-editor'], platform: 'node', format: 'cjs', jsx: 'automatic', outfile,
     // FileIcon reads its icons with Vite's import.meta.glob and toast.ts listens on the document when it loads; neither is needed to draw these.
@@ -133,14 +132,13 @@ test('the plan record, the switches and the model picker render', async t => {
   assert.match(out.off, /aria-pressed="false"[^>]*>자동 계획</);
   assert.match(out.off, />계획서 전달</);
   assert.match(out.on, /aria-pressed="true"[^>]*>자동 계획</);
-  assert.match(out.on, /aria-pressed="true"[^>]*>전달: Cursor /);
+  assert.match(out.on, /aria-pressed="true"[^>]*>전달: Codex /);
   assert.match(out.modal, /전달 끄기/);
   assert.doesNotMatch(out.fresh, /전달 끄기/);
   assert.match(out.fresh, /disabled=""[^>]*>저장</);
   assert.match(out.modal, /aria-pressed="true"[^>]*>(?:<[^>]*>)*Claude/);
   assert.match(out.label, /^Codex /);
   assert.match(out.modal, /전달할 Effort/);
-  assert.doesNotMatch(out.cursorModal, /전달할 Effort/);
   assert.match(out.withEffort, /^Codex .* \(높음\)$/);
   assert.deepEqual([...out.claudeFallback].sort(), ['claude-fable-5-2', 'haiku', 'opus', 'sonnet']);
   // every model the Provider lists, not only the main ones, in the chat's colors
@@ -150,11 +148,11 @@ test('the plan record, the switches and the model picker render', async t => {
   assert.deepEqual(out.codexEfforts, ['low', 'high', 'xhigh']);
   assert.deepEqual(out.plainEfforts, ['low', 'medium', 'high', 'xhigh', 'max']);
   assert.deepEqual(out.narrowed, ['low', 'high']);
-  assert.deepEqual(out.cursorEfforts, []);
+  assert.deepEqual(out.grokEfforts, []);
   assert.equal(out.kept, 'xhigh');
   assert.equal(out.moved, 'low');
   assert.equal(out.cleared, '');
-  assert.equal(out.cursorFit, '');
+  assert.equal(out.grokFit, '');
   assert.doesNotMatch(out.today, /월/);
   assert.match(out.another, /12월 6일/);
 });

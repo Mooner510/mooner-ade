@@ -7,8 +7,7 @@ const ANSI = /\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[()]
 const BANNER = /OpenAI Codex|Claude\s*Code\s*v?\d|\bClaude (?:Max|Pro|Team|Enterprise|API)\b|bypass permissions on|accept edits on|plan mode on|shift\+tab to cycle/gi;
 
 // ✳ is the glyph only Claude Code puts in front of its (task) title; braille spinners are shared with other CLIs.
-const titleAgent = title => /^\s*✳/.test(title) || /^\s*(?:[✳⠀-⣿]\s*)?claude(?: code)?\b/i.test(title) ? 'claude' : /^\s*(?:[✳⠀-⣿]\s*)?(?:OpenAI\s+)?codex\b/i.test(title) ? 'codex'
-  : /^\s*(?:[✳⠀-⣿]\s*)?cursor[- ]agent\b/i.test(title) ? 'cursor' : undefined;
+const titleAgent = title => /^\s*✳/.test(title) || /^\s*(?:[✳⠀-⣿]\s*)?claude(?: code)?\b/i.test(title) ? 'claude' : /^\s*(?:[✳⠀-⣿]\s*)?(?:OpenAI\s+)?codex\b/i.test(title) ? 'codex' : undefined;
 
 export function createRemoteAgent() {
   let agent = null, pending = '';

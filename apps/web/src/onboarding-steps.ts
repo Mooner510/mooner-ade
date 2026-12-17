@@ -4,10 +4,10 @@
 // Pane layouts use the real tree helpers from api.ts.
 import { beside, findLeaf, leafList, mapLeaf, remove, split, type Leaf, type Pane } from './api';
 
-export type Agent = 'claude' | 'codex' | 'cursor';
+export type Agent = 'claude' | 'codex';
 export type TourTab = { id: string; label: string; pane: Pane | null }; // null: the "새 탭" launcher page
 export type TourProject = { id: string; name: string; root: string; tabs: TourTab[]; active: string };
-// The scripted agent (`Tour.claude`, whichever CLI was launched first: Claude Code, Codex or Cursor CLI).
+// The scripted agent (`Tour.claude`, whichever CLI was launched first: Claude Code or Codex).
 // idle → working (after a request) → done; asking = waiting on a yes/no question. `asked` makes the question happen once.
 export type Claude = { leaf: string; state: 'idle' | 'working' | 'done' | 'asking'; queue: string[]; asked: boolean; at: number };
 export type Tour = {
@@ -33,13 +33,13 @@ export type Step = { id: string; title: string; body: string[]; tasks: Task[]; t
 const c = { dim: '\x1b[2m', bold: '\x1b[1m', red: '\x1b[31m', green: '\x1b[32m', cyan: '\x1b[36m', orange: '\x1b[38;5;173m', yellow: '\x1b[33m', off: '\x1b[0m' };
 export const shellPrompt = `${c.cyan}~/my-app${c.off} ${c.green}$${c.off} `;
 // The terminal expands these markers to its own width (Tutorial.tsx TourTerminal): Claude Code's rules around its input box and the dashed lines of
-// its permission dialog, Cursor's coloured composer panel (BG is that colour, chosen by the terminal's theme), and a right-aligned part of a row.
+// its permission dialog, a coloured composer panel (BG is that colour, chosen by the terminal's theme; no scripted CLI uses it now), and a right-aligned part of a row.
 export const RULE = '\0rule', DASH = '\0dash', PANEL = '\0panel', BG = '\0bg', RIGHT = '\0>';
 // The live area under the transcript, redrawn in place: `pre` rows above the cursor's prompt row, `post` rows below it. `fill` paints the prompt row
 // with BG, `edge` is [text, width] right-aligned on it, `placeholder` shows (dim) while nothing is typed.
 export type Dock = { pre: string[]; prompt: string; post: string[]; fill?: boolean; edge?: [string, number]; placeholder?: string };
 // Each CLI's own look, copied from the real ones: its start screen, how a request and a reply read, the busy lines, the input and the permission question.
-// Claude Code (v2), Codex (openai/codex tui snapshots) and Cursor Agent (v2026 captures) were checked against their real output.
+// Claude Code (v2) and Codex (openai/codex tui snapshots) were checked against their real output.
 type Look = { banner: string[]; say(text: string): string[]; reply(text: string): string; busy: string[]; top: string[]; prompt: string; fill?: boolean; edge?: [string, number];
   placeholder?: string; foot: string[]; ask: string[]; choice: string; choices: string[]; edited: string[] };
 const diff = ['1 -const port = 3000;', '1 +const port = Number(process.env.PORT ?? 3000);'].map((line, index) => `${c.dim}${line.slice(0, 1)}${c.off} ${index ? c.green : c.red}${line.slice(2)}${c.off}`);
@@ -58,26 +58,16 @@ const looks: Record<Agent, Look> = {
     foot: ['', `${c.dim}  ? for shortcuts${RIGHT}100% context left${c.off}`],
     ask: [`${c.bold}•${c.off} Proposed Change src/server.ts ${c.green}(+1${c.off} ${c.red}-1)${c.off}`, ...diff.map(line => `    ${line}`), '', `  ${c.bold}Would you like to make the following edits?${c.off}`, '', `  ${c.dim}Destination:${c.off} ~/my-app/src/server.ts`, ''],
     choice: `${c.cyan}› 1. Yes, proceed ${c.dim}(y)${c.off}`, choices: [`  2. Yes, and don't ask again for these files ${c.dim}(a)${c.off}`, `  3. No, and tell Codex what to do differently ${c.dim}(esc)${c.off}`, '', `${c.dim}  Press enter to confirm or esc to cancel${c.off}`],
-    edited: [`${c.dim}•${c.off} Edited src/server.ts ${c.green}(+1${c.off} ${c.red}-1)${c.off}`, ...diff.map(line => `    ${line}`), ''] },
-  // Cursor Agent: borderless. A coloured panel (BG) is both the input (`→` and a placeholder) and the echo of a sent request; the busy lines, the model and mode, then folder and branch.
-  cursor: { banner: ['', `  ${c.bold}Cursor Agent${c.off}`, `  ${c.dim}Hit shift+tab to enable Plan Mode for large or complex changes.${c.off}`, '', ''],
-    say: text => ['', PANEL, ` ${BG} ${text}\x1b[K${c.off}`, PANEL, ''], reply: text => `  ${text}`, busy: [`  ⠠⠛ Composing  ${c.dim}23 tokens${c.off}`, `    ${c.dim}Tip: Use /auto-run to skip all approvals.${c.off}`, ''], top: [PANEL],
-    prompt: ` ${BG} ${c.dim}→ \x1b[22m`, fill: true, edge: [`${c.dim}ctrl+c to stop\x1b[22m`, 14], placeholder: 'Plan, search, build anything',
-    foot: [PANEL, '', `  ${c.dim}Composer 2.5 Fast${RIGHT}${c.off}\x1b[35mAsk Every Time${c.off}`, `  ${c.dim}~/my-app · main${c.off}`],
-    ask: ['', `  ${c.bold}Edited${c.off} src/server.ts ${c.green}+1${c.off} ${c.red}-1${c.off}`, ...diff.map(line => `    ${line}`), '', '  $ npm test', '', `  ${c.dim}Not in allowlist: npm test${c.off}`, '  Run this command?'],
-    choice: `  ${c.bold}→${c.off} Run (once) ${c.dim}(y)${c.off}`, choices: [`    Add Shell(npm) to allowlist? ${c.dim}(tab)${c.off}`, `    Run Everything ${c.dim}(shift+tab)${c.off}`, `    Skip ${c.dim}(esc or n)${c.off}`],
-    edited: ['', `  $ npm test ${c.dim}2s${c.off}`, ''] }
+    edited: [`${c.dim}•${c.off} Edited src/server.ts ${c.green}(+1${c.off} ${c.red}-1)${c.off}`, ...diff.map(line => `    ${line}`), ''] }
 };
 const banner = Object.fromEntries(Object.entries(looks).map(([agent, look]) => [agent, look.banner])) as Record<Agent, string[]>;
 export const agentDock = (tour: Tour, leaf: string): Dock => {
   const agent = tour.agents[leaf]; if (!agent) return { pre: [], prompt: shellPrompt, post: [] };
   const look = looks[agent], state = tour.claude?.leaf === leaf ? tour.claude.state : 'idle';
   if (state === 'asking') return { pre: [], prompt: look.choice, post: look.choices };
-  // Cursor's placeholder changes once a request was sent: the banner is all there was before it.
-  const placeholder = agent === 'cursor' && (tour.lines[leaf]?.length ?? 0) > look.banner.length ? 'Add a follow-up' : look.placeholder;
-  return { pre: [...(state === 'working' ? look.busy : []), ...look.top], prompt: look.prompt, post: look.foot, fill: look.fill, placeholder, edge: state === 'working' ? look.edge : undefined };
+  return { pre: [...(state === 'working' ? look.busy : []), ...look.top], prompt: look.prompt, post: look.foot, fill: look.fill, placeholder: look.placeholder, edge: state === 'working' ? look.edge : undefined };
 };
-export const agentLabels: Record<Agent, string> = { claude: 'Claude Code', codex: 'Codex', cursor: 'Cursor CLI' };
+export const agentLabels: Record<Agent, string> = { claude: 'Claude Code', codex: 'Codex' };
 // Only what the tutorial itself created may be closed; the starting tabs and the Claude terminal are needed by later steps.
 export const closable = (tour: Tour, id: string) => /^[tl]\d+$/.test(id) && id !== tour.claude?.leaf && !leafList(tour.projects.flatMap(p => p.tabs).find(item => item.id === id)?.pane ?? null).some(leaf => leaf.id === tour.claude?.leaf);
 
@@ -132,7 +122,7 @@ export const steps = (keys: (binding: string) => string): Step[] => [
 // Typing loosely is fine: a request or follow-up can be left empty (an example is sent), any answer approves, and a command typed with the Korean
 // 2-set layout still on (치며ㅇㄷ) reads as the Latin keys pressed (claude).
 const sampleRequest = '포트를 환경 변수로 바꿔 줘', sampleFollowUp = '테스트도 추가해 줘';
-export const agentCommand = (command: string): Agent | '' => /^claude( code)?$/.test(command) ? 'claude' : command === 'codex' ? 'codex' : /^cursor(-agent)?$/.test(command) ? 'cursor' : '';
+export const agentCommand = (command: string): Agent | '' => /^claude( code)?$/.test(command) ? 'claude' : command === 'codex' ? 'codex' : '';
 const initials = 'rRseEfaqQtTdwWczxvg', medials = 'k o i O j p u P h hk ho hl y n nj np nl b m ml l'.split(' ');
 const finals = ' r R rt s sw sg e f fr fa fq ft fx fv fg a q qt t T d w c z x v g'.split(' ');
 const jamo = 'r R rt s sw sg e E f fr fa fq ft fx fv fg a q Q qt t T d w W c z x v g'.split(' ').concat(medials); // ㄱ (U+3131) … ㅣ (U+3163)

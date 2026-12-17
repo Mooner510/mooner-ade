@@ -1,6 +1,6 @@
 import { createPortal } from 'react-dom';
 import { createContext, memo, useCallback, useContext, useDeferredValue, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode, type TouchEvent as ReactTouchEvent } from 'react';
-import { api, basename, type Leaf } from './api';
+import { api, basename, isRetiredAgent, type Leaf } from './api';
 import { SuggestCard } from './orchestration/SuggestCard';
 import { DiffView, usageHue, type DiffLayoutChoice, type McpTrust, type Settings } from './Editor';
 import { addTrust } from './mcp-trust';
@@ -40,7 +40,7 @@ import { ShellCard } from './ShellCard';
 import { isShellDraft, parseShellInput, shellBang, shownDraft } from './chat-shell';
 import { FileIcon } from './FileIcon';
 import { caretEdges } from './caret-lines';
-import { modeIcons as MODE_ICONS, type BlockedAction, agentsOf, keepAgents, isAgentTool, planSections, type AgentStatus, type SubAgent, autoDenial, chatKey, processGroups, toolRuns, isStub, prependPage, type ProcessGroup, type ToolRun, ro, withSettingChange, hasStarted, pickGreeting, comboOf, showCombo, compact, contextEnds, contextGauge, contextPendingText, contextPercent, contextReported, contextWindow, cursorSettingName, effortLabel, effortLevel, effortStyle, efforts, emptyView, enqueueSendNow, fromReplay, cursorModelGroups, displayCost, displayModel, isChatSlashCommand, isCursorEffort, isCursorMax, isCursorSwitch, lastIndexWhere, maxOffValue, maxOnValue, maxSelected, modelProvider, modelAppearance, modelQuickDefaults, modelQuickRows, modelRows, modelValue, parseChatSlashCommand, permissionLabel, permissionModeColor, reduce, shortModel, dollars, duration, briefDuration,toolLabel, toolSummary, toolInputFields, awaitingTools, webSearchResult, lineChanges, relativePath, mcpTool, artifactsOf, turnAllowsMessageActions, turnDoneParts, turnTokenRows, type TurnDone, type Tokens, type Approval, type AssistantItem, type ToolResultValue, type Block, type CatalogModel, type ChatState, type ChatView, type Item, type SettingsChange, type Tone, type UsageSnap, planFile, planVerdict, approvalAgents, isHandoffWait, shownModes, planApprovals, baseCatalog, type PlanHandoff } from './chat-model';
+import { modeIcons as MODE_ICONS, type BlockedAction, agentsOf, keepAgents, isAgentTool, planSections, type AgentStatus, type SubAgent, autoDenial, chatKey, processGroups, toolRuns, isStub, prependPage, type ProcessGroup, type ToolRun, ro, withSettingChange, hasStarted, pickGreeting, comboOf, showCombo, compact, contextEnds, contextGauge, contextPendingText, contextPercent, contextReported, contextWindow, acpSettingName, effortLabel, effortLevel, effortStyle, efforts, emptyView, enqueueSendNow, fromReplay, acpModelGroups, displayCost, displayModel, isChatSlashCommand, isAcpEffort, isAcpMax, isAcpSwitch, lastIndexWhere, maxOffValue, maxOnValue, maxSelected, modelProvider, modelAppearance, modelQuickDefaults, modelQuickRows, modelRows, modelValue, parseChatSlashCommand, permissionLabel, permissionModeColor, reduce, shortModel, dollars, duration, briefDuration,toolLabel, toolSummary, toolInputFields, awaitingTools, webSearchResult, lineChanges, relativePath, mcpTool, artifactsOf, turnAllowsMessageActions, turnDoneParts, turnTokenRows, type TurnDone, type Tokens, type Approval, type AssistantItem, type ToolResultValue, type Block, type CatalogModel, type ChatState, type ChatView, type Item, type SettingsChange, type Tone, type UsageSnap, planFile, planVerdict, approvalAgents, isHandoffWait, shownModes, planApprovals, baseCatalog, type PlanHandoff } from './chat-model';
 import { dropOptimistic, mergeOptimistic, optimisticKeys, optimisticPatch, optimisticSettled, withOptimistic, type Optimistic } from './chat-optimistic';
 import { copyText, toastAttached } from './toast';
 import { MAX_CHAT_IMAGES, REMOTE_IMAGE_BYTES, prepareChatImage, chatThumbnail } from './image-fit';
@@ -73,6 +73,7 @@ import { composerPlaceholder, HINTS, heldSteerLabel, idleCompactOffer, sendQueue
 import { toast } from './toast';
 import type { MutableRefObject } from 'react';
 import type { ChatAgent } from './api';
+import './chat-retired.css';
 import { ArtifactLink, ExternalLink } from './ExternalLink';
 
 // What the workspace gives a chat pane. `subscribe` delivers this chat's websocket messages (`chat/event`, `chat/state`) and
@@ -97,6 +98,8 @@ export type ChatCtx = {
   importCliChat(sessionId: string, from?: string, agent?: ChatAgent): Promise<void>;
   // Start screen only: replace this pane with an empty chat of another provider (forget = drop the stored empty chat).
   switchAgent(id: string, agent: ChatAgent, forget: boolean): Promise<boolean>;
+  // A new chat of another provider beside this pane (the notice of a chat whose provider is no longer supported).
+  newChat(anchorId: string, agent: ChatAgent): void;
   onSettingsChange(settings: Settings): void;
 };
 // `embed`: the pane is part of another screen instead of a tab (the orchestration mode, docs/ORCHESTRATOR.md). 'orchestrator': the user talks to the
@@ -118,7 +121,7 @@ export function AttachmentStrip({ images, onOpen, onRemove }: { images: Pick<Att
 }
 type CommandInfo = { name: string; description: string; hint?: string };
 
-const PROVIDER_LABELS = { claude: 'Claude', codex: 'Codex', cursor: 'Cursor', grok: 'Grok Build' } as const;
+const PROVIDER_LABELS = { claude: 'Claude', codex: 'Codex', grok: 'Grok Build' } as const;
 const MODES = ['default', 'acceptEdits', 'plan', 'auto', 'bypassPermissions'];
 // An orchestrator runs only in the automatic mode or Bypass (the server enforces it too, chat.js ORCHESTRATOR_MODES).
 const ORCHESTRATOR_MODES = ['auto', 'bypassPermissions'];
@@ -129,12 +132,6 @@ const sandboxOptions = [
   { value: 'workspace-write', label: '샌드박스: 작업 폴더 쓰기', icon: 'edit_note', color: 'var(--sandbox-workspace)', hint: '작업 폴더와 추가 폴더에만 쓰고 네트워크는 막습니다' },
   { value: 'workspace-write+network', label: '샌드박스: 작업 폴더 쓰기 + 네트워크', icon: 'public', color: 'var(--sandbox-network)', hint: '작업 폴더에만 쓰되 네트워크는 허용합니다' },
   { value: 'danger-full-access', label: '샌드박스: 전체 접근', icon: 'warning', color: 'var(--sandbox-full)', hint: '샌드박스 없이 모든 파일과 네트워크에 접근합니다' }
-];
-// Cursor's sandbox is its own switch (`--sandbox`): "follow" leaves it to Cursor's own settings. Changing it restarts the idle process.
-const cursorSandboxOptions = [
-  { value: 'follow', label: '샌드박스: 기본', icon: 'security', hint: 'Cursor 자체 설정(~/.cursor/cli-config.json)을 그대로 따릅니다' },
-  { value: 'enabled', label: '샌드박스: 켜짐', icon: 'security', color: 'var(--sandbox-workspace)', hint: '명령을 샌드박스 안에서 실행합니다' },
-  { value: 'disabled', label: '샌드박스: 꺼짐', icon: 'warning', color: 'var(--sandbox-full)', hint: '샌드박스 없이 실행합니다' }
 ];
 const sandboxKey = (sandbox?: string | null, network?: boolean) => !sandbox ? 'follow' : sandbox === 'workspace-write' && network ? 'workspace-write+network' : sandbox;
 const sandboxFromKey = (key: string): [string | null, boolean] => key === 'follow' ? [null, false] : key === 'workspace-write+network' ? ['workspace-write', true] : [key, false];
@@ -164,7 +161,7 @@ type ResumeEntry = { key: string; title: string; createdAt: number; open: boolea
 const when = (time: number) => new Date(time).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
 const sizeOf = (bytes: number) => bytes < 1024 * 1024 ? `${Math.max(1, Math.round(bytes / 1024))} KB` : `${(bytes / 1024 / 1024).toFixed(1)} MB`;
 // "이전 대화 불러오기": one list, newest created first. The order is fixed (opening or using a chat does not move it); a chat open in another tab is marked.
-// ADE's saved chats, Claude's plain CLI transcripts, and this project's Cursor CLI sessions.
+// ADE's saved chats and Claude's plain CLI transcripts.
 // A CLI conversation that already became a chat is listed once. Codex history is usage-only and is not listed.
 function ResumeModal({ agent, exclude, call, isOpen, onPick, onClose }: { agent: ChatAgent; exclude: string; call: ChatCtx['call']; isOpen(id: string): boolean; onPick(choice: ResumeChoice): void; onClose(): void }) {
   const search = useRef<HTMLInputElement>(null), [query, setQuery] = useState('');
@@ -174,7 +171,7 @@ function ResumeModal({ agent, exclude, call, isOpen, onPick, onClose }: { agent:
     let live = true;
     setSaved(null); setCli(null); setFailed(null);
     void call<SavedChat[]>('chat/sessions', { agent, exclude }).then(value => { if (live) setSaved(value); }, error => { if (live) { setSaved([]); setFailed(String(error?.message ?? error)); } });
-    const cliAction = agent === 'claude' ? 'chat/cli-sessions' : agent === 'cursor' ? 'chat/cursor-sessions' : '';
+    const cliAction = agent === 'claude' ? 'chat/cli-sessions' : '';
     void (cliAction ? call<CliChat[]>(cliAction, {}) : Promise.resolve<CliChat[]>([])).then(value => { if (live) setCli(value); }, error => { if (live) { setCli([]); setFailed(String(error?.message ?? error)); } });
     return () => { live = false; };
   }, [call, agent, exclude]);
@@ -221,7 +218,7 @@ function ModelsModal({ current, agent, fallback, aliases, settings, onSettingsCh
     const next = on ? [...list, value] : list.filter(item => item !== value);
     onSettingsChange({ ...settings, chatModelPins: { ...settings.chatModelPins, [agent]: [...new Set(next)] } });
   };
-  const groups = isAcpAgent(agent) ? cursorModelGroups(rows, party, query) : [{ provider: '', models: rows.filter(row => `${row.label} ${row.id}`.toLowerCase().includes(query.trim().toLowerCase())) }];
+  const groups = isAcpAgent(agent) ? acpModelGroups(rows, party, query) : [{ provider: '', models: rows.filter(row => `${row.label} ${row.id}`.toLowerCase().includes(query.trim().toLowerCase())) }];
   const count = groups.reduce((sum, group) => sum + group.models.length, 0);
   useEffect(() => { list.current?.querySelector('[aria-selected=true]')?.scrollIntoView({ block: 'nearest' }); }, [catalog, party]);
   return <Modal className="models-modal" labelledBy="models-title" onClose={onClose}>
@@ -1024,7 +1021,7 @@ function PlanActions({ modes, choices = true, handoff, onAnswer, onBack, keys, r
   // Like Claude Code: two ways to approve, differing only in the permission mode the run continues in. Auto (the CLI decides) is the default
   // choice; "edits allowed" lets file edits through and still asks for commands. Without auto mode the edit choice becomes the primary one.
   const { auto, edits } = planApprovals(modes);
-  // Cursor's plan has no permission mode to pick. A revision is the next user message, not a mode choice.
+  // An ACP agent's plan has no permission mode to pick. A revision is the next user message, not a mode choice.
   if (!choices) return <footer className="plan-actions">
     {onBack && <button type="button" className="plan-back" onClick={onBack}>돌아가기</button>}
     <button type="button" className="secondary plan-back" onClick={() => setRevising(true)} title="계획을 반려하고, 적은 내용을 다음 메시지로 보냅니다.">수정 요청…<CardKey label={keys?.more} /></button>
@@ -1094,7 +1091,7 @@ function PlanCard({ plan, modes, choices, handoff, onAnswer, keys, order, onInte
 }
 
 // explain: the agent reads a reason with a refusal (Claude), so "다르게 하기…" can turn the request down and say what to do instead, like the
-// terminal's "No, and tell Claude what to do differently". Codex and Cursor take only allow/decline.
+// terminal's "No, and tell Claude what to do differently". Codex and Grok Build take only allow/decline.
 // A Write preview's header names the file once (relative to the chat folder), whether it is new or replaces one, and its length.
 const writeLabel = (file: string, content: string, exists?: boolean) => {
   const lines = content ? content.replace(/\n+$/, '').split('\n').length : 0;
@@ -1137,10 +1134,10 @@ export function ApprovalCard({ approval, modes, settings, claude, autoMode, hand
   // The menu next to 허용 (which allows this request only): this chat keeps allowing the tool (Claude; the other agents' own session allow), or an MCP tool / server is trusted for good in the settings.
   const trustAnd = (entry: McpTrust) => { setMenu(null); trust?.(entry); onAnswer(true, false); };
   if (approval.questions?.length) return <QuestionCard questions={approval.questions} title={approval.tool === 'AskUserQuestion' ? '질문' : approval.tool} onAnswer={onAnswer} onInterrupt={onInterrupt} keys={keys} order={order} />;
-  // Claude's ExitPlanMode and Cursor's create_plan ('계획 승인') read the same; only Claude picks the mode it continues in.
+  // Claude's ExitPlanMode and the ACP create_plan ('계획 승인') read the same; only Claude picks the mode it continues in.
   if ((approval.tool === 'ExitPlanMode' || approval.tool === '계획 승인') && typeof approval.input?.plan === 'string') return <PlanCard plan={approval.input.plan} modes={modes} choices={approval.tool === 'ExitPlanMode'} handoff={handoff} onAnswer={onAnswer} keys={keys} order={order} onInterrupt={onInterrupt} />;
   const cwd = useContext(CwdContext), input = approval.input ?? {}, canAlways = approval.suggestions.length > 0, hasMenu = claude || canAlways || (!!approval.mcp && !!trust), summary = toolSummary(approval.tool, input, cwd), filePath = String(input.file_path ?? '');
-  // Cursor names a shell request by the whole command ("`…`"): the header keeps one line of it, and the body shows all of it.
+  // An ACP agent names a shell request by the whole command ("`…`"): the header keeps one line of it, and the body shows all of it.
   const longTitle = !SHELLS[approval.tool] && (approval.tool.length > 60 || approval.tool.includes('\n'));
   const written = approval.tool === 'Write' && typeof input.content === 'string' ? input.content : null;
   // The same diff view as the Edit tool card (only what changes, coloured), not the whole old text as removed and the new as added.
@@ -1235,7 +1232,7 @@ function onlyTranscriptText(message: any) {
 }
 
 export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom, onSplit, embed, dockTop, orchDock }: Props) {
-  const id = leaf.id, cwd = leaf.cwd || ctx.root, agent = leaf.agent ?? 'claude', agentLabel = agent === 'claude' ? 'Claude Code' : agent === 'codex' ? 'Codex' : agent === 'grok' ? 'Grok Build' : 'Cursor Agent';
+  const id = leaf.id, cwd = leaf.cwd || ctx.root, agent = (leaf.agent ?? 'claude') as ChatAgent /* a retired chat (Cursor) is read only: its agent is only ever sent back to the server as stored */, retired = isRetiredAgent(leaf.agent), agentLabel = agent === 'claude' ? 'Claude Code' : agent === 'codex' ? 'Codex' : agent === 'grok' ? 'Grok Build' : 'Cursor (지원 종료)';
   type AgentModels = { models: Record<string, string>; catalog: CatalogModel[] };
   // A remote device starts from the lists it kept (transport.ts cachedCall); kept per chat, as the chat's account decides what the list holds.
   const modelsKey = { projectId: ctx.projectId, agent, id }; // a chat's own account decides the list (Mythos only where the account has it), so the kept answer is per chat
@@ -1386,8 +1383,8 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
   // the turn running, until the server's own state and message take over.
   const lastItem = view.items[view.items.length - 1], sending = lastItem?.kind === 'user' && Boolean(lastItem.pending);
   const shownState = withOptimistic(view.state, optimistic), state = sending && shownState.status === 'idle' ? { ...shownState, status: 'working' as const } : shownState, caps = state.capabilities, offered = caps?.permissionModes ?? (isAcpAgent(agent) ? ['default', 'ask', 'plan'] : MODES), modes = embed === 'orchestrator' ? offered.filter(mode => ORCHESTRATOR_MODES.includes(mode)) : shownModes(offered, agent, ctx.settings.chatModesOff?.[agent], state.permissionMode, agent === 'claude' ? ctx.settings.claudeSimpleModes : agent === 'codex' ? ctx.settings.codexSimpleModes : false), effortOptions = caps?.efforts?.length ? caps.efforts : agent === 'claude' ? efforts : caps?.efforts ?? [],
-    cursorOptions = isAcpAgent(agent) ? (caps?.configOptions ?? []).filter(option => option.id !== 'model' && option.id !== 'mode' && option.category !== 'model' && option.category !== 'mode') : [],
-    maxOption = cursorOptions.find(option => isCursorMax(option) && option.options.length >= 2), contextOption = cursorOptions.find(option => option.id === 'context'), maxContext = !maxOption && contextOption ? contextEnds(contextOption) : null,
+    acpOptions = isAcpAgent(agent) ? (caps?.configOptions ?? []).filter(option => option.id !== 'model' && option.id !== 'mode' && option.category !== 'model' && option.category !== 'mode') : [],
+    maxOption = acpOptions.find(option => isAcpMax(option) && option.options.length >= 2), contextOption = acpOptions.find(option => option.id === 'context'), maxContext = !maxOption && contextOption ? contextEnds(contextOption) : null,
     setOption = (configId: string, value: string) => void setChat({ id, configOption: { configId, value } }).catch(ctx.fail),
     aliases = agentModels.models, catalog = caps?.catalog.length ? caps.catalog : agentModels.catalog.length ? agentModels.catalog : agent === 'claude' ? baseCatalog(agentModels.models) : [],
     selectedModel = state.model || aliases[''] || null,
@@ -1396,8 +1393,9 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
     resolvedModelValue = (() => { const pick = (model: string | null) => { const value = modelValue(model, aliases); return value && modelChoices.some(option => option.value === value) ? value : ''; };
       return pick(selectedModel) || pick(aliases[''] ?? null) || modelChoices.find(option => option.value !== MORE_MODELS)?.value || ''; })(),
     busy = state.status === 'working' || state.status === 'attention',
-    // Cursor ACP has no in-turn steer: a second session/prompt cancels the running turn. Enter does that and sends at once; Tab still waits.
-    foldIn = caps?.steer !== false && !isAcpAgent(agent) && !(agent === 'codex' && view.compacting);
+    // Grok Build folds a line into the running turn (interject), but only text: with a picture attached Enter stops the turn and sends it at once. Tab still waits.
+    // While /compact runs Codex takes nothing into the turn, so Enter is a steer there too (as in Claude Code): the server holds it and sends it when the compaction ends.
+    foldIn = view.compacting && agent === 'codex' || caps?.steer !== false && (!isAcpAgent(agent) || !images.length);
 
   // Set while a provider switch is under way (close, re-render, the new agent's open); the buttons stay locked so quick clicks cannot interleave sessions.
   const [providerSwap, setProviderSwap] = useState(false);
@@ -1477,7 +1475,7 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
   // start a `claude -p` probe and then raced the second, named answer. Keyed by content: `state.slashCommands` is a fresh array on every state message.
   const slashKey = state.slashCommands.join('\n');
   useEffect(() => {
-    if (!view.ready) return;
+    if (!view.ready || retired) return;
     let alive = true, full = false;
     const input = { projectId: ctxRef.current.projectId, agent, ...(leaf.cwd ? { path: leaf.cwd } : {}) };
     // A remote device holding this list gets `unchanged` back (transport.ts cachedCall).
@@ -1490,7 +1488,7 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
   // The pane handing focus to the input is not the user choosing it: the composer stays folded until they click, type or tab into it.
   const autoFocus = useRef(false);
   useEffect(() => { if (focused && visible) { autoFocus.current = true; box.current?.focus({ preventScroll: true }); autoFocus.current = false; } }, [focused, visible]);
-  // Cursor's process takes several seconds to start. Warm it as soon as the pane is on screen, not only once it has focus.
+  // Grok's process takes several seconds to start. Warm it as soon as the pane is on screen, not only once it has focus.
   useEffect(() => { if (isAcpAgent(agent) && view.ready && visible) void ctxRef.current.call('chat/warm', { id }).catch(() => {}); }, [agent, id, view.ready, visible]);
   const [recovering, setRecovering] = useState(false);
   // Cursor changes are applied through its ACP session while it answers too, so nothing is locked: the choice shows at once (`optimistic`) and is taken
@@ -1563,7 +1561,7 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
   // One-time pointers at the header buttons: the CLI switch whenever the chat is idle, the stats once a request was answered here.
   // Before those, the composer's keys, each right after the user did by mouse what the key does (`picked`, set once the change went through):
   // gone again when a message is sent, and never shown once the key itself was used.
-  // 자동 계획 / 계획서 전달 (PlanFlow.tsx): only where a plan has an approval to decide (Claude, Cursor), never in an orchestrator's chat.
+  // 자동 계획 / 계획서 전달 (PlanFlow.tsx): only where a plan has an approval to decide (Claude), never in an orchestrator's chat.
   const planFlowOn = state.permissionMode === 'plan' && caps?.planFlow !== false && agent !== 'codex' && !embed;
   // What the pointers wait for: a message sent in Plan mode, a model picked in Plan mode, a mode picked. Each is gone again when the next message is sent.
   const [handoffOpen, setHandoffOpen] = useState(false), [planSent, setPlanSent] = useState(false), [planModelPicked, setPlanModelPicked] = useState(false), [modePicked, setModePicked] = useState(false);
@@ -1578,7 +1576,7 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
   ], noKeyboard()) : []);
   const pickedBy = (name: string) => (done: unknown) => { if (done !== false && hasStarted(viewRef.current.items)) setPicked(name); }; // an empty chat gets no tip about the key either, as it gets no 변경 line
   const hintSeen = (name: string) => { if (!ctx.settings.hintsSeen.includes(name)) ctx.onSettingsChange({ ...ctx.settings, hintsSeen: [...ctx.settings.hintsSeen, name] }); };
-  const canLoadModels = agent !== 'codex' || (view.ready && view.state.agent === agent);
+  const canLoadModels = !retired && (agent !== 'codex' || (view.ready && view.state.agent === agent));
   // Asked again each time the model picker opens; the same object comes back while the lists did not change (no new render).
   const loadModels = useCallback(() => cachedCall<AgentModels>('chat/models', { projectId: ctx.projectId, agent, id }, { projectId: ctx.projectId, agent, id }), [agent, id, ctx.projectId]);
   const refreshModels = () => { if (canLoadModels) void loadModels().then(setAgentModels, () => {}); };
@@ -2170,7 +2168,7 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
     return true;
   }
   // Enter while Claude or Codex works steers the running turn (sent now, folded into it); Tab is the follow-up (held until the turn ends). `/…` lines never steer.
-  // Cursor cannot fold a line into the running turn, so Enter stops that turn and sends the line as the next one. Tab still waits.
+  // Grok Build cannot fold a picture into the running turn, so Enter then stops that turn and sends the line as the next one. Tab still waits.
   async function submit(mode: 'steer' | 'queue' = 'steer') {
     if (pasteUploads.current.pending || ctxRef.current.isWorktreeMerging?.(id)) return;
     const typed = text.trim();
@@ -2344,7 +2342,7 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
   const hiddenRef = useRef(0); hiddenRef.current = hiddenTurns;
   // Subagents (Claude's Agent calls). Their steps leave the thread for their own card, tracker row and drawer.
   const agentsSeen = useRef<SubAgent[]>([]);
-  // Subagents: Claude's Agent calls, and Cursor's Task calls (only drawn once the protocol reports them).
+  // Subagents: Claude's Agent calls, and the ACP Task calls (only drawn once the protocol reports them).
   const agentList = useMemo(() => agentsSeen.current = keepAgents(agentsSeen.current, agent === 'claude' || isAcpAgent(agent) ? agentsOf(shown, view.results, view.tasks, busy, state.liveTasks, state.effort, view.activeTaskCalls) : []), [agent, shown, view.results, view.tasks, busy, state.liveTasks, state.effort, view.activeTaskCalls]);
   const agentKey = agentList.map(item => item.id).join(' ');
   const agentIds = useMemo(() => new Set(agentKey ? agentKey.split(' ') : []), [agentKey]);
@@ -2472,7 +2470,7 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
   }, [busy, lastTurn, view.approvals.length, view.results, runningAgents, runningLabel]);
   const hiddenAgents = useHiddenAgents(ctx.settings.agentsOff);
   // The switcher lists the current provider plus every visible one; with nobody to switch to, it is not shown at all.
-  const providers = (['claude', 'codex', 'cursor', 'grok'] as const).filter(item => item === agent || !hiddenAgents.includes(item));
+  const providers = (['claude', 'codex', 'grok'] as const).filter(item => item === agent || !hiddenAgents.includes(item));
   const empty = view.ready && !shown.length && !busy;
   const startScreen = empty || providerSwap;
   const mergingWorktree = Boolean(ctx.isWorktreeMerging?.(id));
@@ -2483,23 +2481,23 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
     mergeRequest: ctx.worktreeMerge, dismissMergeRequest: ctx.dismissWorktreeMerge, startMerge: ctx.startWorktreeMerge
   });
   const turnError = lastTurn?.some(item => item.kind === 'error');
-  const otherCursorOptions = isAcpAgent(agent) ? cursorOptions.filter(option => !isCursorEffort(option)) : [];
-  // Cursor models can come with many options: from two on (besides model and Effort) they all live behind one settings button.
-  const forcePanel = otherCursorOptions.length >= 2;
+  const otherAcpOptions = isAcpAgent(agent) ? acpOptions.filter(option => !isAcpEffort(option)) : [];
+  // Models can come with many options: from two on (besides model and Effort) they all live behind one settings button.
+  const forcePanel = otherAcpOptions.length >= 2;
   const modeDd = <Dropdown labelOnlyTip locked={locked} label="권한 모드" className={`chat-mode${hint === 'keymode' || hint === 'modeedit' || hint === 'planauto' || hint === 'planhandoff' ? ' hint-anchor' : ''}`} value={state.permissionMode} options={modes.map(mode => ({ value: mode, label: permissionLabel(mode, agent), icon: MODE_ICONS[mode] ?? 'tune', color: permissionModeColor(mode) }))} onChange={mode => { void chooseMode(mode).then(pickedBy('keymode'), ctx.fail); if (agent === 'codex' && mode === 'auto' && busy) note('자동 승인은 진행 중인 응답이 끝난 뒤 다음 응답부터 적용됩니다. (Bypass는 바로 적용됩니다)'); }} />;
-  const sandboxDd = <>{agent === 'codex' && caps?.sandboxes?.length ? <Dropdown labelOnlyTip locked={locked} label="샌드박스" className="chat-mode chat-sandbox" value={sandboxKey(state.sandbox, state.network)} options={sandboxOptions} onChange={key => { const [sandbox, network] = sandboxFromKey(key); void setChat({ id, sandbox, network }).catch(ctx.fail); }} /> : null}{agent === 'cursor' && caps?.sandboxes?.length ? <Dropdown labelOnlyTip locked={locked} label="샌드박스" className="chat-mode chat-sandbox" value={state.sandbox ?? 'follow'} options={cursorSandboxOptions} onChange={key => { void setChat({ id, sandbox: key === 'follow' ? null : key }).catch(ctx.fail); }} /> : null}</>;
+  const sandboxDd = <>{agent === 'codex' && caps?.sandboxes?.length ? <Dropdown labelOnlyTip locked={locked} label="샌드박스" className="chat-mode chat-sandbox" value={sandboxKey(state.sandbox, state.network)} options={sandboxOptions} onChange={key => { const [sandbox, network] = sandboxFromKey(key); void setChat({ id, sandbox, network }).catch(ctx.fail); }} /> : null}</>;
   const planFlowCtl = planFlowOn ? <PlanFlowControls auto={state.autoPlan === true} target={state.planHandoff} locked={locked || undefined} onAuto={() => { void ctx.call('chat/plan-flow', { id, autoPlan: !state.autoPlan }).catch(ctx.fail); }} onTarget={() => setHandoffOpen(true)} /> : null;
   const bypassBtn = isAcpAgent(agent) && caps?.runEverything ? <button type="button" className="chat-switch run-everything" aria-pressed={state.runEverything === true} aria-label="Run Everything" disabled={Boolean(locked)} title={locked || '명령 실행 확인 생략'} onClick={() => { void setChat({ id, runEverything: !state.runEverything }).catch(ctx.fail); }}>Bypass</button> : null;
-  const noteItems = <>{agent === 'cursor' && state.restartPending && <span className="chat-foot-note locked" role="status">샌드박스: 다음 응답부터 적용</span>}{!empty && state.addDirs.length > 0 && <span className="chat-foot-note" title={state.addDirs.join('\n')}>폴더 +{state.addDirs.length}</span>}</>;
+  const noteItems = <>{!empty && state.addDirs.length > 0 && <span className="chat-foot-note" title={state.addDirs.join('\n')}>폴더 +{state.addDirs.length}</span>}</>;
   const effortCtl = <>{effortOptions.length > 0 && <span className="effort-wrap"><Dropdown labelOnlyTip locked={locked} label="Effort" className={`chat-effort effort-${effortLevel(state.effort) || 'medium'}${hint === 'keyeffort' ? ' hint-anchor' : ''}`} value={state.effort ?? (effortOptions.includes('medium') ? 'medium' : '')} placeholder="Effort" options={effortOptions.map(item => ({ value: item, label: effortLabel(item), ...effortStyle[effortLevel(item)] }))} onChange={effort => void chooseEffort(effort).then(pickedBy('keyeffort'), ctx.fail)} /><EffortSparks level={effortLevel(state.effort) || 'medium'} /></span>}</>;
-  const optionItems = <>{cursorOptions.filter(isCursorSwitch).map(option => <button type="button" key={option.id} className={`chat-switch${option.id === 'fast' ? ' fast' : ''}`} aria-pressed={option.currentValue === 'true'} disabled={Boolean(locked)} title={locked || undefined} onClick={() => setOption(option.id, option.currentValue === 'true' ? 'false' : 'true')}>{option.id === 'fast' ? 'Fast' : option.name}</button>)}{maxOption && <button type="button" className="chat-max" aria-pressed={maxSelected(maxOption)} disabled={Boolean(locked)} title={locked || '최대 컨텍스트'} onClick={() => setOption(maxOption.id, maxSelected(maxOption) ? maxOffValue(maxOption) : maxOnValue(maxOption))}>MAX</button>}{!maxOption && maxContext && <button type="button" className="chat-max" aria-pressed={contextOption?.currentValue === maxContext.on} disabled={Boolean(locked)} title={locked || '이 모델의 최대 컨텍스트'} onClick={() => setOption(contextOption!.id, contextOption?.currentValue === maxContext.on ? maxContext.off : maxContext.on)}>MAX</button>}{cursorOptions.filter(option => !isCursorSwitch(option) && !isCursorEffort(option) && !(maxOption && option.id === maxOption.id)).map(option => { const name = cursorSettingName(option); return <span key={option.id}><Dropdown locked={locked} label={name} className="chat-model-config" value={option.currentValue} placeholder={name} options={option.options.map(item => ({ value: item.value, label: `${name}: ${item.name}`, hint: item.description }))} onChange={value => setOption(option.id, value)} /></span>; })}</>;
-  const hasMore = forcePanel || Boolean(bypassBtn) || planFlowOn || (!empty && state.addDirs.length > 0) || (agent === 'cursor' && state.restartPending) || cursorOptions.some(option => isCursorSwitch(option) || (!isCursorEffort(option) && !(maxOption && option.id === maxOption.id))) || Boolean(maxOption || maxContext);
+  const optionItems = <>{acpOptions.filter(isAcpSwitch).map(option => <button type="button" key={option.id} className={`chat-switch${option.id === 'fast' ? ' fast' : ''}`} aria-pressed={option.currentValue === 'true'} disabled={Boolean(locked)} title={locked || undefined} onClick={() => setOption(option.id, option.currentValue === 'true' ? 'false' : 'true')}>{option.id === 'fast' ? 'Fast' : option.name}</button>)}{maxOption && <button type="button" className="chat-max" aria-pressed={maxSelected(maxOption)} disabled={Boolean(locked)} title={locked || '최대 컨텍스트'} onClick={() => setOption(maxOption.id, maxSelected(maxOption) ? maxOffValue(maxOption) : maxOnValue(maxOption))}>MAX</button>}{!maxOption && maxContext && <button type="button" className="chat-max" aria-pressed={contextOption?.currentValue === maxContext.on} disabled={Boolean(locked)} title={locked || '이 모델의 최대 컨텍스트'} onClick={() => setOption(contextOption!.id, contextOption?.currentValue === maxContext.on ? maxContext.off : maxContext.on)}>MAX</button>}{acpOptions.filter(option => !isAcpSwitch(option) && !isAcpEffort(option) && !(maxOption && option.id === maxOption.id)).map(option => { const name = acpSettingName(option); return <span key={option.id}><Dropdown locked={locked} label={name} className="chat-model-config" value={option.currentValue} placeholder={name} options={option.options.map(item => ({ value: item.value, label: `${name}: ${item.name}`, hint: item.description }))} onChange={value => setOption(option.id, value)} /></span>; })}</>;
+  const hasMore = forcePanel || Boolean(bypassBtn) || planFlowOn || (!empty && state.addDirs.length > 0) || acpOptions.some(option => isAcpSwitch(option) || (!isAcpEffort(option) && !(maxOption && option.id === maxOption.id))) || Boolean(maxOption || maxContext);
   const panelItems = <>{planFlowCtl}{bypassBtn}{optionItems}{noteItems}</>;
   const tuneButton = <span className={`tune-wrap${forcePanel ? ' forced' : ''}${hasMore ? ' more' : ''}`}>
     <button type="button" className="chat-tune" popoverTarget={tunePanel} aria-label="채팅 옵션" title="채팅 옵션">
       <span className="tune-ico"><SettingGlyph icon="tune" size={15} /></span>
       {isAcpAgent(agent) && state.runEverything && <span className="tune-ico" style={{ color: 'var(--sandbox-full)' }}><SettingGlyph icon="lock_open" size={15} /></span>}
-      {cursorOptions.filter(isCursorSwitch).filter(option => option.currentValue === 'true').map(option => <span className="tune-ico" key={option.id}><SettingGlyph icon={option.id === 'fast' ? 'bolt' : 'toggle_on'} size={15} /></span>)}
+      {acpOptions.filter(isAcpSwitch).filter(option => option.currentValue === 'true').map(option => <span className="tune-ico" key={option.id}><SettingGlyph icon={option.id === 'fast' ? 'bolt' : 'toggle_on'} size={15} /></span>)}
       {((maxOption && maxSelected(maxOption)) || (!maxOption && maxContext && contextOption?.currentValue === maxContext.on)) && <span className="tune-ico" style={{ color: '#f2566e' }}><SettingGlyph icon="local_fire_department" size={15} /></span>}</button>
     <div id={tunePanel} popover="auto" className="chat-tune-panel" role="dialog" aria-label="채팅 옵션" onToggle={event => placeAbove(event, 'right')}>{panelItems}</div>
   </span>;
@@ -2541,7 +2539,7 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
         {hiddenTurns === 0 && history.more && <button type="button" className="chat-earlier" onClick={loadOlder}>이전 대화 더 보기</button>}
         <TurnFilesContext.Provider value={turnFiles}>{renderedTurns.map((items, index) => { const current = index === renderedTurns.length - 1; return <Turn key={items[0].key} items={items} agentIds={agentIds} settled={!current || !busy} working={current && busy} results={view.results} settings={ctx.settings} plainThinking={agent === 'claude'} onBranch={embed || caps?.branch === false ? undefined : branch} onRewind={caps?.rewind === false ? undefined : rewind} onRecover={state.recoverable ? recoverSession : undefined} recovering={recovering} />; })}</TurnFilesContext.Provider>
         {rewindAsk && <FilePlanDialog mode={{ kind: 'rewind', uuid: rewindAsk, changes: rewindChanges(view.items, rewindAsk) }} ctx={turnFiles} onClose={() => setRewindAsk('')} />}
-        {!empty && <ChatStatusRow active={busy} visible={visible} turnStartedAt={state.turnStartedAt} effort={state.effort} tokens={view.thinkingTokens} label={view.reconnecting ? 'Cursor 연결이 잠깐 끊겨 이어서 재시도하는 중…' : view.compacting ? '컨텍스트를 압축하는 중… 대화가 길수록 오래 걸립니다' : activityLabel || (state.configuring ? '설정을 적용하는 중' : '')} />}
+        {!empty && <ChatStatusRow active={busy} visible={visible} turnStartedAt={state.turnStartedAt} effort={state.effort} tokens={view.thinkingTokens} label={view.compacting ? '컨텍스트를 압축하는 중… 대화가 길수록 오래 걸립니다' : activityLabel || (state.configuring ? '설정을 적용하는 중' : '')} />}
         {view.steers.map(item => { const bus = parseBusMessages(item.text), notice = bus ? null : parseAdeNotice(item.text); return notice ? <div className="chat-msg user" key={item.uuid}><UserMessageBubble text={item.text} className="bus"><NoticeCard notice={notice} /></UserMessageBubble></div> : bus ? <div className="chat-msg user" key={item.uuid}><UserMessageBubble text={item.text} className="bus"><BusCards messages={bus} /></UserMessageBubble></div> : <div className="chat-msg user" key={item.uuid}><UserImages previews={item.previews} count={item.images} /><UserMessageBubble text={item.text} className="steer" markdown={false}><small className="chat-steer">{item.held ? heldSteerLabel(item.held) : steerLabel(caps?.cancelSteer !== false, embed === 'orchestrator')}</small><span className="chat-bubble-plain">{item.text}</span></UserMessageBubble></div>; })}
         {handable && !view.state.role && promoting && <SuggestCard projectId={ctx.projectId} chatId={id} onClose={() => setPromoting(false)} report={ctx.fail} />}
         {state.error && state.status === 'idle' && !turnError && <ChatErrorAlert message={state.error} recoverable={state.recoverable} recovering={recovering} onRecover={state.recoverable ? recoverSession : undefined} />}
@@ -2579,7 +2577,8 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
       {/* On the start screen only the usage item stays (API Usage / Plan Usage), where the meter sits once the chat has turns. */}
       <div className="chat-status-slot"><div><ChatStatusLine settings={ctx.settings} context={{ state, share }} only={empty ? ['share'] : undefined} onSettings={() => ctx.onOpenSettings(agent)} onAccount={account => void setChat({ id, account }).catch(ctx.fail)} onLimit={limit => ctx.call('chat/limit', { id, limit })} orch={orchDock?.status} /></div></div>
       {/* While a card waits for an answer (plan, permission, question) the card is the input: the composer steps aside and comes back as it was. */}
-      <div ref={composer} className={`chat-composer${hint === 'keystash' || hint === 'keyturn' ? ' hint-anchor' : ''}`} hidden={view.approvals.length > 0} data-compact={oneLine || undefined} data-shell={isShellDraft(text) || undefined} data-feedback-region="채팅 입력창" onPointerDownCapture={() => ctx.keepChatAfterMerge?.(id)}>
+      {retired && <div className="chat-retired" role="status"><span><b>Cursor는 지원이 끝났어요</b>이 대화는 기록만 볼 수 있어요. 이어서 하려면 Grok Build 등 다른 AI 에이전트로 새 채팅을 시작하세요.</span><button type="button" onClick={() => ctx.newChat(id, 'grok')}><Icon name="grok" size={14} />Grok Build로 새 채팅</button></div>}
+      <div ref={composer} className={`chat-composer${hint === 'keystash' || hint === 'keyturn' ? ' hint-anchor' : ''}`} hidden={retired || view.approvals.length > 0} data-compact={oneLine || undefined} data-shell={isShellDraft(text) || undefined} data-feedback-region="채팅 입력창" onPointerDownCapture={() => ctx.keepChatAfterMerge?.(id)}>
         {matches.length > 0 && <ul className="chat-commands" role="listbox" aria-label="슬래시 명령">{matches.map((item, index) => <li key={item.name} role="option" aria-selected={index === menuAt} data-group-start={index === 0 || matches[index - 1].group !== item.group ? item.group : undefined}>
           <button type="button" tabIndex={-1} onMouseDown={event => { event.preventDefault(); complete(item.name); }}>
             <span className="chat-command-head"><b>/{item.name}</b>{item.hint && <code className="chat-command-hint">{item.hint}</code>}</span>
@@ -2686,7 +2685,7 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
         <input ref={fileInput} type="file" multiple hidden onChange={event => { void attach([...(event.target.files ?? [])]); event.target.value = ''; }} />
         <span className="fit-mode">{modeDd}{sandboxDd}</span>{planFlowCtl && !forcePanel && <span className="fit-inline">{planFlowCtl}</span>}{bypassBtn && !forcePanel && <span className="fit-inline">{bypassBtn}</span>}<span className="fit-note">{noteItems}</span>
         <span className="drag-space" />{!embed && !isMobile() && <PaneQuickBar where="composer" />}
-        {isAcpAgent(agent) ? <button type="button" className="chat-model cursor-model" disabled={Boolean(locked)} title={locked || '모델'} aria-haspopup="dialog" aria-label="모델 선택" onClick={() => { refreshModels(); setModelsOpen(true); }}><span className="dd-label" style={{ color: modelAppearance(selectedModel, agent).color }}>{displayModel(selectedModel, agent)}</span><Icon name="chevronDown" size={14} /></button> : <Dropdown labelOnlyTip label="모델" className={`chat-model${hint === 'keymodel' ? ' hint-anchor' : ''}`} value={resolvedModelValue} options={modelChoices} onOpen={refreshModels} onChange={model => { if (model === MORE_MODELS) setModelsOpen(true); else void chooseModel(model).then(pickedBy('keymodel'), ctx.fail); }} />}
+        {isAcpAgent(agent) ? <button type="button" className="chat-model acp-model" disabled={Boolean(locked)} title={locked || '모델'} aria-haspopup="dialog" aria-label="모델 선택" onClick={() => { refreshModels(); setModelsOpen(true); }}><span className="dd-label" style={{ color: modelAppearance(selectedModel, agent).color }}>{displayModel(selectedModel, agent)}</span><Icon name="chevronDown" size={14} /></button> : <Dropdown labelOnlyTip label="모델" className={`chat-model${hint === 'keymodel' ? ' hint-anchor' : ''}`} value={resolvedModelValue} options={modelChoices} onOpen={refreshModels} onChange={model => { if (model === MORE_MODELS) setModelsOpen(true); else void chooseModel(model).then(pickedBy('keymodel'), ctx.fail); }} />}
         {effortCtl}{!forcePanel && <span className="fit-inline">{optionItems}</span>}{tuneButton}
         <ContextRing state={state} ctx={ctx} active={visible} agent={agent} chatId={id} />
         {busy && !text.trim() && !images.length ? <button type="button" className="chat-send stop" title="중단 (Esc)" aria-label="응답 중단" onClick={() => interrupt()}><Icon name="stop" size={16} /></button>

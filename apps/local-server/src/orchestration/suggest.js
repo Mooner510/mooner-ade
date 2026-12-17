@@ -4,7 +4,7 @@
 // `activeMs`: an orchestrator whose open task was last touched longer ago than this is resting; a chat is not handed to it by default (see `fits`).
 export const SUGGEST = { recent: 4, scanEvents: 4000, candidates: 8, activeMs: 24 * 3_600_000 };
 
-const AGENTS = new Set(['claude', 'codex']); // a Cursor chat takes no role yet
+const AGENTS = new Set(['claude', 'codex']); // a Grok Build chat takes no role yet
 const free = chat => !chat.role() && AGENTS.has(chat.agent);
 const busy = chat => ['working', 'attention'].includes(chat.state().status);
 const WRITERS = new Set(['Write', 'Edit', 'MultiEdit', 'NotebookEdit']);

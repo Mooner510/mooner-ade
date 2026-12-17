@@ -72,7 +72,7 @@ test('accounts: the setting for new chats is only a default; a removed default f
   } finally { await removeDir(dir); }
 });
 
-test('accounts: Claude tokens, Codex keys through -c overrides, Cursor keys', async () => {
+test('accounts: Claude tokens and Codex keys through -c overrides; Grok takes no saved key', async () => {
   const { dir, accounts } = await store();
   try {
     const token = await accounts.addToken('claude', { token: 'sk-ant-oat01-tokentokentokentoken', identity: { accountKey: 'claude:u1', email: 'me@example.com', plan: 'Max' } });
@@ -88,8 +88,8 @@ test('accounts: Claude tokens, Codex keys through -c overrides, Cursor keys', as
     assert.equal(codex.env[CODEX_KEY_ENV], 'sk-proj-codexkey9999');
     assert.ok(codex.args.includes(`model_provider="${CODEX_PROVIDER}"`));
     assert.ok(!codex.args.join(' ').includes('codexkey'), 'the key never goes on the command line');
-    const cursor = await accounts.addKey('cursor', { key: 'key_cursor0000' });
-    assert.equal(accounts.launch('cursor', cursor.id).env.CURSOR_API_KEY, 'key_cursor0000');
+    await assert.rejects(accounts.addKey('cursor', { key: 'key_cursor0000' }), { code: 'INVALID_INPUT' });
+    assert.equal(accounts.get('cursor', 'cli'), null, 'Cursor has no accounts any more');
     const login = await accounts.addCodexLogin({ id: 'c_abc', home: path.join(dir, 'home'), identity: { accountKey: 'codex:acc', email: 'x@y.z', plan: 'plus' } });
     assert.deepEqual([login.kind, accounts.launch('codex', 'c_abc').codexHome], ['codex-login', path.join(dir, 'home')]);
     await assert.rejects(accounts.addCodexLogin({ id: 'c_def', home: path.join(dir, 'other'), identity: { accountKey: 'codex:acc' } }), { code: 'ACCOUNT_EXISTS' });
@@ -139,7 +139,7 @@ test('accounts: agent-keys.json becomes one key account per agent, the one in us
     const legacyFile = path.join(dir, 'agent-keys.json');
     // Fake keys, built so secret scanners do not take the fixture for a credential.
     const claudeKey = ['sk-ant-api03', 'legacy0001'].join('-'), codexKey = ['sk-proj', 'legacy0002'].join('-');
-    await fs.writeFile(legacyFile, JSON.stringify({ version: 1, claude: { key: claudeKey, use: true }, codex: { key: codexKey, use: false }, cursor: { key: '', use: false }, cacheTtl: '5m' }));
+    await fs.writeFile(legacyFile, JSON.stringify({ version: 1, claude: { key: claudeKey, use: true }, codex: { key: codexKey, use: false }, cursor: { key: 'key_cursor_old', use: true }, grok: { key: '', use: false }, cacheTtl: '5m' }));
     const accounts = createAgentAccounts({ file: path.join(dir, 'agent-accounts.json'), legacyFile });
     await accounts.load();
     assert.equal(accounts.defaultId('claude'), LEGACY_KEY);
@@ -147,10 +147,11 @@ test('accounts: agent-keys.json becomes one key account per agent, the one in us
     assert.equal(accounts.launch('claude', LEGACY_KEY).env.ANTHROPIC_API_KEY, claudeKey);
     assert.equal(accounts.launch('codex', LEGACY_KEY).env[CODEX_KEY_ENV], codexKey);
     assert.equal(accounts.status().cacheTtl, '5m');
+    assert.equal(accounts.status().agents.cursor, undefined, 'a Cursor key in the old file is dropped, not carried over');
     // A chat from before accounts: 'key' meant that one key, 'login' the CLI login. Today's default plays no part.
     assert.equal(accounts.legacyId('claude', 'key'), LEGACY_KEY);
     assert.equal(accounts.legacyId('claude', 'login'), 'cli');
-    assert.equal(accounts.legacyId('cursor', 'key'), 'cli', 'a key from the environment (none saved) keeps running on the environment');
+    assert.equal(accounts.legacyId('grok', 'key'), 'cli', 'a key from the environment (none saved) keeps running on the environment');
     await assert.rejects(fs.access(legacyFile));
   } finally { await removeDir(dir); }
 });
@@ -159,16 +160,16 @@ test('accounts: with the app the secrets are sealed and only the sealed text is 
   const sealer = { seal: async text => Buffer.from(`sealed:${text}`).toString('base64'), open: async value => { const text = Buffer.from(value, 'base64').toString('utf8'); if (!text.startsWith('sealed:')) throw new Error('bad'); return text.slice(7); } };
   const { dir, file, accounts } = await store({ sealer });
   try {
-    const a = await accounts.addKey('cursor', { key: 'key_cursor_sealed_1' });
+    const a = await accounts.addKey('codex', { key: 'key_codex_sealed_1' });
     const disk = await fs.readFile(file, 'utf8');
-    assert.ok(!disk.includes('key_cursor_sealed_1'));
+    assert.ok(!disk.includes('key_codex_sealed_1'));
     assert.equal(JSON.parse(disk).plain, undefined);
     assert.equal(accounts.status().storage, 'keychain');
     const reopened = createAgentAccounts({ file, sealer }); await reopened.load();
-    assert.equal(reopened.launch('cursor', a.id).env.CURSOR_API_KEY, 'key_cursor_sealed_1');
+    assert.equal(reopened.launch('codex', a.id).env[CODEX_KEY_ENV], 'key_codex_sealed_1');
     const locked = createAgentAccounts({ file, sealer: { seal: sealer.seal, open: async () => { throw new Error('locked'); } } }); await locked.load();
-    assert.equal(locked.launch('cursor', a.id).missing, 'locked');
-    await assert.rejects(locked.addKey('cursor', { key: 'key_cursor_other_2' }), { code: 'SECRETS_LOCKED' });
+    assert.equal(locked.launch('codex', a.id).missing, 'locked');
+    await assert.rejects(locked.addKey('codex', { key: 'key_codex_other_2' }), { code: 'SECRETS_LOCKED' });
   } finally { await removeDir(dir); }
 });
 
@@ -176,20 +177,20 @@ test('accounts: while the keychain is locked no change is made, so the sealed ke
   const sealer = { seal: async text => Buffer.from(`sealed:${text}`).toString('base64'), open: async value => { const text = Buffer.from(value, 'base64').toString('utf8'); if (!text.startsWith('sealed:')) throw new Error('bad'); return text.slice(7); } };
   const { dir, file, accounts } = await store({ sealer });
   try {
-    const a = await accounts.addKey('cursor', { key: 'key_cursor_sealed_1' });
+    const a = await accounts.addKey('codex', { key: 'key_codex_sealed_1' });
     const before = await fs.readFile(file, 'utf8');
     const locked = createAgentAccounts({ file, sealer: { seal: sealer.seal, open: async () => { throw new Error('locked'); } } }); await locked.load();
     const claudeLogin = { id: 'c_login_1', home: '/tmp/claude-home' };
-    await assert.rejects(locked.setDefault('cursor', a.id), { code: 'SECRETS_LOCKED' });
-    await assert.rejects(locked.update('cursor', a.id, { label: 'renamed' }), { code: 'SECRETS_LOCKED' });
-    await assert.rejects(locked.remove('cursor', a.id), { code: 'SECRETS_LOCKED' });
+    await assert.rejects(locked.setDefault('codex', a.id), { code: 'SECRETS_LOCKED' });
+    await assert.rejects(locked.update('codex', a.id, { label: 'renamed' }), { code: 'SECRETS_LOCKED' });
+    await assert.rejects(locked.remove('codex', a.id), { code: 'SECRETS_LOCKED' });
     await assert.rejects(locked.setCacheTtl('1h'), { code: 'SECRETS_LOCKED' });
     await assert.rejects(locked.addClaudeLogin(claudeLogin), { code: 'SECRETS_LOCKED' });
     await assert.rejects(locked.addCodexLogin({ id: 'x_login_1', home: '/tmp/codex-home' }), { code: 'SECRETS_LOCKED' });
     assert.equal(await fs.readFile(file, 'utf8'), before, 'the sealed file is untouched');
     assert.equal(locked.status().agents.claude.accounts.some(account => account.id === claudeLogin.id), false, 'a refused change leaves nothing half added in memory');
     const reopened = createAgentAccounts({ file, sealer }); await reopened.load();
-    assert.equal(reopened.launch('cursor', a.id).env.CURSOR_API_KEY, 'key_cursor_sealed_1');
+    assert.equal(reopened.launch('codex', a.id).env[CODEX_KEY_ENV], 'key_codex_sealed_1');
   } finally { await removeDir(dir); }
 });
 
@@ -198,15 +199,15 @@ test('accounts: a keychain that answered late is tried again by the next change 
   const open = async value => { const text = Buffer.from(value, 'base64').toString('utf8'); if (!text.startsWith('sealed:')) throw new Error('bad'); return text.slice(7); };
   const { dir, file, accounts } = await store({ sealer: { seal, open } });
   try {
-    const a = await accounts.addKey('cursor', { key: 'key_cursor_sealed_1' });
+    const a = await accounts.addKey('codex', { key: 'key_codex_sealed_1' });
     let slow = true;
     const late = createAgentAccounts({ file, sealer: { seal, open: async value => { if (slow) throw new Error('busy'); return open(value); } } }); await late.load();
     assert.equal(late.status().locked, true);
     slow = false; // the keychain answers now
-    await late.setDefault('cursor', a.id);
+    await late.setDefault('codex', a.id);
     const reopened = createAgentAccounts({ file, sealer: { seal, open } }); await reopened.load();
-    assert.equal(reopened.launch('cursor', a.id).env.CURSOR_API_KEY, 'key_cursor_sealed_1', 'the key survived the change made after the late answer');
-    assert.equal(reopened.status().agents.cursor.defaultId, a.id);
+    assert.equal(reopened.launch('codex', a.id).env[CODEX_KEY_ENV], 'key_codex_sealed_1', 'the key survived the change made after the late answer');
+    assert.equal(reopened.status().agents.codex.defaultId, a.id);
   } finally { await removeDir(dir); }
 });
 

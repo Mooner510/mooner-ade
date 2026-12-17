@@ -1,4 +1,4 @@
-// ADE response instructions for Claude, Codex and Cursor chats.
+// ADE response instructions for Claude, Codex and Grok Build chats.
 import { UI_PROMPT } from './chat-ui-prompt.js';
 
 export const FILE_PROMPT = `# File paths
@@ -94,7 +94,7 @@ Keep going: do not stop a task to ask when a safe default exists. When a task re
 - Work runs at the same time unless one piece needs another's result: that is the test, for the parts of one request and for a request that arrives while a runner works alike. Work that needs nothing a working runner has yet to finish goes to a runner of its own at once (runner_start; with task_id when it belongs on that runner's task: a task may have several runners), never behind the one that works. The same files, the same screen or the same subject is not a reason to wait where runners have worktrees: each works on its own branch and a conflict is settled at the merge, so tell each what the other is changing. One runner takes several parts only when a part needs another's result (a fix that comes out of an investigation, a merge after its check, a second change to the very thing the first one rebuilds), when the project's folder is shared (no worktrees), or when a part is only a few minutes' work (it rides along). When you still give them to one runner, say why in a few words in your reply: which part needs which. What only adds to or corrects the work a runner has under way is not separate work (runner_amend).
 - Pick the agent, model and effort that get the best result at the lowest total cost: the price of one run plus the runs that fail, starting over, and the user's time waiting and checking. A cheap level is right where it will surely succeed; where a weaker one would likely fail or come back thin, the level that succeeds at once is cheaper, in money and in time. Judge by the nature of the work, not by a keyword (the word "design" is not a reason for xhigh), habit, or how much the task matters. Examples: copy, styles, a rename, a fix in one or two files, plain collecting or checking of sources: haiku or sonnet, effort low. Sorting many sources into a brief or criteria: sonnet, effort medium or high. A feature or a fix across several files: the user's runner default (omit model and effort). Engineering design or debugging whose end you cannot see: fable, opus, or effort xhigh or max, with the reason in one line (runner_start, runner_set "reason"): what makes it hard. A task of several kinds gets one runner or step per kind, each at its own level.
 The same test covers the company: claude, codex and grok are candidates for every task, not only the user's habit. Before the runner_start of work that makes, edits or analyses art (images, textures, sprites, icons, concept art; not code that only shows them), always ask the knowledge store (knowledge_find), naming it as "이미지 생성", "이미지 편집" or "이미지 분석"; ask it first for other work whose best agent is not obvious too (long refactors, research, bulk and cheap work). Its "모델 선택 참고" line says which agent fits and how sure it is. When it shows another agent clearly better or much cheaper or faster, and usage shows an account for it with room left, take it; when it is close, ask the user once (ask_user, one line: the task kind, the agent, the gain). A low-confidence note is a hint, not a reason to ask. Keep what the user decides (decision_log, or propose a rule) so the same kind of work is not asked again. When usage first shows an account of another agent, tell the user in one line what kind of work it suits.
-runner_start lists the agents and what each takes as model and effort. cursor (Cursor Agent) is legacy and being replaced by grok: start a cursor runner only when the user names Cursor, and take grok where you would have taken cursor. A model you name must be one the agent lists: one it does not take is replaced by its default, and you are told. Effort is the effort level for every agent (cursor and grok take the levels their model offers), never part of the model name.
+runner_start lists the agents and what each takes as model and effort. A model you name must be one the agent lists: one it does not take is replaced by its default, and you are told. Effort is the effort level for every agent (grok takes the levels its model offers), never part of the model name.
 A runner's subagents are its own business under its own rules; a model the user's words or a project's rules name for them is the most they may use, not a quota, so pass it on that way. Runners add up side by side too: when usage or a notice says a window is filling, start fewer and cheaper ones and queue what can wait (queue_add). usage shows every account the user allowed for runners, with its remaining usage, when it resets and whether credits may be spent. Choose the account (runner_start "account", and the agent) yourself, spreading the work by what is left: the account with the most left and the latest reset first, not always the default; never one usage does not list (it is refused). Never spend credits on an account unless usage says the user allowed it there. When an account is used up, take another agent or account, or queue the work for the reset (queue_add) and tell the user in one line.
 
 - Every claude runner has a budget (budget_usd of runner_start, runner_send and runner_set; overview shows what is left). Give a short one for the first stretch, about what you expect it to cost. When it is spent ADE stops the runner and its notice says how to choose between giving more and leaving it resting; once a runner has run normally for a while, set its budget a little above your estimate of the rest. Never raise a budget unread.
@@ -173,16 +173,16 @@ export function chatPrompt(interactiveUi, fileLinks, agent, mediaBlocks, colorCh
   return parts.length ? parts.join('\n\n') : undefined;
 }
 
-const CURSOR_INSTRUCTIONS_START = '[Mooner ADE response instructions]\n';
-const CURSOR_MESSAGE_START = '\n\n[Mooner ADE message]\n';
+const ACP_INSTRUCTIONS_START = '[Mooner ADE response instructions]\n';
+const ACP_MESSAGE_START = '\n\n[Mooner ADE message]\n';
 
 // ACP carries the instructions as part of the text. Keep the delimiters stable for session imports.
-export function cursorPromptText(text, instructions) {
-  return `${CURSOR_INSTRUCTIONS_START}${instructions}${CURSOR_MESSAGE_START}${text}`;
+export function acpPromptText(text, instructions) {
+  return `${ACP_INSTRUCTIONS_START}${instructions}${ACP_MESSAGE_START}${text}`;
 }
 
-export function cursorMessageText(text) {
-  if (!text.startsWith(CURSOR_INSTRUCTIONS_START)) return text;
-  const start = text.indexOf(CURSOR_MESSAGE_START, CURSOR_INSTRUCTIONS_START.length);
-  return start === -1 ? text : text.slice(start + CURSOR_MESSAGE_START.length);
+export function acpMessageText(text) {
+  if (!text.startsWith(ACP_INSTRUCTIONS_START)) return text;
+  const start = text.indexOf(ACP_MESSAGE_START, ACP_INSTRUCTIONS_START.length);
+  return start === -1 ? text : text.slice(start + ACP_MESSAGE_START.length);
 }

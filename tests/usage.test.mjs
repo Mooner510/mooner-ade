@@ -231,12 +231,12 @@ test('the Ultra plan shows no 5-hour window, other plans keep it', async () => {
   assert.deepEqual(claudeWindowsForPlan(windows, '').map(item => item.key), ['session', 'weekly']);
 });
 
-test('Cursor session lookup uses its CLI config folder independently of the desktop usage account', async () => {
+test('Codex session lookup uses its CLI config folder independently of the desktop usage account', async () => {
   const names = [];
-  const accounts = createAccountResolver({ env: { CURSOR_APP_SUPPORT: '/desktop', CURSOR_CONFIG_DIR: '/cli' }, home: '/h',
+  const accounts = createAccountResolver({ env: { CODEX_APP_SUPPORT: '/desktop', CODEX_HOME: '/cli' }, home: '/h',
     readVariable: async (_pid, name) => { names.push(name); return null; }, direnv: async () => null });
-  assert.equal(await accounts.agentFolder('cursor', 42, '/p', 'CURSOR_CONFIG_DIR'), '/cli');
-  assert.deepEqual(names, ['CURSOR_CONFIG_DIR']);
+  assert.equal(await accounts.agentFolder('codex', 42, '/p', 'CODEX_HOME'), '/cli');
+  assert.deepEqual(names, ['CODEX_HOME']);
 });
 
 test('the plan comes from the profile, so an Ultra login stored as max shows as Ultra', async () => {

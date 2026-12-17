@@ -29,7 +29,7 @@ test('coldMinutes: Claude only, idle only, after the cache time', () => {
   assert.equal(coldMinutes(chat('x', 'claude', 'idle', cold), T0), 7);
   assert.equal(coldMinutes(chat('x', 'claude', 'idle', warm), T0), null);
   assert.equal(coldMinutes(chat('x', 'claude', 'working', cold), T0), null, 'a working chat has a warm cache');
-  assert.equal(coldMinutes(chat('x', 'codex', 'idle', cold), T0), null, 'Codex and Cursor are not checked');
+  assert.equal(coldMinutes(chat('x', 'codex', 'idle', cold), T0), null, 'Codex is not checked');
   assert.equal(coldMinutes(chat('x', 'claude', 'idle'), T0), null, 'no cache clock yet');
 });
 

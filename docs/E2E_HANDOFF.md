@@ -109,7 +109,7 @@ ONLY=F4 node scripts/verify/t-feedback.mjs                            # id가 F4
 | `tools` | MCP 도구(Claude Docs update + Artifact URL), 자동 모드 차단 Bash, Read |
 | `fsedit write <경로> <글>; delete <경로>`(메시지 맨 앞) | 1.5초 뒤 작업 폴더의 파일을 쓰고 지운 다음 uuid가 있는 답변(턴 변경 카드·파일까지 되돌리는 Rewind 확인용, `ctl.json`의 `fsms`로 지연 조절) |
 
-`apply_flag_settings`·`set_permission_mode`·`set_model` 제어 요청에도 응답하며 모든 시작·사용자 메시지·제어 요청을 `<temp>/fake-claude.jsonl`에 남깁니다(`env.json`의 `temp`). 피드백 AI 정리(one-shot)는 `<temp>/ctl.json`의 `{"fb":"ok|fail|badjson|empty|iserror|slow"}`로 결과를 바꾸고, `{"flag":"error"}`는 `apply_flag_settings`를 거부합니다. **`codex`, `cursor-agent`는 가짜가 없습니다.**
+`apply_flag_settings`·`set_permission_mode`·`set_model` 제어 요청에도 응답하며 모든 시작·사용자 메시지·제어 요청을 `<temp>/fake-claude.jsonl`에 남깁니다(`env.json`의 `temp`). 피드백 AI 정리(one-shot)는 `<temp>/ctl.json`의 `{"fb":"ok|fail|badjson|empty|iserror|slow"}`로 결과를 바꾸고, `{"flag":"error"}`는 `apply_flag_settings`를 거부합니다. **`codex`는 가짜가 없습니다.**
 
 **가짜 `gh`** (`scripts/verify/bin/gh`)도 같은 PATH 맨 앞에 놓입니다. 키체인·네트워크 없이 `auth status`·`auth token`·`api user/repos`에 답해서, GitHub에서 가져오기의 계정 선택과 저장소 목록 화면을 시험할 수 있습니다. `ctl.json`(`env.json`의 `temp`)의 `gh` 키로 바꿉니다: `{ "accounts": ["a","b"], "active": "a", "mode": "ok|fail|none", "delayMs": 1500, "repos": 48 }`. 토큰은 `fake-token-<계정>`이라 실제 `git clone`은 인증 실패로 끝납니다(오류 표시 확인용). 서버는 목록을 계정별로 60초 캐시하므로, 상태를 바꿔 다시 볼 때는 다른 계정 이름을 쓰거나 새로고침 버튼을 누릅니다.
 
@@ -146,7 +146,7 @@ console.log(await c.ev(`return document.body.innerText`));
 - **Setup/온보딩(W3):** 글꼴 "시스템 기본" 외 정리된 화면 전체.
 - **계획 카드:** 대기 중인 계획을 두고 탭을 닫았다 다시 열어 승인(응답 대기 중 닫기는 중단 확인창이 떠서 이 경로를 못 만들었음. 이전 대화 불러오기로 시도).
 - **busy 중 `/x`+Tab:** 후속 큐로 가는 동작이 커밋 메시지("Tab 포커스 이동 방지")와 맞는지 판단.
-- **Provider 전환:** Codex·Cursor 채팅이 열린 뒤의 화면(가짜가 없어 오류 상태가 정상인지).
+- **Provider 전환:** Codex 채팅이 열린 뒤의 화면(가짜가 없어 오류 상태가 정상인지).
 - **대화상자:** "그래도 보내기"·브랜치 전환·명령 팔레트(CLI 모드 터미널 에이전트·실제 터미널 필요).
 - **서버 재시작 후 이미지 썸네일 유지:** 1차는 `chat/close`+새로고침으로 대신 확인. 이제 서버 소스를 고치거나 `session.mjs restart`를 하면 Chrome을 그대로 두고 서버만 재시작되니(4.1절) 같은 `ADE_DATA_DIR`로 다시 확인하면 됩니다.
 

@@ -34,7 +34,7 @@ test('elapsedPercent: where "now" sits in a window, and nothing for windows of u
   const now = Date.parse('2026-12-17T10:00:00Z'), hour = 3600_000;
   assert.equal(elapsedPercent({ key: 'session', label: '5시간', percent: 1, resetsAt: now + 2.5 * hour }, now), 50);
   assert.equal(Math.round(elapsedPercent({ key: 'weekly', label: '주간', percent: 1, resetsAt: now + 84 * hour }, now)), 50);
-  assert.equal(elapsedPercent({ key: 'auto', label: 'Cursor', percent: 1, resetsAt: now + hour }, now), null);
+  assert.equal(elapsedPercent({ key: 'auto', label: '자동', percent: 1, resetsAt: now + hour }, now), null);
   assert.equal(elapsedPercent({ key: 'session', label: '5시간', percent: 1, resetsAt: null }, now), null);
   assert.equal(elapsedPercent({ key: 'session', label: '5시간', percent: 1, resetsAt: now - hour }, now), null);
   const monthly = elapsedPercent({ key: 'monthly', label: '월간', percent: 1, resetsAt: Date.parse('2026-12-17T10:00:00Z') + 15.5 * 24 * hour }, now);

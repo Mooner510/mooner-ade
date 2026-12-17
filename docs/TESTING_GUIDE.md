@@ -5,7 +5,7 @@
 ## 1. 원칙
 
 1. **개발한 세션이 직접 테스트한다.** 별도 세션에 위임하지 않고, 확인 못 한 것만 사람에게 남긴다(5절). 위임은 릴리스 직전 독립 검증이나 사람이 해야 하는 단계처럼 이득이 분명할 때만 쓴다.
-2. **항상 격리 세션, 기본은 공용 세션 하나.** 사용자의 설치 앱과 실제 `~/.claude`·`~/.codex`·`~/.cursor`는 읽지도 쓰지도 않는다. 서버는 세션 폴더의 `ADE_DATA_DIR`·git repo, 브라우저는 그 폴더 프로필의 보이는 Chrome(CDP)이다. 세션은 모두 메인 checkout의 `tmp/`(gitignore)에 있고, 모든 에이전트·worktree가 **`tmp/main` 하나**를 함께 쓴다(3절). `--incognito`는 쓰지 않는다(재시작 때 상태가 사라진다).
+2. **항상 격리 세션, 기본은 공용 세션 하나.** 사용자의 설치 앱과 실제 `~/.claude`·`~/.codex`는 읽지도 쓰지도 않는다. 서버는 세션 폴더의 `ADE_DATA_DIR`·git repo, 브라우저는 그 폴더 프로필의 보이는 Chrome(CDP)이다. 세션은 모두 메인 checkout의 `tmp/`(gitignore)에 있고, 모든 에이전트·worktree가 **`tmp/main` 하나**를 함께 쓴다(3절). `--incognito`는 쓰지 않는다(재시작 때 상태가 사라진다).
 3. **전체 기초 검사(`pnpm typecheck`, `pnpm test`)는 처음과 끝에서만.** `pnpm test`는 이 Mac에서 동시에 도는 전체 실행을 3개 이하로 제한한다(`scripts/test.mjs`, `ADE_TEST_SLOTS`로 조정). 자리가 없으면 끝나길 기다린다. 전체 스위트를 `node --test tests/*.test.mjs`로 직접 돌리지 않는다. 처음에는 실패 목록을 기준선으로 기록하고, 끝에서는 기준선과 비교해 **새로 생긴 실패만** 판정한다. CI가 master에서 같은 검사를 돌리므로, 기준선은 로컬(macOS)에서만 나는 실패를 거르는 용도다. 중간에는 고친 모듈의 테스트 파일 하나(`node --test tests/x.test.mjs`)만 돌려도 된다.
 4. **끝나면 내가 만든 것을 치운다.** 격리 세션(`tmp/ade-*`)과 테스트 세션 기록(6절). 증거는 GUIDE를 쓸 때만 그 폴더로 옮기고, 아니면 버린다(`--discard-evidence`). `tmp/main`은 공용이라 끄지 않는다(사용자가 끄라고 할 때만).
 5. **계획한 것만 확인했다고 쓴다.** 증거(스크린샷·이벤트·로그) 없는 PASS는 쓰지 않는다. 실행하지 않은 것은 "미확인"이다.
@@ -14,11 +14,11 @@
 
 | 모드 | 기동 | 용도 | 비고 |
 |---|---|---|---|
-| **A 더미** | `session.mjs up` → 공용 `tmp/main` | 화면·상태·렌더링·플러그인·서버 로직 | 가짜 `claude`·가짜 Hub와 Claude Code·Codex·Cursor 예시 사용량, 비용 없음 |
+| **A 더미** | `session.mjs up` → 공용 `tmp/main` | 화면·상태·렌더링·플러그인·서버 로직 | 가짜 `claude`·가짜 Hub와 Claude Code·Codex 예시 사용량, 비용 없음 |
 | **B API 키** | `session.mjs new <목적> --real --reason "…"` → `tmp/ade-*` | 실제 CLI 프로토콜·출력·권한 흐름, `$` 비용 확인 | 세션 HOME이라 설정 › AI 툴에 저장한 API 키로만 로그인 |
-| **C′ 격리 CLI + 구독** | `session.mjs new <목적> --agent-dirs --reason "…"` (`--fresh-agents`는 매번 새 로그인) | 실제 AI 검증의 기본값, 구독 사용량 | HOME은 실제, CLI 설정 폴더만 `~/.ade-test/agents/{claude,codex,cursor}`로 격리 |
+| **C′ 격리 CLI + 구독** | `session.mjs new <목적> --agent-dirs --reason "…"` (`--fresh-agents`는 매번 새 로그인) | 실제 AI 검증의 기본값, 구독 사용량 | HOME은 실제, CLI 설정 폴더만 `~/.ade-test/agents/{claude,codex}`로 격리 |
 
-선택 규칙: 주장을 반증할 수 있는 **가장 낮은 모드**를 쓴다. 화면·로직은 A, 실제 CLI 동작은 C′(또는 B), 로그인에 묶인 것(플랜 사용량 %p, Cursor)만 C′다.
+선택 규칙: 주장을 반증할 수 있는 **가장 낮은 모드**를 쓴다. 화면·로직은 A, 실제 CLI 동작은 C′(또는 B), 로그인에 묶인 것(플랜 사용량 %p)만 C′다.
 
 **C′ 로그인.** 폴더가 격리돼 있어 별도 로그인이 필요하다(사용자의 기존 로그인 파일은 복사하지 않는다. 토큰 갱신이 꼬일 수 있다).
 ```
@@ -26,7 +26,6 @@ node scripts/verify/agents.mjs status                  # 로그인 상태 확인
 node scripts/verify/agents.mjs login claude|codex      # 사용자가 자기 터미널에서 한 번(브라우저 OAuth). AI는 대신할 수 없다
 ```
 - 기본은 한 번 로그인해 두고 계속 쓴다. 매번 새로 로그인하려면 `AGENT_FRESH=1`(폴더가 세션 안에 생기고 정리 때 Claude Keychain 항목까지 삭제).
-- Cursor는 설정·세션만 격리되고 **로그인은 Keychain을 공유**한다(CLI가 그렇게 동작함을 확인).
 - 로그인이 없으면 시작 전에 BLOCKED로 보고하고 멈춘다.
 - 구독은 평소 작업과 **한도를 공유**한다. 시작과 끝의 사용량 칸(`%p`)을 기록한다.
 - 격리 폴더가 비어 있어 전역 `CLAUDE.md`·훅·MCP·메모리가 로드되지 않는다. 첫 턴의 `cacheCreate`를 접두부 기준선으로 기록한다.
@@ -55,7 +54,7 @@ node scripts/verify/session.mjs use [<checkout>]   # main의 서버를 다른 wo
 node scripts/verify/session.mjs build              # 폰이 받는 PC 화면(apps/web/dist)을 다시 만든다. 세션이 뜰 때 없으면 한 번 만든다
 node scripts/verify/session.mjs reset              # main의 데이터를 비우고 다시(첫 실행 화면이 필요할 때)
 ```
-- **공용 세션(tmp/main)에서 실제 Hub에 로그인하지 않는다.** 세션의 서버는 실제 원격 접속 플러그인을 돌리므로, 거기서 Hub 계정으로 로그인하면 그 계정에 두 번째 PC(같은 호스트 이름)로 등록되어 폰의 PC 목록에 테스트 세션이 섞여 보이고, 폰이 그 PC를 열면 빌드된 화면이 없거나 테스트 데이터가 보인다. 폰 연결은 지문과 실제 Hub 없이 도는 `t-phone-e2e.mjs`(로컬 DEV_LOGIN Hub, docs/REMOTE_UI.md)로 확인한다. 공용 세션의 서버는 바깥으로도 나간다(Cursor API, npm 업데이트 조회): 바깥 연결이 없어야 하는 시험은 그 rig(loopback 가드)를 쓴다.
+- **공용 세션(tmp/main)에서 실제 Hub에 로그인하지 않는다.** 세션의 서버는 실제 원격 접속 플러그인을 돌리므로, 거기서 Hub 계정으로 로그인하면 그 계정에 두 번째 PC(같은 호스트 이름)로 등록되어 폰의 PC 목록에 테스트 세션이 섞여 보이고, 폰이 그 PC를 열면 빌드된 화면이 없거나 테스트 데이터가 보인다. 폰 연결은 지문과 실제 Hub 없이 도는 `t-phone-e2e.mjs`(로컬 DEV_LOGIN Hub, docs/REMOTE_UI.md)로 확인한다. 공용 세션의 서버는 바깥으로도 나간다(npm 업데이트 조회): 바깥 연결이 없어야 하는 시험은 그 rig(loopback 가드)를 쓴다.
 - **폰에 보이는 화면은 `apps/web/dist`다.** 폰은 PC의 서버가 내려 주는 빌드된 화면을 보므로(`ui/manifest`, docs/REMOTE_UI.md), HMR만 도는 세션에는 그 화면이 없어 `UI_UNAVAILABLE`이 되고 폰이 옛 기본 화면으로 떨어진다. 세션은 시작할 때 `apps/web/dist`가 없으면 한 번 만들고, 웹을 고친 뒤 폰 쪽에서 보려면 `session.mjs build`로 다시 만든다(Chrome의 페이지는 HMR로 이미 따라간다).
 - **소스는 알아서 따라간다.** 웹 소스는 Vite HMR로 바로 반영된다. 서버 소스(`apps/local-server/src`, `apps/desktop/src`, 플러그인 하네스)를 고치면 서버만 자동 재시작되고, 포트·토큰이 고정이라 주소와 로그인이 유지되며 열린 탭은 스스로 새로고침된다. 문법 오류로 서버가 못 뜨면 `status`에 오류가 보이고, 고치면 다시 뜬다. 수동 재시작은 `session.mjs restart`.
 - **main은 함께 쓴다.** `use`·`reset`은 main을 보는 모든 에이전트의 화면을 바꾸므로 `status`의 시작자·소스를 보고 쓴다. 설정을 바꾼 테스트는 끝나면 되돌린다. main의 소스가 내 worktree가 아니면 `status`가 알려 준다.
@@ -70,7 +69,7 @@ node scripts/verify/session.mjs reset              # main의 데이터를 비우
 
 ## 4. 모델·비용 규칙
 
-- **가장 싼 모델·낮은 Effort**: Claude는 Haiku 5.5·low, Codex는 GPT-6-Luna·low, Cursor는 목록에서 가장 싼 모델. 시작 때 `ps` 인자나 저장된 이벤트의 `model`로 실제 모델을 확인한다(드롭다운 기본값은 CLI 기본 모델이다).
+- **가장 싼 모델·낮은 Effort**: Claude는 Haiku 5.5·low, Codex는 GPT-6-Luna·low. 시작 때 `ps` 인자나 저장된 이벤트의 `model`로 실제 모델을 확인한다(드롭다운 기본값은 CLI 기본 모델이다).
 - **한 채팅 안에서 모델·Effort·인터랙티브 UI·Artifact 설정을 바꾸지 않는다**(캐시가 깨진다). 조합이 바뀌면 새 채팅을 연다. 앞 대화가 필요한 케이스(재개·Branch/Rewind·캐시 경고 등)는 한 채팅에서 이어서 끝낸다.
 - 도구 사용이 목적이 아니면 "한 줄로 답하고 도구는 쓰지 마"를 붙인다. AI가 필요 없는 케이스(모드 A)는 AI 케이스 앞뒤로 몰아서 한다.
 - 시작과 끝의 사용량(구독 `%p`, API 키 `$`)을 기록하고, 세션 비용 상한을 정해 넘으면 멈춘다.

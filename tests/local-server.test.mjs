@@ -133,10 +133,12 @@ test('chat/send passes a large pasted log to the CLI by temporary file, then del
   await assert.rejects(stat(file), { code: 'ENOENT' });
 });
 
-test('chat API preserves agent identity and rejects unsupported Cursor settings', async t => {
+test('chat API preserves agent identity and rejects unsupported Grok Build settings and a new Cursor chat', async t => {
   const { call } = await boot(t);
   await call('chat/sessions', { agent: 'invalid' }, 400);
-  for (const agent of ['claude', 'codex', 'cursor']) {
+  await call('chat/open', { id: 'chat-cursor-new', agent: 'cursor' }, 400);
+  await call('chat/sessions', { agent: 'cursor' }, 400);
+  for (const agent of ['claude', 'codex', 'grok']) {
     const opened = await call('chat/open', { id: `chat-${agent}`, agent });
     assert.equal(opened.agent, agent); assert.equal(opened.state.agent, agent);
     if (agent !== 'claude') {
@@ -144,9 +146,9 @@ test('chat API preserves agent identity and rejects unsupported Cursor settings'
       assert.equal(stats.source, 'ade'); assert.equal(stats.tokensAvailable, false); assert.equal(stats.cost, null);
     }
     assert.deepEqual(await call('chat/sessions', { agent }), []);
-    assert.equal(opened.state.capabilities.branch, agent !== 'cursor');
+    assert.equal(opened.state.capabilities.branch, agent !== 'grok');
     await call('chat/open', { id: `chat-${agent}`, agent: agent === 'claude' ? 'codex' : 'claude' }, 400);
-    if (agent === 'cursor') {
+    if (agent === 'grok') {
       await call('chat/set', { id: `chat-${agent}`, addDirs: [] }, 409);
       await call('chat/set', { id: `chat-${agent}`, permissionMode: 'bypassPermissions' }, 400);
     }

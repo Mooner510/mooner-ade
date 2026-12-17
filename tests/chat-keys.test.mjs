@@ -147,7 +147,7 @@ test('slash menu: handy ADE commands first, then recent ones, then the rest; a t
   assert.deepEqual(slashMenu(available, 'claude-api', { agent: 'claude', hidden: new Set(['claude-api']) }).map(item => item.name), ['claude-api']);
   assert.deepEqual(withRecentSlash(['a', 'b', 'c'], 'b'), ['b', 'a', 'c']);
   assert.equal(withRecentSlash(Array.from({ length: 20 }, (_, i) => `n${i}`), 'x').length, 12);
-  const many = slashMenu(available, '', { agent: 'cursor', recent: ['clear', 'compact', 'cost', 'help', 'model', 'review'] });
+  const many = slashMenu(available, '', { agent: 'grok', recent: ['clear', 'compact', 'cost', 'help', 'model', 'review'] });
   assert.equal(many.filter(item => item.group === 'recent').length, RECENT_SLASH_SHOWN);
   const memory = new Map(), storage = { getItem: name => memory.get(name) ?? null, setItem: (name, value) => memory.set(name, value) };
   assert.deepEqual(loadRecentSlash(storage), []);
@@ -164,7 +164,7 @@ test('placeholder by situation, with the user\'s keys and nothing extra when tip
   assert.equal(composerPlaceholder({ ...base, busy: true }, keys), 'Enter: 지금 끼워 넣기, Tab: 끝난 뒤 보내기, Esc: 중단');
   assert.equal(composerPlaceholder({ ...base, busy: true, modSend: true }, keys), 'Cmd/Ctrl+Enter: 지금 끼워 넣기, Tab: 끝난 뒤 보내기, Esc: 중단');
   assert.equal(composerPlaceholder({ ...base, busy: true, oneLine: true }, keys), '응답 중, 입력해 끼워 넣기');
-  assert.equal(composerPlaceholder({ ...base, busy: true, foldIn: false, agent: 'cursor' }, keys), 'Enter: 응답을 끊고 바로 보내기, Tab: 끝난 뒤 보내기, Esc: 중단');
+  assert.equal(composerPlaceholder({ ...base, busy: true, foldIn: false, agent: 'grok' }, keys), 'Enter: 응답을 끊고 바로 보내기, Tab: 끝난 뒤 보내기, Esc: 중단');
   assert.equal(composerPlaceholder({ ...base, stash: true, turns: 3 }, keys), '보관된 입력이 있습니다 (<stash>로 복원)');
   const lines = IDLE_LINES.length, idle = Array.from({ length: lines + 1 }, (_, index) => composerPlaceholder({ ...base, turns: index + 1 }, keys));
   assert.equal(new Set(idle.slice(0, lines)).size, lines, 'each finished turn shows the next line');
@@ -186,11 +186,11 @@ test('placeholder by situation, with the user\'s keys and nothing extra when tip
   assert.equal(composerPlaceholder({ ...orch, busy: true, oneLine: true }, keys), '일하는 중, Enter: 지금 반영, Tab: 끝난 뒤');
   assert.equal(composerPlaceholder({ ...orch, busy: true, noKeyboard: true }, keys), '일하는 중, 보내면 지금 턴에 반영돼요');
   assert.equal(composerPlaceholder({ ...orch, busy: true, foldIn: false, agent: 'codex' }, keys), '턴이 끝나면 순서대로 보내요');
-  assert.equal(composerPlaceholder({ ...orch, busy: true, foldIn: false, agent: 'cursor' }, keys), 'Enter: 응답을 끊고 바로 보내기, Tab: 끝난 뒤 보내기, Esc: 중단', 'Cursor cannot fold a line in: unchanged');
+  assert.equal(composerPlaceholder({ ...orch, busy: true, foldIn: false, agent: 'grok' }, keys), 'Enter: 응답을 끊고 바로 보내기, Tab: 끝난 뒤 보내기, Esc: 중단', 'foldIn false keeps the line unchanged');
   assert.ok(composerPlaceholder({ ...orch, busy: true, stash: true }, keys).startsWith('보관된 입력'), 'a stash still shows first');
   // No keyboard (the phone): no key names in any situation, and the feature lines (all keys) are not shown.
   const phone = { ...base, noKeyboard: true };
-  for (const input of [phone, { ...phone, busy: true }, { ...phone, busy: true, foldIn: false, agent: 'cursor' }, { ...phone, stash: true }, { ...phone, turns: 2 }])
+  for (const input of [phone, { ...phone, busy: true }, { ...phone, busy: true, foldIn: false, agent: 'grok' }, { ...phone, stash: true }, { ...phone, turns: 2 }])
     assert.ok(!/Enter|Tab|Esc|Ctrl|<|\{/.test(composerPlaceholder(input, keys)), JSON.stringify(input));
 });
 

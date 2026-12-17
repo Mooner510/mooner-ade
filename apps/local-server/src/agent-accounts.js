@@ -5,13 +5,13 @@ import { keepCorrupt } from './keep-corrupt.js';
 import { personKeyOf } from './usage-accounts.js';
 import { codexHomeUsable, WINDOWS_LINK_UNSUPPORTED } from './codex-home.js';
 
-// The Claude, Codex and Cursor accounts a chat can run on: the CLI's own login (`cli`, always there), API keys, Claude subscription tokens
+// The Claude, Codex and Grok Build accounts a chat can run on: the CLI's own login (`cli`, always there), API keys, Claude subscription tokens
 // (`claude setup-token`) and Codex ChatGPT logins kept in their own CODEX_HOME (codex-home.js).
 // Every chat keeps the id of its account in its meta (chat.js) and only ever runs on that one. `defaultId` is read once, when a chat is made:
 // changing it, adding or renaming an account never touches a chat that already exists.
 // The list (no secret) is <data>/agent-accounts.json. The secrets (keys and tokens) are sealed by the app with the OS keychain (Electron safeStorage,
 // `sealer`); a server started without the app (tests, verify sessions) keeps them in the same 0600 file instead, as agent-keys.json did.
-export const KEY_AGENTS = ['claude', 'codex', 'cursor', 'grok'];
+export const KEY_AGENTS = ['claude', 'codex', 'grok'];
 export const CLI = 'cli';
 export const LEGACY_KEY = 'k_legacy';
 // Codex app-server ignores CODEX_API_KEY/OPENAI_API_KEY and `codex login --with-api-key` would replace the user's ChatGPT login in auth.json,
@@ -24,7 +24,6 @@ const codexArgs = ['-c', `model_provider="${CODEX_PROVIDER}"`, '-c', `model_prov
 export const AUTH_VARIABLES = {
   claude: ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'CLAUDE_CODE_OAUTH_TOKEN'],
   codex: ['OPENAI_API_KEY', 'CODEX_API_KEY', CODEX_KEY_ENV],
-  cursor: ['CURSOR_API_KEY'],
   grok: ['XAI_API_KEY']
 };
 // Claude's prompt-cache lifetime: 'auto' leaves it to the CLI (5 minutes on an API key, 1 hour on a subscription login), the others force it with the CLI's own switches.
@@ -32,7 +31,7 @@ export const CACHE_TTLS = ['auto', '5m', '1h'];
 const cacheEnv = { '5m': { FORCE_PROMPT_CACHING_5M: '1' }, '1h': { ENABLE_PROMPT_CACHING_1H: '1' } };
 // kinds: cli (the CLI's login: the chat's config folder, direnv included), key (API key), token (Claude subscription, setup-token), claude-login (a Claude
 // subscription signed in to its own CLAUDE_CONFIG_DIR: e-mail, plan and usage are known), codex-login (a ChatGPT login in its own CODEX_HOME).
-const KINDS = { claude: ['key', 'token', 'claude-login'], codex: ['key', 'codex-login'], cursor: ['key'], grok: [] };
+const KINDS = { claude: ['key', 'token', 'claude-login'], codex: ['key', 'codex-login'], grok: [] };
 // The kinds that run in a folder of their own (CODEX_HOME, CLAUDE_CONFIG_DIR), made by codex-home.js / claude-home.js.
 const HOME_KINDS = ['codex-login', 'claude-login'];
 
@@ -41,7 +40,7 @@ export const validKey = key => typeof key === 'string' && key.length >= 8 && key
 export const keyHash = key => createHash('sha256').update(String(key)).digest('hex').slice(0, 16);
 const text = (value, max) => typeof value === 'string' ? value.replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(0, max) : '';
 const validId = id => typeof id === 'string' && /^[a-z0-9_]{2,40}$/.test(id);
-const cliLabel = { claude: 'CLI 로그인', codex: 'CLI 로그인', cursor: 'CLI 로그인', grok: 'CLI 로그인' };
+const cliLabel = { claude: 'CLI 로그인', codex: 'CLI 로그인', grok: 'CLI 로그인' };
 
 function cleanAccount(agent, raw) {
   if (!raw || !validId(raw.id) || raw.id === CLI || !KINDS[agent].includes(raw.kind)) return null;
@@ -277,8 +276,7 @@ export function createAgentAccounts({ file, legacyFile = null, sealer = null, no
       if (!secret) return { env: extra, args: [], missing: locked ? 'locked' : 'removed' };
       if (agent === 'claude') return { env: { ...unset, ...extra, ...(account.kind === 'token' ? { CLAUDE_CODE_OAUTH_TOKEN: secret } : { ANTHROPIC_API_KEY: secret }) }, args: [] };
       if (agent === 'codex') return { env: { ...unset, [CODEX_KEY_ENV]: secret }, args: codexArgs };
-      if (agent === 'grok') return { env: { ...unset, XAI_API_KEY: secret }, args: [] };
-      return { env: { ...unset, CURSOR_API_KEY: secret }, args: [] };
+      return { env: { ...unset, XAI_API_KEY: secret }, args: [] };
     },
     // Changes whenever what `launch(agent, id)` returns would change, without carrying the secret (for cache keys).
     signature(agent, id = agents[agent]?.defaultId) {

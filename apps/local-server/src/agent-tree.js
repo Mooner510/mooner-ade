@@ -1,7 +1,7 @@
 import { spawnSync } from 'node:child_process';
 
 // The agent CLIs this server started (chats, model and history probes), so none outlives it. A CLI is not stopped by its parent's death:
-// `cursor-agent acp` keeps running after its stdin is gone, with the MCP servers it started (GitLens' `gk mcp` and more) under it. Each server that
+// An ACP agent (`agent stdio`) can keep running after its stdin is gone, with the MCP servers it started (GitLens' `gk mcp` and more) under it. Each server that
 // ended in a hurry (a test run, a crash that still reached its exit handler, a quit during a probe) used to leave such a tree behind.
 const live = new Set();
 

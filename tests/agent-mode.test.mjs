@@ -14,12 +14,11 @@ const app = settings => ({ openProjects: [], activeProjectId: '', settings });
 test('each mode has one launcher per provider and keeps the shell', () => {
   for (const mode of ['chat', 'cli']) {
     const items = launchersFor(mode);
-    assert.deepEqual(items.map(item => item.label), ['터미널', 'Claude', 'Codex', 'Grok Build', 'Cursor']);
-    assert.equal(new Set(items.map(item => item.id)).size, 5);
-    // Cursor Agent is legacy (Grok Build replaces it): still there, last, and marked.
-    assert.equal(items.find(item => item.id === 'cursor').detail, '레거시');
+    assert.deepEqual(items.map(item => item.label), ['터미널', 'Claude', 'Codex', 'Grok Build']);
+    assert.equal(new Set(items.map(item => item.id)).size, 4);
+    assert.ok(!items.some(item => item.id === 'cursor'), 'Cursor is no longer supported');
     assert.deepEqual(items.map(item => item.command), mode === 'chat'
-      ? ['', 'ade:chat:claude', 'ade:chat:codex', 'ade:chat:grok', 'ade:chat:cursor'] : ['', 'claude', 'codex', 'grok', 'cursor-agent']);
+      ? ['', 'ade:chat:claude', 'ade:chat:codex', 'ade:chat:grok'] : ['', 'claude', 'codex', 'grok']);
   }
 });
 
@@ -63,7 +62,8 @@ test('a newer tutorial is due once more for everyone who finished an older one, 
 
 test('the upgrade tip is limited to CLI providers, and dismissal survives saves and later migrations', () => {
   const old = migrateSettings({ onboarded: true });
-  for (const agent of ['claude', 'codex', 'cursor']) {
+  assert.equal(chatModeTipDue(old, 'terminal', 'cursor'), false, 'the retired Cursor CLI gets no tip');
+  for (const agent of ['claude', 'codex']) {
     assert.equal(chatModeTipDue(old, 'terminal', agent), true);
     assert.equal(chatModeTipDue(old, undefined, agent), true, 'legacy terminal leaves have no kind');
     assert.equal(chatModeTipDue(old, 'chat', agent), false);

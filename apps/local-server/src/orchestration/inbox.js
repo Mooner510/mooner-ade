@@ -296,7 +296,7 @@ export function createInbox({ store, host, now = Date.now, newId = randomUUID })
       if (gone) host.changed();
       return gone;
     },
-    // chats_list: the user's ordinary chats open in ADE, which the orchestrator may offer to take over (never one that has a role, Cursor, or ADE's own).
+    // chats_list: the user's ordinary chats open in ADE, which the orchestrator may offer to take over (never one that has a role, a Grok Build or Cursor one, or ADE's own).
     chats(orchId, { project } = {}) {
       const list = host.openChats().filter(item => !item.chat.role() && ['claude', 'codex'].includes(item.chat.agent) && (!project || item.root === project));
       const rows = list.map(({ projectId, root, chat }) => {
@@ -316,7 +316,7 @@ export function createInbox({ store, host, now = Date.now, newId = randomUUID })
       const found = host.openChats().filter(item => item.chat.id === wanted || (wanted.length >= 4 && item.chat.id.startsWith(wanted)));
       if (found.length !== 1) throw fault(found.length ? 'AMBIGUOUS' : 'NOT_FOUND', found.length ? 'More than one chat matches. Use the full id from chats_list.' : 'No such open chat. chats_list shows the ones you may ask for.', found.length ? 409 : 404);
       const { projectId, root, chat } = found[0];
-      if (chat.role() || !['claude', 'codex'].includes(chat.agent)) throw fault('INVALID_INPUT', 'This chat cannot be taken over (it already belongs to an orchestrator, or it is a Cursor chat).', 409);
+      if (chat.role() || !['claude', 'codex'].includes(chat.agent)) throw fault('INVALID_INPUT', 'This chat cannot be taken over (it already belongs to an orchestrator, or it is a Grok Build chat).', 409);
       const state = chat.state(), digest = digestEvents(chat.storedEvents?.() ?? []), chatTitle = flat(state.chatTitle || digest.requests.at(-1)?.text || 'chat', 80);
       const lastRequest = flat(digest.requests.at(-1)?.text ?? '', 160);
       const echo = adoptEcho({ title, reason }, [chatTitle, lastRequest]);
