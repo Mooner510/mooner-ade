@@ -3,7 +3,7 @@
 // (answer a question, give an AI leave to write to Jira, edit or send a draft) has no tool here.
 // Shared by the host (HTTP) and mcp.mjs (stdio).
 export const NAME = 'scheduler';
-export const VERSION = '0.2.0';
+export const VERSION = '0.2.1';
 export const CALL_TIMEOUT_MS = 60_000;
 
 const ID = { type: 'string', minLength: 8, maxLength: 64 };

@@ -4,7 +4,7 @@
 import { COMMANDS, TARGETS } from './commands.mjs';
 import { OPTION_PROPERTIES, MODEL_HELP } from '../agent-options.mjs';
 
-const VERSION = '0.1.0';
+const VERSION = '0.1.1';
 const FEEDBACK_TYPES = ['bug', 'feature', 'pain', 'perf', 'design', 'question', 'praise'];
 
 const INSTRUCTIONS = 'Tools to operate MoonerADE (the desktop app this chat runs in) when the user asks you to: open tabs and split panes, open a project file in the editor, open panels and settings sections, read and change app settings, check for updates, restart MoonerADE (installing a downloaded update), and send feedback about MoonerADE. ' +
