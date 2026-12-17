@@ -80,8 +80,12 @@ const contextReading = event => {
   if (event.kind === 'usage') return event.contextTokens;
   if (event.kind === 'compact') return event.postTokens;
   if (event.kind === 'message' && event.usage && !event.parentToolUseId) {
+    // The CLI's own error and interrupt notes ("API Error: ...") are synthetic replies with all-zero usage: they are no reading, and letting them in
+    // would show 0% for the whole time the chat sits stopped after an error, until the next real reply.
+    if (event.model === '<synthetic>') return;
     const { input, cacheRead, cacheCreate, output } = event.usage;
-    return input + cacheRead + cacheCreate + output;
+    const total = input + cacheRead + cacheCreate + output;
+    return total > 0 ? total : undefined;
   }
 };
 
