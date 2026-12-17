@@ -2,12 +2,12 @@
 // `chat/media`, base64, one piece at a time, and are shown from `blob:` URLs. Written for a small phone on a slow link: at most two requests in flight,
 // a request that is no longer wanted stops after its piece, every piece goes straight into a Blob (the browser keeps those off the JS heap), and what is
 // kept is bounded.
-import { call, dataSaver, remoteClient } from './transport.ts';
+import { call, dataSaver } from './transport.ts';
 
 const MiB = 1024 * 1024;
 export const CHUNK = 3 * MiB;
-// What a device that saves data is sent of a picture: a phone 1 MiB, another PC's window 4 MiB. Larger is made smaller by the PC; the original is one tap away.
-export const FIT = remoteClient === 'desktop' ? 4 * MiB : MiB;
+// Large pictures use a preview of at most 1 MiB; the original is available in the gallery.
+export const FIT = MiB;
 const lowMemory = typeof navigator !== 'undefined' && ((navigator as { deviceMemory?: number }).deviceMemory ?? 8) <= 2;
 export const VIDEO_LIMIT = (lowMemory ? 100 : 200) * MiB;       // the PC refuses over 200 MB; a phone with 2 GB or less keeps to 100 MB
 const IMAGE_BUDGET = (lowMemory ? 20 : 40) * MiB;               // decoded-from-link pictures kept for the next time the chat scrolls back to them
@@ -25,6 +25,16 @@ export type Piece = { type: string; size: number; version: string; reduced?: boo
 export type Loaded = { blob: Blob; size: number; reduced: boolean; original: number };
 export type Result = { kind: 'ready'; loaded: Loaded } | { kind: 'oversize'; size: number } | { kind: 'toolarge'; size: number } | { kind: 'info'; size: number };
 
+const mediaRequest = (ref: MediaRef): [string, Record<string, string>] => ref.file
+  ? ['project/media', { projectId: ref.projectId, path: ref.path }]
+  : ref.orch ? ['orch/media', { ...ref.orch }]
+  : ['chat/media', { projectId: ref.projectId, id: ref.chatId, path: ref.path }];
+
+export function videoStreamUrl(ref: MediaRef) {
+  const [action, input] = mediaRequest(ref);
+  return `/remote-video/${action}?${new URLSearchParams({ ...input, ...(ref.file && { v: String(ref.file.version) }) })}`;
+}
+
 export const sizeLabel = (bytes: number) => bytes >= MiB ? `${(bytes / MiB).toFixed(bytes >= 10 * MiB ? 0 : 1)}MB` : `${Math.max(1, Math.round(bytes / 1024))}KB`;
 
 export class Stopped extends Error { constructor() { super('stopped'); } }
@@ -35,23 +45,27 @@ const waiting: Array<() => void> = [];
 function slot(signal: AbortSignal): Promise<() => void> {
   return new Promise((resolve, reject) => {
     const release = () => { running--; waiting.pop()?.(); };
-    const start = () => { if (signal.aborted) { reject(new Stopped()); waiting.pop()?.(); return; } running++; resolve(release); };
+    const start = () => { signal.removeEventListener('abort', abort); running++; resolve(release); };
+    const abort = () => { const at = waiting.indexOf(start); if (at >= 0) waiting.splice(at, 1); reject(new Stopped()); };
     if (signal.aborted) return reject(new Stopped());
-    if (running < 2) start(); else waiting.push(start);
-    signal.addEventListener('abort', () => { const at = waiting.indexOf(start); if (at >= 0) { waiting.splice(at, 1); reject(new Stopped()); } }, { once: true });
+    if (running < 2) start();
+    else { waiting.push(start); signal.addEventListener('abort', abort, { once: true }); }
   });
 }
 async function ask(ref: MediaRef, input: object, signal: AbortSignal): Promise<Piece> {
   const release = await slot(signal);
   try {
     if (signal.aborted) throw new Stopped();
-    return await (ref.file ? call<Piece>('project/media', { projectId: ref.projectId, path: ref.path, ...input }) : ref.orch ? call<Piece>('orch/media', { ...ref.orch, ...input }) : call<Piece>('chat/media', { projectId: ref.projectId, id: ref.chatId, path: ref.path, ...input }));
+    const [action, params] = mediaRequest(ref);
+    return await call<Piece>(action, { ...params, ...input });
   }
   finally { release(); }
 }
 
 // One piece of base64 into a Blob without a second copy of the whole file: a loop, not `Array.from`.
 export function pieceBlob(data: string, type: string): Blob {
+  const fromBase64 = (Uint8Array as typeof Uint8Array & { fromBase64?(data: string): Uint8Array<ArrayBuffer> }).fromBase64;
+  if (fromBase64) return new Blob([fromBase64(data)], { type });
   const binary = atob(data), bytes = new Uint8Array(binary.length);
   for (let at = 0; at < binary.length; at++) bytes[at] = binary.charCodeAt(at);
   return new Blob([bytes], { type });
@@ -65,11 +79,19 @@ const partials = new Map<string, Partial>();
 export async function loadOriginal(ref: MediaRef, signal: AbortSignal, onProgress: (received: number, total: number) => void, known?: Piece): Promise<Loaded> {
   const key = mediaKey(ref);
   let head = known;
-  if (!head) head = await ask(ref, { info: true }, signal);
+  if (!head) {
+    const request = partials.has(key) ? { info: true } : { start: 0, length: CHUNK };
+    head = await ask(ref, request, signal);
+  }
+  if (signal.aborted) throw new Stopped();
   const { size, version, type } = head;
   let held = partials.get(key);
   if (!held || held.version !== version) partials.set(key, held = { version, parts: [], next: 0 });
   const state = held;
+  if (state.next === 0 && !head.reduced && head.start === 0 && typeof head.data === 'string') {
+    const first = pieceBlob(head.data, type);
+    if (first.size === Math.min(size, CHUNK)) { state.parts.push(first); state.next = first.size; }
+  }
   const starts: number[] = [];
   for (let start = state.next; start < size; start += CHUNK) starts.push(start);
   const done = new Map<number, Blob>();
@@ -84,25 +106,34 @@ export async function loadOriginal(ref: MediaRef, signal: AbortSignal, onProgres
       let piece: Piece;
       try { piece = await ask(ref, { start, length: CHUNK }, signal); } catch (error) { failure = error; throw error; }
       if (piece.version !== version || typeof piece.data !== 'string') { failure = new Error('changed'); throw failure; }
-      done.set(start, pieceBlob(piece.data, type));
+      const blob = pieceBlob(piece.data, type);
+      if (blob.size !== Math.min(CHUNK, size - start)) { failure = new Error('changed'); throw failure; }
+      done.set(start, blob);
       // Pieces are kept in order: only what follows the last kept piece joins `parts` (a later one waits for the gap to fill).
       while (done.has(state.next)) { const blob = done.get(state.next)!; done.delete(state.next); state.parts.push(blob); state.next += blob.size; onProgress(state.next, size); }
     }
   };
-  try { await Promise.all([worker(), worker()]); }
-  catch (error) { if (failure instanceof Error && failure.message === 'changed') partials.delete(key); throw error; }
-  partials.delete(key);
+  const results = await Promise.allSettled([worker(), worker()]);
+  const failed = results.find(result => result.status === 'rejected');
+  if (failure instanceof Error && failure.message === 'changed' && partials.get(key) === state) partials.delete(key);
+  if (failed) throw failure ?? failed.reason;
+  if (signal.aborted) throw new Stopped();
+  if (partials.get(key) === state) partials.delete(key);
   return { blob: new Blob(state.parts, { type }), size, reduced: false, original: size };
 }
 
 /**
- * The first request of a picture or a video. A picture is asked with `fit` when the device saves data. Answers:
+ * The first request of a picture or a video. An image asks for a preview, and data saving controls whether to fall back to the original. Answers:
  * `ready` (the file, or a smaller one: `reduced`), `oversize` (too big to send small: a card), `toolarge` (over the video limit), `info` (a big file whose pieces are asked next).
  */
 export async function loadFirst(ref: MediaRef, kind: 'image' | 'video', signal: AbortSignal, onProgress: (received: number, total: number) => void, sizeOnly = false): Promise<Result> {
-  const head = await ask(ref, sizeOnly ? { info: true } : { ...(kind === 'image' && savesData ? { fit: FIT } : {}) }, signal);
+  const input = sizeOnly || partials.has(mediaKey(ref)) ? { info: true }
+    : kind === 'image' ? { fit: FIT } : { start: 0, length: CHUNK };
+  const head = await ask(ref, input, signal);
+  if (signal.aborted) throw new Stopped();
   if (kind === 'video' && head.size > VIDEO_LIMIT) return { kind: 'toolarge', size: head.size };
-  if (head.oversize) return { kind: 'oversize', size: head.size };
+  if (head.oversize) return savesData ? { kind: 'oversize', size: head.size }
+    : { kind: 'ready', loaded: await loadOriginal(ref, signal, onProgress, head) };
   if (sizeOnly) return { kind: 'info', size: head.size };
   if (typeof head.data === 'string' && head.end === head.size) return { kind: 'ready', loaded: { blob: pieceBlob(head.data, head.type), size: head.size, reduced: head.reduced === true, original: head.original ?? head.size } };
   return { kind: 'ready', loaded: await loadOriginal(ref, signal, onProgress, head) };

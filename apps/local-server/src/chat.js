@@ -79,7 +79,8 @@ const contextReading = event => {
   // The CLI's own error/interrupt notes carry an all-zero usage: they are not a request, so they must not reset the reading.
   if (event.kind === 'message' && event.usage && !event.parentToolUseId && event.model !== '<synthetic>') {
     const { input, cacheRead, cacheCreate, output } = event.usage;
-    return input + cacheRead + cacheCreate + output;
+    const total = input + cacheRead + cacheCreate + output;
+    return total > 0 ? total : undefined;
   }
 };
 

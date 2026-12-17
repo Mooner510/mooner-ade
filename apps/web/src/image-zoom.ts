@@ -10,11 +10,13 @@ export const isZoomed = (zoom: ImageZoom) => zoom.scale !== 1 || zoom.x !== 0 ||
 export type ZoomView = { cx: number; cy: number; width: number; height: number };
 export const zoomView = (box: { left: number; top: number; width: number; height: number }): ZoomView => ({ cx: box.left + box.width / 2, cy: box.top + box.height / 2, width: window.innerWidth, height: window.innerHeight });
 
-// One axis: a picture larger than the limit (the window, or the frame without a view) may be moved only until its edge meets the limit's edge; a smaller one stays centered.
+// One axis, with `view`: a picture larger than the window may be moved only until its edge meets the window's edge. A smaller one that is zoomed in
+// may be anywhere inside the window, so a pinch keeps the point under the fingers where it is instead of pulling the picture back to the center;
+// at the original size it stays centered.
 function limitAxis(offset: number, size: number, scale: number, center: number, room: number) {
-  const scaled = size * scale;
-  if (scaled <= room) return 0;
-  return Math.min(scaled / 2 - center, Math.max(room - center - scaled / 2, offset));
+  const scaled = size * scale, a = scaled / 2 - center, b = room - center - scaled / 2;
+  if (scale <= 1) return 0;
+  return Math.min(Math.max(a, b), Math.max(Math.min(a, b), offset));
 }
 
 export function clampZoom({ scale, x, y }: ImageZoom, width: number, height: number, view?: ZoomView): ImageZoom {

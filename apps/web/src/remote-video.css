@@ -1,0 +1,46 @@
+.remote-video {
+  display: block;
+  position: relative;
+  width: fit-content;
+  max-width: 100%;
+  margin: 0;
+  overflow: hidden;
+  border: 0;
+  border-radius: 8px;
+  background: #000;
+  box-shadow: none;
+}
+.remote-video video {
+  display: block;
+  max-width: 100%;
+  max-height: min(440px, 60vh);
+  object-fit: contain;
+}
+.remote-video > .icon-btn {
+  position: absolute;
+  top: max(4px, env(safe-area-inset-top));
+  right: max(4px, env(safe-area-inset-right));
+  min-width: 36px;
+  min-height: 36px;
+  background: var(--overlay);
+  color: var(--fg);
+}
+.remote-video:not([open]) > .remote-video-close,
+.remote-video[open] > .remote-video-expand { display: none; }
+.remote-video[open] {
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100dvh;
+  max-width: none;
+  max-height: none;
+  border-radius: 0;
+  animation: none;
+}
+.remote-video[open] video, .remote-video video:fullscreen {
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
+  background: #000;
+}

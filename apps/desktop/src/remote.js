@@ -14,11 +14,12 @@ import { createRemoteClient } from './remote-link.js';
 import { createPeerLinks, UPDATE_PLUGIN } from './remote-peer-links.js';
 import { createRemoteStore } from './remote-store.js';
 import { createUiProxy } from './remote-ui-proxy.js';
+import { createVideoProxy } from './remote-video.js';
 
 const SCHEME = 'ade-remote';
 // Before the app is ready, or Electron refuses.
 export function registerRemoteScheme() {
-  protocol.registerSchemesAsPrivileged([{ scheme: SCHEME, privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true } }]);
+  protocol.registerSchemesAsPrivileged([{ scheme: SCHEME, privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true, stream: true } }]);
 }
 
 // The ids of the PCs paired for message only, in a plain file (no key, no token): it tells the app at start whether any link has to come up
@@ -199,13 +200,22 @@ export function setupRemote({ userData, getWindow, trusted, iconPath, background
 
       // A session of its own per PC: its page storage, its permissions, its protocol. Nothing but the page protocol may leave it.
       const partition = session.fromPartition(`persist:ade-remote-${label}`);
+      const videoResponse = createVideoProxy({ link, origin });
       if (partition.protocol.isProtocolHandled(SCHEME)) partition.protocol.unhandle(SCHEME);
       partition.protocol.handle(SCHEME, async request => {
         if (request.method !== 'GET') return new Response(null, { status: 405 });
+        const video = await videoResponse(request);
+        if (video) return video;
         const answer = await proxy.respond(request.url);
         return new Response(answer.body, { status: answer.status, headers: answer.headers });
       });
-      partition.setPermissionRequestHandler((_contents, _permission, done) => done(false));
+      const fullscreenAllowed = (contents, permission, url, mainFrame) => permission === 'fullscreen'
+        && mainFrame === true && contents === window?.webContents && typeof url === 'string'
+        && (url === origin || url.startsWith(`${origin}/`));
+      partition.setPermissionRequestHandler((contents, permission, done, details) =>
+        done(fullscreenAllowed(contents, permission, details.requestingUrl, details.isMainFrame)));
+      partition.setPermissionCheckHandler((contents, permission, requestingOrigin, details) =>
+        fullscreenAllowed(contents, permission, requestingOrigin, details.isMainFrame));
       partition.webRequest.onBeforeRequest((details, done) => done({ cancel: !remoteRequestAllowed(details.url, origin) }));
 
       const title = `${host.name} — Remote`;
