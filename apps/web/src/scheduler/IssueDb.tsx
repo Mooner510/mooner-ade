@@ -384,6 +384,7 @@ export function IssueDetail({ db, issueId, state, navigation, onClose }: { db: I
   const showDraft = (id: string) => { setTab(id); drafts.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }); };
   const open = draftList.filter(item => !item.sent), waits = open.reduce((sum, item) => sum + (item.blanks?.length ?? 0) + (item.checks ?? 0), 0);
   const status = statusOf(db, issue.status), done = db.statuses.find(item => item.done);
+  const confirmation = issue.userConfirmations?.find(item => item.protected && item.status === issue.status);
   const changeStatus = (to: string) => once('move', async () => {
     if (db.statuses.find(item => item.id === to)?.done && (open.length || issue.ask || running)) {
       if (!await askConfirm('이슈를 완료할까요?', [open.length && '미처리 초안 ' + open.length + '개', issue.ask && '답변 대기 중', running && '워크플로 실행 중'].filter(Boolean).join(' · ') + '\n초안은 전송하지 않고 이슈 상태만 변경합니다.', '완료 처리')) return;
@@ -426,6 +427,7 @@ export function IssueDetail({ db, issueId, state, navigation, onClose }: { db: I
                 void track(schedCall('sched/issue/move', { db: db.id, id: issue.id, status })).then(load, cause => { schedReport(cause); void load(); });
               }}>{db.statuses.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select>}
             </span>
+            {confirmation && <span className="issue-prop" title={confirmation.reason}><Icon name="shield" size={14} /><span>{confirmation.source === 'user-confirmed-in-chat' ? '사용자 대화 확인' : '카드에서 사용자 승인'}</span></span>}
             <span className="issue-prop">
               <PriorityMark value={issue.priority} />{issue.priority === 'none' ? '중요도 없음' : priorityName(issue.priority)}
               {editable && <select aria-label="중요도" value={issue.priority} onChange={event => save({ priority: event.target.value as Priority })}>
@@ -454,8 +456,8 @@ export function IssueDetail({ db, issueId, state, navigation, onClose }: { db: I
               {schedRunnable && <ExtraBox value={retryNote} onChange={setRetryNote} />}</div>}
             {issue.ask && <div className="sched-result issue-ask" data-tone="warn"><span className="sched-result-head"><Icon name="info" size={14} /><b>{issue.ask.text}</b></span>
               {editable && <div className="sched-answer-bar">
-                {issue.ask.options.map(option => <button key={option.id} type="button" className="set-btn" disabled={pending.includes('answer')} onClick={() => once('answer', () => schedCall('sched/issue/answer', { db: db.id, id: issue.id, option: option.id }))}>{option.label}</button>)}
-                {issue.ask.input && <span className="sched-answer-text"><input type="text" aria-label="답" placeholder="직접 입력" value={answer} onChange={event => setAnswer(event.target.value)} /><button type="button" className="set-btn primary" disabled={!answer.trim() || pending.includes('answer')} onClick={() => once('answer', () => schedCall('sched/issue/answer', { db: db.id, id: issue.id, text: answer.trim() }).then(() => setAnswer('')))}>보내기</button></span>}
+                {issue.ask.options.map(option => <button key={option.id} type="button" className="set-btn" disabled={pending.includes('answer')} onClick={() => once('answer', () => schedCall('sched/issue/answer', { db: db.id, id: issue.id, askId: issue.ask!.id, option: option.id }))}>{option.label}</button>)}
+                {issue.ask.input && <span className="sched-answer-text"><input type="text" aria-label="답" placeholder="직접 입력" value={answer} onChange={event => setAnswer(event.target.value)} /><button type="button" className="set-btn primary" disabled={!answer.trim() || pending.includes('answer')} onClick={() => once('answer', () => schedCall('sched/issue/answer', { db: db.id, id: issue.id, askId: issue.ask!.id, text: answer.trim() }).then(() => setAnswer('')))}>보내기</button></span>}
               </div>}</div>}
             {running && <AiWorking runs={data.runs} starting={pending.filter(key => key.startsWith('run:')).map(key => key.slice(4)).filter(id => !data.runs.some(run => run.workflowId === id)).map(id => state.workflows.find(item => item.id === id)?.name ?? '워크플로')} state={state} nodes={liveNodes} onChanged={load} />}
             <NowCard checked={issue.result?.checked ?? []} onCheck={checkTask} db={db} issue={issue} chat={chat} workflows={data.workflows} busyWorkflows={busyWorkflows} onAsk={ask} onDraft={showDraft} onRun={runWorkflow} onChanged={load} />

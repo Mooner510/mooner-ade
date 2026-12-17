@@ -122,7 +122,7 @@ export function createDrafts({ issues, callTool = null, now = Date.now, newId = 
   const graph = (method, endpoint, body) => call('onestore', 'msgraph_api', { method, endpoint, ...(body && { body }) }, true);
   // A draft that waits for an AI's status change: an issue a person moved and no AI acknowledged keeps its status.
   const settle = (issue, db, to, why) => {
-    if (!to || issue.status === to || db.statuses.find(item => item.id === issue.status)?.done || issue.moves.some(item => !item.acked)) return;
+    if (!to || issue.status === to || issue.statusConfirmation || db.statuses.find(item => item.id === issue.status)?.done || issue.moves.some(item => !item.acked)) return;
     issues.historyAdd(issue, { by: 'ade', kind: 'status', from: issue.status, to, why });
     issue.status = to;
   };

@@ -223,6 +223,11 @@ const HISTORY_ICON: Record<string, IconName> = { status: 'arrowRight', note: 'ed
 const HISTORY_LABEL: Record<string, string> = { created: '만듦', edit: '고침', ask: '질문함', ack: '옮긴 것을 확인함', note: '기록', tell: 'AI에게 지시함', draft: '초안 씀', 'draft-edit': '초안 고침', 'draft-exec': '초안 실행', 'draft-exec-failed': '초안 실행 실패', 'draft-remove': '초안 지움', 'draft-revert': '초안 되돌림', 'draft-sent': '보냈음', result: 'AI 결과', attach: '파일 이음', detach: '파일 뺌', fill: '빈칸 채움' };
 const FIELD_NAME: Record<string, string> = { title: '제목', body: '본문', next: '다음 행동', priority: '중요도', due: '기한', sources: '출처', fields: '필드', key: '키' };
 function historyText(db: IssueDb, item: HistoryItem & { fields?: string[] }) {
+  if (item.kind === 'status' && item.confirmation) {
+    const source = item.confirmation.source === 'user-confirmed-in-chat' ? '사용자 대화 확인' : '카드에서 사용자 승인';
+    const transition = item.from === item.to ? statusName(db, item.to) : `${statusName(db, item.from)} → ${statusName(db, item.to)}`;
+    return `${transition} · ${source} · ${item.confirmation.reason}`;
+  }
   if (item.kind === 'status') return `${statusName(db, item.from)} → ${statusName(db, item.to)}${item.why === 'answered' ? ' (답한 뒤)' : ''}`;
   if (item.kind === 'answer') return `"${item.question ?? ''}"에 답함: ${item.text ?? ''}`;
   if (item.kind === 'allow-ai') return item.text ?? `AI가 Jira에 직접 등록하고 댓글 다는 것을 ${item.allow ? '허락함' : '막음'}`;

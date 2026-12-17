@@ -121,6 +121,55 @@ test('a question puts the issue under 확인 필요 until a person answers; then
   assert.deepEqual((await route('sched/home')).asked, []);
 });
 
+test('a chat confirmation survives a restart and only a user can approve a conflicting status', async t => {
+  const { route, issues, folder, store } = setup(t);
+  const { db } = await route('sched/db/create', { db: { template: 'mine' } });
+  const { issue } = await route('sched/issue/save', { db: db.id, issue: { title: 'A', key: 'A-1', status: 'doing', body: 'Original' } });
+  const params = { db: db.id, id: issue.id };
+  const save = (set, plugin = 'scheduler') => route('sched/issue/save', { db: db.id, issue: { id: issue.id, ...set } }, plugin);
+  const get = () => route('sched/issue/get', params).then(result => result.issue);
+  const statusConfirmation = { reason: '사용자가 완료했다고 알려 줌', chatId: 'chat-00000001', confirmedAt: '2026-12-17T07:00:00Z' };
+  await save({ status: 'done', statusConfirmation });
+  await save({ status: 'done', statusConfirmation });
+  assert.equal((await get()).history.filter(item => item.confirmation).length, 1, 'retry does not duplicate confirmation');
+  const reread = createIssues({ root: folder, store });
+  const saved = (await reread.route('sched/issue/get', params, 'scheduler')).issue;
+  const [confirmed] = saved.userConfirmations;
+  assert.deepEqual([confirmed.status, confirmed.reason, confirmed.source, confirmed.chatId, confirmed.protected], ['done', statusConfirmation.reason, 'user-confirmed-in-chat', statusConfirmation.chatId, true]);
+  assert.ok((await route('sched/home')).userConfirmations.some(item => item.issue === issue.id && item.id === confirmed.id), 'home includes an already completed issue');
+  const workflow = { nodes: [{ id: 'save', type: 'issue.save', db: db.id }], triggers: {} };
+  assert.match(await issues.extension.promptExtra(workflow, {}), /사용자가 완료했다고 알려 줌/);
+  await route('sched/issue/ack', { ...params, text: '확인' }, 'scheduler');
+  const blocked = error => error.code === 'ISSUE_STATUS_CONFIRMED';
+  await assert.rejects(save({ status: 'doing', body: 'Rejected update' }), blocked);
+  await assert.rejects(issues.extension.actions['issue.save']({ db: db.id, match: 'key', key: 'A-1', set: { status: 'doing', body: 'Rejected node update' } }, {
+    context: {}, run: { workflowId: 'workflow-0001' }, log: { write: async () => {} }
+  }), blocked);
+  assert.equal((await get()).body, 'Original', 'rejected mixed changes do not leak into cache');
+  await assert.rejects(issues.saveIssue(db.id, { id: issue.id, status: 'doing', statusConfirmation }, { by: 'agent', creator: { workflowId: 'workflow-0001' } }), { code: 'FORBIDDEN' });
+  const ask = evidence => route('sched/issue/ask', { ...params, text: '상태를 재검토해 주세요.', statusChange: { to: 'doing', evidence } }, 'scheduler');
+  await assert.rejects(ask(' '), { code: 'INVALID_INPUT' });
+  const question = await ask('다시 열렸다는 새 요청');
+  assert.deepEqual(await ask('다시 열렸다는 새 요청'), question);
+  assert.equal((await get()).status, 'done');
+  assert.equal((await route('sched/home')).asked[0].ask.id, question.asked);
+  await assert.rejects(route('sched/issue/answer', { ...params, askId: question.asked, option: 'approve' }, 'scheduler'), { status: 404 });
+  await assert.rejects(route('sched/issue/answer', { ...params, askId: 'stale-question', option: 'approve' }), { code: 'CONFLICT' });
+  await route('sched/issue/answer', { ...params, askId: question.asked, option: 'keep' });
+  await assert.rejects(ask('다시 열렸다는 새 요청'), { code: 'CONFLICT' });
+  assert.equal((await get()).status, 'done');
+  const next = await ask('지난 승인 이후 새 의뢰가 도착');
+  await route('sched/issue/answer', { ...params, askId: next.asked, option: 'approve' });
+  const approved = await get();
+  assert.equal(approved.status, 'doing');
+  assert.deepEqual(approved.userConfirmations.map(item => [item.source, item.protected]), [['user-confirmed-in-issue', true], ['user-confirmed-in-chat', false]]);
+  await assert.rejects(save({ status: 'done' }), blocked);
+  await route('sched/issue/move', { ...params, status: 'done' });
+  assert.equal((await get()).userConfirmations.some(item => item.protected), false, 'direct user moves replace the protected status');
+  await save({ status: 'done', statusConfirmation });
+  assert.equal((await get()).history.at(-1).from, 'done', 'an existing card can be confirmed in place');
+});
+
 test('an issue event starts the workflows that listen, never the one that made the change, one run per issue; a failed run marks the issue', { skip: !posix }, async t => {
   const { route, flow, ends, store } = setup(t);
   const { db } = await route('sched/db/create', { db: { template: 'mine' } });

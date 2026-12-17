@@ -73,6 +73,14 @@ test('our part of an Outlook body is its ade-draft div; the quoted mail around i
   assert.equal(draftText('<div id="x_ade-draft"><div>a</div>b</div><div>tail</div>'), 'a\nb', 'Outlook may prefix the id, and nested divs are counted');
 });
 
+test('an issue confirmed in chat keeps its status when an AI adds a draft', async t => {
+  const { route, db, issue, get, mcp } = await setup(t);
+  await route('sched/issue/save', { db: db.id, issue: { id: issue.id, status: 'doing', statusConfirmation: { reason: '사용자가 진행 중이라고 확인함', chatId: 'chat-00000002' } } }, 'scheduler');
+  await route('sched/draft/save', { db: db.id, issue: issue.id, channel: 'other', title: '검토용 기록', body: '검토 내용' }, 'scheduler');
+  assert.equal((await get()).status, 'doing');
+  assert.equal(mcp.calls.length, 0);
+});
+
 test('an AI\'s draft is a version kept apart; the person edits the text and may go back; a new AI version does not overwrite their edit', async t => {
   const { route, db, issue, get, folder } = await setup(t);
   const made = await route('sched/draft/save', { db: db.id, issue: issue.id, channel: 'jira-comment', title: '결과 댓글', body: '처리했습니다.', target: { args: { issue_key: 'OPS-1' } } }, 'scheduler');

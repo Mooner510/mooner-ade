@@ -113,7 +113,7 @@ function HomePage({ state, projects, onSelect }: { state: SchedState; projects: 
     </div>;
   }
   const answerAsk = (item: HomeAsk) => (answer: { option?: string; text?: string }) => schedCall('sched/ask/answer', { id: item.workflowId, runId: item.runId, node: item.nodeId, ...answer });
-  const answerIssue = (item: HomeAsked) => (answer: { option?: string; text?: string }) => schedCall('sched/issue/answer', { db: item.db, id: item.id, ...answer });
+  const answerIssue = (item: HomeAsked) => (answer: { option?: string; text?: string }) => schedCall('sched/issue/answer', { db: item.db, id: item.id, askId: item.ask.id, ...answer });
   const asks = home.waiting.length + home.asked.length, empty = !asks && !home.mine.length && !home.failures.length;
   return <div className="sched-overview sched-home">
     {empty && <div className="sched-welcome"><Icon name="check" size={28} /><h2>지금 할 일이 없습니다</h2>
