@@ -198,10 +198,23 @@ export function SourceChips({ issue, db, onSave }: { issue: Issue; db: IssueDb; 
 }
 // ---- the conversation with the AI ----
 // The issue's AI conversation, continued here with the chat's own composer. Without one yet, what is written goes to the next run about the issue.
-export function IssueTalk({ chat, open, onOpen, onClose }: { chat: IssueChat; open: boolean; onOpen(): void; onClose(): void }) {
-  if (!open) return <button type="button" className="issue-talk-bar" onClick={onOpen}><Icon name={chat.agent as ChatAgent} size={14} /><span><b>{chat.creator ? '이슈를 만든 AI와 대화' : '이슈를 처리한 AI와 대화'}</b><small>{chat.running ? '지금 일하는 중' : `${chat.workflowName}${chat.agent === 'claude' ? ' · Idle Compact 켜짐' : ''}`}</small></span><Icon name="chevronDown" size={14} /></button>;
+export function IssueTalk({ chat, open, onOpen, onClose }: { chat: IssueChat; open: boolean; onOpen(say?: { text: string; send: boolean }): void; onClose(): void }) {
+  const [draft, setDraft] = useState('');
+  const title = chat.creator ? '이슈를 만든 AI와 대화' : '이슈를 처리한 AI와 대화';
+  if (!open) {
+    // The chat's own composer look (the same classes): writing here and sending opens the conversation with the words in it.
+    const go = (send: boolean) => { const text = draft.trim(); setDraft(''); onOpen(text ? { text, send } : undefined); };
+    return <div className="issue-talk-dock" style={{ '--agent': `var(--brand-${chat.agent})` } as React.CSSProperties}>
+      <button type="button" className="issue-talk-open" onClick={() => go(false)}><Icon name={chat.agent as ChatAgent} size={13} /><b>{title}</b><small>{chat.running ? '지금 일하는 중' : `${chat.workflowName}${chat.agent === 'claude' ? ' · Idle Compact 켜짐' : ''}`}</small><span className="spacer" /><Icon name="chevronDown" size={14} /></button>
+      <div className="chat-composer"><div className="chat-input-row"><div className="chat-input-field">
+        <textarea rows={1} aria-label="AI에게 지시" value={draft} placeholder="작업을 설명하거나 질문하세요" onChange={event => setDraft(event.target.value)}
+          onKeyDown={event => { if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing && draft.trim()) { event.preventDefault(); go(true); } }} />
+      </div>
+      <button type="button" className="chat-send" title="보내기 (Enter)" aria-label="보내기" disabled={!draft.trim()} onClick={() => go(true)}><Icon name="arrowUp" size={16} /></button></div></div>
+    </div>;
+  }
   return <div className="issue-talk">
-    <ChatReader at={chat.at} chat={chat.chat} agent={chat.agent as ChatAgent} folder={chat.folder || undefined} talk title={chat.creator ? '이슈를 만든 AI와 대화' : '이슈를 처리한 AI와 대화'} note={chat.running ? '지금 일하는 중' : chat.workflowName} onClose={onClose} />
+    <ChatReader at={chat.at} chat={chat.chat} agent={chat.agent as ChatAgent} folder={chat.folder || undefined} talk title={title} note={chat.running ? '지금 일하는 중' : chat.workflowName} onClose={onClose} />
   </div>;
 }
 

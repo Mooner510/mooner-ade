@@ -74,6 +74,14 @@ export function routeWires(boxes: Record<string, Box>, wires: Wire[]): Map<strin
   return routes;
 }
 
+// The same wires for a graph that reads top to bottom: a wire leaves its source at the bottom and enters its target from above. Worked out turned on its
+// side (x and y swapped, so "right" is "down") and turned back.
+export function routeWiresDown(boxes: Record<string, Box>, wires: Wire[]): Map<string, Route> {
+  const turned = Object.fromEntries(Object.entries(boxes).map(([id, box]) => [id, { x: box.y, y: box.x, w: box.h, h: box.w }]));
+  const routes = routeWires(turned, wires.map(wire => ({ ...wire, sx: wire.sy, sy: wire.sx, tx: wire.ty, ty: wire.tx })));
+  return new Map([...routes].map(([id, route]) => [id, { points: route.points.map(p => ({ x: p.y, y: p.x })), label: { x: route.label.y, y: route.label.x } }]));
+}
+
 // An SVG path through the points with rounded corners.
 export function pathOf(points: Pt[], radius = 8): string {
   if (points.length < 2) return '';

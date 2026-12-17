@@ -344,10 +344,10 @@ html.quick-dragging iframe { pointer-events: none !important; }
 .wf-node-run { font-weight: 600; color: var(--accent); }
 .wf-node[data-tone=fail] .wf-node-run { color: var(--error); }
 .wf-node[data-tone=done] .wf-node-run { color: var(--ok, #3fb950); }
-.wf-outs { display: flex; flex-direction: column; align-items: flex-end; gap: 2px; margin: 2px -10px 0 0; }
-.wf-out { position: relative; padding-right: 10px; font-size: 11px; color: var(--muted); min-height: 14px; }
+/* The graph reads downwards: the exits sit in a row on the node's bottom edge, each with its label above its handle. */
+.wf-outs { display: flex; flex-direction: row; justify-content: space-around; align-items: flex-end; gap: 6px; margin: 4px -10px -8px; }
+.wf-out { position: relative; flex: 1 1 auto; min-width: 0; padding: 0 2px 9px; text-align: center; font-size: 11px; line-height: 1.25; color: var(--muted); word-break: keep-all; overflow-wrap: anywhere; }
 .wf-out[data-handle=fail] { color: var(--error); }
-.wf-out .react-flow__handle { right: -5px; }
 /* The editor's handles are bigger to aim at, and grow under the pointer. */
 /* (`scale`, not `transform`: the canvas places each handle with a translate.) */
 .wf-canvas .react-flow__handle { width: 11px; height: 11px; border-width: 2px; transition: scale .1s; }
@@ -767,12 +767,19 @@ html.quick-dragging iframe { pointer-events: none !important; }
 .issue-source-more { margin: 0; display: flex; flex-direction: column; gap: 2px; font-size: 12.5px; padding: 6px 10px; border-radius: 6px; background: var(--raised); overflow-wrap: anywhere; }
 .issue-source-more small { color: var(--faint); font-size: 11px; }
 /* AI와 대화 */
-.issue-talk-bar { all: unset; flex: none; display: flex; align-items: center; gap: 10px; padding: 10px var(--issue-inset); border-top: 1px solid var(--border); cursor: pointer; }
-.issue-talk-bar:hover, .issue-talk-bar:focus-visible { background: var(--hover); }
-.issue-talk-bar > span { flex: 1; min-width: 0; display: flex; flex-direction: column; }
-.issue-talk-bar b { font-size: 13px; }
-.issue-talk-bar small { color: var(--muted); font-size: 11.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.issue-talk-bar > .icon:last-child { transform: rotate(180deg); color: var(--muted); }
+/* The AI's input under an issue wears ADE's chat composer (the chat-composer classes of style.css): closed, it is the composer with a line above to open the
+   conversation; before any conversation it is the composer with the run buttons under the words. */
+.issue-talk-dock, .issue-tell-dock { flex: none; width: min(780px, 100%); margin: 0 auto; padding: 6px var(--issue-inset) 14px; display: grid; gap: 6px; box-sizing: border-box; --chat-font: 13px; --agent: var(--accent); }
+.issue-talk-dock { border-top: 1px solid var(--border); padding-top: 8px; width: 100%; max-width: none; }
+.issue-talk-dock > * { width: min(780px, 100%); margin-inline: auto; }
+.issue-talk-open { all: unset; display: flex; align-items: center; gap: 8px; min-width: 0; padding: 2px 4px; color: var(--muted); font-size: 12px; cursor: pointer; border-radius: 6px; }
+.issue-talk-open:hover, .issue-talk-open:focus-visible { color: var(--fg); background: var(--hover); }
+.issue-talk-open b { color: var(--fg); font-size: 12.5px; font-weight: 600; white-space: nowrap; }
+.issue-talk-open small { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11.5px; }
+.issue-talk-open > .icon:last-child { transform: rotate(180deg); flex: none; }
+.issue-talk-dock .chat-input-field { flex: 1; min-width: 0; }
+.issue-tell-dock .chat-input-field { flex: 1; min-width: 0; }
+.issue-tell-dock .chat-composer textarea, .issue-talk-dock .chat-composer textarea { field-sizing: content; }
 .issue-talk { flex: 0 0 58%; min-height: 320px; display: flex; border-top: 1px solid var(--border); }
 .issue-talk .sched-chat-reader { flex: 1; height: auto; min-height: 0; margin: 0; border: 0; border-radius: 0; }
 .issue-detail-head { flex: none; display: flex; align-items: center; gap: 4px; height: 40px; padding-inline: 12px; border-bottom: 1px solid var(--border); color: var(--muted); font-size: 12.5px; }
@@ -810,12 +817,7 @@ html.quick-dragging iframe { pointer-events: none !important; }
 .issue-allow > span { display: flex; flex-direction: column; gap: 2px; }
 .issue-allow small { color: var(--muted); font-size: 11.5px; line-height: 1.4; font-weight: 400; }
 /* Under the scrolling detail, always in reach: where the person talks to the AI about this issue. */
-.issue-tell { flex: none; margin: 0 var(--issue-inset) 16px; padding: 8px; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; border: 1px solid var(--border-strong); border-radius: 10px; background: var(--raised); }
-.issue-tell:focus-within { border-color: color-mix(in srgb, var(--accent) 55%, var(--border)); }
-.issue-tell textarea { flex: 1 1 230px; min-width: 0; resize: none; field-sizing: content; min-height: 28px; max-height: 120px; font-size: 13px; line-height: 1.5; padding: 4px 6px; background: none; border: none; box-shadow: none; outline: none; }
-.issue-tell-bar { flex: 1 0 auto; max-width: 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; }
-.issue-tell:not([data-linked]) textarea { flex-basis: 100px; }
-.issue-tell:not([data-linked]) .issue-tell-bar { flex: none; }
+.issue-tell-bar { flex: 1 0 auto; width: 100%; max-width: 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; }
 .issue-tell-bar > :first-child:not(.spacer) { min-width: 0; flex: 0 1 auto; }
 .issue-tell-bar .set-btn { flex: none; white-space: nowrap; }
 .issue-tell-bar .dropdown { min-width: 0; max-width: 50%; }
