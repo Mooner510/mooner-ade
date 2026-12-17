@@ -1065,7 +1065,10 @@ async function schedTools({ root }) {
   }));
   return lists.filter(Boolean);
 }
+const schedReaders = new Map();
+const readingSchedulerChat = (projectId, chatId) => schedReaders.has(projectId + '\0' + chatId);
 const schedExecutor = createExecutor({ store: schedStore, host: {
+  reading: readingSchedulerChat,
   home: () => os.homedir(),
   shell: id => resolveShell(id || terminalShell),
   env: () => ({ ...process.env, ...pluginEnv() }),
@@ -1079,6 +1082,7 @@ const schedExecutor = createExecutor({ store: schedStore, host: {
   openChat: (project, chatId, options) => project.chatOpen(async () => project.chats.get(chatId) ?? openChat(project, chatId, options)),
   chat: (projectId, chatId) => projects.get(projectId)?.chats.get(chatId),
   closeChat: (project, chatId) => project.chatOpen(async () => {
+    if (readingSchedulerChat(project.id, chatId)) return;
     const chat = project.chats.get(chatId);
     if (chat) { project.chats.delete(chatId); await chat.close(); }
     if (project.headless && !project.chats.size && !project.terminals.size) await closeProject(project, { force: true }).catch(() => {});
@@ -1106,12 +1110,13 @@ schedIssues.useDrafts(schedDrafts.route);
 schedExecutor.extend({ actions: schedDrafts.actions });
 // A scheduler run's chat read in the scheduler's own page (sched/chat/view): the chat's project is opened without a window, and a chat only this look
 // opened is let go when the last reader is done. A chat the run has open stays, and so does one at work: closing a chat ends the AI answering in it.
-const schedReaders = new Map();
 const schedChatKey = chat => `${chat.projectId}\0${chat.chatId}`;
 const schedChatReading = {
   async chatView(chat) {
     const project = projects.get(chat.projectId) ?? await openProject(chat.root, { headless: true }), key = schedChatKey(chat), reading = schedReaders.get(key);
-    if (reading) reading.count++; else schedReaders.set(key, { count: 1, owned: !project.chats.has(chat.chatId) });
+    const open = project.chats.get(chat.chatId);
+    if (reading) reading.count++; else schedReaders.set(key, { count: 1, owned: !open || Boolean(open.state().idleCompact?.scheduler) });
+    await open?.forceSchedulerCompact();
     return { projectId: project.id, chatId: chat.chatId };
   },
   async chatRest(chat, { running = false } = {}) {
@@ -1119,6 +1124,10 @@ const schedChatReading = {
     if (!reading || --reading.count > 0) return {};
     schedReaders.delete(key);
     const project = projects.get(chat.projectId), open = project?.chats.get(chat.chatId);
+    if (project && open && reading.owned && !running && open.agent === 'claude') {
+      schedExecutor.watchCompact(project, chat.chatId);
+      return {};
+    }
     if (!project || !open || !reading.owned || running || ['working', 'attention'].includes(open.state().status)) return {};
     await project.chatOpen(async () => {
       if (project.chats.get(chat.chatId) === open) { project.chats.delete(chat.chatId); await open.close(); }
@@ -2279,6 +2288,7 @@ async function route(action, input, project, plugin = null) {
           if (input.show === true) broadcast(project, { type: 'plugin/chat', id, agent, cwd, ...(input.background === true && { background: true }) });
         } finally { project.openingChats--; }
       }
+      if (readingSchedulerChat(project.id, id)) await chat.forceSchedulerCompact();
       if (input.agent !== undefined && chat.agent !== input.agent) throw fault('INVALID_INPUT', '저장된 대화의 에이전트가 다릅니다.');
       // `outline`: a device that saves data asks for the newest turns only (the older ones come with `chat/history` as it scrolls up).
       return { id, agent: chat.agent, user: os.userInfo().username, ...(input.outline === true && !input.since ? chat.page() : chat.replay(input.since, { slim: input.slim === true })) };

@@ -57,12 +57,12 @@ try {
   if (await c.ev(`return !!document.querySelector('.shell.compact')`)) { await c.clickSel('.projects-head button', '펼치기'); await sleep(300); }
   await c.clickSel('.mode-switch [role=tab][aria-label="스케줄러"]');
   await waitFor(`document.querySelector('.sched-view:not([hidden])')`);
-  await c.clickSel('.sched-list-row', '홈');
+  await c.clickSel('.sched-list-row', '받은 함');
 
   // ---- home ----
   check('H1 home: the ask node and the issue question wait for an answer', await waitFor(`[...document.querySelectorAll('.sched-home-ask')].map(e => e.textContent).join('|').includes('배포를 이어 갈까요?') && document.querySelector('.sched-home').textContent.includes('이 일은 내 일인가요?')`));
-  check('H2 my turn lists the todo issue (late) and the asked one', await waitFor(`[...document.querySelectorAll('[aria-label="내 차례"] .sched-home-row')].some(e => e.textContent.includes('OPS-51611') && e.querySelector('.issue-due[data-late]'))`));
-  check('H3 the failed run is under 최근 실패 with the failing node', await waitFor(`[...document.querySelectorAll('[aria-label="최근 실패"] .sched-home-row')].some(e => e.textContent.includes('build'))`));
+  check('H2 my turn lists the todo issue (late) and the asked one', await waitFor(`[...document.querySelectorAll('[aria-label="내 차례"] .issue-row')].some(e => e.textContent.includes('OPS-51611') && e.querySelector('.issue-due[data-due=late]'))`));
+  check('H3 the failed run is under 최근 실패 with the failing node', await waitFor(`[...document.querySelectorAll('[aria-label="최근 실패"] .sched-failure')].some(e => e.textContent.includes('build'))`));
   await c.shot('v2-1-home');
   await c.clickSel('.sched-home-ask .set-btn', '이어 감');
   check('H4 an answer on home lets the run go on and the question leaves', await waitFor(`![...document.querySelectorAll('.sched-home-ask')].some(e => e.textContent.includes('배포를 이어 갈까요?'))`));
@@ -73,28 +73,37 @@ try {
   await c.clickSel('.sched-list-row', `일감 ${tag}`);
   check('D1 the list groups by status, the turn groups marked', await waitFor(`document.querySelectorAll('.issue-group').length >= 3 && document.querySelector('.issue-group[data-mine]')`));
   check('D2 the done and unknown groups start folded', await c.ev(`return [...document.querySelectorAll('.issue-group-head[aria-expanded=false]')].map(e => e.textContent.replace(/^chevron_right|\\d+$/g, '')).sort()`), ['아직 모름']);
-  await c.clickSel('.issue-search input'); await c.type('Figma');
+  await c.clickSel('input[aria-label="이슈 찾기"]'); await c.type('Figma');
   check('D3 search narrows the list', await waitFor(`document.querySelectorAll('.issue-row').length === 1 && document.querySelector('.issue-row').textContent.includes('Figma')`));
-  await c.ev(`const input = document.querySelector('.issue-search input'); const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set; set.call(input, ''); input.dispatchEvent(new Event('input', { bubbles: true })); return 1`);
+  await c.ev(`const input = document.querySelector('input[aria-label="이슈 찾기"]'); const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set; set.call(input, ''); input.dispatchEvent(new Event('input', { bubbles: true })); return 1`);
   await waitFor(`document.querySelectorAll('.issue-row').length >= 2`);
   await c.shot('v2-2-list');
 
   // ---- the board: a drag moves an issue ----
-  await c.clickSel('.issue-toolbar [aria-label="보기 방식"] button', '보드');
-  check('D4 보드 goes to the board view: a column per status', await waitFor(`document.querySelectorAll('.issue-col').length === 8 && document.querySelector('.issue-views [aria-selected=true]')?.textContent === '보드'`));
+  await c.clickSel('.issue-toolbar .sched-tool', '표시'); await c.clickSel('.issue-display [aria-label="보기 방식"] button', '보드');
+  check('D4 보드 goes to the board view: a column per status', await waitFor(`document.querySelectorAll('.issue-col').length === 8 && document.querySelector('.issue-views [aria-selected=true]')?.textContent.endsWith('보드')`));
   check('D4b the board fills the pane: every column runs to the bottom and the pane itself does not scroll', await c.ev(`const main = document.querySelector('.issue-main').getBoundingClientRect(), cols = [...document.querySelectorAll('.issue-col')].map(e => e.getBoundingClientRect()); return cols.every(r => main.bottom - r.bottom < 48) && cols[0].height > main.height / 2`));
-  await c.ev(`const row = [...document.querySelectorAll('.issue-row')].find(e => e.textContent.includes('Figma')); const col = [...document.querySelectorAll('.issue-col')].find(e => e.textContent.includes('확인 중')); const data = new DataTransfer(); row.dispatchEvent(new DragEvent('dragstart', { bubbles: true, dataTransfer: data })); col.dispatchEvent(new DragEvent('dragover', { bubbles: true, cancelable: true, dataTransfer: data })); col.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: data })); return 1`);
+  // The board's own drag (useBoardDrag): a real mouse press on the card, a pull over the column, held a few frames so the card follows, then a release.
+  // Eight columns are wider than the pane: scroll the board so 확인 중 is at its left edge and the card (next to it) is in view too.
+  await c.ev(`const board = document.querySelector('.issue-board'), col = board.querySelector('.issue-col[data-status=waiting]'); board.scrollLeft += col.getBoundingClientRect().left - board.getBoundingClientRect().left - 20; return 1`); await sleep(300);
+  const spot = sel => c.ev(`const e = ${sel}; if (!e) return null; const r = e.getBoundingClientRect(); return [r.x + r.width / 2, r.y + Math.min(r.height / 2, 24)]`);
+  const from = await spot(`[...document.querySelectorAll('.issue-entry[data-drag]')].find(e => e.textContent.includes('Figma'))?.querySelector('.issue-row-main b')`);
+  const to = await spot(`document.querySelector('.issue-col[data-status=waiting] .issue-col-body')`);
+  const mouse = (type, x, y, extra = {}) => c.send('Input.dispatchMouseEvent', { type, x, y, button: 'left', clickCount: 1, ...extra });
+  await mouse('mouseMoved', from[0], from[1], { button: 'none' }); await mouse('mousePressed', from[0], from[1]);
+  for (let i = 1; i <= 12; i++) { await mouse('mouseMoved', from[0] + (to[0] - from[0]) * i / 12, from[1] + (to[1] - from[1]) * i / 12, { buttons: 1 }); await sleep(40); }
+  await sleep(250); await mouse('mouseReleased', to[0], to[1]);
   await sleep(800);
   const moved = (await ok('sched/issue/get', { db: db.id, id: b.id })).issue;
   check('D5 dropped on 확인 중: its status and a person move kept for the AI', [moved.status, moved.moves.length, moved.history.at(-1)?.kind], ['waiting', 1, 'status']);
   await c.shot('v2-3-board');
-  await c.clickSel('.issue-toolbar [aria-label="보기 방식"] button', '목록');
+  await c.clickSel('.issue-toolbar .sched-tool', '표시'); await c.clickSel('.issue-display [aria-label="보기 방식"] button', '목록');
   await sleep(400);
 
   // ---- the issue detail and its draft ----
   await c.ev(`const row = [...document.querySelectorAll('.issue-group-head')].find(e => e.textContent.includes('확인 중')); if (row?.getAttribute('aria-expanded') === 'false') row.click(); return 1`);
   await c.clickSel('.issue-row', 'Figma');
-  check('I1 the detail opens beside the list with the AI draft', await waitFor(`document.querySelector('.issue-detail .issue-draft-text')?.value.includes('결과를 보내 드립니다')`));
+  check('I1 the issue opens with the AI draft', await waitFor(`document.querySelector('.issue-detail .issue-draft-text')?.value.includes('결과를 보내 드립니다')`));
   check('I2 the file link spot is shown', await text(`document.querySelector('.issue-slots .issue-slot')`), '보고서');
   check('I3 the linked workflow is a button', await waitFor(`[...document.querySelectorAll('.issue-now-actions .set-btn')].some(e => e.textContent.includes('초안 다시 쓰기'))`));
   await c.clickSel('.issue-draft-text');
@@ -112,11 +121,12 @@ try {
   check('I6 원본으로 brings the AI text back', await waitFor(`!document.querySelector('.issue-detail .issue-draft-text')?.value.includes('추가로')`));
 
   // ---- a Jira draft asks before it runs ----
+  await c.clickSel('.issue-back');
   await c.clickSel('.issue-row', 'OPS-51611');
   await waitFor(`document.querySelector('.issue-detail .issue-draft-text')?.value === '결과 확인했습니다.'`);
-  check('J1 a Jira comment draft has 댓글 달기 and no copy button', await c.ev(`return [!!document.querySelector('.issue-draft-actions .set-btn.primary')?.textContent.includes('댓글 달기'), [...document.querySelectorAll('.issue-draft-actions .set-btn')].some(e => e.textContent.includes('복사'))]`), [true, false]);
+  check('J1 a Jira comment draft has 댓글 달기 and a copy button', await c.ev(`return [!!document.querySelector('.issue-draft-actions .set-btn.primary')?.textContent.includes('댓글 달기'), [...document.querySelectorAll('.issue-draft-actions .set-btn')].some(e => e.textContent.includes('복사'))]`), [true, true]);
   await c.clickSel('.issue-draft-actions .set-btn.primary');
-  check('J2 it asks first, naming where and what', await waitFor(`document.querySelector('dialog.sched-confirm')?.textContent.includes('OPS-51611 댓글')`) || await c.ev(`return [document.querySelector('dialog.sched-confirm')?.textContent ?? 'no dialog', document.querySelector('.issue-draft-actions .set-btn.primary')?.getBoundingClientRect().toJSON()]`));
+  check('J2 it asks first, naming where and what', await waitFor(`document.querySelector('dialog.sched-confirm')?.textContent.includes('티켓 키 · OPS-51611')`) || await c.ev(`return [document.querySelector('dialog.sched-confirm')?.textContent ?? 'no dialog', document.querySelector('.issue-draft-actions .set-btn.primary')?.getBoundingClientRect().toJSON()]`));
   await c.shot('v2-5-confirm');
   await c.clickSel('dialog.sched-confirm button', '취소');
   await sleep(700);
@@ -150,7 +160,7 @@ try {
   await c.clickSel('.wf-head button.primary', '저장');
   check('E4 an unreached node is warned about once', await waitFor(`document.querySelector('.wf-note')?.textContent.includes('실행되지 않습니다')`));
   await c.clickSel('.wf-head button.primary', '저장');
-  check('E5 the second 저장 saves and opens it', await waitFor(`!document.querySelector('dialog.wf-modal') && document.querySelector('.sched-detail-title h2')?.textContent === ${JSON.stringify(`새 흐름 ${tag}`)}`));
+  check('E5 the second 저장 saves and opens it', await waitFor(`!document.querySelector('dialog.wf-modal') && [...document.querySelectorAll('.sched-view h1, .sched-view h2')].some(e => e.textContent === ${JSON.stringify(`새 흐름 ${tag}`)})`));
 
   // ---- a phone's width ----
   await c.send('Emulation.setDeviceMetricsOverride', { width: 412, height: 860, deviceScaleFactor: 2, mobile: true });
@@ -159,7 +169,7 @@ try {
   check('M1 at 412px the DB list fits the width', await waitFor(`document.querySelector('.issue-main') && document.querySelector('.issue-main').scrollWidth <= innerWidth + 1`));
   await c.shot('v2-7-phone-list');
   await c.ev(`dispatchEvent(new CustomEvent('ade:sched-show', { detail: ${JSON.stringify(`db:${db.id}:${b.id}`)} })); return 1`);
-  check('M2 the detail takes the whole screen', await waitFor(`document.querySelector('.issue-detail') && !document.querySelector('.issue-main') && document.querySelector('.issue-detail').getBoundingClientRect().width >= innerWidth - 2`));
+  check('M2 the detail takes the whole screen', await waitFor(`document.querySelector('.issue-detail') && document.querySelector('.issue-main')?.hidden && document.querySelector('.issue-detail').getBoundingClientRect().width >= innerWidth - 2`));
   await waitFor(`document.querySelector('.issue-detail-body')`);
   await sleep(300);
   await c.shot('v2-8-phone-detail');

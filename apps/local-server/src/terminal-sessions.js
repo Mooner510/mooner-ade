@@ -86,6 +86,8 @@ const serversFor = role => role !== 'orchestrator' ? agentMcpServers : agentMcpS
   .map(server => ({ ...server, disabledTools: [...new Set([...server.disabledTools ?? [], ...ORCHESTRATOR_MCP[server.name]])] }));
 export const chatMcpServers = (context = {}) => serversFor(context.role).map(server => server.chatOnly
   ? { ...server, env: { ...chatIds(context), ...(chatKey && context.chatId && context.projectId && { ADE_CHAT_KEY: chatKey(String(context.projectId), String(context.chatId)) }) } }
+  // The built-in scheduler is also available in terminals. A chat supplies just its ids so the active run can be linked to an issue it creates.
+  : server.name === 'scheduler' && server.autoApprove && context.chatId && context.projectId ? { ...server, env: chatIds(context) }
   : typeof context.cwd === 'string' && context.cwd && mcpGateway?.shares(server) ? { ...server, http: mcpGateway.http(server.name), gatewayCwd: context.cwd, ...(context.chatId && context.projectId && { gatewayChat: chatIds(context) }) } : server);
 // Servers whose tools may run without a permission prompt. Only built-in plugins can ask for it (see pluginTerminal).
 // Tools of a built-in server that change a repository (the agent bus' worktree merges): never approved automatically, even when the server's

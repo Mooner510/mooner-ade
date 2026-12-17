@@ -87,7 +87,7 @@ export function cleanTarget(channel, input) {
   if (!server || !tool || !bodyArg) return {};
   return { server, tool, bodyArg, args };
 }
-const missingArgs = (channel, target, draft) => (CHANNEL_TOOLS[channel]?.need ?? []).filter(key => !(key in target.args) && !(key === 'summary' && (draft.title || draft.subject)));
+const missingArgs = (channel, target, draft) => (CHANNEL_TOOLS[channel]?.need ?? []).filter(key => !String(target.args?.[key] ?? '').trim() && !(key === 'summary' && (draft.title || draft.subject)));
 
 export function createDrafts({ issues, callTool = null, now = Date.now, newId = randomUUID, setTimer = setTimeout, clearTimer = clearTimeout, syncMs = OUTLOOK_SYNC_MS }) {
   const folderOf = (dbId, issueId) => path.join(issues.folder(dbId), 'drafts', issueId);
@@ -101,14 +101,25 @@ export function createDrafts({ issues, callTool = null, now = Date.now, newId = 
   const readText = target => fs.readFile(target, 'utf8').catch(error => { if (error.code === 'ENOENT') return ''; throw error; });
   const sending = new Set();
   const needDraft = (issue, draftId) => { const found = (issue.drafts ?? []).find(item => item.id === draftId); if (!found) throw fault('NOT_FOUND', '초안을 찾을 수 없습니다.', 404); return found; };
-  const call = async (server, tool, args) => {
+  const call = async (server, tool, args, graphResponse = false) => {
     if (!callTool) throw fault('CHAT_UNSUPPORTED', '도구를 부를 수 없습니다.', 409);
     const result = await callTool({ server, tool, args });
     const text = resultText(result);
     if (result?.isError) throw fault('TOOL_FAILED', clip(text || '도구가 오류를 돌려주었습니다.', 500), 502);
-    return text;
+    if (!graphResponse) return text;
+    // A message can include the entire reply chain. Never parse resultText's truncated log copy.
+    const raw = result?.content?.find?.(part => part.type === 'text')?.text ?? text;
+    let data = result?.structuredContent;
+    if (!data) {
+      try { data = JSON.parse(raw); }
+      catch { throw fault('TOOL_FAILED', 'Outlook 응답을 읽을 수 없습니다. 재시도 전 임시 보관함을 확인하세요.', 502); }
+    }
+    const message = data?.data ?? data?.result ?? data;
+    if (data?.error || message?.error) throw fault('TOOL_FAILED', line((data.error || message.error).message || 'Outlook 요청이 거절되었습니다.', 300), 502);
+    if (!message || typeof message !== 'object' || (args.method === 'GET' && !message.body && !message.webLink)) throw fault('TOOL_FAILED', 'Outlook 메시지 형식을 확인할 수 없습니다.', 502);
+    return message;
   };
-  const graph = async (method, endpoint, body) => { const text = await call('onestore', 'msgraph_api', { method, endpoint, ...(body && { body }) }); try { return JSON.parse(text); } catch { return {}; } };
+  const graph = (method, endpoint, body) => call('onestore', 'msgraph_api', { method, endpoint, ...(body && { body }) }, true);
   // A draft that waits for an AI's status change: an issue a person moved and no AI acknowledged keeps its status.
   const settle = (issue, db, to, why) => {
     if (!to || issue.status === to || db.statuses.find(item => item.id === issue.status)?.done || issue.moves.some(item => !item.acked)) return;
@@ -170,25 +181,37 @@ export function createDrafts({ issues, callTool = null, now = Date.now, newId = 
 
   // The person's edit, saved as they type; the Outlook copy follows a few seconds after they stop.
   const timers = new Map();
-  async function edit(dbId, issueId, draftId, body) {
+  async function edit(dbId, issueId, draftId, body, fields) {
     const text = clip(String(body ?? ''), DRAFT_LIMITS.body);
     const out = await issues.update(dbId, issueId, async issue => {
       const draft = needDraft(issue, draftId);
+      if (draft.sent || sending.has(draftId)) throw fault('CONFLICT', '이미 실행했거나 실행 중인 초안입니다.', 409);
+      // Editable destinations only. A form must never replace the tool or its other arguments.
+      if (fields && draft.channel === 'mail' && !draft.outlook?.messageId && !draft.target?.messageId && !draft.target?.replyTo) {
+        draft.to = line(fields.to, 1000);
+        draft.subject = line(fields.subject, 500);
+      }
+      const base = CHANNEL_TOOLS[draft.channel];
+      if (fields && base) {
+        draft.target ??= cleanTarget(draft.channel, {});
+        draft.target.args ??= {};
+        for (const key of base.need) if (typeof fields[key] === 'string') draft.target.args[key] = line(fields[key], 500);
+      }
       await write(fileOf(dbId, issueId, draftId), text);
       const last = issue.history.at(-1);
       if (!(last?.kind === 'draft-edit' && last.draft === draftId && now() - last.at < 10 * 60_000)) issues.historyAdd(issue, { by: 'user', kind: 'draft-edit', draft: draftId, text: `${draft.title || draft.channel} 초안 고침` });
       draft.editedAt = now();
       setMarks(draft, text);
-      return { saved: true, editedAt: draft.editedAt, channel: draft.channel, outlook: Boolean(draft.outlook?.messageId) };
+      return { saved: true, editedAt: draft.editedAt, target: draft.target, channel: draft.channel, outlook: Boolean(draft.outlook?.messageId) };
     }, { announceIt: false });
     if (out.channel === 'mail' && out.outlook && callTool) {
       const key = `${dbId}/${issueId}/${draftId}`;
       clearTimer(timers.get(key));
-      const timer = setTimer(() => { timers.delete(key); void syncOutlook(dbId, issueId, draftId).catch(() => {}); }, syncMs);
+      const timer = setTimer(() => { timers.delete(key); return syncOutlook(dbId, issueId, draftId).catch(() => {}); }, syncMs);
       timer?.unref?.();
       timers.set(key, timer);
     }
-    return { saved: true, editedAt: out.editedAt };
+    return { saved: true, editedAt: out.editedAt, ...(fields && { target: out.target }) };
   }
   // Back to what the AI wrote: its last version, or the one named.
   async function revert(dbId, issueId, draftId, version = null) {
@@ -284,7 +307,7 @@ export function createDrafts({ issues, callTool = null, now = Date.now, newId = 
 
   // ---- what leaves ADE ----
   // Runs a Teams or Jira draft with its tool. A person (after the window's confirm, `confirm: true`), or an AI on a Jira draft of an issue that gives it leave.
-  async function exec(dbId, issueId, draftId, { by, confirm }) {
+  async function exec(dbId, issueId, draftId, { by, confirm, reviewed }) {
     if (!confirm) throw bad('실행하려면 확인이 필요합니다(confirm: true).');
     const issue = await issues.issue(dbId, issueId), draft = needDraft(issue, draftId);
     if (draft.channel === 'mail') throw bad('메일은 ADE에서 보내지 않습니다. Outlook에서 직접 보내세요.');
@@ -296,6 +319,9 @@ export function createDrafts({ issues, callTool = null, now = Date.now, newId = 
     if (missing.length) throw bad(`실행에 필요한 값이 없습니다: ${missing.join(', ')}`);
     const body = await readText(fileOf(dbId, issueId, draftId));
     if (!body.trim()) throw bad('초안이 비어 있습니다.');
+    if (reviewed && (body !== reviewed.body || JSON.stringify(target) !== JSON.stringify(reviewed.target))) {
+      throw fault('CONFLICT', '확인한 뒤 초안이나 대상이 바뀌었습니다. 다시 열어 확인하세요.', 409);
+    }
     const args = { ...target.args, [target.bodyArg]: body, ...(draft.channel === 'jira-issue' && !target.args.summary && { summary: draft.subject || draft.title }) };
     // One send of a draft at a time: a second press (another window, a double click) while the first is out would post it twice.
     if (sending.has(draftId)) throw fault('CONFLICT', '이 초안은 지금 보내는 중입니다. 끝날 때까지 기다리세요.', 409);
@@ -366,12 +392,20 @@ export function createDrafts({ issues, callTool = null, now = Date.now, newId = 
     switch (action) {
       case 'sched/draft/get': return get(db, issue, draft(), { version: Number.isInteger(input.version) ? input.version : null });
       case 'sched/draft/save': return by === 'user' ? personDraft(db, issue, input) : fromAi(db, issue, input, { by });
-      case 'sched/draft/edit': person(plugin); return edit(db, issue, draft(), input.body);
+      case 'sched/draft/edit': person(plugin); return edit(db, issue, draft(), input.body, input.fields);
       case 'sched/draft/revert': person(plugin); return revert(db, issue, draft(), Number.isInteger(input.version) ? input.version : null);
-      case 'sched/draft/exec': return exec(db, issue, draft(), { by, confirm: input.confirm === true });
+      case 'sched/draft/exec': return exec(db, issue, draft(), { by, confirm: input.confirm === true, reviewed: by === 'user' ? input.reviewed : undefined });
       case 'sched/draft/sent': person(plugin); return markSent(db, issue, draft());
       case 'sched/draft/remove': return remove(db, issue, draft(), { by });
       case 'sched/draft/fill': person(plugin); return fill(db, issue, input.answers);
+      case 'sched/draft/source': {
+        person(plugin);
+        const ref = needDraft(await issues.issue(db, issue), draft()).target?.replyTo;
+        if (!ref) throw bad('회신할 원본 메일 ID가 없습니다.');
+        const message = await graph('GET', '/me/messages/' + encodeURIComponent(ref) + '?$select=webLink,subject');
+        if (!/^https:\/\//i.test(message.webLink)) throw bad('Outlook이 원문 링크를 반환하지 않았습니다.');
+        return { url: message.webLink, label: line(message.subject, 200) };
+      }
       case 'sched/draft/outlook': person(plugin); return input.use ? resolveOutlook(db, issue, draft(), input.use) : syncOutlook(db, issue, draft(), { create: true });
       default: throw fault('NOT_FOUND', '지원하지 않는 작업입니다.', 404);
     }

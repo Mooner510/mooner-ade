@@ -112,3 +112,16 @@ test('a closed chat sends nothing', async t => {
   await sleep(DUE_MS + 600);
   assert.equal(compacts(chat.events).length, 0);
 });
+
+test('a scheduler conversation forces idle compact even when reopened with local and global opt-outs', async t => {
+  const chat = await open(t, { global: { enabled: false } });
+  await chat.session.setIdleCompact(false);
+  const session = await chat.reopen();
+  await session.forceSchedulerCompact();
+  assert.deepEqual(session.state().idleCompact, { chat: true, on: true, forced: true, scheduler: true });
+  await assert.rejects(session.setIdleCompact(false), /스케줄러/);
+  await session.send('hello');
+  await until(() => armed(chat));
+  await until(() => chat.events.some(event => event.kind === 'compact'));
+  assert.equal(compacts(chat.events).length, 1);
+});
