@@ -876,6 +876,9 @@ html.quick-dragging iframe { pointer-events: none !important; }
 .sched-db-statuses { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
 .sched-db-statuses li { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .sched-db-statuses input[type=text] { flex: 1 1 140px; min-width: 0; }
+/* A status row: the checkboxes read left to right beside their words (a dialog's label rule had stacked them), and in a narrow dialog the name takes a line of its own. */
+.sched-db-statuses li .wf-check { flex-direction: row; flex: none; white-space: nowrap; }
+@media (max-width: 560px) { .sched-db-statuses li:has(.wf-check) > input[type=text] { flex: 1 1 100%; } }
 @container sched (max-width: 760px) {
   .issue-search input { width: 110px; }
   .sched-home-where { display: none; }
