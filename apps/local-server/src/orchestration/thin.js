@@ -78,7 +78,8 @@ export function changesSince({ ledger, journal = [], since, at }) {
 
 // The message's first part for the first turn of a new session. `overview` is what the overview tool returns; `users` the user's last words (newest first), `answer` the old
 // session's last answer. Within THIN.size characters: the lists that grow (decisions, tasks, runners, changes) shrink step by step, the base and the last words never do.
-const FIT = [{ decisions: 12, runnerChars: 240, tasks: 40, runners: 40, changes: 30 }, { decisions: 6, runnerChars: 100, tasks: 25, runners: 25, changes: 15 }, { decisions: 3, runnerChars: 0, tasks: 12, runners: 12, changes: 8 }];
+// `topics`: how many topics it lists (the newest; overview lists the rest).
+const FIT = [{ decisions: 12, runnerChars: 240, tasks: 40, runners: 40, changes: 30, topics: 8 }, { decisions: 6, runnerChars: 100, tasks: 25, runners: 25, changes: 15, topics: 5 }, { decisions: 3, runnerChars: 0, tasks: 12, runners: 12, changes: 8, topics: 3 }];
 export function primerText({ tag, overview = {}, changes = [], users = [], answer = '', at, since }) {
   const head = `[ADE orchestration${tag ? ` #${tag}` : ''}] ADE wrote this, not the user: it started a new session of this conversation for you. The user's screen still shows the whole conversation; you start from ADE's records below instead of from it. Read more with overview, runner_read and runner_search; your own earlier words are found with history_search. What came in now follows the last line.`;
   const own = overview.orchestrator ?? {}, limits = overview.limits ?? {};
@@ -96,8 +97,11 @@ export function primerText({ tag, overview = {}, changes = [], users = [], answe
       `## Decisions you kept (decision_log, oldest first)`, ...(decisions.length ? decisions.map(item => `- ${clip(item.text, 260)}`) : ['- none'])];
     const tasks = (overview.tasks ?? []).slice(0, cap.tasks).map(task => `- ${String(task.id).slice(0, 8)} "${clip(task.title, 70)}" [${task.status}]${task.blocked_on ? ` waits on ${task.blocked_on.kind}: ${clip(task.blocked_on.what, 100)}${task.blocked_on.until ?? task.blocked_on.next_check ? ` (next look ${task.blocked_on.until ?? task.blocked_on.next_check})` : ''}` : ''}${task.status !== 'waiting' && !task.runners?.length ? ' — no runner on it' : ''}${stepsOf(task)}${task.summary ? ` — ${clip(task.summary, 120)}` : ''}${task.runners?.length ? ` (runners ${task.runners.map(id => String(id).slice(0, 8)).join(', ')})` : ''}`);
     const closed = (overview.closed ?? []).map(task => `"${clip(task.title, 50)}" (${task.status})`).join('; ');
-    const topics = (overview.topics ?? []).slice(0, cap.tasks).map(topic => `- topic "${clip(topic.title, 60)}" (${topic.id}): understanding v${topic.version}, ${topic.sessions} session${topic.sessions === 1 ? '' : 's'} on it${topic.unfolded ? `, ${topic.unfolded} not folded yet` : ''}`);
-    const work = [`## Open tasks and topics`, ...(tasks.length ? tasks : ['- no open task']), ...(closed ? [`- recently closed: ${closed}`] : []), ...topics];
+    // The topic list is the part of this text that grows with the orchestrator's age, and most of it is old work (44 topics were 3.5k of its 5.4k characters, and the cap
+    // was applied from the oldest end): the newest come, oldest of them first; the others are found again with overview.
+    const allTopics = overview.topics ?? [], listed = allTopics.slice(-cap.topics);
+    const topics = listed.map(topic => `- topic "${clip(topic.title, 60)}" (${topic.id}): understanding v${topic.version}, ${topic.sessions} session${topic.sessions === 1 ? '' : 's'} on it${topic.unfolded ? `, ${topic.unfolded} not folded yet` : ''}`);
+    const work = [`## Open tasks and topics`, ...(tasks.length ? tasks : ['- no open task']), ...(closed ? [`- recently closed: ${closed}`] : []), ...topics, ...(allTopics.length > listed.length ? [`- and ${allTopics.length - listed.length} older topic${allTopics.length - listed.length === 1 ? '' : 's'} not listed here (overview lists them)`] : [])];
     const runners = kept.slice(0, cap.runners).map(item => `- ${String(item.id).slice(0, 8)} "${clip(item.title, 60)}" ${item.agent ?? ''} in ${item.project ?? '?'}: ${item.state}/${item.status}${item.flags?.length ? ` [${item.flags.join(', ')}]` : ''}${item.task ?? item.taskId ? ` task ${String(item.task ?? item.taskId).slice(0, 8)}` : ''}${item.advice ? ` · ${item.advice}` : ''}${item.mail ? ` · mail ${JSON.stringify(item.mail)}` : ''}${item.lastAnswer && cap.runnerChars ? ` — ${clipEnd(item.lastAnswer, cap.runnerChars)}` : ''}`);
     const asked = (overview.asked ?? []).map(item => `- waits on the user: ${clip(item.question ?? item.ask?.question ?? '', 160)}`);
     const rest = kept.length - runners.length;

@@ -93,6 +93,15 @@ test('the text a new session starts from: the base, the work, now, what changed 
   assert.ok(fitted.includes('> 버튼은 파란색으로') && fitted.includes('Your last answer:') && fitted.includes('"로그인", access manual'));
 });
 
+test('the primer lists the newest topics and says how many it left out', () => {
+  const topics = Array.from({ length: 30 }, (_, i) => ({ id: `t${i}`, title: `주제 ${i}`, version: 1, sessions: 1, unfolded: 0 }));
+  const text = primerText({ overview: { topics }, users: [], at: 1_000, since: 0 });
+  const listed = [...text.matchAll(/- topic "주제 (\d+)"/g)].map(match => Number(match[1]));
+  assert.deepEqual(listed, [22, 23, 24, 25, 26, 27, 28, 29], 'the newest eight, oldest of them first');
+  assert.match(text, /- and 22 older topics not listed here \(overview lists them\)/);
+  assert.doesNotMatch(primerText({ overview: { topics: topics.slice(0, 3) }, users: [] }), /older topic/, 'nothing is left out, nothing is said');
+});
+
 test('the primer keeps the runners at work when the list is cut, names a runner\'s task as overview gives it, and says why a task waits or that nobody is on it', () => {
   // overview lists runners oldest first (the ledger's order) and names a runner's task `task`: 56 old parked ones, then the two that work now.
   const old = Array.from({ length: 56 }, (_, i) => ({ id: `parked-${String(i).padStart(2, '0')}`.padEnd(12, '0'), title: `옛 러너 ${i}`, agent: 'claude', project: 'app', state: 'parked', status: 'closed', task: `done-${i}` }));
