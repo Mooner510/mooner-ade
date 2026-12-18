@@ -34,7 +34,10 @@ export const ORCHESTRATOR_DENY = Object.freeze(['Bash', 'PowerShell', 'BashOutpu
   'RemoteTrigger', 'PublishPlugin', 'ShareOnboardingGuide',
   // Weight it never used (measured 2026-12-16: about 22k of the 62k tokens a session started with): the Artifact tools, the CLI's own question card (it asks
   // with ask_user), code review findings, and skills (with no shell or files there is nothing to run them with; denying the tool takes their list too).
-  'Artifact', 'ArtifactComments', 'ArtifactData', 'AskUserQuestion', 'ReportFindings', 'Skill']);
+  'Artifact', 'ArtifactComments', 'ArtifactData', 'AskUserQuestion', 'ReportFindings', 'Skill',
+  // Names it never called (954 turns, 2026-12) that still sat in its list of tools to search for, a line each: plan mode (its permission modes exclude it), a push to
+  // the user's phone, SendToProject (work for another project is a runner's), a background MCP task check.
+  'EnterPlanMode', 'ExitPlanMode', 'PushNotification', 'SendToProject', 'SendToProjectContext', 'McpTaskCheck']);
 
 // `syncedOff()`: whether the setting "계정 동기 플러그인·스킬" is off, read at every start (claude-lean.js syncedOffSettings).
 // `preload(context)`: { <server name>: [tool names] } this chat uses on every turn (a scheduler run's AI session: its issue tools), loaded with the
