@@ -6,6 +6,7 @@ import { Tick } from './Icon';
 import { CardKey } from './ChatKeys';
 import { showCombo } from './chat-model';
 import { Dropdown } from './views';
+import { afterInput, isSendKey } from './send-key';
 
 // Draws the ```ui fence (see ui-spec.ts) with the app's own styles: React elements only, nothing from the model is run or injected as HTML.
 const COLORS = ['var(--accent)', 'var(--warn)', 'var(--add)', 'var(--del)', 'var(--term-magenta)', 'var(--info)'];
@@ -55,7 +56,8 @@ function Chart({ spec }: { spec: Extract<Spec, { t: 'chart' }> }) {
 function Control({ f, value, set }: { f: Field; value: string; set: (value: string) => void }) {
   const group = useId(), common = { value, onChange: (event: { target: { value: string } }) => set(event.target.value) };
   switch (f.type) {
-    case 'area': return <textarea rows={3} {...common} />;
+    // grows with what is written, to a limit and then scrolls, like the chat's own box; the person cannot drag its size
+    case 'area': return <textarea rows={2} {...common} />;
     // The app's own dropdown (the native list is the platform's, not ours).
     case 'select': return <Dropdown className="ui-dd" label={f.label} value={value} options={f.options.map(opt => ({ value: opt, label: opt }))} onChange={set} />;
     // Radios and checkboxes are the app's own marks (like the question card's options); the native input stays for keyboard and screen readers.
@@ -84,8 +86,9 @@ function Form({ chatId, spec }: { chatId: string; spec: Extract<Spec, { t: 'form
     if (fill) setSent('fill');
   };
   return <form className="ui-card ui-form" onSubmit={event => { event.preventDefault(); submit(true); }} onChange={() => setSent(null)}
-    // Ctrl/Cmd+Enter in any field sends at once, like "바로 보내기". Not while an IME composes (that Enter confirms the text); plain Enter is untouched.
-    onKeyDown={event => { if (event.key !== 'Enter' || !(event.ctrlKey || event.metaKey) || event.nativeEvent.isComposing || event.repeat) return; event.preventDefault(); submit(false); }}>
+    // Ctrl/Cmd+Enter in any field sends at once, like "바로 보내기" (also while a syllable is still composed: send-key.ts); plain Enter is untouched
+    // (a new line in a text area, "입력창에 채우기" in a one-line field).
+    onKeyDown={event => { if (!isSendKey(event)) return; event.preventDefault(); if (!event.repeat) afterInput(() => submit(false)); }}>
     {spec.title && <h4>{spec.title}</h4>}
     {visibleFields(spec.fields, values).map(f => {
       const control = <Control f={f} value={values[f.k] ?? ''} set={value => { setSent(null); setValues(current => ({ ...current, [f.k]: value })); }} />;

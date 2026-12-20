@@ -135,20 +135,27 @@ test('a running Claude process ID is synced without relying on the hook', async 
   assert.equal(await syncClaudeSession(root, 'term-b', 43, config), false);
 });
 
-test('Cursor CLI starts plainly and restores through its session picker', async t => {
+test('Grok Build starts plainly, and without a saved session a restore starts it plainly too', async t => {
   const root = await directory(t);
-  assert.equal(await terminalAgentCommand(root, 'one', 'cursor'), 'cursor-agent');
-  assert.equal(await terminalAgentCommand(root, 'restored', 'cursor', 'one'), 'cursor-agent --resume');
+  assert.equal(await terminalAgentCommand(root, 'one', 'grok'), 'grok');
+  assert.equal(await terminalAgentCommand(root, 'restored', 'grok', 'one'), 'grok');
   await assert.rejects(terminalAgentCommand(root, 'bad', 'gemini'), /잘못된 에이전트/);
 });
 
-
-test('chat handoff resumes the exact provider session, including Cursor', async t => {
+test('Cursor CLI is retired: no terminal command and no seeded session for it', async t => {
   const root = await directory(t);
-  for (const agent of ['claude', 'codex', 'cursor']) {
+  await assert.rejects(terminalAgentCommand(root, 'one', 'cursor'), { code: 'INVALID_INPUT' });
+  await assert.rejects(terminalAgentCommand(root, 'restored', 'cursor', 'one'), { code: 'INVALID_INPUT' });
+  await assert.rejects(seedTerminalSession(root, 'cursor', first, 'cursor'), { code: 'INVALID_INPUT' });
+});
+
+
+test('chat handoff resumes the exact provider session, including Grok Build', async t => {
+  const root = await directory(t);
+  for (const agent of ['claude', 'codex', 'grok']) {
     await seedTerminalSession(root, agent, first, agent);
     const command = await terminalAgentCommand(root, `terminal-${agent}`, agent, agent);
-    assert.match(command, new RegExp(`^${agent === 'cursor' ? 'cursor-agent --resume' : agent === 'codex' ? 'codex resume' : 'claude --resume'} ${first}(?: |$)`));
+    assert.match(command, new RegExp(`^${agent === 'grok' ? 'grok --resume' : agent === 'codex' ? 'codex resume' : 'claude --resume'} ${first}(?: |$)`));
     assert.equal(await readTerminalSession(root, agent, agent), first);
   }
 });

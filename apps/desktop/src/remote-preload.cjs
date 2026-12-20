@@ -8,6 +8,7 @@ ipcRenderer.on('ade:remote-bridge:message', (_event, data) => { for (const liste
 contextBridge.exposeInMainWorld('AdeRemoteNative', {
   // Tells the page it runs in a desktop window, not a phone's: it draws the green frame and keeps its fonts.
   client: 'desktop',
+  videoStream: true,
   postMessage: text => {
     if (typeof text !== 'string') return;
     let message;

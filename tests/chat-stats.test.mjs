@@ -28,8 +28,8 @@ test('ADE statistics difference cumulative tokens once per response and leave mi
   assert.equal(withSub.tokens.input, 8); assert.equal(withSub.tokens.output, 2); assert.equal(withSub.tokens.read, 4);
   assert.equal(stats.cost, null); assert.equal(stats.tokensAvailable, true); assert.equal(stats.contextAvailable, true);
   assert.deepEqual(stats.tools, [{ name: 'Bash', count: 1, errors: 1 }]);
-  const cursor = chatEventStats([{ kind: 'user', at: 1 }, { kind: 'result', at: 2 }]);
-  assert.equal(cursor.tokensAvailable, false); assert.equal(cursor.contextAvailable, false); assert.equal(cursor.cacheHitRate, null); assert.equal(cursor.cost, null);
+  const bare = chatEventStats([{ kind: 'user', at: 1 }, { kind: 'result', at: 2 }]);
+  assert.equal(bare.tokensAvailable, false); assert.equal(bare.contextAvailable, false); assert.equal(bare.cacheHitRate, null); assert.equal(bare.cost, null);
   assert.equal(chatEventStats([{ kind: 'result' }, { kind: 'divider' }]).requests, 0);
 });
 
@@ -198,7 +198,7 @@ test('subagent usage after the last result is priced on top of the session total
   assert.equal(hidden.spentSince[0], 1); // and its dollars are already in the session total, so they are not added again
 });
 
-test('spend: Codex and Cursor usage snapshots are differenced, a clear starts over, and a context-only line does not reset the total', async () => {
+test('spend: Codex and Grok Build usage snapshots are differenced, a clear starts over, and a context-only line does not reset the total', async () => {
   const tokens = (input, output = 0) => ({ input, output, cacheRead: 0, cacheCreate: 0 });
   const events = [
     { seq: 1, kind: 'usage', at: 1_000, tokens: tokens(10) },

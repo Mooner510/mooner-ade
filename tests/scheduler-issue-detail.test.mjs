@@ -206,3 +206,26 @@ test('an AI that works on an issue is told how to leave a result the person can 
   assert.match(extra, /Graph로 임시 보관함에 직접 만들지 마세요/);
   assert.match(extra, /ADE_ARTIFACT/);
 });
+
+test('the review checklist survives reopening and manual-only moves keep event workflows idle', async t => {
+  const { route, db, issue, get, store, executor } = await setup(t);
+  const ref = { db: db.id, id: issue.id };
+  await route('sched/issue/result', { ...ref, result: { summary: '검토', todo: ['시안 확인', '답장'] } }, 'scheduler');
+  const check = { ...ref, at: (await get()).issue.result.at, index: 0, checked: true };
+  await assert.rejects(route('sched/issue/check', check, 'scheduler'), /지원하지/);
+  await assert.rejects(route('sched/issue/check', { ...check, at: check.at - 1 }), /바뀌었습니다/);
+  await route('sched/issue/check', check);
+  assert.deepEqual((await get()).issue.result.checked, [0]);
+  await route('sched/issue/check', { ...check, checked: false });
+  assert.deepEqual((await get()).issue.result.checked, []);
+  const runs = [];
+  store.list = async () => [{ id: 'watch001', triggers: { issue: [{ db: db.id, on: 'status' }] } }];
+  executor.start = async id => { runs.push(id); };
+  await route('sched/issue/move', { ...ref, status: 'done', manualOnly: true });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal((await get()).issue.status, 'done');
+  assert.deepEqual(runs, []);
+  await route('sched/issue/move', { ...ref, status: 'doing' });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(runs, ['watch001']);
+});

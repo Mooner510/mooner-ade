@@ -213,7 +213,7 @@ function cleanAgentTraces(env, tag) {
   for (const n of existsSync(join(claude, 'projects')) ? readdirSync(join(claude, 'projects')).filter(n => n.includes(tag)) : []) { rmSync(join(claude, 'projects', n), { recursive: true, force: true }); console.log(`삭제     claude/projects/${n}`); }
   for (const f of walk(join(claude, 'sessions')).concat(walk(join(codex, 'sessions'))).filter(mine)) { rmSync(f, { force: true }); console.log(`삭제     ${f.replace(env.agentBase, '~agents')}`); }
   const cfg = join(claude, '.claude.json'); try { const j = JSON.parse(readFileSync(cfg, 'utf8')), keys = Object.keys(j.projects ?? {}).filter(k => k.includes(tag)); if (keys.length) { for (const k of keys) delete j.projects[k]; writeFileSync(cfg, JSON.stringify(j, null, 2)); console.log(`삭제     .claude.json projects ${keys.length}개`); } } catch { /* none */ }
-  const left = walk(env.agentBase).filter(f => f.includes(tag) || mine(f)); // what the rules above do not know (e.g. Cursor chats): report, never guess-delete
+  const left = walk(env.agentBase).filter(f => f.includes(tag) || mine(f)); // what the rules above do not know (e.g. Grok chats): report, never guess-delete
   if (left.length) console.log(`주의     남은 흔적 ${left.length}개, 직접 확인: ${left.slice(0, 5).join(', ')}`);
 }
 

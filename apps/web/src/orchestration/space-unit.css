@@ -199,5 +199,5 @@ button.sp-rack-name:hover .sp-folder, button.sp-rack-name:hover .sp-num { text-d
 
 /* 에이전트 이름 왼쪽의 로고: ADE의 에이전트 색을 따른다. */
 .sp-agent { display: inline-flex; align-items: center; gap: 5px; line-height: 1; --agent: var(--sp-engrave); }
-.sp-agent[data-agent=claude] { --agent: var(--brand-claude); } .sp-agent[data-agent=codex] { --agent: var(--brand-codex); } .sp-agent[data-agent=cursor] { --agent: var(--brand-cursor); } .sp-agent[data-agent=grok] { --agent: var(--brand-grok); }
+.sp-agent[data-agent=claude] { --agent: var(--brand-claude); } .sp-agent[data-agent=codex] { --agent: var(--brand-codex); } .sp-agent[data-agent=grok] { --agent: var(--brand-grok); }
 .sp-agent .icon { flex: none; color: var(--agent); }

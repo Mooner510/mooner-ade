@@ -15,7 +15,9 @@ import { josa } from './josa.js';
 import { cleanCondition, conditionNodes } from './conditions.js';
 import { ASSIGN_OPS, checkTemplate, templateNodes } from './template.js';
 
-export const AGENTS = ['claude', 'codex', 'cursor'];
+export const AGENTS = ['claude', 'codex'];
+// Cursor is no longer supported. A saved workflow that names it still loads (it is not dropped), but its AI cannot be opened until the node names another agent (executor.js).
+const RETIRED_AGENTS = ['cursor'];
 export const MODES = ['plan', 'ask', 'auto', 'bypass'];
 export const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
 export const SHELLS = ['', 'bash', 'zsh', 'sh', 'pwsh', 'powershell', 'cmd'];
@@ -77,7 +79,7 @@ export function handlesOf(node) {
 // The AI a node opens: provider, model, Effort, permission mode, account and folder. Bypass is the user's to pick.
 function aiSpec(input, where, { by, scope }) {
   const agent = input.agent;
-  if (!AGENTS.includes(agent)) throw bad(`${where}: AI 에이전트를 고르세요.`);
+  if (!AGENTS.includes(agent) && !RETIRED_AGENTS.includes(agent)) throw bad(`${where}: AI 에이전트를 고르세요.`);
   const mode = input.mode ?? 'auto';
   if (!MODES.includes(mode)) throw bad(`${where}: 권한 모드를 고르세요.`);
   if (mode === 'ask' && agent !== 'cursor') throw bad(`${where}: 질문 모드는 Cursor에서만 쓸 수 있습니다.`);

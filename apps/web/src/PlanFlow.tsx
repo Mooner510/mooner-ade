@@ -12,7 +12,7 @@ import './plan-flow.css';
 // This file holds what they add to the chat: the two switches next to the mode picker, the model and Effort pickers for the hand-off, and the record left in the thread.
 
 type Agent = PlanHandoff['agent'];
-const PROVIDERS: { id: Agent; label: string }[] = [{ id: 'claude', label: 'Claude' }, { id: 'codex', label: 'Codex' }, { id: 'cursor', label: 'Cursor' }];
+const PROVIDERS: { id: Agent; label: string }[] = [{ id: 'claude', label: 'Claude' }, { id: 'codex', label: 'Codex' }];
 const providerLabel = (agent: Agent) => PROVIDERS.find(item => item.id === agent)?.label ?? agent;
 /** "Codex GPT-5.5": the Provider and the model, as the hand-off button and the record name the target. */
 export const handoffLabel = (target: PlanHandoff) => `${providerLabel(target.agent)} ${displayModel(target.model, target.agent)}${target.effort ? ` (${effortLabel(target.effort)})` : ''}`;

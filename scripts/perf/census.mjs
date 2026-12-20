@@ -4,7 +4,7 @@
 //   node scripts/perf/census.mjs [--seconds 60] [--root <pid> ...] [--out file.json] [--label text]
 // Without --root it reads the session in VERIFY_OUT (scripts/perf/session.mjs or session.mjs new): its server pids, and, when that server was
 // started with ADE_PERF_COUNT=1, its request and message counters (perf/counters). An installed app: --root <Electron main pid>.
-// Processes under an agent CLI (claude, codex, cursor-agent) or inside a terminal's shell are the agent's or the user's own work and are left out,
+// Processes under an agent CLI (claude, codex, grok) or inside a terminal's shell are the agent's or the user's own work and are left out,
 // and so are the harness's own requests (verify/*, perf/*). Dev-only processes (the Vite esbuild service) are listed apart from the RSS total.
 import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
@@ -18,7 +18,7 @@ const session = process.env.VERIFY_OUT && existsSync(join(process.env.VERIFY_OUT
 const roots = new Set((all('--root').length ? all('--root') : session?.serverPids ?? []).map(Number).filter(Boolean));
 if (!roots.size) { console.error('측정할 프로세스가 없습니다: --root <pid> 또는 VERIFY_OUT 세션을 주세요.'); process.exit(2); }
 
-const AGENT = /(^|\/)(claude|codex|cursor-agent)(\s|$)|@anthropic-ai\/claude-code|@openai\/codex/;
+const AGENT = /(^|\/)(claude|codex|grok)(\s|$)|@anthropic-ai\/claude-code|@openai\/codex/;
 const SHELL = /^-?(\/\S*\/)?(zsh|bash|sh|fish|pwsh|powershell|cmd)(\.exe)?(\s+-[il]+)*\s*$/i, DEV = /\/esbuild\b|\/vite\b/;
 const listing = () => execFileSync('ps', ['-A', '-o', 'pid=,ppid=,rss=,args='], { encoding: 'utf8', maxBuffer: 1 << 24 }).trim().split('\n').flatMap(line => {
   const match = line.trim().match(/^(\d+)\s+(\d+)\s+(\d+)\s+(.*)$/);

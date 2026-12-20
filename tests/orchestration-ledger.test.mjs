@@ -11,7 +11,7 @@ import { aboveDefault, createRunners } from '../apps/local-server/src/orchestrat
 import { createInbox } from '../apps/local-server/src/orchestration/inbox.js';
 import { createLedger, TASKS } from '../apps/local-server/src/orchestration/ledger.js';
 import { orchestrationSettings, orchConfig } from '../apps/local-server/src/orchestration/settings.js';
-import { callTool, toolsFor } from '../apps/local-server/src/orchestration/tools.js';
+import { ALWAYS_LOAD, callTool, toolsFor } from '../apps/local-server/src/orchestration/tools.js';
 import { ORCHESTRATOR_PROMPT, RUNNER_PROMPT } from '../apps/local-server/src/chat-prompt.js';
 import { formatMessage } from '../apps/desktop/builtin-plugins/agent-bus/bus.mjs';
 import { orchNotice } from '../apps/web/src/orchestration/notify.ts';
@@ -70,6 +70,17 @@ test('the tools: tasks and decisions for an orchestrator, task_done for a runner
   // What a chat uses every turn comes with the session instead of a tool search first.
   for (const [role, name] of [['orchestrator', 'runner_start'], ['orchestrator', 'overview'], ['runner', 'task_step'], ['runner', 'task_done']]) assert.deepEqual(toolsFor(role).find(tool => tool.name === name)._meta, { 'anthropic/alwaysLoad': true }, name);
   assert.equal(toolsFor('orchestrator').find(tool => tool.name === 'runner_limits')._meta, undefined, 'a rare one is still searched for');
+  // Per role. The orchestrator loads what its turns call (runner_amend and runner_set were searched for 21 times in 954 turns) and searches for the rest; a runner's list is part of its cached start and stays as it was.
+  const loaded = role => toolsFor(role).filter(tool => tool._meta?.['anthropic/alwaysLoad']).map(tool => tool.name).sort();
+  // (this rig registers the ledger, runner and inbox tools; usage, queue_add and report_read belong to modules it leaves out)
+  const registered = new Set(names('orchestrator'));
+  assert.deepEqual(loaded('orchestrator'), ['ask_user', 'decision_log', 'overview', 'queue_add', 'report_read', 'runner_amend', 'runner_close', 'runner_read', 'runner_send', 'runner_set', 'runner_start', 'runner_stop', 'task_upsert', 'usage'].filter(name => registered.has(name)));
+  assert.ok(['runner_amend', 'runner_set', 'ask_user'].every(name => loaded('orchestrator').includes(name)));
+  const runnerHas = new Set(names('runner'));
+  assert.deepEqual(loaded('runner'), ['ask_user', 'board_cards', 'claim', 'notes_read', 'release', 'report_block', 'task_done', 'task_step', 'topic_detail'].filter(name => runnerHas.has(name)));
+  assert.ok(['task_done', 'task_step', 'ask_user'].every(name => loaded('runner').includes(name)));
+  for (const name of ['report_publish', 'board_cards', 'notes_read', 'topic_detail', 'projects_find']) assert.ok(!ALWAYS_LOAD.orchestrator.has(name), `${name} is searched for when needed`);
+  for (const name of ['board_cards', 'notes_read', 'topic_detail']) assert.ok(ALWAYS_LOAD.runner.has(name), `${name} stays loaded for a runner`);
   assert.match(RUNNER_PROMPT, /call task_done with a one-line summary/);
   // The prompts and the tools say the same thing once: a summary is one line everywhere (a longer one is refused), and a task is not "one per request".
   for (const prompt of [RUNNER_PROMPT, ORCHESTRATOR_PROMPT]) assert.doesNotMatch(prompt, /summary of a line or two|task_done with one or two lines/);
@@ -78,6 +89,10 @@ test('the tools: tasks and decisions for an orchestrator, task_done for a runner
   // A limit that refuses a call is written where the call is made (seen in real runs: "facts.sub" over 40 characters and more than 4 evidence blocks were refused 20 times).
   for (const [role, name] of [['orchestrator', 'task_upsert'], ['runner', 'task_done']]) assert.match(described(role, name), /label and value up to 24 characters, sub up to 40[\s\S]*1 to 6 block numbers/, name);
   assert.match(described('orchestrator', 'task_upsert'), /to-do list \(up to 30\)/);
+  // The card's fields are written once, in ask_user; task_upsert keeps the numbers that refused calls and points to it, and says what a closed result holds in a line.
+  assert.match(described('orchestrator', 'task_upsert'), /exactly as ask_user describes them/);
+  assert.ok(described('orchestrator', 'task_upsert').length < described('runner', 'task_done').length + 1500, 'the orchestrator\'s text is the shorter one');
+  assert.match(described('orchestrator', 'task_upsert'), /outcome: ONE line[\s\S]*check: what the user should look at[\s\S]*unverified:[\s\S]*evidence: \{ report, blocks \}/);
   assert.match(described('orchestrator', 'decision_log'), /up to 600 characters/);
   // One runner per repository: a runner never reaches into another one (measured: 117 of 120 commands started with cd in a runner that did three).
   assert.match(ORCHESTRATOR_PROMPT, /One runner works in one repository[^\n]*one runner per repository[^\n]*task_id for the others/);
@@ -409,7 +424,7 @@ test('a model or effort above the user\'s runner default needs a reason, as opus
   assert.deepEqual(aboveDefault('claude', { model: 'claude-haiku-5-5', effort: 'low' }, { model: 'haiku', effort: 'low' }), []);
   assert.deepEqual(aboveDefault('claude', { model: 'sonnet' }, { model: '', effort: 'medium' }), [], 'the CLI\'s own default model is not ranked');
   assert.deepEqual(aboveDefault('codex', { effort: 'high' }, { model: '', effort: 'low' }), ['effort high (default low)']);
-  assert.deepEqual(aboveDefault('cursor', { effort: 'high' }, undefined), []);
+  assert.deepEqual(aboveDefault('grok', { effort: 'high' }, undefined), []);
   const decisions = (await r.store.readJournal(r.entry.id, 50)).filter(item => item.kind === 'decision');
   assert.match(decisions.at(-1).text, /high \(여러 모듈의 경합 조건\)/, 'the reason is kept');
 });
@@ -441,7 +456,8 @@ test('an orchestrator names itself with orchestrator_rename; runners have no suc
   const r = await rig(t);
   assert.ok(toolsFor('orchestrator').some(tool => tool.name === 'orchestrator_rename'));
   assert.ok(!toolsFor('runner').some(tool => tool.name === 'orchestrator_rename'));
-  assert.match(ORCHESTRATOR_PROMPT, /orchestrator_rename/);
+  // The tool says when to use it (ADE also names a default-named orchestrator itself, autoname.js), so the always-read prompt does not repeat it.
+  assert.match(toolsFor('orchestrator').find(tool => tool.name === 'orchestrator_rename').description, /as soon as the work is clear[\s\S]*never when the user named it themselves/);
   assert.deepEqual(await r.call('orchestrator_rename', { name: '로그인 개선' }), { name: '로그인 개선' });
   assert.equal((await r.store.get(r.entry.id)).title, '로그인 개선');
   await assert.rejects(r.call('orchestrator_rename', { name: '  ' }), { code: 'INVALID_INPUT' });

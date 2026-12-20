@@ -58,6 +58,21 @@ const localDay = (at = Date.now()) => new Date(at).toLocaleDateString('sv');
 const priorityOf = value => PRIORITIES.find(item => item.id === value || item.name === value);
 const byName = (by, names = {}) => by === 'user' ? '나' : by === 'agent' ? 'AI 에이전트' : by?.startsWith('workflow:') ? names[by.slice(9)] ?? '워크플로' : by === 'ade' ? 'ADE' : '플러그인';
 const isAi = by => by === 'agent' || String(by).startsWith('workflow:');
+const CONFIRMATION_GUIDE = '상태를 판단하기 전 sched_issue_get의 userConfirmations, history, moves를 읽으세요. protected가 true인 사용자 확인 상태는 조사에서 근거를 찾지 못해도 유지하세요. 이를 뒤집을 새 근거가 있을 때만 sched_issue_ask의 statusChange에 목표 상태(to)와 새 근거(evidence)를 넣으세요. 이미 열린 질문은 다시 만들지 말고, 메일이나 초안으로 재확인하지 마세요.';
+
+function chatConfirmation(input) {
+  const { reason, chatId, confirmedAt } = object(input);
+  if (typeof reason !== 'string' || !reason.trim() || typeof chatId !== 'string' || !ID.test(chatId)) throw bad('statusConfirmation에는 실제 사용자 확인 사유(reason)와 채팅 ID(chatId)가 필요합니다.');
+  if (confirmedAt !== undefined && (typeof confirmedAt !== 'string' || !Number.isFinite(Date.parse(confirmedAt)))) throw bad('confirmedAt은 ISO 날짜·시각이어야 합니다.');
+  return { source: 'user-confirmed-in-chat', reason: line(reason, ISSUE_LIMITS.note), chatId, ...(confirmedAt !== undefined && { confirmedAt: new Date(confirmedAt).toISOString() }) };
+}
+
+function userConfirmations(issue) {
+  const active = issue.statusConfirmation;
+  const recent = issue.history.filter(item => item.confirmation && item.confirmation.id !== active?.id).slice(-5).reverse()
+    .map(item => ({ ...item.confirmation, protected: false }));
+  return active ? [{ ...active, protected: true }, ...recent.slice(0, 4)] : recent;
+}
 
 // ---- what is saved, checked ----
 function cleanStatus(input, index) {
@@ -234,6 +249,8 @@ export function sortIssues(db, list, sort = { field: 'updatedAt', dir: 'desc' })
 // What every AI that works on an issue is told (promptExtra): how its result reaches the person in a form they can act on at once.
 export const RESULT_GUIDE = [
   '[이슈에 결과 남기는 법]',
+  '- 본문은 요청한 일과 완료 조건 중심으로 유지합니다. sources에는 확인한 Jira 티켓이나 메일 원문의 정확한 URL(webLink), ref에는 Jira 키나 원본 메일 ID를 남기세요. 주소를 추측하지 마세요.',
+  '- 산출물은 폴더만 남기지 말고 검토할 이미지, HTML, 제출 파일도 sched_issue_attach로 연결하세요. Jira 댓글이나 새 티켓은 대상과 내용을 갖춘 sched_issue_draft로 제안하고 actions에 draft를 연결하세요.',
   '- 메일 초안: sched_issue_draft(channel mail, target {"replyTo": "<원본 메일 id>"} 또는 새 메일이면 to·subject)로 남기면 ADE가 Outlook 임시 보관함에 넣고 이슈 카드와 이어 줍니다. Graph로 임시 보관함에 직접 만들지 마세요. 이미 직접 만든 임시 보관함 초안은 target {"messageId": "<그 초안 id>"}로 등록하세요.',
   '- 빈칸을 남기기 전에 스스로 찾으세요(메일·채팅 원문, 일정, Figma, Jira, 작업 폴더). 그래도 사용자만 정할 수 있는 결정만 빈칸으로 둡니다(최대 3개). 초안 본문에는 [확인 필요] 대신 {{빈칸:id}}를 쓰고, 같은 질문은 모든 초안에서 같은 id를 씁니다.',
   '- 마지막에 sched_issue_result를 한 번 부르세요: summary(지금 사용자가 할 일을 한 문장), todo(사용자가 할 일, 최대 3개), done(AI가 한 일), blanks(빈칸마다 question, 고를 수 있으면 options, 제안 suggest와 이유 why), actions(지금 누를 버튼: open은 열 주소, ask는 AI에게 이어서 시킬 말, status는 옮길 상태).',
@@ -280,6 +297,11 @@ export function createIssues({ root, store, executor = null, host = {}, now = Da
     return found.id;
   };
   const historyAdd = (issue, entry) => { issue.history.push({ at: now(), ...entry }); if (issue.history.length > ISSUE_LIMITS.history) issue.history.splice(0, issue.history.length - ISSUE_LIMITS.history); };
+  const confirmStatus = (issue, status, by, evidence, from = issue.status) => {
+    const confirmation = { ...evidence, id: newId().slice(0, 12), at: now(), status };
+    issue.statusConfirmation = confirmation;
+    historyAdd(issue, { by, kind: 'status', from, to: status, confirmation });
+  };
 
   // What the window and an agent read of an issue in a list (the whole issue with its body and history comes from sched/issue/get).
   const brief = (db, issue) => {
@@ -288,9 +310,12 @@ export function createIssues({ root, store, executor = null, host = {}, now = Da
       id: issue.id, db: db.id, ...(issue.key && { key: issue.key }), title: issue.title, status: issue.status, statusName: status?.name ?? issue.status, priority: issue.priority,
       ...(issue.due && { due: issue.due }), ...(issue.next && { next: issue.next }), sources: issue.sources, fields: issue.fields,
       ...(issue.ask && { ask: { text: issue.ask.text } }), ...(issue.failed && { failed: issue.failed }), ...(issue.moves.some(item => !item.acked) && { moved: true }),
+      ...(issue.statusConfirmation && { userConfirmations: [{ ...issue.statusConfirmation, protected: true }] }),
       drafts: issue.drafts?.length ?? 0, ...(issue.allowAi && { allowAi: true }), createdAt: issue.createdAt, updatedAt: issue.updatedAt
     };
   };
+  // The brief a list or the home shows: with the runs working on the issue right now, so a row can say the AI is at it.
+  const shown = (db, issue) => { const working = executor?.runsOfIssue?.(db.id, issue.id) ?? []; return working.length ? { ...brief(db, issue), working } : brief(db, issue); };
   // An issue as ${issue.*} reads it in a workflow.
   const contextOf = (db, issue) => ({ ...brief(db, issue), body: issue.body, dbName: db.name, url: issue.sources.find(item => item.url)?.url ?? '', ...(issue.ask && { ask: issue.ask }), allowAi: Boolean(issue.allowAi) });
 
@@ -307,18 +332,29 @@ export function createIssues({ root, store, executor = null, host = {}, now = Da
   const announce = (dbId, issueId) => host.changed?.({ db: dbId, ...(issueId && { issueId }) });
 
   // Saves an issue: a new one (no id, or a key nobody has), or a change to one. `by`: user | agent | workflow:<id>. A person's status change is a move.
-  async function saveIssue(dbId, input, { by = 'user', match = 'id' } = {}) {
+  async function saveIssue(dbId, input, { by = 'user', match = 'id', creator, manualOnly = false } = {}) {
     const result = await serial(async () => {
-      const held = await needDb(dbId), db = held.db, value = object(input);
+      const stored = await needDb(dbId), db = stored.db, value = object(input);
+      const held = { db, issues: [...stored.issues] };
       let issue = match === 'new' ? null : typeof value.id === 'string' && value.id ? needIssue(held, value.id) : null;
       if (!issue && match !== 'new' && value.key) issue = held.issues.find(item => item.key === line(value.key, 300)) ?? null;
       const events = [], made = !issue;
+      const evidence = value.statusConfirmation === undefined ? null : chatConfirmation(value.statusConfirmation);
+      const status = value.status !== undefined && value.status !== null && value.status !== '' ? statusOf(db, value.status) : undefined;
+      if (evidence && !status) throw bad('statusConfirmation에는 확인한 상태(status)를 함께 넣으세요.');
+      if (evidence && (creator || by.startsWith('workflow:'))) throw fault('FORBIDDEN', '사용자 대화 확인은 직접 확인을 받은 대화에서만 기록하세요.', 403);
       if (made) {
         if (held.issues.length >= ISSUE_LIMITS.issues) throw fault('SCHED_LIMIT', `이슈는 DB 하나에 ${ISSUE_LIMITS.issues}개까지입니다.`, 409);
         if (!line(value.title, 10)) throw bad('새 이슈에는 제목이 필요합니다.');
-        issue = { id: newId(), title: '', body: '', status: db.statuses[0].id, priority: 'none', sources: [], fields: {}, drafts: [], artifacts: [], history: [], moves: [], allowAi: false, createdAt: now(), createdBy: by };
+        issue = { id: newId(), title: '', body: '', status: db.statuses[0].id, priority: 'none', sources: [], fields: {}, drafts: [], artifacts: [], history: [], moves: [], allowAi: false, createdAt: now(), createdBy: by, ...(creator && { creator }) };
       }
-      const before = { ...issue };
+      const before = issue;
+      issue = { ...issue, history: [...issue.history], moves: [...issue.moves] };
+      if (status && status !== issue.status && !made && isAi(by)) {
+        if (issue.statusConfirmation && !evidence) throw fault('ISSUE_STATUS_CONFIRMED', '사용자가 확인한 상태입니다. 새 근거가 있을 때만 sched_issue_ask의 statusChange에 목표 상태와 근거를 넣어 승인을 받으세요.', 409);
+        const open = issue.moves.filter(item => !item.acked);
+        if (open.length) throw fault('ISSUE_MOVED', `사용자가 이 이슈를 "${db.statuses.find(item => item.id === open.at(-1).to)?.name ?? open.at(-1).to}"(으)로 옮겼습니다. 상태를 바꾸기 전에 sched_issue_ack로 확인하거나, 이유를 모르겠으면 sched_issue_ask로 물어보세요.`, 409);
+      }
       if (value.key !== undefined) issue.key = line(value.key, 300) || undefined;
       if (value.title !== undefined) { const title = line(value.title, ISSUE_LIMITS.title); if (!title) throw bad('제목은 비울 수 없습니다.'); issue.title = title; }
       if (value.body !== undefined) issue.body = clip(value.body, ISSUE_LIMITS.body);
@@ -336,27 +372,31 @@ export function createIssues({ root, store, executor = null, host = {}, now = Da
         }
         issue.fields = next;
       }
-      if (value.status !== undefined && value.status !== null && value.status !== '') {
-        const status = statusOf(db, value.status);
+      if (status) {
         if (status !== issue.status) {
-          if (!made && isAi(by)) {
-            const open = issue.moves.filter(item => !item.acked);
-            if (open.length) throw fault('ISSUE_MOVED', `사용자가 이 이슈를 "${db.statuses.find(item => item.id === open.at(-1).to)?.name ?? open.at(-1).to}"(으)로 옮겼습니다. 상태를 바꾸기 전에 sched_issue_ack로 확인하거나, 이유를 모르겠으면 sched_issue_ask로 물어보세요.`, 409);
-          }
           if (!made && by === 'user') { issue.moves.push({ id: newId().slice(0, 12), at: now(), from: issue.status, to: status }); if (issue.moves.length > ISSUE_LIMITS.moves) issue.moves.splice(0, issue.moves.length - ISSUE_LIMITS.moves); }
-          if (!made) historyAdd(issue, { by, kind: 'status', from: issue.status, to: status });
+          if (!made && !evidence) historyAdd(issue, { by, kind: 'status', from: issue.status, to: status });
+          delete issue.statusConfirmation;
+          if (issue.ask?.statusChange) issue.ask = null;
           issue.status = status;
           if (!made) events.push({ on: 'status', status, note: `상태: ${db.statuses.find(item => item.id === status).name}` });
         }
       }
       if (made) { historyAdd(issue, { by, kind: 'created' }); events.push({ on: 'created', note: '이슈 만들어짐' }); held.issues.push(issue); }
       else if (['title', 'body', 'next', 'priority', 'due', 'sources', 'fields', 'key'].some(key => JSON.stringify(before[key]) !== JSON.stringify(issue[key]))) historyAdd(issue, { by, kind: 'edit', fields: ['title', 'body', 'next', 'priority', 'due', 'sources', 'fields', 'key'].filter(key => JSON.stringify(before[key]) !== JSON.stringify(issue[key])) });
+      if (evidence && (!issue.statusConfirmation || Object.keys(evidence).some(key => evidence[key] !== issue.statusConfirmation[key]))) {
+        if (issue.ask?.statusChange) issue.ask = null;
+        if (issue.ask) issue.ask = { ...issue.ask, prevStatus: status };
+        confirmStatus(issue, status, by, evidence, made ? status : before.status);
+      }
       issue.updatedAt = now(); issue.updatedBy = by;
+      if (!made) held.issues[held.issues.indexOf(before)] = issue;
       await saveIssues(held);
+      stored.issues = held.issues;
       return { db, issue, events, made };
     });
     announce(dbId, result.issue.id);
-    later(result.db, result.issue, result.events, by);
+    if (!manualOnly) later(result.db, result.issue, result.events, by);
     return { issue: result.issue, made: result.made, db: result.db };
   }
 
@@ -399,9 +439,30 @@ export function createIssues({ root, store, executor = null, host = {}, now = Da
     const allowText = value.input !== false;
     if (!options.length && !allowText) throw bad('선택지를 넣거나 직접 입력을 허용하세요.');
     return update(dbId, issueId, (issue, db) => {
+      if (value.statusChange !== undefined) {
+        const { to, evidence } = object(value.statusChange);
+        const confirmation = issue.statusConfirmation;
+        if (!confirmation) throw bad('사용자가 확인한 상태가 있는 카드에서 상태 변경 승인을 요청할 수 있습니다.');
+        const status = statusOf(db, to);
+        if (status === issue.status) throw bad('현재 상태와 다른 목표 상태를 고르세요.');
+        if (typeof evidence !== 'string' || !evidence.trim()) throw bad('상태를 다시 판단하게 된 새 근거(evidence)를 입력하세요.');
+        const reason = line(evidence, 1000);
+        if (issue.ask?.statusChange?.to === status && issue.ask.statusChange.evidence === reason) return { asked: issue.ask.id };
+        if (issue.history.some(item => item.kind === 'answer' && item.statusChange?.confirmationId === confirmation.id && item.statusChange.to === status && item.statusChange.evidence === reason)) {
+          throw fault('CONFLICT', '이미 이 근거로 답변을 받았습니다. 새 근거가 있는 경우에만 다시 물으세요.', 409);
+        }
+        if (issue.ask) throw fault('CONFLICT', '이 카드에 이미 답변을 기다리는 질문이 있습니다.', 409);
+        const question = `${db.statuses.find(item => item.id === status).name}(으)로 바꿀까요? ${text.slice(0, 800)}\n새 근거: ${reason}`;
+        const statusChange = { to: status, evidence: reason, confirmationId: confirmation.id };
+        const id = newId().slice(0, 12);
+        issue.ask = { id, text: question, options: [{ id: 'approve', label: '상태 변경' }, { id: 'keep', label: '현재 상태 유지' }], input: false, at: now(), by, prevStatus: issue.status, statusChange };
+        historyAdd(issue, { by, kind: 'ask', text: question, statusChange });
+        return { asked: id };
+      }
+      if (issue.ask?.statusChange) throw fault('CONFLICT', '이 카드의 상태 변경 승인 질문이 답변을 기다리고 있습니다.', 409);
       const prev = issue.ask?.prevStatus ?? issue.status;
       issue.ask = { id: newId().slice(0, 12), text, options: options.map((label, index) => ({ id: `o${index + 1}`, label })), input: allowText, at: now(), by, prevStatus: prev };
-      if (db.askStatus && issue.status !== db.askStatus) { historyAdd(issue, { by: 'ade', kind: 'status', from: issue.status, to: db.askStatus, why: 'ask' }); issue.status = db.askStatus; }
+      if (!issue.statusConfirmation && db.askStatus && issue.status !== db.askStatus) { historyAdd(issue, { by: 'ade', kind: 'status', from: issue.status, to: db.askStatus, why: 'ask' }); issue.status = db.askStatus; }
       historyAdd(issue, { by, kind: 'ask', text });
       return { asked: issue.ask.id };
     });
@@ -412,20 +473,31 @@ export function createIssues({ root, store, executor = null, host = {}, now = Da
     let fired = null;
     const out = await update(dbId, issueId, (issue, db) => {
       if (!issue.ask) throw fault('NOT_FOUND', '답할 질문이 없습니다.', 404);
+      const { statusChange } = issue.ask;
+      if ((value.askId !== undefined || statusChange) && value.askId !== issue.ask.id) throw fault('CONFLICT', '질문이 바뀌었습니다. 현재 질문을 다시 확인하세요.', 409);
       const option = typeof value.option === 'string' && value.option ? issue.ask.options.find(item => item.id === value.option || item.label === value.option) : null;
       if (value.option && !option) throw bad('그런 선택지는 없습니다.');
       const text = clip(String(value.text ?? '').trim(), 4000);
       if (!option && !text) throw bad('선택지를 고르거나 답을 입력하세요.');
       if (!option && !issue.ask.input) throw bad('이 질문은 선택지 중에서 골라야 합니다.');
       const said = [option?.label, text].filter(Boolean).join(': ');
-      historyAdd(issue, { by: 'user', kind: 'answer', question: issue.ask.text, text: said });
-      if (db.askStatus && issue.status === db.askStatus && issue.ask.prevStatus && issue.ask.prevStatus !== db.askStatus) { historyAdd(issue, { by: 'ade', kind: 'status', from: issue.status, to: issue.ask.prevStatus, why: 'answered' }); issue.status = issue.ask.prevStatus; }
+      if (statusChange && (statusChange.confirmationId !== issue.statusConfirmation?.id || !db.statuses.some(item => item.id === statusChange.to))) throw fault('CONFLICT', '질문을 받은 뒤 상태 설정이 바뀌었습니다. 현재 상태를 확인하세요.', 409);
+      historyAdd(issue, { by: 'user', kind: 'answer', question: issue.ask.text, text: said, ...(statusChange && { statusChange }) });
+      const events = [{ on: 'answered', note: `답: ${clip(said, 80)}` }];
+      if (statusChange && option?.id === 'approve') {
+        confirmStatus(issue, statusChange.to, 'user', { source: 'user-confirmed-in-issue', reason: statusChange.evidence, askId: issue.ask.id });
+        issue.status = statusChange.to;
+        events.push({ on: 'status', status: issue.status, note: `상태: ${db.statuses.find(item => item.id === issue.status).name}` });
+      } else if (!issue.statusConfirmation && db.askStatus && issue.status === db.askStatus && issue.ask.prevStatus && issue.ask.prevStatus !== db.askStatus) {
+        historyAdd(issue, { by: 'ade', kind: 'status', from: issue.status, to: issue.ask.prevStatus, why: 'answered' });
+        issue.status = issue.ask.prevStatus;
+      }
       issue.lastAnswer = { question: issue.ask.text, ...(option && { option: option.label }), ...(text && { text }), at: now() };
       issue.ask = null;
-      fired = { db, issue };
+      fired = { db, issue, events };
       return { answered: said };
     });
-    if (fired) later(fired.db, fired.issue, [{ on: 'answered', note: `답: ${clip(out.answered, 80)}` }], 'user');
+    if (fired) later(fired.db, fired.issue, fired.events, 'user');
     return out;
   }
   // What the person tells the AI about one issue: kept until a run about this issue ends well (runEnded), and added to that run's instruction (promptExtra).
@@ -522,18 +594,18 @@ export function createIssues({ root, store, executor = null, host = {}, now = Da
     const found = await collectArtifacts(pathsIn(texts.join('\n')), { home, cwd: home }).catch(() => []);
     return found.filter(file => !known(issue, file)).slice(0, 10).map(({ path: where, name, kind }) => ({ path: where, name, kind }));
   }
-  // The AI conversation of the issue: the newest run about it (going now, or in its history) whose AI node kept a chat. The window shows it with its composer.
+  // The AI conversation of the issue: its creator first, then the newest available run whose AI node kept a chat. The window shows it with its composer.
   async function chatOf(issue, liveRuns) {
-    const refs = [...liveRuns.map(item => ({ workflowId: item.workflowId, runId: item.runId, running: true })), ...issue.history.filter(item => item.kind === 'run' && item.runId && item.workflowId).reverse().slice(0, 10).map(item => ({ workflowId: item.workflowId, runId: item.runId }))];
+    const refs = [...(issue.creator ? [issue.creator] : []), ...liveRuns.map(item => ({ workflowId: item.workflowId, runId: item.runId, running: true })), ...issue.history.filter(item => item.kind === 'run' && item.runId && item.workflowId).reverse().slice(0, 10).map(item => ({ workflowId: item.workflowId, runId: item.runId }))];
     for (const ref of refs) {
       const run = await store.run?.(ref.workflowId, ref.runId).catch(() => null), workflow = run && await store.get?.(ref.workflowId).catch(() => null);
       if (!run || !workflow) continue;
-      const nodes = Object.entries(run.nodes ?? {}).filter(([, item]) => item?.chat?.chatId);
+      const nodes = Object.entries(run.nodes ?? {}).filter(([id, item]) => item?.chat?.chatId && (!ref.node || ref.node === id));
       if (!nodes.length) continue;
       const [nodeId, item] = nodes.sort((a, b) => (b[1].startedAt ?? 0) - (a[1].startedAt ?? 0))[0];
       const node = workflow.nodes.find(entry => entry.id === nodeId);
       const opener = node?.type === 'ai' && node.target === 'session' ? workflow.nodes.find(entry => entry.type === 'session' && entry.tag === node.tag) : node;
-      return { at: { id: workflow.id, runId: run.id, node: nodeId }, chat: item.chat, agent: opener?.agent ?? 'claude', folder: opener?.folder ?? '', workflowName: workflow.name, running: Boolean(ref.running) };
+      return { at: { id: workflow.id, runId: run.id, node: nodeId }, chat: item.chat, agent: opener?.agent ?? 'claude', folder: opener?.folder ?? '', workflowName: workflow.name, creator: ref === issue.creator, running: Boolean(ref.running || liveRuns.some(item => item.runId === ref.runId)) };
     }
     return null;
   }
@@ -562,15 +634,20 @@ export function createIssues({ root, store, executor = null, host = {}, now = Da
     return made;
   }
   // Changes a DB. A status that issues still use goes only with `moveTo` (where those issues go).
-  async function updateDb(dbId, set, { moveTo = null } = {}) {
+  async function updateDb(dbId, set, { moveTo = null, by = 'user' } = {}) {
     const saved = await serial(async () => {
       const held = await needDb(dbId);
       const db = cleanDb({ ...held.db, ...object(set), id: held.db.id }, { previous: held.db, newId, now: now(), workflowIds: new Set((await store.list()).map(item => item.id)) });
       const kept = new Set(db.statuses.map(item => item.id));
       const stranded = held.issues.filter(item => !kept.has(item.status));
+      if (isAi(by) && stranded.some(item => item.statusConfirmation)) throw fault('ISSUE_STATUS_CONFIRMED', '사용자가 확인한 상태를 없애려면 사용자가 직접 변경해야 합니다.', 409);
       if (stranded.length) {
         if (!moveTo || !kept.has(moveTo)) throw fault('ISSUE_STATUS_USED', `지울 상태에 이슈 ${stranded.length}개가 있습니다. 옮길 상태(moveTo)를 고르세요.`, 409);
-        for (const issue of stranded) { historyAdd(issue, { by: 'ade', kind: 'status', from: issue.status, to: moveTo, why: 'status-removed' }); issue.status = moveTo; issue.updatedAt = now(); }
+        for (const issue of stranded) { historyAdd(issue, { by: 'ade', kind: 'status', from: issue.status, to: moveTo, why: 'status-removed' }); issue.status = moveTo; delete issue.statusConfirmation; issue.updatedAt = now(); }
+      }
+      const cancelled = held.issues.filter(item => item.ask?.statusChange && (!item.statusConfirmation || !kept.has(item.ask.statusChange.to)));
+      for (const issue of cancelled) { issue.ask = null; issue.updatedAt = now(); }
+      if (stranded.length || cancelled.length) {
         await saveIssues(held);
       }
       held.db = db;
@@ -610,22 +687,28 @@ export function createIssues({ root, store, executor = null, host = {}, now = Da
     const used = { filter: { ...(named?.filter ?? {}), ...cleanFilter(filter) }, search: search || named?.search || '', sort: sort ? cleanSort(sort) : named?.sort ?? { field: 'updatedAt', dir: 'desc' } };
     const today = localDay(now());
     const hits = held.issues.filter(issue => matches(db, issue, { ...used, today }));
-    return { issues: sortIssues(db, hits, used.sort).slice(0, Math.min(Math.max(Number(limit) || 500, 1), ISSUE_LIMITS.issues)).map(issue => brief(db, issue)), total: hits.length };
+    return { issues: sortIssues(db, hits, used.sort).slice(0, Math.min(Math.max(Number(limit) || 500, 1), ISSUE_LIMITS.issues)).map(issue => shown(db, issue)), total: hits.length };
   }
 
   // The home: open questions, and the issues on the person's turn in every DB (urgent and due first).
   async function asked() {
     await load();
-    return [...cache.values()].flatMap(({ db, issues }) => issues.filter(item => item.ask).map(item => ({ ...brief(db, item), dbName: db.name, ask: { id: item.ask.id, text: item.ask.text, options: item.ask.options, input: item.ask.input, at: item.ask.at } })))
+    return [...cache.values()].flatMap(({ db, issues }) => issues.filter(item => item.ask).map(item => ({ ...shown(db, item), dbName: db.name, ask: { id: item.ask.id, text: item.ask.text, options: item.ask.options, input: item.ask.input, at: item.ask.at } })))
       .sort((a, b) => a.ask.at - b.ask.at).slice(0, 100);
   }
   async function mine() {
     await load();
     const out = [...cache.values()].flatMap(({ db, issues }) => {
       const statuses = new Set(db.statuses.filter(item => item.mine).map(item => item.id));
-      return issues.filter(item => statuses.has(item.status) || item.failed && !db.statuses.find(entry => entry.id === item.status)?.done).map(item => ({ ...brief(db, item), dbName: db.name, statusColor: db.statuses.find(entry => entry.id === item.status)?.color }));
+      return issues.filter(item => statuses.has(item.status) || item.failed && !db.statuses.find(entry => entry.id === item.status)?.done).map(item => ({ ...shown(db, item), dbName: db.name, statusColor: db.statuses.find(entry => entry.id === item.status)?.color }));
     });
     return out.sort((a, b) => (priorityOf(b.priority)?.rank ?? 0) - (priorityOf(a.priority)?.rank ?? 0) || String(a.due ?? '￿').localeCompare(String(b.due ?? '￿')) || b.updatedAt - a.updatedAt).slice(0, 200);
+  }
+  async function recentConfirmations() {
+    await load();
+    return [...cache.values()].flatMap(({ db, issues }) => issues.filter(issue => issue.statusConfirmation).map(issue => ({
+      db: db.id, dbName: db.name, issue: issue.id, key: issue.key, title: issue.title, ...issue.statusConfirmation, protected: true
+    }))).sort((a, b) => b.at - a.at).slice(0, 30);
   }
 
   // ---- what the executor asks (executor.extend) ----
@@ -634,16 +717,24 @@ export function createIssues({ root, store, executor = null, host = {}, now = Da
   async function promptExtra(workflow, context) {
     await load();
     const dbIds = new Set([...workflowDbs(workflow), ...(context.issue?.db ? [context.issue.db] : [])]);
-    const lines = [];
+    const lines = [], confirmed = [];
     for (const dbId of dbIds) {
       const held = cache.get(dbId);
       if (!held) continue;
       const nameOf = status => held.db.statuses.find(item => item.id === status)?.name ?? status;
       for (const issue of held.issues) {
         for (const move of issue.moves.filter(item => !item.acked)) lines.push(`- ${held.db.name} / ${issue.title} (db: ${dbId}, id: ${issue.id}): "${nameOf(move.from)}" → "${nameOf(move.to)}", ${new Date(move.at).toLocaleString('ko-KR')}`);
+        if (issue.statusConfirmation) confirmed.push({ dbId, issue, dbName: held.db.name, statusName: nameOf(issue.status) });
       }
     }
     const out = [];
+    if (confirmed.length) {
+      confirmed.sort((a, b) => Number(b.issue.id === context.issue?.id) - Number(a.issue.id === context.issue?.id) || b.issue.statusConfirmation.at - a.issue.statusConfirmation.at);
+      out.push('[사용자가 확인한 상태]', CONFIRMATION_GUIDE, ...confirmed.slice(0, 30).map(({ dbId, issue, dbName, statusName }) => {
+        const { at, reason, source, chatId, askId } = issue.statusConfirmation;
+        return `- ${dbName} / ${issue.title} (db: ${dbId}, id: ${issue.id}): "${statusName}", ${new Date(at).toISOString()}, ${source}, ${chatId ?? askId}, ${clip(reason, 300)}`;
+      }));
+    }
     if (lines.length) {
       out.push('[사용자가 직접 옮긴 이슈, 아직 확인 안 함]', ...lines.slice(0, 30), lines.length > 30 ? `- 그 밖에 ${lines.length - 30}개` : '',
         '각 이동을 살펴보세요. 타당하면 sched_issue_ack로 확인하고(왜 타당한지 한 줄), 아니면 왜 옮겼는지 메일, 메신저, 일감을 다시 조사하세요. 그래도 모르겠으면 sched_issue_ask로 어째서 옮겼는지, 실수인지 물어보세요. 확인하기 전에는 그 이슈의 상태를 바꿀 수 없습니다.');
@@ -684,7 +775,7 @@ export function createIssues({ root, store, executor = null, host = {}, now = Da
       let { issues } = await find(node.db, { filter, search: substitute(node.query.text ?? '', context).trim(), sort: node.sort, limit: key ? ISSUE_LIMITS.issues : node.limit });
       if (key) issues = issues.filter(item => item.key === key).slice(0, node.limit);
       await log.write(`이슈 ${issues.length}개를 찾았습니다.\n`);
-      return { output: JSON.stringify(issues.map(item => ({ id: item.id, key: item.key, title: item.title, status: item.status, statusName: item.statusName, priority: item.priority, due: item.due, next: item.next, url: item.sources.find(entry => entry.url)?.url, fields: item.fields }))) };
+      return { output: JSON.stringify(issues.map(item => ({ id: item.id, key: item.key, title: item.title, status: item.status, statusName: item.statusName, priority: item.priority, due: item.due, next: item.next, url: item.sources.find(entry => entry.url)?.url, fields: item.fields, userConfirmations: item.userConfirmations }))) };
     },
     async 'issue.save'(node, { context, log, run }) {
       const set = {};
@@ -699,7 +790,9 @@ export function createIssues({ root, store, executor = null, host = {}, now = Da
       let input;
       if (node.match === 'issue') { if (!context.issue?.id) throw new Error('이 실행에는 이슈가 없습니다. 이슈로 시작했거나 앞에서 이슈를 저장해야 합니다.'); input = { ...set, id: context.issue.id }; }
       else input = { ...set, ...(key && { key }) };
-      const { issue, made, db } = await saveIssue(node.db, input, { by: nodeBy(run), match: node.match === 'new' ? 'new' : 'id' });
+      const origin = Object.entries(run.nodes ?? {}).filter(([, step]) => step.chat?.chatId).sort((a, b) => b[1].startedAt - a[1].startedAt)[0];
+      const creator = origin && { workflowId: run.workflowId, runId: run.id, node: origin[0] };
+      const { issue, made, db } = await saveIssue(node.db, input, { by: nodeBy(run), creator, match: node.match === 'new' ? 'new' : 'id' });
       await log.write(`${made ? '이슈를 만들었습니다' : '이슈를 고쳤습니다'}: ${issue.title}\n`);
       const ctx = contextOf(db, issue);
       return { output: JSON.stringify(brief(db, issue)), issue: ctx };
@@ -736,7 +829,7 @@ export function createIssues({ root, store, executor = null, host = {}, now = Da
       case 'sched/db/list': return { dbs: await listDbs() };
       case 'sched/db/get': return { db: (await needDb(idOf(input.id, '이슈 DB'))).db };
       case 'sched/db/create': return { db: await createDb(input.db, { by }) };
-      case 'sched/db/update': return { db: await updateDb(idOf(input.id, '이슈 DB'), object(input.set), { moveTo: typeof input.moveTo === 'string' ? input.moveTo : null }) };
+      case 'sched/db/update': return { db: await updateDb(idOf(input.id, '이슈 DB'), object(input.set), { moveTo: typeof input.moveTo === 'string' ? input.moveTo : null, by }) };
       case 'sched/db/delete': return { removed: (await removeDb(idOf(input.id, '이슈 DB'))).id };
       case 'sched/db/view/upsert': return { view: await upsertView(idOf(input.db, '이슈 DB'), input.view) };
       case 'sched/db/view/delete': {
@@ -759,10 +852,22 @@ export function createIssues({ root, store, executor = null, host = {}, now = Da
         const issue = needIssue(held, input.id), names = await workflowNames(), runs = executor?.runsOfIssue(held.db.id, issue.id) ?? [];
         const { scannedRuns: _scanned, unlinked: _unlinked, ...shown } = issue;
         return {
-          issue: { ...shown, db: held.db.id, history: issue.history.map(item => ({ ...item, who: byName(item.by, names) })) }, runs,
+          issue: { ...shown, db: held.db.id, userConfirmations: userConfirmations(issue), history: issue.history.map(item => ({ ...item, who: byName(item.by, names) })) }, runs,
           workflows: held.db.workflows.filter(item => names[item.id]).map(item => ({ ...item, name: names[item.id] })),
           chat: by === 'user' ? await chatOf(issue, runs).catch(() => null) : null, candidates: by === 'user' ? await candidates(issue) : []
         };
+      }
+      case 'sched/issue/check': {
+        person(plugin);
+        return update(idOf(input.db, '이슈 DB'), idOf(input.id, '이슈'), current => {
+          const result = current.result;
+          if (!result || input.at !== result.at) throw fault('CONFLICT', '추천 동작이 바뀌었습니다. 다시 확인하세요.', 409);
+          if (!Number.isInteger(input.index) || !result.todo[input.index] || typeof input.checked !== 'boolean') throw bad('처리할 항목을 확인하세요.');
+          const checked = new Set(result.checked);
+          if (input.checked) checked.add(input.index); else checked.delete(input.index);
+          result.checked = [...checked];
+          return { checked: result.checked };
+        });
       }
       case 'sched/issue/result': {
         if (by === 'user') throw fault('NOT_FOUND', '지원하지 않는 작업입니다.', 404);
@@ -773,10 +878,10 @@ export function createIssues({ root, store, executor = null, host = {}, now = Da
       case 'sched/issue/save': {
         const value = object(input.issue);
         if (by !== 'user' && value.allowAi !== undefined) throw fault('FORBIDDEN', 'AI의 Jira 허락은 사용자만 바꿀 수 있습니다.', 403);
-        const { issue, made } = await saveIssue(idOf(input.db, '이슈 DB'), value, { by });
+        const { issue, made } = await saveIssue(idOf(input.db, '이슈 DB'), value, { by, creator: by === 'agent' ? executor?.activeNode?.(value._creator) : undefined });
         return { issue: brief((await needDb(input.db)).db, issue), made };
       }
-      case 'sched/issue/move': { person(plugin); const { issue } = await saveIssue(idOf(input.db, '이슈 DB'), { id: idOf(input.id, '이슈'), status: input.status }, { by }); return { issue: brief((await needDb(input.db)).db, issue) }; }
+      case 'sched/issue/move': { person(plugin); const { issue } = await saveIssue(idOf(input.db, '이슈 DB'), { id: idOf(input.id, '이슈'), status: input.status }, { by, manualOnly: input.manualOnly === true }); return { issue: brief((await needDb(input.db)).db, issue) }; }
       case 'sched/issue/remove': return { removed: (await removeIssue(idOf(input.db, '이슈 DB'), idOf(input.id, '이슈'))).id };
       case 'sched/issue/note': return note(idOf(input.db, '이슈 DB'), idOf(input.id, '이슈'), input.text, { by });
       case 'sched/issue/tell': person(plugin); return tell(idOf(input.db, '이슈 DB'), idOf(input.id, '이슈'), input.text);
@@ -805,7 +910,7 @@ export function createIssues({ root, store, executor = null, host = {}, now = Da
   }
 
   return {
-    ready: load, dbIds: async () => { await load(); return [...cache.keys()]; }, list: listDbs, asked, mine, route, find,
+    ready: load, dbIds: async () => { await load(); return [...cache.keys()]; }, list: listDbs, asked, mine, recentConfirmations, route, find,
     createDb, updateDb, removeDb, saveIssue, removeIssue, update, note, ask, answer, ack, issueOf, setResult, attach, detach,
     db: async dbId => (await needDb(dbId)).db, issue: async (dbId, issueId) => needIssue(await needDb(dbId), issueId), folder: dbId => path.join(base, dbId),
     historyAdd, brief, contextOf, later,

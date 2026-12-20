@@ -49,15 +49,19 @@ function onWorkspace(message) {
   }
 }
 
-export async function call(name, args) {
+export async function call(name, args, self) {
   const { action, input } = requestOf(name, args);
+  // Only the transport supplies the caller. The executor resolves it to an active scheduler node.
+  if (action === 'sched/issue/save' && input.issue && typeof input.issue === 'object') {
+    input.issue = { ...input.issue, _creator: self?.chatId && self.projectId ? { chatId: self.chatId, projectId: self.projectId } : undefined };
+  }
   return api(action, input, timeoutOf(input));
 }
 const definition = { name: NAME, version: VERSION, instructions: INSTRUCTIONS, tools: definitions(), call: async (name, args) => toolResult(await call(name, args)) };
 
 // ---- what the stdio MCP servers ask ----
 async function handle(request) {
-  if (request.op === 'call') return call(String(request.name ?? ''), request.args);
+  if (request.op === 'call') return call(String(request.name ?? ''), request.args, request.self);
   throw failure('Unknown request.', 'INVALID_INPUT');
 }
 const sameToken = (given, wanted) => typeof given === 'string' && given.length === wanted.length && timingSafeEqual(Buffer.from(given), Buffer.from(wanted));
@@ -91,7 +95,7 @@ async function start({ storage }) {
   link = { port: Number.isInteger(saved?.port) ? saved.port : 0, httpPort: Number.isInteger(saved?.httpPort) ? saved.httpPort : 0, token: typeof saved?.token === 'string' && /^[0-9a-f]{48}$/.test(saved.token) ? saved.token : randomBytes(24).toString('hex') };
   server = await listen(link.port);
   link.port = server.address().port;
-  httpServer = await listenMcpHttp({ definition, token: link.token, port: link.httpPort, ask: ({ name, arguments: args }) => call(name, args) });
+  httpServer = await listenMcpHttp({ definition, token: link.token, port: link.httpPort, ask: ({ name, arguments: args, self }) => call(name, args, self) });
   link.httpPort = httpServer.address().port;
   toApp({ type: 'storage', value: { link: { port: link.port, httpPort: link.httpPort, token: link.token } } });
   toApp({ type: 'view', view: { status: { tone: 'ok', text: '실행 중' }, info: [{ label: '사용법', value: '채팅의 AI 에이전트에게 "매일 9시에 백업 스크립트를 돌리는 워크플로 만들어 줘"처럼 말하세요. Bypass 모드는 사용자만 고를 수 있습니다.' }] } });

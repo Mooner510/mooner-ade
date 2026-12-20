@@ -65,9 +65,11 @@ const analyse = async (root = 'dialog.wf-modal') => c.ev(`${geometry(root).repla
   // a wire runs along its own node's body
   const inside = wires.flatMap(w => rects.filter(r => (ends[flowId(w)] ?? []).includes(r.id) && w.pts.filter(p => hit(p, r)).length > 3).map(r => flowId(w) + '~' + r.id));
   // two wires share a stretch (several samples closer than 3px), apart from the first and last 30px they may share a handle
+  // 3px on screen at full size; a graph shown smaller has its lanes (9px apart) closer on screen, so the limit shrinks with the zoom
+  const apart = Math.max(1, 3 * Math.min(1, m.a));
   const shared = []; for (let i = 0; i < wires.length; i++) for (let j = i + 1; j < wires.length; j++) {
     const a = wires[i].pts.slice(15, -15), b = wires[j].pts.slice(15, -15);
-    const near = a.filter(p => b.some(q => Math.abs(p.x - q.x) < 3 && Math.abs(p.y - q.y) < 3)).length;
+    const near = a.filter(p => b.some(q => Math.abs(p.x - q.x) < apart && Math.abs(p.y - q.y) < apart)).length;
     if (near > 6) shared.push(flowId(wires[i]) + '=' + flowId(wires[j]));
   }
   // node boxes overlapping, or closer than 24px

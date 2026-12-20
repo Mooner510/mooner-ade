@@ -74,6 +74,13 @@ test('a workflow is checked whoever saves it: one start, tags a session opens, l
   assert.equal(clean({ nodes: [{ id: 's', type: 'start' }, { id: 'n', type: 'shell', name: 'a', script: 'true' }] }).nodes[1].retry.count, 0);
 });
 
+test('a saved node that names the retired Cursor still loads; a node that names an unknown agent does not', () => {
+  const clean = input => cleanWorkflow({ name: 'w', scope: { type: 'global' }, ...input }, { newId });
+  const ai = agent => ({ nodes: [{ id: 's', type: 'start' }, { id: 'a', type: 'ai', target: 'new', agent, prompt: 'hi', folder: '/tmp' }], edges: [edge('s', 'a')] });
+  assert.equal(clean(ai('cursor')).nodes.find(node => node.id === 'a').agent, 'cursor', 'kept as saved, not dropped');
+  assert.throws(() => clean(ai('gemini')), /AI 에이전트를 고르세요/);
+});
+
 test('${...} reads nodes, variables, the loop, the issue and the failure; what is unknown stays as written', () => {
   const context = { nodes: { a: { output: ' hi \n', status: 'done', exit: 0, answer: 'A' } }, vars: { x: '1' }, state: {}, loop: { item: { key: 'K-1' }, index: 0, count: 2 }, issue: { id: 'i1', title: 'T', fields: { team: 'ops' } }, failure: { node: 'build', error: 'boom' }, trigger: { kind: 'button' } };
   assert.equal(substitute('${nodes.a.output|trim}/${vars.x}/${loop.item|json:key}/${loop.index}/${issue.title}/${issue.fields.team}/${failure.node}:${failure.error}/${trigger}', context), 'hi/1/K-1/0/T/ops/build:boom/button');

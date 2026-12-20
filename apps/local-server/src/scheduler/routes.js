@@ -62,9 +62,12 @@ export function createSchedRoutes({ store, executor, engine = null, site = null,
   async function failures() {
     const out = [], since = now() - FAILURE_WINDOW_MS;
     for (const workflow of await store.list()) {
-      for (const run of await store.runs(workflow.id, { limit: 30 })) {
+      const runs = await store.runs(workflow.id, { limit: 30 });
+      // A run that failed and was followed by a good one of the same workflow is most likely mended already; the home says so.
+      const lastGood = Math.max(0, ...runs.filter(run => run.status === 'done').map(run => run.startedAt));
+      for (const run of runs) {
         if (run.startedAt < since) break;
-        if ((run.status === 'failed' || run.status === 'timeout') && !run.seen) out.push({ workflowId: workflow.id, name: workflow.name, run: briefRun(run), startedAt: run.startedAt, ...(run.issue && { issue: run.issue }) });
+        if ((run.status === 'failed' || run.status === 'timeout') && !run.seen) out.push({ workflowId: workflow.id, name: workflow.name, run: briefRun(run), startedAt: run.startedAt, ...(lastGood > run.startedAt && { recovered: true }), ...(run.issue && { issue: run.issue }) });
       }
     }
     return out.sort((a, b) => b.startedAt - a.startedAt).slice(0, 50);
@@ -75,7 +78,7 @@ export function createSchedRoutes({ store, executor, engine = null, site = null,
     if (issues && /^sched\/(db|issue|draft)\//.test(action)) return issues.route(action, input, plugin);
     switch (action) {
       // The first page: questions that wait for an answer, the issues it is the person's turn on, failed runs nobody looked at.
-      case 'sched/home': return { waiting: await executor.waiting(), asked: await issues?.asked() ?? [], mine: await issues?.mine() ?? [], failures: await failures() };
+      case 'sched/home': return { waiting: await executor.waiting(), asked: await issues?.asked() ?? [], mine: await issues?.mine() ?? [], failures: await failures(), userConfirmations: await issues?.recentConfirmations() ?? [] };
       // Every workflow with what runs now and how each last ended; for the window also the schedules, buttons and issue DBs.
       case 'sched/list': {
         if (plugin && plugin !== REMOTE && plugin !== AGENT) return { workflows: await store.list(), summary: await executor.summary() };

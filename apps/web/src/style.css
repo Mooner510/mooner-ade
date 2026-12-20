@@ -421,7 +421,6 @@ body.resizing .right-panel { transition: none; }
 .terminal-pane[data-agent-state="attention"], .folder-tab[data-agent-state="attention"], .group-pane[data-agent-state="attention"] { --warn: var(--ask); }
 .terminal-pane[data-agent="claude"] { --agent: var(--brand-claude); }
 .terminal-pane[data-agent="codex"] { --agent: var(--brand-codex); }
-.terminal-pane[data-agent="cursor"] { --agent: var(--brand-cursor); }
 .terminal-pane[data-agent="grok"] { --agent: var(--brand-grok); }
 .terminal-pane[data-agent] .pane-mark { color: var(--agent); }
 .terminal-pane[data-agent]:not(.focused) { border-color: color-mix(in srgb, var(--agent) 45%, var(--border)); }
@@ -559,7 +558,7 @@ span.muted { color: var(--muted); }
 .dropdown > div:not(:popover-open) { display: none; }
 .dropdown summary { cursor: pointer; user-select: none; padding: 4px 8px; background: var(--input); border: 1px solid var(--border); border-radius: 6px; display: flex; justify-content: space-between; gap: 8px; color: var(--fg); }
 .dropdown summary::-webkit-details-marker { display: none; }
-/* A setting that cannot change right now (Cursor while it answers or applies another change): dimmed, with the reason as its tooltip and in the footer note. */
+/* A setting that cannot change right now (an ACP agent while it answers or applies another change): dimmed, with the reason as its tooltip and in the footer note. */
 .dropdown[data-locked] summary { opacity: .5; cursor: not-allowed; }
 .chat-foot-note.locked { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); white-space: nowrap; }
 .chat-foot .chat-model:disabled, .chat-foot .chat-switch:disabled, .chat-foot .chat-max:disabled { opacity: .5; cursor: not-allowed; }
@@ -1544,13 +1543,25 @@ body:has(dialog.settings-modal.bar-live) .app > .statusbar { color: var(--fg); b
 @media (prefers-reduced-motion: reduce) { .usage-detail { animation: none; } }
 .usage-detail:popover-open { display: flex; flex-direction: column; gap: 8px; }
 .usage-detail header { display: flex; align-items: center; gap: 6px; }
-.usage-detail header strong { flex: 1; font-size: 12.5px; font-weight: 600; }
+.usage-detail header { align-items: flex-start; }
+.usage-detail header > .icon { margin-top: 2px; }
+.usage-detail .usage-title { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: flex-start; gap: 3px; }
+.usage-detail header strong { font-size: 12.5px; font-weight: 600; word-break: keep-all; overflow-wrap: anywhere; }
 .usage-detail .plan { padding: 0 7px; border-radius: 9px; background: var(--hover); color: var(--muted); font-size: 11px; }
 .usage-detail header button { padding: 3px; color: var(--muted); }
 .usage-detail header button[aria-busy=true] .icon { animation: spin 1.6s linear infinite; }
 .usage-row { display: flex; flex-direction: column; gap: 4px; }
 .usage-row > div { display: flex; justify-content: space-between; align-items: baseline; }
 .usage-row b { font-variant-numeric: tabular-nums; }
+.usage-row-name { display: inline-flex; align-items: center; gap: 6px; }
+.usage-pace-badge { padding: 0 6px; border-radius: 9px; font-size: 10.5px; font-style: normal; line-height: 16px; }
+.usage-pace-badge.ok { color: var(--add); background: color-mix(in srgb, var(--add) 16%, transparent); }
+.usage-pace-badge.warn { color: var(--warn); background: color-mix(in srgb, var(--warn) 16%, transparent); }
+.usage-pace-badge.alert { color: color-mix(in srgb, var(--warn) 45%, var(--error)); background: color-mix(in srgb, color-mix(in srgb, var(--warn) 45%, var(--error)) 16%, transparent); }
+.usage-pace-badge.danger { color: var(--error); background: color-mix(in srgb, var(--error) 16%, transparent); }
+.usage-bar { position: relative; display: block; line-height: 0; }
+.usage-bar > progress { display: block; }
+.usage-pace { position: absolute; top: -2px; bottom: -2px; width: 2px; margin-left: -1px; border-radius: 1px; background: #fff; box-shadow: 0 0 0 1px #0007; pointer-events: none; }
 .usage-row small, .usage-detail dt { color: var(--muted); }
 .usage-detail progress { appearance: none; width: 100%; height: 5px; border: 0; border-radius: 3px; overflow: hidden; background: var(--border); accent-color: var(--accent); }
 .usage-detail progress::-webkit-progress-bar { background: var(--border); }
@@ -2151,7 +2162,7 @@ dialog.closing[open]::backdrop { animation: fade-out .14s cubic-bezier(.4, 0, 1,
 .chat-approval > header, .chat-approval > footer { flex: none; }
 .chat-approval header { display: flex; align-items: center; gap: 8px; padding: 8px 12px; color: var(--warn); }
 .chat-approval header span { color: var(--muted); }
-/* The tool name can be a whole command (Cursor titles a shell request by it): one line with an ellipsis, so the header never pushes the body and buttons out of the card. */
+/* The tool name can be a whole command (an ACP agent titles a shell request by it): one line with an ellipsis, so the header never pushes the body and buttons out of the card. */
 .chat-approval header.chat-approval-head { flex-wrap: nowrap; }
 .chat-approval header .chat-approval-tool { min-width: 0; flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .chat-approval header .chat-approval-note { flex: none; white-space: nowrap; }
@@ -2213,6 +2224,8 @@ dialog.closing[open]::backdrop { animation: fade-out .14s cubic-bezier(.4, 0, 1,
 .chat-q-text small { color: var(--muted); font-size: 12px; }
 .chat-q-option > .chat-q-input, .chat-q-option > .chat-q-input:focus { flex: 1; min-width: 0; padding: 0; border: 0; outline: 0; border-radius: 0; background: transparent; color: var(--fg); font: inherit; }
 .chat-q-input::placeholder { color: var(--muted); }
+/* The own answer: a text area that grows with its text (one line to start) up to 220px, then scrolls; Enter and Shift+Enter make a new line. */
+textarea.chat-q-input { display: block; resize: none; field-sizing: content; min-height: 1.45em; max-height: 220px; overflow-y: auto; line-height: 1.45; overflow-wrap: anywhere; }
 /* Several questions: tabs over the card, one question at a time (answered ones ticked); the shown one slides in a little. */
 .chat-q-tabs { display: flex; gap: 2px; padding: 0 10px; margin-bottom: 10px; border-bottom: 1px solid var(--border); overflow-x: auto; scrollbar-width: none; }
 .chat-q-tabs button { display: inline-flex; align-items: center; gap: 6px; padding: 7px 10px 8px; border: 0; border-bottom: 2px solid transparent; border-radius: 0; margin-bottom: -1px; color: var(--muted); font-size: 12.5px; white-space: nowrap; background: none; transition: color .15s ease, border-color .15s ease; }
@@ -2228,6 +2241,7 @@ dialog.closing[open]::backdrop { animation: fade-out .14s cubic-bezier(.4, 0, 1,
 .chat-q-hint { margin-right: auto; color: var(--muted); font-size: 11.5px; font-variant-numeric: tabular-nums; }
 .chat-q-readonly { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; padding: 2px 2px 0; overflow-wrap: anywhere; }
 .chat-q-readonly p { margin: 0 0 4px; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+.chat-q-readonly li { white-space: pre-wrap; } /* an answer of several lines keeps them */
 .chat-q-readonly ul { margin: 0; padding-left: 18px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; }
 /* An option is two lines, as in the live question: the label, then its description under it (never side by side, which squeezed the label into a narrow column). */
 .chat-q-readonly li > b, .chat-q-readonly li > small { display: block; margin-left: 0; }
@@ -2438,6 +2452,14 @@ dialog.image-gallery { --image-gutter: clamp(54px, 9vw, 76px); }
 .ba-modes { display: inline-flex; gap: 2px; flex: none; margin-left: auto; padding: 0; border-radius: 7px; background: var(--input); }
 .ba-modes button { padding: 0 9px; border: 0; border-radius: 6px; color: var(--muted); font-size: 11.5px; line-height: 20px; }
 .ba-modes button[aria-pressed=true] { color: var(--fg); background: var(--selected); }
+.ba-zoom { display: inline-grid; place-items: center; flex: none; width: 24px; height: 22px; padding: 0; border: 0; border-radius: 6px; color: var(--muted); background: transparent; cursor: zoom-in; }
+.ba-zoom:hover, .ba-zoom:focus-visible { color: var(--fg); background: var(--hover); }
+.ba-head > .ba-modes ~ .ba-zoom, .ba-head > .ba-modes ~ .icon-btn { margin-left: 2px; }
+/* The pair, large: a window of its own (the zoom icon), in the mode it was in; the images use what the screen has. */
+dialog.compare-modal { width: min(96vw, 1600px); max-width: none; max-height: 96dvh; padding: 12px; overflow: auto; border: 1px solid var(--border-strong); border-radius: 12px; background: var(--surface); color: var(--fg); }
+dialog.compare-modal .ba { padding: 0; border: 0; background: transparent; }
+dialog.compare-modal .ba-stage { --h: min(82dvh, 1000px); }
+dialog.compare-modal .ba-side .ba-img { max-height: 80dvh; width: auto; max-width: 100%; cursor: default; }
 .ba-sides { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
 @container (max-width: 460px) { .ba-sides { grid-template-columns: minmax(0, 1fr); } }
 .ba-side { display: grid; align-content: start; justify-items: start; gap: 6px; min-width: 0; margin: 0; }
@@ -2566,7 +2588,8 @@ dialog.mermaid-modal[open] { display: flex; flex-direction: column; }
 .ui-native:checked + .ui-dot { border-color: var(--accent); background: var(--accent); box-shadow: inset 0 0 0 3px var(--input); }
 .ui-native:focus-visible + .ui-mark { border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 22%, transparent); }
 .ui-field input:not([type=checkbox]):not([type=radio]):not([type=range]), .ui-field textarea, .ui-field select { width: 100%; color: var(--fg); }
-.ui-field textarea { resize: vertical; }
+/* The text area is not draggable: it grows with what is written (like the chat's own box) up to 220px, then it scrolls. */
+.ui-field textarea { resize: none; field-sizing: content; min-height: 3.3em; max-height: 220px; overflow-y: auto; line-height: 1.5; }
 .ui-opts { display: flex; flex-wrap: wrap; gap: 0 18px; } .ui-opts .ui-choice { margin: 0 -8px; max-width: 100%; } /* a long option wraps inside the row instead of running past the form edge */
 .ui-range { display: flex; align-items: center; gap: 12px; color: var(--fg); }
 .ui-range input { flex: 1; min-width: 0; height: 18px; padding: 0; margin: 0; border: 0; background: none; -webkit-appearance: none; appearance: none; cursor: pointer; }
@@ -2605,7 +2628,7 @@ dialog.mermaid-modal[open] { display: flex; flex-direction: column; }
 /* Plan: Claude's plan-mode teal (the mode menu's 계획), fixed for every provider: the 계획 box, the plan card. */
 :root { --plan: rgb(72, 150, 140); }
 :root[data-scheme=light] { --plan: rgb(0, 102, 102); }
-/* Permission modes: colors match each provider CLI (Claude Code theme.ts PermissionMode tokens, Codex TUI accents, Cursor CLI composer). */
+/* Permission modes: colors match each provider CLI (Claude Code theme.ts PermissionMode tokens, Codex TUI accents, Grok Build). */
 .terminal-pane[data-agent=claude] {
   --mode-default: rgb(153, 153, 153); /* inactive: gray manual mode */
   --mode-acceptEdits: rgb(175, 135, 255); /* autoAccept */
@@ -2634,12 +2657,12 @@ dialog.mermaid-modal[open] { display: flex; flex-direction: column; }
   --mode-auto: rgb(150, 108, 30);
   --mode-bypassPermissions: rgb(171, 43, 63);
 }
-.terminal-pane[data-agent=cursor], .terminal-pane[data-agent=grok] {
+.terminal-pane[data-agent=grok] {
   --mode-default: var(--muted); /* Agent (default) */
-  --mode-plan: rgb(234, 179, 8); /* Plan: yellow in Cursor CLI */
-  --mode-ask: rgb(34, 197, 94); /* Ask: green in Cursor CLI */
+  --mode-plan: rgb(234, 179, 8); /* Plan: yellow */
+  --mode-ask: rgb(34, 197, 94); /* Ask: green */
 }
-:root[data-scheme=light] .terminal-pane[data-agent=cursor], :root[data-scheme=light] .terminal-pane[data-agent=grok] {
+:root[data-scheme=light] .terminal-pane[data-agent=grok] {
   --mode-plan: rgb(202, 138, 4);
   --mode-ask: rgb(22, 163, 74);
 }
@@ -2910,10 +2933,9 @@ button.chat-chip:hover { transform: translateY(-1px); }
 .chat-resume > .icon { transform: translateY(1px); }
 .chat-resume:hover:not(:disabled) { color: var(--fg); background: var(--hover); }
 
-/* Cursor model providers share theme-aware lightness with model families. */
-:root { --provider-cursor: #fff; --provider-anthropic: var(--model-opus); --provider-openai: hsl(160 60% var(--model-l)); --provider-google: hsl(212 85% var(--model-l)); --provider-xai: hsl(340 75% var(--model-l)); --provider-deepseek: hsl(235 80% var(--model-l)); --provider-moonshot: var(--model-sol); --provider-alibaba: hsl(290 65% var(--model-l)); --provider-minimax: var(--model-luna); }
+/* ACP model providers share theme-aware lightness with model families. */
+:root { --provider-anthropic: var(--model-opus); --provider-openai: hsl(160 60% var(--model-l)); --provider-google: hsl(212 85% var(--model-l)); --provider-xai: hsl(340 75% var(--model-l)); --provider-deepseek: hsl(235 80% var(--model-l)); --provider-moonshot: var(--model-sol); --provider-alibaba: hsl(290 65% var(--model-l)); --provider-minimax: var(--model-luna); }
 
-:root[data-scheme=light] :is(.dd-label, .models-name, .chat-stat-model)[style*="--provider-cursor"] { background: #292b30; border-radius: 4px; padding: 1px 4px; }
 
 :root { --provider-zai: hsl(195 65% var(--model-l)); --provider-meta: hsl(220 85% var(--model-l)); --provider-mistral: hsl(35 85% var(--model-l)); --provider-nvidia: hsl(90 65% var(--model-l)); }
 .models-controls { flex: none; padding: 0 18px 12px; border-bottom: 1px solid var(--border); }
@@ -2927,7 +2949,7 @@ button.chat-chip:hover { transform: translateY(-1px); }
 .models-check { flex: none; width: 14px; display: inline-flex; color: var(--accent); }
 .models-empty { margin: 28px 12px; text-align: center; color: var(--muted); font-size: 12px; }
 .models-list .models-name { min-width: 0; white-space: normal; overflow-wrap: anywhere; }
-.cursor-model { display: inline-flex; align-items: center; gap: 6px; }
+.acp-model { display: inline-flex; align-items: center; gap: 6px; }
 .chat-model-config summary { font-size: 12px; }
 .chat-switch, .chat-max { border: 0; background: transparent; color: var(--muted); border-radius: 10px; padding: 4px 8px; min-height: 28px; font-size: 12.5px; font-weight: 600; }
 .chat-switch[aria-pressed=true] { color: var(--fg); background: var(--hover); }

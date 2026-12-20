@@ -10,13 +10,6 @@ const samples = {
     plan: 'Pro',
     windows: [['session', '5시간', 8, 4], ['weekly', '주간', 17, 96]],
     codexCredits: { balance: 120, unlimited: false, hasCredits: true }
-  },
-  cursor: {
-    plan: 'Pro',
-    windows: [
-      ['auto', 'Cursor', 20, 216], ['api', '기타', 40, 216], ['total', '전체', 25, 216],
-      ['grok', 'Grok', 12, 216], ['on-demand', '추가', 5, 216]
-    ]
   }
 };
 const at = Date.now();

@@ -26,7 +26,7 @@
 | `ADE_CHAT_KEY` | 없음 | 서버가 채팅의 프로젝트·채팅 id에 서명해 넣는 값. 오케스트레이터 도구가 다른 채팅 행세와 진짜 호출을 구별한다. 직접 설정하지 않음 |
 | `ADE_MCP_SHARE` | 켜짐 | `0`이면 플러그인의 stdio MCP 서버를 프로젝트 폴더당 하나로 공유하지 않고 채팅마다 따로 띄운다 |
 | `ADE_MCP_HIDE` | 없음 | 줄바꿈으로 구분한 MCP 도구 이름. MCP 필터가 이 도구를 목록에서 숨긴다. ADE가 넘김, 직접 설정하지 않음 |
-| `ADE_NO_AGENT_PROBE` | 꺼짐 | `1`이면 서버 시작 때 Cursor 모델 목록을 읽지 않는다. 테스트용 |
+| `ADE_NO_AGENT_PROBE` | 꺼짐 | `1`이면 서버 시작 때와 이후 매시간 Claude 모델 목록(CLI 카탈로그)을 갱신하지 않는다. 테스트용 |
 | `ADE_FEEDBACK_STATUS` / `ADE_FEEDBACK_STATUS_MS` / `ADE_FEEDBACK_STATUS_FIRST_MS` | 켜짐 / 기본 간격 / 기본 대기 | `ADE_FEEDBACK_STATUS=0`이면 제출한 피드백의 진행 상황을 Hub에 묻지 않는다. 나머지 둘은 묻는 간격과 첫 확인까지의 대기(ms), 테스트용 |
 | `ADE_HAPTIC` | 설치본의 `runtime/haptic` | macOS 트랙패드 햅틱 도우미 실행 파일. 개발 런처가 넘김 |
 | `ADE_SIGN_IDENTITY` | 없음(ad-hoc 서명) | macOS 번들에 서명할 키체인 인증서 이름. [MAC_SIGNING](docs/MAC_SIGNING.md) |
@@ -58,9 +58,5 @@ macOS의 기본 데이터 경로는 `~/Library/Application Support/mooner-ade`, 
 | `ANTHROPIC_MODEL` | 없음 | 채팅에서 모델을 고르지 않았을 때 모델 목록이 "기본 모델"로 푸는 값. `settings.json`의 `model`보다 우선 |
 | `ANTHROPIC_DEFAULT_OPUS_MODEL` / `_SONNET_MODEL` / `_HAIKU_MODEL` | 없음 | `opus`·`sonnet`·`haiku` 별칭이 가리키는 모델 ID. 없으면 CLI 카탈로그를 따른다 |
 | `CLAUDE_CODE_USE_BEDROCK` / `_VERTEX` / `_FOUNDRY` | 없음 | `1`/`true`이면 별칭을 해당 공급자의 모델 ID로 푼다 |
-| `ANTHROPIC_API_KEY` / `ADE_CODEX_OPENAI_API_KEY` / `CURSOR_API_KEY` | 없음 | 설정 › AI 툴 › 채팅 인증에서 API 키를 고른 에이전트의 **채팅 프로세스에만** ADE가 넣는 값. 직접 설정할 필요는 없다. `ADE_CODEX_OPENAI_API_KEY`는 ADE가 `-c`로 정의한 `ade-openai-key` provider가 읽는다. [채팅 기능 정리](CHAT_MODE_FEATURES.md) §3 |
-| `CURSOR_APP_SUPPORT` | OS별 Cursor 앱 데이터 경로 | IDE 로그인 DB(`state.vscdb`) 위치 |
-| `CURSOR_ACCESS_TOKEN` / `CURSOR_REFRESH_TOKEN` | 없음 | Cursor 사용량 API용 JWT. 설정 시 Keychain 읽기 생략 |
-| `CURSOR_IDE_AUTH` | 꺼짐 | `1`이면 macOS에서 Cursor **앱** 로그인(`state.vscdb` + Safe Storage)을 쓴다. Keychain 확인 창이 뜰 수 있음. 기본은 `cursor-agent login`의 CLI Keychain만 사용 |
+| `ANTHROPIC_API_KEY` / `ADE_CODEX_OPENAI_API_KEY` | 없음 | 설정 › AI 툴 › 채팅 인증에서 API 키를 고른 에이전트의 **채팅 프로세스에만** ADE가 넣는 값. 직접 설정할 필요는 없다. `ADE_CODEX_OPENAI_API_KEY`는 ADE가 `-c`로 정의한 `ade-openai-key` provider가 읽는다. [채팅 기능 정리](CHAT_MODE_FEATURES.md) §3 |
 | `ADE_TURN_SNAPSHOTS` | 켜짐 | `0`이면 채팅 턴 스냅샷(턴별 변경 카드, Rewind의 파일 되돌리기)을 만들지 않는다. [채팅 기능 정리](CHAT_MODE_FEATURES.md) §15 |
-| `CURSOR_STORE_CONTEXT` | 켜짐 | `0`이면 Cursor 채팅의 컨텍스트 사용률을 Cursor 세션 저장소(`~/.cursor`)에서 읽지 않는다. [채팅 기능 정리](CHAT_MODE_FEATURES.md) §11 |

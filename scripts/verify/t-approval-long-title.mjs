@@ -1,4 +1,4 @@
-// A long tool name on the approval card (Cursor titles a shell request by the whole command): the header stays one line and the body (scrolling) and the buttons stay inside the card.
+// A long tool name on the approval card (an ACP agent titles a shell request by the whole command): the header stays one line and the body (scrolling) and the buttons stay inside the card.
 // Uses the fake claude's `titlelong` trigger; no model is called.
 // Run: VERIFY_TAB=… node scripts/verify/t-approval-long-title.mjs  (opens its own Claude chat tab from the new-tab menu; a project holds 16 chats at most)
 import assert from 'node:assert/strict';

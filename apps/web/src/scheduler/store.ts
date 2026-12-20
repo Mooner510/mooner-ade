@@ -4,7 +4,8 @@ import { useCallback, useEffect, useRef, useSyncExternalStore } from 'react';
 import { api } from '../api';
 import { can, isRemote } from '../transport';
 
-export type SchedAgent = 'claude' | 'codex' | 'cursor';
+// A saved node may still name 'cursor' (support ended): it loads, the editor offers a switch, and it fails when it runs.
+export type SchedAgent = 'claude' | 'codex';
 export type SchedMode = 'plan' | 'ask' | 'auto' | 'bypass';
 // Conditions (server conditions.js): what a branch, a loop or a wait checks.
 export type CondItem = { subject: string; op: string; node?: string; text?: string; path?: string; var?: string; port?: number; host?: string; file?: string; value?: string };
@@ -107,7 +108,11 @@ export type IssueFailed = { workflowId: string; runId: string; name?: string; er
 export type IssueBrief = {
   id: string; db: string; key?: string; title: string; status: string; statusName: string; priority: Priority; due?: string; next?: string;
   sources: Source[]; fields: Record<string, unknown>; ask?: { text: string }; failed?: IssueFailed; moved?: boolean; drafts: number; allowAi?: boolean; createdAt: number; updatedAt: number;
+  working?: WorkingRun[]; userConfirmations?: UserConfirmation[];
 };
+export type UserConfirmation = { id: string; at: number; status: string; reason: string; source: 'user-confirmed-in-chat' | 'user-confirmed-in-issue'; chatId?: string; confirmedAt?: string; askId?: string; protected?: boolean };
+// A run that works on an issue right now (server executor.js runsOfIssue).
+export type WorkingRun = { workflowId: string; runId: string; name: string; startedAt: number };
 export type DraftMeta = {
   id: string; channel: DraftChannel; title: string; to?: string; subject?: string; target?: { server?: string; tool?: string; args?: Record<string, unknown>; bodyArg?: string; replyTo?: string; messageId?: string };
   outlook?: { messageId?: string; webLink?: string; syncedAt?: number; modifiedAt?: string; conflict?: { at: number; outlookText: string } | null; error?: string | null; sentInOutlook?: number };
@@ -115,7 +120,7 @@ export type DraftMeta = {
   // A send that is out now (server drafts.js exec; another window's too) and the last send that did not go.
   sending?: number; failed?: { at: number; by: string; error: string };
 };
-export type HistoryItem = { at: number; by: string; who?: string; kind: string; text?: string; from?: string; to?: string; why?: string; question?: string; draft?: string; workflowId?: string; runId?: string; status?: string; allow?: boolean };
+export type HistoryItem = { at: number; by: string; who?: string; kind: string; text?: string; from?: string; to?: string; why?: string; question?: string; draft?: string; workflowId?: string; runId?: string; status?: string; allow?: boolean; confirmation?: UserConfirmation };
 export type Issue = Omit<IssueBrief, 'ask' | 'moved' | 'drafts'> & {
   body: string; ask?: { id: string; text: string; options: { id: string; label: string }[]; input: boolean; at: number; by: string }; drafts: DraftMeta[]; artifacts: IssueFile[]; result?: IssueResult;
   history: HistoryItem[]; moves: { at: number; from: string; to: string; acked?: boolean }[]; tells?: { id: string; at: number; text: string }[]; createdBy: string;
@@ -123,13 +128,14 @@ export type Issue = Omit<IssueBrief, 'ask' | 'moved' | 'drafts'> & {
 // What an AI concluded about an issue (sched_issue_result): read first, with the buttons of the moment and the blanks the drafts wait on.
 export type ResultAction = { kind: 'open'; label: string; url: string } | { kind: 'draft'; label: string; draft: string } | { kind: 'ask'; label: string; text: string } | { kind: 'status'; label: string; to: string } | { kind: 'run'; label: string; workflow: string; note?: string };
 export type Blank = { id: string; question: string; options?: string[]; suggest?: string; why?: string; answer?: { text: string; at: number } };
-export type IssueResult = { summary: string; todo: string[]; done: string[]; actions: ResultAction[]; blanks: Blank[]; at: number; by: string };
+export type IssueResult = { checked?: number[]; summary: string; todo: string[]; done: string[]; actions: ResultAction[]; blanks: Blank[]; at: number; by: string };
 // The AI conversation of an issue (the newest run about it that kept one), read and continued in the issue's detail.
-export type IssueChat = { at: { id: string; runId: string; node: string }; chat: ChatRef; agent: string; folder: string; workflowName: string; running: boolean };
+export type IssueChat = { creator?: boolean; at: { id: string; runId: string; node: string }; chat: ChatRef; agent: string; folder: string; workflowName: string; running: boolean };
 export type HomeAsk = { workflowId: string; name: string; runId: string; nodeId: string; label: string; issue?: IssueRef } & Asking;
 export type HomeAsked = IssueBrief & { dbName: string; ask: { id: string; text: string; options: { id: string; label: string }[]; input: boolean; at: number } };
 export type HomeMine = IssueBrief & { dbName: string; statusColor?: DbColor };
-export type Home = { waiting: HomeAsk[]; asked: HomeAsked[]; mine: HomeMine[]; failures: { workflowId: string; name: string; run: Run; startedAt: number; issue?: IssueRef }[] };
+export type HomeFailure = { workflowId: string; name: string; run: Run; startedAt: number; issue?: IssueRef; recovered?: boolean };
+export type Home = { waiting: HomeAsk[]; asked: HomeAsked[]; mine: HomeMine[]; failures: HomeFailure[] };
 
 export type SchedState = {
   workflows: Workflow[]; summary: Record<string, Summary>; schedules: Schedule[]; scheduleStatus: Record<string, ScheduleStatus>; placements: Placement[];
@@ -167,7 +173,7 @@ export const schedCall = <T = any>(action: string, input: object = {}) => api<T>
 export const schedAsk = <T = any>(action: string, input: object = {}) => api<T>(action, input);
 
 // What the server says changed (`sched/changed`): a workflow (and, while it runs, that run as it is now, about every 250 ms), a DB or an issue.
-export type SchedChange = { workflowId?: string; run?: Run; removed?: boolean; placements?: boolean; db?: string; issueId?: string; events?: string[]; scheduleId?: string };
+export type SchedChange = { workflowId?: string; run?: Run; removed?: boolean; placements?: boolean; db?: string; issueId?: string; events?: string[]; scheduleId?: string; resync?: boolean };
 const changeListeners = new Set<(change: SchedChange) => void>();
 export function onSchedChanged(message: SchedChange) {
   const run = message.run, known = run && message.workflowId ? snapshot.state?.summary[message.workflowId] : undefined;
@@ -175,9 +181,38 @@ export function onSchedChanged(message: SchedChange) {
   if (!(run?.status === 'running' && known?.running)) void refreshScheduler();
   for (const listener of changeListeners) listener(message);
 }
+// A run that starts or ends (not one that only moved on): the moments an issue's "working" mark changes.
+export const runEdge = (change: SchedChange) => !!change.run && (change.run.status !== 'running' || !change.run.nodes);
 export function useSchedChanges(listener: (change: SchedChange) => void) {
   useEffect(() => { changeListeners.add(listener); return () => { changeListeners.delete(listener); }; }, [listener]);
 }
+
+// A change told while the link was down (the server restarted, the PC slept, a phone went to the background) is never told again, so what is shown can be
+// behind with nothing to say so. When the link is back, or the window comes back after a while away, everything shown is read again: the list, and every
+// open screen through a change that names no one (`resync`; each screen's listener reloads on it).
+export function schedResync() {
+  if (!snapshot.state && !changeListeners.size) return;
+  void refreshScheduler();
+  for (const listener of changeListeners) listener({ resync: true });
+}
+const GONE_MS = 30_000, GRACE_MS = 2_000;
+let live = true, everOpened = false, goneTimer: ReturnType<typeof setTimeout> | null = null, hiddenAt = 0;
+const liveListeners = new Set<() => void>();
+const setLive = (next: boolean) => { if (live === next) return; live = next; for (const listener of liveListeners) listener(); };
+// The event link's state, from the page's one connection (main.tsx). A drop shorter than the grace shows nothing.
+export function setSchedLive(open: boolean) {
+  if (!open) { if (!goneTimer) goneTimer = setTimeout(() => { goneTimer = null; setLive(false); }, GRACE_MS); return; }
+  if (goneTimer) { clearTimeout(goneTimer); goneTimer = null; }
+  setLive(true);
+  if (everOpened) schedResync();
+  everOpened = true;
+}
+export const useSchedLive = () => useSyncExternalStore(listener => { liveListeners.add(listener); return () => { liveListeners.delete(listener); }; }, () => live);
+if (typeof document !== 'undefined') document.addEventListener('visibilitychange', () => {
+  if (document.hidden) { hiddenAt = Date.now(); return; }
+  if (hiddenAt && Date.now() - hiddenAt > GONE_MS) schedResync();
+  hiddenAt = 0;
+});
 // A load that many changes ask for at once runs once, after they stop coming for `ms` (and at least every `ms` * 4 while they keep coming).
 export function useCoalesced(load: () => unknown, ms = 400) {
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null), first = useRef(0), latest = useRef(load);
@@ -203,7 +238,7 @@ export const STATUS_LABEL: Record<RunStatus, string> = { running: '실행 중', 
 export const TRIGGER_LABEL: Record<string, string> = { button: '버튼', schedule: '스케줄', agent: 'AI 에이전트', remote: '원격', plugin: '플러그인', event: '이슈 이벤트', resume: '이어서' };
 export const WHERE_LABEL: Record<Where, string> = { top: '상단 바', status: '상태 바', sidebar: '사이드바', composer: '채팅 입력부', pane: 'pane 머리', board: '버튼 보드', widget: '떠 있는 위젯' };
 export const MODE_LABEL: Record<SchedMode, string> = { plan: '계획', ask: '질문', auto: '자동', bypass: 'Bypass' };
-export const AGENT_LABEL: Record<SchedAgent, string> = { claude: 'Claude', codex: 'Codex', cursor: 'Cursor' };
+export const AGENT_LABEL: Record<SchedAgent, string> = { claude: 'Claude', codex: 'Codex' };
 export const PRIORITY: { id: Priority; name: string }[] = [{ id: 'none', name: '없음' }, { id: 'low', name: '낮음' }, { id: 'normal', name: '보통' }, { id: 'high', name: '높음' }, { id: 'urgent', name: '긴급' }];
 export const priorityName = (id: string) => PRIORITY.find(item => item.id === id)?.name ?? id;
 export const SOURCE_LABEL: Record<SourceType, string> = { mail: '메일', teams: 'Teams', jira: 'Jira', confluence: 'Confluence', calendar: '일정', link: '링크' };
@@ -232,7 +267,11 @@ export function dueText(due: string, now = Date.now()) {
   const day = due.slice(0, 10), today = new Date(now).toLocaleDateString('sv');
   const [, m, d] = day.split('-').map(Number);
   const text = m && d ? `${m}/${d}` : due;
-  return { text: day === today ? '오늘' : text, late: day < today, today: day === today };
+  // `rel` says how far the day is ("3일 지남", "내일", "5일 뒤") and `full` spells the date out for a tooltip; `text` stays what the other lists read.
+  const gap = m && d ? Math.round((Date.parse(`${day}T00:00:00Z`) - Date.parse(`${today}T00:00:00Z`)) / 86_400_000) : 0;
+  const rel = gap === 0 ? '오늘' : gap === 1 ? '내일' : gap > 1 ? `${gap}일 뒤` : `${-gap}일 지남`;
+  const weekday = m && d ? ['일', '월', '화', '수', '목', '금', '토'][new Date(`${day}T00:00:00Z`).getUTCDay()] : '';
+  return { gap, text: day === today ? '오늘' : text, late: day < today, today: day === today, rel, full: m && d ? `${m}월 ${d}일 ${weekday}요일` : due };
 }
 
 // What the scheduler screen shows: home, an issue DB (and an issue in it), a workflow (and a run of it).

@@ -60,14 +60,14 @@ test('remote switches default to off, are cleaned and parse from the page', () =
 });
 
 test('list_peers shows the chats of a connected PC that is switched on, without its paths', async () => {
-  const { a } = pair([chat('claude-1', 'claude')], [chat('codex-b', 'codex', 'idle', { title: 'Reviewer' }), chat('cursor-b', 'cursor')]);
+  const { a } = pair([chat('claude-1', 'claude')], [chat('codex-b', 'codex', 'idle', { title: 'Reviewer' }), chat('claude-b', 'claude')]);
   const { peers } = await a.bus.peers(me('claude-1'));
-  assert.deepEqual(peers.map(peer => [peer.id, peer.pc, peer.agent]), [['codex-b', 'PC-B', 'codex'], ['cursor-b', 'PC-B', 'cursor']]);
+  assert.deepEqual(peers.map(peer => [peer.id, peer.pc, peer.agent]), [['codex-b', 'PC-B', 'codex'], ['claude-b', 'PC-B', 'claude']]);
   assert.ok(peers.every(peer => !('cwd' in peer) && !('worktree' in peer)), 'no path of the other PC reaches the agent');
   a.bus.setSettings({ remotePcs: {} });
   assert.deepEqual((await a.bus.peers(me('claude-1'))).peers, [], 'off: the PC is not listed');
-  a.bus.setSettings({ remotePcs: { 'h:B': true }, cursor: false });
-  assert.deepEqual((await a.bus.peers(me('claude-1'))).peers.map(peer => peer.id), ['codex-b']);
+  a.bus.setSettings({ remotePcs: { 'h:B': true }, codex: false });
+  assert.deepEqual((await a.bus.peers(me('claude-1'))).peers.map(peer => peer.id), ['claude-b']);
 });
 
 test('the other PC must have its own switch on for this PC', async () => {
@@ -129,8 +129,8 @@ test('"all" stays on this PC and the worktree tools refuse a chat of another PC'
 });
 
 test('a busy chat of the other PC holds the message until it is free; a closed link fails it', async () => {
-  const { a, b } = pair([chat('claude-1', 'claude')], [chat('cursor-b', 'cursor', 'working')]);
-  const { results } = await a.bus.send(me('claude-1'), { to: 'cursor-b', message: 'later' });
+  const { a, b } = pair([chat('claude-1', 'claude')], [chat('codex-b', 'codex', 'working')], undefined, { remotePcs: { 'd:A': true }, delivery: 'idle' });
+  const { results } = await a.bus.send(me('claude-1'), { to: 'codex-b', message: 'later' });
   assert.deepEqual(results.map(result => result.status), ['queued']);
   assert.equal(b.sends().length, 0);
   assert.equal(a.bus.snapshot().history.at(-1).status, 'queued');
@@ -147,7 +147,7 @@ test('a busy chat of the other PC holds the message until it is free; a closed l
   assert.equal(a.bus.snapshot().stats.queued, 0);
 
   b.chats[0].status = 'working';
-  await a.bus.send(me('claude-1'), { to: 'cursor-b', message: 'again' });
+  await a.bus.send(me('claude-1'), { to: 'codex-b', message: 'again' });
   a.linked = false;
   await a.bus.pump();
   assert.equal(a.bus.snapshot().history.at(-1).status, 'failed');
@@ -284,11 +284,11 @@ const diagBus = ({ list, call, known, settings = { remotePcs: { 'h:B': true } } 
 const pcOf = async (bus, id = 'h:B') => (await bus.peers(me('claude-1'))).pcs.find(item => item.id === id);
 
 test('list_peers diagnoses a connected PC: how many chats it returned, listed and left out, and why', async () => {
-  const { a } = pair([chat('claude-1', 'claude')], [chat('codex-b', 'codex'), chat('cursor-b', 'cursor')]);
-  a.bus.setSettings({ remotePcs: { 'h:B': true }, cursor: false });
+  const { a } = pair([chat('claude-1', 'claude')], [chat('codex-b', 'codex'), chat('claude-b', 'claude')]);
+  a.bus.setSettings({ remotePcs: { 'h:B': true }, codex: false });
   const result = await a.bus.peers(me('claude-1'));
-  assert.deepEqual(result.peers.map(peer => peer.id), ['codex-b'], 'peers is unchanged');
-  // B has every agent on, so it returns both chats; A has cursor off and leaves that one out.
+  assert.deepEqual(result.peers.map(peer => peer.id), ['claude-b'], 'peers is unchanged');
+  // B has every agent on, so it returns both chats; A has codex off and leaves that one out.
   assert.deepEqual(result.pcs, [{ id: 'h:B', pc: 'PC-B', enabled: true, state: 'connected', chats: { returned: 2, listed: 1, excluded: 1, reasons: { agent_off_in_this_bus_settings: 1 } } }]);
   const empty = pair([chat('claude-1', 'claude')], []);
   const none = (await empty.a.bus.peers(me('claude-1'))).pcs[0];
@@ -325,13 +325,13 @@ test('list_peers diagnoses a PC that is off here, off on the other PC, not conne
 
 test('list_peers counts the chats of the other PC it can not use, and cleans what that PC sent', async () => {
   const sent = [
-    { id: 'codex-b', projectId: 'pb', agent: 'codex', title: 'ok', status: 'idle' },
+    { id: 'claude-b', projectId: 'pb', agent: 'claude', title: 'ok', status: 'idle' },
     { id: 'x', projectId: 'pb', agent: 'gemini', title: 'unknown agent' },
     { projectId: 'pb', agent: 'codex' },
     null,
-    { id: 'cursor-b', projectId: 'pb', agent: 'cursor', title: 'agent is off here' }
+    { id: 'codex-c', projectId: 'pb', agent: 'codex', title: 'agent is off here' }
   ];
-  const bus = diagBus({ settings: { remotePcs: { 'h:B': true }, cursor: false }, list: async () => [{ id: 'h:B', name: 'PC\nB\twith\nlines', scope: 'peer' }], call: async () => sent });
+  const bus = diagBus({ settings: { remotePcs: { 'h:B': true }, codex: false }, list: async () => [{ id: 'h:B', name: 'PC\nB\twith\nlines', scope: 'peer' }], call: async () => sent });
   const item = await pcOf(bus);
   assert.deepEqual(item.chats, { returned: 5, listed: 1, excluded: 4, reasons: { invalid_format: 3, agent_off_in_this_bus_settings: 1 } });
   assert.deepEqual([item.pc, item.access], ['PC B with lines', 'message-only']);

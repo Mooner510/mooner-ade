@@ -4,11 +4,11 @@ import { contribution, learnedK, sameWindow, shareWindows, tokenWeight, type KSu
 
 // This chat's share of the plan's usage limits, for the status line. What the chat consumed inside each window is read on the server
 // (chat/spend: since the window's start = resetsAt - length), so it does not depend on when this chat was opened or what the UI remembered.
-// Claude's meter is dollars. Codex and Cursor report no dollar cost, so their meter is token weight (the same ratios), and k is learned in that unit.
+// Claude's meter is dollars. Codex reports no dollar cost, so its meter is token weight (the same ratios), and k is learned in that unit.
 // A turn is measured by reading the limits right before and right after it (forced reads, a few hundred ms each), pairing the change with what the turn
 // consumed; the pairs add up to k, kept across chats and restarts (usage/k on the server), per agent, plan and window.
-const LABEL = { session: '5h', weekly: '주', auto: 'Cursor', api: '기타', total: '전체', grok: 'Grok' } as const;
-const LENGTH = { session: 5 * 3_600_000, weekly: 7 * 86_400_000, auto: 30 * 86_400_000, api: 30 * 86_400_000, total: 30 * 86_400_000, grok: 30 * 86_400_000 } as const;
+const LABEL = { session: '5h', weekly: '주' } as const;
+const LENGTH = { session: 5 * 3_600_000, weekly: 7 * 86_400_000 } as const;
 type Agent = Usage['provider'];
 type Key = keyof typeof LABEL;
 type Readings = Partial<Record<Key, Reading>>;
@@ -81,9 +81,7 @@ export function useUsageShare({ id, agent, enabled, ready, projectId, refresh, s
         void (async () => {
           for (const key of shareWindows(agent, model, fresh.windows)) {
             const a = after[key], b = start.before[key];
-            // Cursor pools move separately: a turn on one pool must not teach the others (a 0 change would inflate k).
             if (!clean || !a || !b || a.util >= 100 || b.util >= 100 || !sameWindow(a.resetsAt, b.resetsAt) || spentNow <= 0 || a.util < b.util) continue;
-            if (agent === 'cursor' && a.util <= b.util) continue;
             kSums = await call<Record<string, KSums>>('usage/k', { id, from: start.from, to: fresh.readAt ?? NaN, key: kKey(agent, plan, key), usd: spentNow, dUtil: a.util - b.util }).catch(() => kSums);
           }
           setTick(value => value + 1);

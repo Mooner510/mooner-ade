@@ -20,7 +20,7 @@ export type RemoteHello = { scope: 'view' | 'control'; api: string[]; messages: 
 // Page → app: {k:'call', id, action, input} · {k:'connect'} · {k:'send', message} · {k:'copy', text} · {k:'clip-read', id} · {k:'haptic', kind?} · {k:'vibrate', event} · {k:'open-device-settings'} · {k:'close'} · {k:'back', handled}
 // App → page: {k:'result', id, ok, value | error} · {k:'message', text} · {k:'state', open} · {k:'back'} · {k:'clip', id, clip | error}
 // `client` is set by a desktop window's preload (another PC's ADE shown in a window of this PC); the phone app does not set it.
-type Native = { client?: string; postMessage(text: string): void; addEventListener(type: 'message', listener: (event: { data: string }) => void): void };
+type Native = { client?: string; videoStream?: boolean; postMessage(text: string): void; addEventListener(type: 'message', listener: (event: { data: string }) => void): void };
 const native = (globalThis as unknown as { AdeRemoteNative?: Native }).AdeRemoteNative;
 
 function readHello(): RemoteHello | null {
@@ -35,6 +35,8 @@ export const hello = readHello();
 export const isRemote = Boolean(native && hello);
 // What shows this page: the phone app, or a window of another PC's MoonerADE. Fonts and the green frame differ (mobile.css, style.css).
 export const remoteClient: 'phone' | 'desktop' | null = isRemote ? (native?.client === 'desktop' ? 'desktop' : 'phone') : null;
+export const remoteVideoStream = remoteClient === 'desktop' ? native?.videoStream === true
+  : remoteClient === 'phone' && new URLSearchParams(location.hash.slice(1)).get('videoStream') === '1';
 const allowedApi = new Set(hello?.api ?? []), allowedMessages = new Set(hello?.messages ?? []);
 // The desktop window may do everything; a phone only what its PC allows, so the UI can hide what would only be refused.
 export const can = (action: string) => !hello || allowedApi.has(action);

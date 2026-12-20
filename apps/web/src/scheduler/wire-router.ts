@@ -16,6 +16,7 @@ export const STUB = 22;      // how far a wire runs straight out of / into a nod
 const LANE = 9;              // the distance between wires that run side by side
 const CLEAR = 10;            // how far a wire keeps from a node that is not its own
 const BEND = 18, HIT = 100000, SHARE = 20000;
+const STRAIGHT = 8;          // a step this small between two handles is not drawn: the wire runs straight
 
 type Seg = { vertical: boolean; at: number; from: number; to: number };
 const segsOf = (points: Pt[]): Seg[] => points.slice(1).map((to, i) => {
@@ -63,7 +64,12 @@ export function routeWires(boxes: Record<string, Box>, wires: Wire[]): Map<strin
       for (const x1 of out) for (const x2 of into) for (const y of tracks) offer([S, { x: x1, y: sy }, { x: x1, y }, { x: x2, y }, { x: x2, y: ty }, T]);
       if (best && (best as { cost: number }).cost < SHARE) break;
     }
-    const points = (best as { points: Pt[] } | null)?.points ?? [S, T];
+    let points = (best as { points: Pt[] } | null)?.points ?? [S, T];
+    // Two handles a few pixels out of line (nodes of an odd and an even width, a chain that is off by a rounding) would draw a small step in the middle of an
+    // otherwise straight wire: within a handle's own size it runs straight, at the middle height of the two.
+    if (points.length === 4 && points[1].y === sy && points[2].y === ty && points[1].x === points[2].x && Math.abs(sy - ty) <= STRAIGHT && tx > sx) {
+      const mid = Math.round((sy + ty) / 2); points = [{ x: sx, y: mid }, { x: tx, y: mid }];
+    }
     // the label sits in the middle of the longest stretch
     const segs = segsOf(points); let long = 0;
     segs.forEach((seg, i) => { if (seg.to - seg.from > segs[long].to - segs[long].from) long = i; });
@@ -72,6 +78,14 @@ export function routeWires(boxes: Record<string, Box>, wires: Wire[]): Map<strin
     used.push(...core(segs));
   }
   return routes;
+}
+
+// The same wires for a graph that reads top to bottom: a wire leaves its source at the bottom and enters its target from above. Worked out turned on its
+// side (x and y swapped, so "right" is "down") and turned back.
+export function routeWiresDown(boxes: Record<string, Box>, wires: Wire[]): Map<string, Route> {
+  const turned = Object.fromEntries(Object.entries(boxes).map(([id, box]) => [id, { x: box.y, y: box.x, w: box.h, h: box.w }]));
+  const routes = routeWires(turned, wires.map(wire => ({ ...wire, sx: wire.sy, sy: wire.sx, tx: wire.ty, ty: wire.tx })));
+  return new Map([...routes].map(([id, route]) => [id, { points: route.points.map(p => ({ x: p.y, y: p.x })), label: { x: route.label.y, y: route.label.x } }]));
 }
 
 // An SVG path through the points with rounded corners.

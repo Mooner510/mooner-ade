@@ -9,7 +9,7 @@ import { listenMcpHttp, mcpReply } from '../apps/desktop/builtin-plugins/mcp-sha
 import { pluginTerminal } from '../apps/desktop/src/plugin-core.js';
 import { validManifest } from '../apps/plugin-api/v1/host.js';
 import { chatLaunchFiles } from '../apps/local-server/src/chat-launch-files.js';
-import { cursorMcpServers } from '../apps/local-server/src/chat-rpc.js';
+import { acpMcpServers } from '../apps/local-server/src/chat-rpc.js';
 import { chatMcpServers, mcpHttpHeaders, setAgentMcpServers } from '../apps/local-server/src/terminal-sessions.js';
 import { feedbackMcpDefinition } from '../apps/local-server/src/feedback-mcp.js';
 
@@ -186,10 +186,10 @@ test('chats get an HTTP server as a URL with their identity in headers; the othe
   assert.equal(config.plain_tools.type, 'stdio');
   assert.equal(config.agent_bus.env, undefined);
   // Cursor: a URL only when cursor-agent says it takes HTTP servers and no tool is hidden.
-  assert.equal(cursorMcpServers(servers)[0].command, '/node');
-  assert.deepEqual(cursorMcpServers(servers, true)[0], { type: 'http', name: 'agent_bus', url: http.url, headers: Object.entries(mcpHttpHeaders(servers[0])).map(([name, value]) => ({ name, value })) });
-  assert.equal(cursorMcpServers([{ ...servers[0], disabledTools: ['list_peers'] }], false)[0].command, process.execPath, 'without HTTP a hidden tool goes through the stdio filter');
-  assert.equal(cursorMcpServers([{ ...servers[0], disabledTools: ['list_peers'] }], true)[0].type, 'http', 'with HTTP the endpoint hides it');
+  assert.equal(acpMcpServers(servers)[0].command, '/node');
+  assert.deepEqual(acpMcpServers(servers, true)[0], { type: 'http', name: 'agent_bus', url: http.url, headers: Object.entries(mcpHttpHeaders(servers[0])).map(([name, value]) => ({ name, value })) });
+  assert.equal(acpMcpServers([{ ...servers[0], disabledTools: ['list_peers'] }], false)[0].command, process.execPath, 'without HTTP a hidden tool goes through the stdio filter');
+  assert.equal(acpMcpServers([{ ...servers[0], disabledTools: ['list_peers'] }], true)[0].type, 'http', 'with HTTP the endpoint hides it');
 });
 
 test('the feedback tool is served over HTTP by the local server and writes a draft', async t => {
@@ -253,6 +253,9 @@ test('a chat that loads tools with its session gets them in its MCP file header;
     return JSON.parse(fs.readFileSync(files.mcpFile, 'utf8')).mcpServers;
   };
   const own = await read('sched-chat'), other = await read('user-chat');
+  assert.equal(own.scheduler.headers['X-Ade-Chat'], 'sched-chat');
+  assert.equal(own.scheduler.headers['X-Ade-Project'], 'p-1');
+  assert.equal(own.scheduler.headers['X-Ade-Key'], undefined);
   assert.equal(decodeURIComponent(own.scheduler.headers['X-Ade-Preload']), 'sched_issue_get\nsched_issue_note');
   assert.equal(own.plain_tools.type, 'stdio', 'a stdio server cannot be told and is left as it was');
   assert.equal(other.scheduler.headers['X-Ade-Preload'], undefined);

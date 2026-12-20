@@ -51,7 +51,7 @@ export function createExecutor({ store, host, now = Date.now, newId = randomUUID
   // `${projectId}\0${chatId}` -> the listener of an AI instruction waiting for its turn to end (onChatEvent).
   const chatWaits = new Map();
   // The chats this server opened for AI nodes (`${projectId}\0${chatId}`): they get the scheduler's issue tools with the session (SESSION_PRELOAD).
-  const ownChats = new Set();
+  const ownChats = new Set(), activeNodes = new Map();
   // Questions of ask nodes waiting for a person (`${runId}\0${nodeId}` -> answer).
   const asks = new Map();
   // Tool calls of an `ade` node name it with a caller id only this server knows (sched/caller).
@@ -110,19 +110,19 @@ export function createExecutor({ store, host, now = Date.now, newId = randomUUID
     const tick = async () => {
       const chat = host.chat(project.id, chatId);
       if (!chat || chatWaits.has(key)) { stop(); return; }
-      if (writtenBy(chat) > mine) { stop(); return; }
+      if (host.reading?.(project.id, chatId) || writtenBy(chat) > mine) { stop(); return; }
       const state = chat.state(), age = now() - began;
       const due = Boolean(state.cache?.compactAt) || (!state.cache && age < watchEvery) || ['working', 'attention'].includes(state.status);
-      if (due && age < COMPACT_WATCH_MS) { setTimer(tick, watchEvery).unref?.(); return; }
+      if (due && (age < COMPACT_WATCH_MS || ['working', 'attention'].includes(state.status))) { setTimer(tick, watchEvery).unref?.(); return; }
       stop();
       await host.closeChat(project, chatId).catch(() => {});
     };
     setTimer(tick, watchEvery).unref?.();
   }
-  const permissionOf = ({ agent, mode }) => mode === 'plan' ? { permissionMode: 'plan' } : mode === 'ask' ? { permissionMode: 'ask' }
-    : agent === 'cursor' ? { permissionMode: 'default', runEverything: mode === 'bypass' } : { permissionMode: mode === 'bypass' ? 'bypassPermissions' : 'auto' };
+  const permissionOf = ({ mode }) => mode === 'plan' ? { permissionMode: 'plan' } : mode === 'ask' ? { permissionMode: 'ask' } : { permissionMode: mode === 'bypass' ? 'bypassPermissions' : 'auto' };
   // Opens (or, for a kept tag, reopens) a chat with what the node names: provider, model, Effort, mode, account, folder.
   async function openSession(workflow, spec, { tag, keep = false, title }) {
+    if (spec.agent === 'cursor') throw nodeError('Cursor는 더 이상 지원하지 않습니다. 이 단계의 AI 에이전트를 바꾸세요.');
     const root = workflow.scope.type === 'project' ? workflow.scope.root : spec.folder, cwd = spec.folder || root;
     const kept = keep && tag ? (await store.sessionsOf(workflow.id))[tag] : null;
     const project = await host.chatProject(kept?.root ?? root);
@@ -140,11 +140,9 @@ export function createExecutor({ store, host, now = Date.now, newId = randomUUID
     if (!fresh && chat.accountId?.() !== account) await set({ account });
     if (spec.model || spec.effort) await set({ ...(spec.model && { model: spec.model }), ...(spec.effort && { effort: spec.effort }) });
     // Idle compact is forced on for a scheduler chat: what it leaves behind is read hours later, past the prompt cache.
-    if (spec.agent === 'claude') { try { await chat.setIdleCompact?.(true); } catch { /* an old chat: left as it is */ } }
-    const { runEverything, ...permission } = permissionOf(spec);
-    await set(permission);
+    if (spec.agent === 'claude') { try { await (chat.forceSchedulerCompact ? chat.forceSchedulerCompact() : chat.setIdleCompact?.(true)); } catch { /* an old chat: left as it is */ } }
+    await set(permissionOf(spec));
     if (spec.agent === 'codex') await set({ sandbox: 'danger-full-access' });
-    if (spec.agent === 'cursor') { await set({ sandbox: 'disabled' }); await set({ runEverything: runEverything === true }); }
     if (fresh && spec.worktree) await set({ worktree: true });
     const session = { tag, project, chatId, root: kept?.root ?? root, agent: spec.agent, keep, queue: Promise.resolve(), ok: true };
     if (keep && tag) await store.setSession(workflow.id, tag, { projectId: project.id, chatId, root: session.root, agent: spec.agent, at: now() });
@@ -164,7 +162,7 @@ export function createExecutor({ store, host, now = Date.now, newId = randomUUID
       let attentionSince = 0, poll = null, total = null, done = false, release = () => {};
       const end = async (status, error) => {
         if (done) return; done = true;
-        chatWaits.delete(key); if (poll) clearTimer(poll); if (total) clearTimer(total); release();
+        activeNodes.delete(key); chatWaits.delete(key); if (poll) clearTimer(poll); if (total) clearTimer(total); release();
         const chat = host.chat(session.project.id, session.chatId), raw = chat ? digestEvents(chat.storedEvents()).lastAnswer?.text ?? '' : '';
         const { text: answer, result } = parseResult(raw);
         if (chat && ['working', 'attention'].includes(chat.state().status)) await chat.interrupt().catch(() => {});
@@ -174,6 +172,7 @@ export function createExecutor({ store, host, now = Date.now, newId = randomUUID
         resolve({ answer, result });
       };
       release = onStop(why => void end(why === 'timeout' ? 'timeout' : 'stopped', why === 'timeout' ? '시간이 다 되어 멈췄습니다.' : '멈췄습니다.'));
+      activeNodes.set(key, { workflowId: workflow.id, runId: run.id, node: node.id });
       chatWaits.set(key, event => {
         if (event?.kind !== 'result') return;
         void end(event.status === 'success' ? 'done' : event.status === 'interrupted' ? 'stopped' : 'failed', clip(event.error ?? event.message ?? `턴이 ${event.status}로 끝났습니다.`, 300));
@@ -488,6 +487,8 @@ export function createExecutor({ store, host, now = Date.now, newId = randomUUID
     extend(more) { Object.assign(extensions, { ...more, actions: { ...extensions.actions, ...more.actions } }); },
     // The runs going now about an issue (its detail shows them).
     runsOfIssue: (db, id) => [...live.values()].filter(held => !held.ended && held.run.issue?.db === db && held.run.issue?.id === id).map(held => ({ workflowId: held.workflow.id, runId: held.run.id, name: held.workflow.name, startedAt: held.run.startedAt })),
+    activeNode: ref => ref && activeNodes.get(ref.projectId + '\0' + ref.chatId),
+    watchCompact,
     caller: id => callers.get(id) ?? null,
     onChatEvent(projectId, chatId, event) { chatWaits.get(`${projectId}\0${chatId}`)?.(event); },
     // What a chat this server opened loads with its session (chat-launch-files.js preload); null for every other chat.

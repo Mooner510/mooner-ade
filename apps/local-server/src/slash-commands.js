@@ -101,7 +101,7 @@ async function walkSkills(skillsDir, map, { prefix = '', depth = 0, skipDot = fa
 }
 
 async function pluginIdFromDir(pluginRoot) {
-  for (const rel of ['.claude-plugin/plugin.json', '.codex-plugin/plugin.json', '.cursor-plugin/plugin.json']) {
+  for (const rel of ['.claude-plugin/plugin.json', '.codex-plugin/plugin.json']) {
     try {
       const json = JSON.parse(await fs.readFile(path.join(pluginRoot, rel), 'utf8'));
       if (typeof json.name === 'string' && json.name) return json.name;
@@ -198,15 +198,6 @@ export async function collectCommandMetadata(cwd, home = os.homedir(), env = {},
     await scanPluginRoots(configHome, map);
     return map;
   }
-  if (agent === 'cursor') {
-    // cursor-agent reads project and user command dirs, skill roots, and its own plugin cache.
-    await scanRoots(map, [path.join(cwd, '.cursor'), path.join(cwd, '.claude'), path.join(home, '.cursor'), path.join(home, '.claude'), path.join(cwd, '.agents'), path.join(home, '.agents')]);
-    await walkSkills(path.join(home, '.cursor', 'skills-cursor'), map);
-    await walkSkills(path.join(cwd, '.codex', 'skills'), map, { skipDot: true });
-    await walkSkills(path.join(home, '.codex', 'skills'), map, { skipDot: true });
-    await scanPluginRoots(path.join(home, '.cursor'), map);
-    return map;
-  }
   const configHome = env.CLAUDE_CONFIG_DIR || path.join(home, '.claude');
   await scanClaudeTree(path.join(cwd, '.claude'), map);
   await scanClaudeTree(configHome, map);
@@ -232,19 +223,14 @@ export function mergeCommandCatalog(names, metadata) {
   return [...out.values()].sort((a, b) => a.name.localeCompare(b.name));
 }
 
-export const CURSOR_BUILTIN_COMMANDS = [
-  { name: 'summarize', description: 'Cursor CLI로 대화 컨텍스트를 압축합니다' },
-  { name: 'compact', description: '/summarize와 같습니다' },
-];
-
-export function mergeCursorCommands(commands = []) {
+// The commands an ACP agent (Grok Build) announces, by name and without repeats.
+export function mergeAcpCommands(commands = []) {
   const map = new Map();
   for (const item of commands) if (item && typeof item.name === 'string') map.set(item.name, item);
-  for (const item of CURSOR_BUILTIN_COMMANDS) if (!map.has(item.name)) map.set(item.name, item);
   return [...map.values()].sort((a, b) => a.name.localeCompare(b.name));
 }
 
-const builtinCommandNames = agent => (agent === 'cursor' ? CURSOR_BUILTIN_COMMANDS : agent === 'codex' ? [{ name: 'compact', description: '대화 컨텍스트를 압축합니다' }] : []).map(item => item.name);
+const builtinCommandNames = agent => (agent === 'codex' ? [{ name: 'compact', description: '대화 컨텍스트를 압축합니다' }] : []).map(item => item.name);
 
 // The CLI's init event is the authoritative slash-command list for cwd + login + enabled plugins, and names the model it resolved for that folder.
 // A local slash command (`/cost`) makes `claude -p` print the init event and finish with no model call; the child is stopped at init. This is the only
@@ -285,7 +271,6 @@ export const probeSlashCommands = async options => (await probeInit(options))?.s
 export async function listCommands(cwd, home = os.homedir(), { env = {}, probe = true, names, spawnProcess = spawnAgent, agent = 'claude', metadata: known } = {}) {
   const metadata = known ? new Map(known) : await collectCommandMetadata(cwd, home, env, agent);
   if (agent === 'codex') putMeta(metadata, 'compact', { description: '대화 컨텍스트를 압축합니다' });
-  if (agent === 'cursor') for (const item of CURSOR_BUILTIN_COMMANDS) putMeta(metadata, item.name, item);
   const probed = agent === 'claude' && probe ? await probeSlashCommands({ env, cwd, spawnProcess }) : [];
   const extra = Array.isArray(names) ? names : [];
   let catalogNames = [...new Set([...probed, ...extra])];

@@ -166,7 +166,7 @@ const KIND = {
   plugin: () => '플러그인이 작업 중',
   unknown: () => '상태를 확인할 수 없음'
 };
-const AGENT = { claude: 'Claude', codex: 'Codex', cursor: 'Cursor' };
+const AGENT = { claude: 'Claude', codex: 'Codex', grok: 'Grok Build' };
 
 // "• 프로젝트 · 터미널: Claude가 작업 중 (detail)" per reason, at most `limit` lines.
 export function describeReasons(reasons, limit = 6) {

@@ -7,6 +7,7 @@ import {
   collectCommandMetadata,
   listCommands,
   lookupCommandMeta,
+  mergeAcpCommands,
   mergeCommandCatalog,
   parseCommandFrontmatter,
 } from '../apps/local-server/src/slash-commands.js';
@@ -84,7 +85,7 @@ argument-hint: [path]
   assert.ok(offline.some(item => item.name === 'review'));
 });
 
-test('codex and cursor command files provide descriptions and argument hints', async t => {
+test('codex command files provide descriptions and argument hints', async t => {
   const cwd = await mkdtemp(path.join(os.tmpdir(), 'ade-slash-providers-'));
   const home = await mkdtemp(path.join(os.tmpdir(), 'ade-slash-providers-home-'));
   t.after(() => Promise.all([rm(cwd, { recursive: true, force: true }), rm(home, { recursive: true, force: true })]));
@@ -95,16 +96,15 @@ name: review-agent
 description: Review a change
 argument-hint: [path]
 ---`);
-  await mkdir(path.join(cwd, '.cursor', 'commands'), { recursive: true });
-  await writeFile(path.join(cwd, '.cursor', 'commands', 'ship.toml'), 'description = "Ship the branch"\nprompt = "Ship {{args}}"\n');
   const codex = await listCommands(cwd, home, { probe: false, agent: 'codex', env: { CODEX_HOME: codexHome } });
   assert.equal(codex.find(item => item.name === 'review-agent')?.hint, '[path]');
   assert.equal(codex.find(item => item.name === 'compact')?.hint, undefined);
-  const cursor = await listCommands(cwd, home, { probe: false, agent: 'cursor' });
-  const ship = cursor.find(item => item.name === 'ship');
-  assert.equal(ship?.description, 'Ship the branch');
-  assert.equal(ship?.hint, '[args]');
-  assert.equal(cursor.some(item => item.name === 'review-agent'), false);
-  assert.equal(cursor.find(item => item.name === 'summarize')?.description, 'Cursor CLI로 대화 컨텍스트를 압축합니다');
-  assert.equal(cursor.find(item => item.name === 'compact')?.description, '/summarize와 같습니다');
+});
+
+test('an ACP agent (Grok Build) announces its own commands: sorted, without repeats, nothing injected', () => {
+  const merged = mergeAcpCommands([{ name: 'review', description: 'a' }, null, { name: 'init' }, { name: 'review', description: 'b' }]);
+  assert.deepEqual(merged.map(item => item.name), ['init', 'review']);
+  assert.equal(merged.find(item => item.name === 'review').description, 'b');
+  assert.deepEqual(mergeAcpCommands(), []);
+  assert.ok(!mergeAcpCommands([{ name: 'x' }]).some(item => item.name === 'summarize' || item.name === 'compact'), 'Cursor\'s summarize/compact are gone');
 });

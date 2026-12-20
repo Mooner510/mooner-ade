@@ -2,21 +2,22 @@ import readline from 'node:readline';
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { cursorMessageText } from '../../apps/local-server/src/chat-prompt.js';
+import { acpMessageText } from '../../apps/local-server/src/chat-prompt.js';
 
-const cursor = process.argv.includes('cursor'), send = value => process.stdout.write(JSON.stringify(value) + '\n');
+// The ACP flavour is Grok Build (the only ACP agent left); Codex is the app-server flavour.
+const grok = process.argv.includes('grok'), acp = grok, send = value => process.stdout.write(JSON.stringify(value) + '\n');
 const reply = (id, result) => send({ id, result });
 const notify = (method, params) => send({ method, params });
 let sessionId = randomUUID(), turnId, promptId, requestId, count = 0;
-let cursorMode = 'agent', planAccepted = false;
-const cursorPlan = '# 계획\n테스트 파일을 작성합니다.';
+let acpMode = 'agent', planAccepted = false;
+const acpPlan = '# 계획\n테스트 파일을 작성합니다.';
 const queuedSteers = [];
 function userMessage(input, clientId) {
   const item = { type: 'userMessage', id: randomUUID(), clientId, content: input };
   notify('item/started', { threadId: sessionId, turnId, item });
   notify('item/completed', { threadId: sessionId, turnId, item });
 }
-const catalog = [{ modelId: 'cursor-test[effort=high,fast=false]', name: 'Cursor test' }];
+const catalog = [{ modelId: 'acp-test[effort=high,fast=false]', name: 'ACP test' }];
 let currentModel = catalog[0].modelId, values = {};
 const configOptions = () => [
   { id: 'model', name: 'Model', category: 'model', type: 'select', currentValue: currentModel, options: [...catalog, { modelId: 'composer-test', name: 'Composer test' }].map(item => ({ value: item.modelId, name: item.name })) },
@@ -29,16 +30,16 @@ const configOptions = () => [
   ]),
   { id: 'fast', name: 'Fast', category: 'model_config', type: 'select', currentValue: values.fast ?? 'false', options: [{ value: 'false', name: 'Off' }, { value: 'true', name: 'Fast' }] },
 ];
-const cursorInfo = () => ({ sessionId, models: { currentModelId: currentModel, availableModels: catalog }, configOptions: configOptions(), modes: { availableModes: [{ id: 'agent' }, { id: 'plan' }, { id: 'ask' }] } });
+const acpInfo = () => ({ sessionId, models: { currentModelId: currentModel, availableModels: catalog }, configOptions: configOptions(), modes: { availableModes: [{ id: 'agent' }, { id: 'plan' }, { id: 'ask' }] } });
 function finish(status = 'completed') {
   const steers = queuedSteers.splice(0);
   requestId = undefined;
-  if (cursor) {
-    notify('session/update', { sessionId, update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: '안녕' + (process.argv.includes('--force') ? ' [force]' : '') + (process.argv.includes('--sandbox') ? ` [sandbox:${process.argv[process.argv.indexOf('--sandbox') + 1]}]` : '') } } });
+  if (acp) {
+    notify('session/update', { sessionId, update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: '안녕' } } });
     const size = values.context === '1m' ? 1_000_000 : 300_000;
-    notify('session/update', { sessionId, update: { sessionUpdate: 'usage_update', used: 12_000 + count * 2_000, size, ...(process.env.FAKE_CURSOR_USAGE === '1' && { cost: { amount: 0, currency: 'USD' } }) } });
-    notify('session/update', { sessionId, update: { sessionUpdate: 'session_info_update', title: `Cursor 테스트 ${count}` } });
-    reply(promptId, { stopReason: status === 'interrupted' ? 'cancelled' : 'end_turn', ...(process.env.FAKE_CURSOR_USAGE === '1' && { usage: { inputTokens: 10, outputTokens: 2, cachedReadTokens: 100, cachedWriteTokens: 5 } }) });
+    notify('session/update', { sessionId, update: { sessionUpdate: 'usage_update', used: 12_000 + count * 2_000, size, ...(process.env.FAKE_ACP_USAGE === '1' && { cost: { amount: 0, currency: 'USD' } }) } });
+    notify('session/update', { sessionId, update: { sessionUpdate: 'session_info_update', title: `ACP 테스트 ${count}` } });
+    reply(promptId, { stopReason: status === 'interrupted' ? 'cancelled' : 'end_turn', ...(process.env.FAKE_ACP_USAGE === '1' && { usage: { inputTokens: 10, outputTokens: 2, cachedReadTokens: 100, cachedWriteTokens: 5 } }) });
   } else {
     if (status === 'completed') for (const steer of steers) userMessage(steer.input, steer.clientUserMessageId);
     notify('item/agentMessage/delta', { threadId: sessionId, turnId, itemId: `m${count}`, delta: '안녕' });
@@ -62,9 +63,9 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
     finish();
     return;
   }
-  if (cursor && raw.method === 'initialize' && p.clientCapabilities?._meta?.parameterizedModelPicker !== true) throw new Error('parameterized model picker must be advertised');
-  if (cursor && raw.method === 'initialize' && p.clientCapabilities?._meta?.subagents !== true) throw new Error('subagents must be advertised');
-  if (raw.method === 'initialize') reply(raw.id, cursor ? { agentCapabilities: { loadSession: true, promptCapabilities: { image: true } } } : {});
+  if (acp && raw.method === 'initialize' && p.clientCapabilities?._meta?.parameterizedModelPicker !== true) throw new Error('parameterized model picker must be advertised');
+  if (acp && raw.method === 'initialize' && p.clientCapabilities?._meta?.subagents !== true) throw new Error('subagents must be advertised');
+  if (raw.method === 'initialize') reply(raw.id, acp ? { agentCapabilities: { loadSession: true, promptCapabilities: { image: true } } } : {});
   else if (raw.method === 'initialized') {}
   else if (raw.method === 'thread/read') reply(raw.id, { thread: { id: p.threadId, cwd: process.cwd(), createdAt: 1, updatedAt: 2, turns: [] } });
   else if (raw.method === 'thread/turns/list') reply(raw.id, { data: [{ id: 'history-turn', status: 'completed', items: [{ type: 'userMessage', content: [{ type: 'text', text: 'history question' }] }, { type: 'agentMessage', id: 'history-answer', text: 'history answer' }] }], nextCursor: null });
@@ -82,7 +83,7 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
   }
   else if (raw.method === 'session/set_mode') {
     if (requestId?.startsWith('plan-')) throw new Error('planning prompt is still running');
-    cursorMode = p.modeId; reply(raw.id, {});
+    acpMode = p.modeId === 'default' ? 'agent' : p.modeId; reply(raw.id, {});
   }
   else if (raw.method === 'authenticate' || raw.method.startsWith('session/set_')) reply(raw.id, {});
   else if (raw.method === 'model/list') reply(raw.id, { data: [{ model: 'codex-test', displayName: 'Codex test', isDefault: true, supportedReasoningEfforts: [{ reasoningEffort: 'low' }, { reasoningEffort: 'high' }] }] });
@@ -92,13 +93,13 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
     if (process.env.EXPECT_PROVIDER !== undefined && raw.method !== 'thread/start' && p.modelProvider !== process.env.EXPECT_PROVIDER) throw new Error(`resume must use provider ${process.env.EXPECT_PROVIDER}, got ${p.modelProvider}`);
     if (raw.method === 'thread/fork' && !p.lastTurnId) throw new Error('fork must include the exact turn');
     sessionId = raw.method === 'thread/resume' ? p.threadId : randomUUID(); reply(raw.id, { thread: { id: sessionId }, model: p.model ?? 'codex-test', ...(process.env.FAKE_CODEX_EFFORT && { reasoningEffort: p.config?.model_reasoning_effort ?? process.env.FAKE_CODEX_EFFORT }) });
-  } else if (raw.method === 'session/new' || raw.method === 'session/load') { sessionId = p.sessionId ?? sessionId; reply(raw.id, cursorInfo()); }
+  } else if (raw.method === 'session/new' || raw.method === 'session/load') { sessionId = p.sessionId ?? sessionId; reply(raw.id, acpInfo()); }
   else if (raw.method === 'turn/start' || raw.method === 'session/prompt') {
     turnId = `turn-${++count}`; promptId = raw.id;
     const sentText = (p.input ?? p.prompt).find(item => item.type === 'text').text;
     if (process.env.FAKE_CHAT_PROMPT_LOG) fs.writeFileSync(process.env.FAKE_CHAT_PROMPT_LOG, sentText);
-    const text = cursor ? cursorMessageText(sentText) : sentText;
-    if (!cursor) {
+    const text = acp ? acpMessageText(sentText) : sentText;
+    if (!acp) {
       if (process.env.EXPECT_AUTO_REVIEW === '1') {
         const reviewer = text === 'approval' ? 'user' : 'auto_review';
         if (p.approvalsReviewer !== reviewer) throw new Error(`expected reviewer ${reviewer}`);
@@ -108,18 +109,18 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
       userMessage(p.input, null);
     }
     if (text === 'hold') return;
-    if (cursor && text === 'plan') {
-      if (cursorMode !== 'plan') throw new Error('planning requires plan mode');
+    if (acp && text === 'plan') {
+      if (acpMode !== 'plan') throw new Error('planning requires plan mode');
       requestId = `plan-${count}`;
-      send({ id: requestId, method: 'cursor/create_plan', params: { toolCallId: 'create-plan', plan: cursorPlan, todos: [] } });
+      send({ id: requestId, method: 'cursor/create_plan', params: { toolCallId: 'create-plan', plan: acpPlan, todos: [] } });
       return;
     }
-    if (cursor && text.endsWith(cursorPlan)) {
-      if (!planAccepted || cursorMode !== 'agent' || p.sessionId !== sessionId) throw new Error('implementation requires approval in the same session in Agent mode');
+    if (acp && text.endsWith(acpPlan)) {
+      if (!planAccepted || acpMode !== 'agent' || p.sessionId !== sessionId) throw new Error('implementation requires approval in the same session in Agent mode');
       fs.writeFileSync(path.join(process.cwd(), 'built.txt'), 'done');
       planAccepted = false;
     }
-    if (!cursor && text === 'async-question') {
+    if (!acp && text === 'async-question') {
       const title = '어느 쪽에서 검증할까요?', options = ['실기기', '에뮬레이터'];
       const text = [title, ...options.map(option => `- ${option}`)].join('\n');
       const id = 'async-q1';
@@ -127,7 +128,7 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
       notify('item/completed', { threadId: sessionId, turnId, item: { id, type: 'agentMessage', delivery: 'async', text, questions: [{ title, options }] } });
       return;
     }
-    if (cursor && text === 'empty') { reply(promptId, { stopReason: 'end_turn' }); return; }
+    if (acp && text === 'empty') { reply(promptId, { stopReason: 'end_turn' }); return; }
     if (text === 'crash') { process.exit(2); return; }
     if (text === 'retry-once') {
       const flag = path.join(process.cwd(), '.ade-retry-once');
@@ -137,8 +138,8 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
     }
     if (text === 'approval' || text === 'question') {
       requestId = `approval-${count}`;
-      if (text === 'question') send({ id: requestId, method: cursor ? 'cursor/ask_question' : 'item/tool/requestUserInput', params: { threadId: sessionId, questions: cursor ? [{ id: 'q1', prompt: '선택', options: [{ id: 'a', label: 'A' }] }] : [{ id: 'q1', question: '선택', options: [{ label: 'A' }] }] } });
-      else send({ id: requestId, method: cursor ? 'session/request_permission' : 'item/commandExecution/requestApproval', params: cursor ? { sessionId, toolCall: { title: 'Bash', rawInput: { command: 'pwd' } }, options: [{ optionId: 'allow', kind: 'allow_once' }, { optionId: 'always', kind: 'allow_always' }, { optionId: 'deny', kind: 'reject_once' }] } : { threadId: sessionId, itemId: 'tool-1', command: 'pwd', availableDecisions: ['accept', 'acceptForSession', 'decline'] } });
+      if (text === 'question') send({ id: requestId, method: acp ? 'cursor/ask_question' : 'item/tool/requestUserInput', params: { threadId: sessionId, questions: acp ? [{ id: 'q1', prompt: '선택', options: [{ id: 'a', label: 'A' }] }] : [{ id: 'q1', question: '선택', options: [{ label: 'A' }] }] } });
+      else send({ id: requestId, method: acp ? 'session/request_permission' : 'item/commandExecution/requestApproval', params: acp ? { sessionId, toolCall: { title: 'Bash', rawInput: { command: 'pwd' } }, options: [{ optionId: 'allow', kind: 'allow_once' }, { optionId: 'always', kind: 'allow_always' }, { optionId: 'deny', kind: 'reject_once' }] } : { threadId: sessionId, itemId: 'tool-1', command: 'pwd', availableDecisions: ['accept', 'acceptForSession', 'decline'] } });
     } else finish();
   } else if (raw.method === 'thread/compact/start') {
     turnId = `compact-${++count}`; reply(raw.id, {}); notify('turn/started', { threadId: sessionId, turn: { id: turnId } });
@@ -149,6 +150,10 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
     reply(raw.id, { turnId });
     if (requestId) queuedSteers.push(p);
     else userMessage(p.input, p.clientUserMessageId);
+  }
+  else if (raw.method === '_x.ai/interject') {
+    if (!grok || p.sessionId !== sessionId) throw new Error('interject must name the session of a Grok chat');
+    notify('_x.ai/session/interjection', { sessionId, text: p.text }); reply(raw.id, { result: { status: 'queued' } });
   }
   else if (raw.method === 'turn/interrupt') { reply(raw.id, {}); finish('interrupted'); }
   else if (raw.method === 'session/cancel') finish('interrupted');

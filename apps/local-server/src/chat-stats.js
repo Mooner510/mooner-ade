@@ -9,7 +9,7 @@ import readline from 'node:readline';
 
 const HOUR = 3_600_000, BLOCK = 5 * HOUR, MAX_LINE = 16 * 1024 * 1024, MAX_POINTS = 240, MAX_TURNS = 200;
 const weight = u => u.input + u.output * 5 + u.read * 0.1 + u.w5 * 1.25 + u.w1 * 2;
-// One number for a cumulative token snapshot (Codex thread totals, Cursor session totals). Same ratios as Claude's live cost estimate.
+// One number for a cumulative token snapshot (Codex thread totals, Grok Build session totals). Same ratios as Claude's live cost estimate.
 // Keep in step with tokenWeight in apps/web/src/usage-share.ts.
 export const tokenWeight = tokens => num(tokens?.input) + num(tokens?.output) * 5 + num(tokens?.cacheRead) * 0.1 + num(tokens?.cacheCreate) * 1.25;
 const num = value => Number.isFinite(value) ? value : 0;
@@ -291,7 +291,7 @@ function groupSubagents(items, { costOf, ctxOf, prompts, agentCalls }) {
   }).sort((a, b) => a.at - b.at || b.peak - a.peak);
 }
 
-// How much token-weight a Codex or Cursor chat added from each time on. Their CLIs report a running token total (kind `usage`), not a dollar cost.
+// How much token-weight a Codex or Grok Build chat added from each time on. Their CLIs report a running token total (kind `usage`), not a dollar cost.
 // A /clear (`divider`) starts a new total from zero. Subagent calls are included only when that running total includes them.
 export function weightSince(events, since) {
   let previous = 0;

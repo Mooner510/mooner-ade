@@ -13,7 +13,7 @@ const exit = (seq, at, message = OLD('claude')) => ({ kind: 'error', seq, at, me
 test('the old idle-stop error right after a result, one idle wait later, is recognised', () => {
   assert.equal(isIdleExitError(exit(2, 600_200), result(1, 0), 'claude'), true);
   assert.equal(isIdleExitError(exit(2, 600_172), result(1, 0), 'claude'), true);
-  assert.equal(isIdleExitError(exit(2, 1_800_300, OLD('cursor')), result(1, 0), 'cursor'), true, 'Cursor waits 30 minutes');
+  assert.equal(isIdleExitError(exit(2, 1_800_300, OLD('cursor')), result(1, 0), 'cursor'), false, 'Cursor is retired: its old exit text is a real error');
 });
 
 test('a real error is never taken for it', () => {

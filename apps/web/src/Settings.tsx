@@ -2,7 +2,7 @@ import { appKey, appKeyDefs, appKeysOf, combosOverlap, defaultKeys, keymaps, sho
 import { createContext, useContext, useEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent, type KeyboardEvent, type MouseEvent, type PointerEvent, type ReactNode } from 'react';
 import { api } from './api';
 import { edgeHaptic, haptic, hapticSupported, hapticTarget } from './haptic';
-import { agentNames, legacyAgent, chatStatusLayout, defaultSettings, restoreDefaultSettings, statusLayout, terminalFontStack, usageHue, type Settings } from './Editor';
+import { agentNames, chatStatusLayout, defaultSettings, restoreDefaultSettings, statusLayout, terminalFontStack, usageHue, type Settings } from './Editor';
 import { APP_THEMES, themeById, type ThemeId } from './themes';
 import { dialogYRange, windowBarHeight } from './window-chrome';
 import { accountDetail, accountIcon, chatItemView, chatStatusDefs, chatStatusLabels, type AgentAccount, type AgentAccounts, type CacheTtl } from './ChatStatus';
@@ -204,13 +204,12 @@ function ResetAll({ onReset }: { onReset(): void }) {
   </Row>;
 }
 
-type AiTab = 'common' | 'claude' | 'codex' | 'cursor' | 'grok';
+type AiTab = 'common' | 'claude' | 'codex' | 'grok';
 const aiTabs: { id: AiTab; label: string; icon: IconName }[] = [
   { id: 'common', label: '공용', icon: 'settings' },
   { id: 'claude', label: agentNames.claude, icon: 'claude' },
   { id: 'codex', label: agentNames.codex, icon: 'codex' },
-  { id: 'grok', label: agentNames.grok, icon: 'grok' },
-  { id: 'cursor', label: agentNames.cursor, icon: 'cursor' } // legacy (Editor.tsx legacyAgent): Grok Build replaces it
+  { id: 'grok', label: agentNames.grok, icon: 'grok' }
 ];
 import { statusLabels } from './status-labels';
 import { can, closeRemote, dataSaverChoice, hello, isRemote, openDeviceSettings, setDataSaver } from './transport';
@@ -219,12 +218,11 @@ export { statusLabels };
 const statusHints: Record<string, string> = {
   claudeusage: '5시간/주간 한도 사용률. Claude Code 로그인 정보로 조회합니다. 선택한 창이 이 에이전트일 때만 나타납니다.',
   codexusage: '5시간/주간 한도 사용률. Codex ChatGPT 로그인 또는 최근 세션 기록으로 조회합니다. 선택한 창이 이 에이전트일 때만 나타납니다.',
-  cursorusage: '청구 주기/모델 풀/Grok Bot 한도. cursor-agent 또는 Cursor 앱 로그인 정보로 조회합니다. 선택한 창이 이 에이전트일 때만 나타납니다.',
   grokusage: '플랜의 기간별 한도 사용률. grok usage로 조회하므로 터미널에서 grok login을 해 두어야 합니다. 선택한 창이 이 에이전트일 때만 나타납니다.'
 };
 // Words that find an item through the settings search even though the row itself no longer spells them out.
 const statusKeywords: Record<string, string> = {
-  claudeusage: '5시간 주간 한도 모양 막대 알약 색 갱신 주기', codexusage: '5시간 주간 한도 모양 막대 알약 색 갱신 주기', cursorusage: '한도 모양 막대 알약 색 갱신 주기', grokusage: '주간 한도 모양 막대 알약 색 갱신 주기',
+  claudeusage: '5시간 주간 한도 모양 막대 알약 색 갱신 주기', codexusage: '5시간 주간 한도 모양 막대 알약 색 갱신 주기', grokusage: '주간 한도 모양 막대 알약 색 갱신 주기',
   cpu: '갱신 주기', memory: '갱신 주기', clock: '12시간제 오전 오후 초', wakatime: '작업 시간 기록 API 키'
 };
 
@@ -232,7 +230,6 @@ const statusKeywords: Record<string, string> = {
 const usageSamples: Record<UsageProvider, [string, string, number][]> = {
   claude: [['session', '5h', 23], ['weekly', '주', 41], ['fable', 'FB', 8], ['credit', '크레딧', 15]],
   codex: [['session', '5h', 8], ['weekly', '주', 17], ['credit', '크레딧', 40]],
-  cursor: [['auto', 'Cursor', 20], ['api', '기타', 40], ['total', '전체', 25], ['grok', 'Grok', 12], ['on-demand', '추가', 5]],
   grok: [['weekly', '주', 8]]
 };
 export function statusSamples(settings: Settings): Record<string, ReactNode> {
@@ -252,7 +249,6 @@ export function statusSamples(settings: Settings): Record<string, ReactNode> {
     memory: <span className="stat">6.4GB</span>,
     claudeusage: usage('claude'),
     codexusage: usage('codex'),
-    cursorusage: usage('cursor'),
     grokusage: usage('grok'),
     wakatime: <span className="stat"><Icon name="clock" size={13} />2시간 14분</span>,
     clock: <span className="stat"><Icon name="clock" size={13} />{time}</span>,
@@ -292,7 +288,7 @@ function StatusLayoutEditor({ settings, onChange, chat = false, onSection }: { s
   </>;
   const systemPanel = <StatusOpt title="갱신 주기 (초)" hint="2–60초. 창이 보일 때만 조회합니다. CPU와 메모리에 같이 적용됩니다.">{num('systemRefresh', 2, 60, 1, 'CPU/메모리 갱신 주기')}</StatusOpt>;
   const panels: Record<string, ReactNode> = {
-    claudeusage: usagePanel('claude'), codexusage: usagePanel('codex'), cursorusage: usagePanel('cursor'), grokusage: usagePanel('grok'), cpu: systemPanel, memory: systemPanel,
+    claudeusage: usagePanel('claude'), codexusage: usagePanel('codex'), grokusage: usagePanel('grok'), cpu: systemPanel, memory: systemPanel,
     clock: <>
       <StatusOpt title="12시간제" hint="오전/오후로 표시합니다.">{sw('clock12h', '12시간제 시계')}</StatusOpt>
       <StatusOpt title="초 표시" hint="켜면 1초마다 갱신합니다.">{sw('clockSeconds', '시계에 초 표시')}</StatusOpt>
@@ -354,7 +350,7 @@ function StatusLayoutEditor({ settings, onChange, chat = false, onSection }: { s
   const isDefault = JSON.stringify([layout, [...items].sort()]) === JSON.stringify([defaults, [...defaultSettings[keys_.items]].sort()]) && (!chat || !settings.chatStatusSeparator);
   return <div className="setting-block">
     <div className="status-intro">
-      <p className="setting-note">항목을 끌어 위치와 순서를 정하고, 스위치로 켜고 끕니다. {!chat && <>톱니바퀴(<Icon name="settings" size={12} />)가 있는 항목은 표시 방식을 따로 정할 수 있습니다. </>}키보드는 Alt+화살표.{!chat && ' 창이 좁으면 CPU/메모리 → 시계/WakaTime → Codex/Cursor 사용량 순으로 접혀 하단 상태바 오른쪽 끝의 …(더 보기) 메뉴로 들어갑니다. 경로, 브랜치, Claude 사용량은 끝까지 남습니다.'}</p>
+      <p className="setting-note">항목을 끌어 위치와 순서를 정하고, 스위치로 켜고 끕니다. {!chat && <>톱니바퀴(<Icon name="settings" size={12} />)가 있는 항목은 표시 방식을 따로 정할 수 있습니다. </>}키보드는 Alt+화살표.{!chat && ' 창이 좁으면 CPU/메모리 → 시계/WakaTime → Codex/Grok 사용량 순으로 접혀 하단 상태바 오른쪽 끝의 …(더 보기) 메뉴로 들어갑니다. 경로, 브랜치, Claude 사용량은 끝까지 남습니다.'}</p>
       <button className="set-btn" disabled={isDefault} onClick={() => onChange({ ...settings, [keys_.left]: defaultSettings[keys_.left], [keys_.right]: defaultSettings[keys_.right], [keys_.items]: defaultSettings[keys_.items], ...(chat && { chatStatusSeparator: '' }) })}><Icon name="refresh" size={13} />기본값으로</button>
     </div>
     {chat && <Row title="항목 구분자" hint="항목 사이에 넣을 문자입니다 (최대 8자, 비우면 간격만).">
@@ -409,13 +405,12 @@ function WakaTimeSettings({ settings, set, onChange }: { settings: Settings; set
 // The accounts chat mode can run this agent on: the CLI login, API keys and subscription logins (agent-accounts.js). Settings picks which one a
 // new chat starts on; every chat then keeps its own and switches only from its own status bar. Secrets stay on the local server (sealed with the
 // OS keychain in the app); a key only ever comes back as its last four characters.
-type KeyAgent = 'claude' | 'codex' | 'cursor';
+type KeyAgent = 'claude' | 'codex';
 type Discovered = { source: string; kind: 'cli' | 'login-dir' | 'env-key' | 'env-token'; path: string; email?: string; plan?: string; org?: string; hint?: string; registered: boolean; action: 'import' | 'login' | null };
 type LoginRun = { id: string; agent: KeyAgent; state: 'waiting' | 'done' | 'failed'; url: string | null; output: string; error: string | null; account: AgentAccount | null };
 const keySources: Record<KeyAgent, { placeholder: string; where: string; login: string | null }> = {
   claude: { placeholder: 'sk-ant-…', where: 'console.anthropic.com의 API Keys', login: 'Claude 구독 계정' },
   codex: { placeholder: 'sk-…', where: 'platform.openai.com의 API keys', login: 'ChatGPT 계정' },
-  cursor: { placeholder: 'key_…', where: 'cursor.com 대시보드의 API Keys', login: null },
 };
 const foundWord: Record<Discovered['kind'], string> = { cli: 'CLI 로그인', 'login-dir': '다른 설정 폴더', 'env-key': '환경 변수 키', 'env-token': '환경 변수 토큰' };
 function ChatAuthSettings({ agent }: { agent: KeyAgent }) {
@@ -487,7 +482,6 @@ function ChatAuthSettings({ agent }: { agent: KeyAgent }) {
     </div>
     {isRemote && <p className="setting-note">계정을 추가하거나 바꾸는 일은 PC에서 합니다. 채팅마다 쓰는 계정은 채팅 상태바에서 바꿀 수 있습니다.</p>}
     {!isRemote && <div className="account-actions">
-      {agent === 'cursor' && <small className="setting-note">Cursor 로그인은 이 PC에 하나라서 다른 Cursor 계정은 그 계정의 API 키로 추가합니다.</small>}
       {source.login && <button type="button" className="set-btn" disabled={login?.state === 'waiting'} onClick={() => startLogin()}><span className="icon material-symbols-outlined" aria-hidden="true">add</span>{source.login} 추가</button>}
       <button type="button" className="set-btn" onClick={() => setAdding(!adding)} aria-expanded={adding}><span className="icon material-symbols-outlined" aria-hidden="true">key</span>API 키 추가</button>
     </div>}
@@ -551,7 +545,7 @@ function ShellSetting({ settings, set }: { settings: Settings; set<K extends key
 }
 
 // What the approval card's "이 도구 신뢰" / "이 MCP 신뢰" added: allowed without asking until removed here. (Codex asks MCP tools through its own question, which names no server, so it has none.)
-function McpTrustList({ provider, settings, onChange }: { provider: 'claude' | 'cursor' | 'grok'; settings: Settings; onChange(settings: Settings): void }) {
+function McpTrustList({ provider, settings, onChange }: { provider: 'claude' | 'grok'; settings: Settings; onChange(settings: Settings): void }) {
   const list = settings.mcpTrust[provider];
   if (!list.length) return <p className="setting-note">신뢰한 MCP가 없습니다. 승인 카드에서 허용 옆 ▾ 메뉴의 "이 도구 신뢰"나 "이 MCP 신뢰"를 고르면 여기에 추가됩니다.</p>;
   return <>{list.map(entry => <Row key={`${entry.server}\0${entry.tool ?? ''}`} title={entry.server} hint={entry.tool ?? '모든 도구'}>
@@ -807,7 +801,7 @@ export function SettingsModal({ settings, onChange, onClose, initialSection, ini
   const installedFonts = useMemo(() => installedTerminalFonts(), []);
   const terminalFontOptions = useMemo(() => monoFontDropdownOptions(settings.terminalFont, installedFonts, '시스템 기본'), [installedFonts, settings.terminalFont]);
   const diffFontOptions = useMemo(() => monoFontDropdownOptions(settings.diffFont, installedFonts, '터미널과 같음'), [installedFonts, settings.diffFont]);
-  const argsRow = (agent: 'claude' | 'codex' | 'cursor' | 'grok', key: 'claudeArgs' | 'codexArgs' | 'cursorArgs' | 'grokArgs', example: string) =>
+  const argsRow = (agent: 'claude' | 'codex' | 'grok', key: 'claudeArgs' | 'codexArgs' | 'grokArgs', example: string) =>
     <Row title={`${agentNames[agent]} 추가 실행 인자`} hint={`실행 명령 뒤에 붙는 인자입니다. 예: ${example}, 새로 열거나 복원하는 터미널부터 적용됩니다.`}>
       <input type="text" value={settings[key]} maxLength={512} placeholder={example} aria-label={`${agentNames[agent]} 추가 실행 인자`}
         onChange={event => set(key, event.target.value.replace(/[\x00-\x1f\x7f]/g, ''))} /></Row>;
@@ -851,16 +845,14 @@ export function SettingsModal({ settings, onChange, onClose, initialSection, ini
     addEventListener('resize', fit);
     return () => { dialog.removeEventListener('transitionend', done); removeEventListener('resize', fit); };
   }, [barLive, narrow]);
-  const agentBody = (tab: 'claude' | 'codex' | 'cursor' | 'grok') => <>
-    {tab === legacyAgent && <p className="setting-note">Cursor Agent는 레거시입니다. 새 작업에는 Grok Build를 쓰세요. 쓰던 채팅과 터미널은 그대로 쓸 수 있습니다.</p>}
+  const agentBody = (tab: 'claude' | 'codex' | 'grok') => <>
     <h4 className="setting-group">실행</h4>
     <Row title="런처에 표시" hint="새 탭 메뉴, 새 pane, 명령 팔레트에 표시합니다. 끄면 목록에서만 숨깁니다.">{inList('agentsOff', tab, `${agentNames[tab]} 표시`)}</Row>
     {tab === 'claude' && argsRow('claude', 'claudeArgs', '--model opus')}
     {tab === 'codex' && argsRow('codex', 'codexArgs', '--model gpt-5')}
-    {tab === 'cursor' && argsRow('cursor', 'cursorArgs', '--model auto')}
     {tab === 'grok' && argsRow('grok', 'grokArgs', '--model grok-4.7')}
     {(tab === 'claude' || tab === 'codex') && !device && <Row title="CLI 버전" hint="새 버전이 나오면 설정 버튼에 점이 찍힙니다. 이미 열린 채팅과 터미널은 시작할 때의 버전을 그대로 씁니다."><CliUpdateRow agent={tab} /></Row>}
-    {tab === 'grok' ? <p className="setting-note">Grok Build는 터미널에서 grok login으로 한 번 로그인하면 채팅과 터미널이 같은 계정을 씁니다. Cursor 계정으로도 로그인할 수 있습니다.</p> : <ChatAuthSettings agent={tab} />}
+    {tab === 'grok' ? <p className="setting-note">Grok Build는 터미널에서 grok login으로 한 번 로그인하면 채팅과 터미널이 같은 계정을 씁니다.</p> : <ChatAuthSettings agent={tab} />}
     {(tab === 'claude' || tab === 'codex') && <>
       <h4 className="setting-group">권한 모드</h4>
       <Row title="모드 간소화" hint="입력창의 권한 모드 목록에 자동, 계획, Bypass만 남깁니다. 끄면 기본과 편집 허용을 포함해 모든 모드를 표시합니다. 지금 쓰는 모드는 그 채팅에서 계속 보입니다.">{toggle(tab === 'claude' ? 'claudeSimpleModes' : 'codexSimpleModes')}</Row>
@@ -871,19 +863,13 @@ export function SettingsModal({ settings, onChange, onClose, initialSection, ini
       <h4 className="setting-group">신뢰한 MCP</h4>
       <McpTrustList provider={tab} settings={settings} onChange={onChange} />
     </>}
-    {tab !== 'cursor' && tab !== 'grok' && <>
+    {tab !== 'grok' && <>
       <h4 className="setting-group">사용량 (상태바)</h4>
       {tab === 'claude' && <>
         <Row title="사용량 표시" hint="5시간/주간 한도 사용률. Claude Code 로그인 정보로 조회합니다.">{statusSwitch('claudeusage', 'Claude Code 사용량 표시')}</Row>
         <Row title="Claude 5시간 한도 표시" hint="5시간 한도가 없는 플랜(Ultra 등)이면 끄세요. 이 설정을 끄면 사용량 상세에서도 5시간 한도가 숨겨집니다.">{toggle('claudeSession')}</Row>
       </>}
       {tab === 'codex' && <Row title="사용량 표시" hint="Codex ChatGPT 로그인 또는 최근 세션 기록으로 조회합니다.">{statusSwitch('codexusage', 'Codex 사용량 표시')}</Row>}
-      <UsageMeters provider={tab} settings={settings} onChange={onChange} />
-      <p className="setting-note">색과 모양은 {goTo('appearance', '외관')}에서, 갱신 주기는 {goTo('ai', '공용', 'common')}에서 정합니다.</p>
-    </>}
-    {tab === 'cursor' && <>
-      <h4 className="setting-group">사용량 (상태바)</h4>
-      <Row title="사용량 표시" hint="청구 주기/모델 풀/Grok Bot 한도를 표시합니다. 터미널에서 cursor-agent login을 해 두면 조회됩니다.">{statusSwitch('cursorusage', 'Cursor 사용량 표시')}</Row>
       <UsageMeters provider={tab} settings={settings} onChange={onChange} />
       <p className="setting-note">색과 모양은 {goTo('appearance', '외관')}에서, 갱신 주기는 {goTo('ai', '공용', 'common')}에서 정합니다.</p>
     </>}
@@ -1135,7 +1121,7 @@ export function SettingsModal({ settings, onChange, onClose, initialSection, ini
               <Row title="사용량 갱신 주기" hint="초 단위 (60–600). 조용할 때는 조회 결과를 3분간 재사용합니다. 응답이 끝나면 그 계정을 한 번 다시 읽고, 상태바의 사용량을 누르면 바로 새로고침합니다.">{number('usageRefresh', 60, 600, 10)}</Row>
             </Advanced>
           </Group>}
-          {(searching ? (['claude', 'codex', 'cursor'] as const) : aiTab === 'common' ? [] : [aiTab]).map(tab => <Group key={tab} title={searching ? agentNames[tab] : undefined}>{agentBody(tab)}</Group>)}
+          {(searching ? (['claude', 'codex', 'grok'] as const) : aiTab === 'common' ? [] : [aiTab]).map(tab => <Group key={tab} title={searching ? agentNames[tab] : undefined}>{agentBody(tab)}</Group>)}
         </SectionFrame>}
         {shown('chat') && <SectionFrame label="채팅" searching={searching}>
           <Group title="입력">
@@ -1145,14 +1131,14 @@ export function SettingsModal({ settings, onChange, onClose, initialSection, ini
             <Row title="한글로 친 슬래시 명령 변환" hint="한/영 전환을 잊고 /칟처럼 입력해도 /cle로 읽어 명령 목록에 보여 주고, Tab이나 Enter로 /clear처럼 실제 명령으로 바꿔 줍니다."><input type="checkbox" role="switch" aria-label="한글로 친 슬래시 명령 변환" checked={settings.chatKoreanSlash} onChange={event => set('chatKoreanSlash', event.target.checked)} /></Row>
           </Group>
           <Group title="새 채팅 기본값">
-            <p className="setting-note">새 채팅에 적용됩니다. 단, 프로젝트에서 마지막으로 고른 권한 모드(Bypass 포함), 샌드박스, Run Everything, 모델, Effort가 있으면 그 값이 우선합니다(Cursor의 모델/Effort 제외). 에이전트가 지원하는 권한 모드와 Effort만 반영되며(Cursor는 자동 모드가 없어 에이전트 모드로 시작), 채팅마다 입력창 아래에서 바꿀 수 있습니다.</p>
+            <p className="setting-note">새 채팅에 적용됩니다. 단, 프로젝트에서 마지막으로 고른 권한 모드(Bypass 포함), 샌드박스, Run Everything, 모델, Effort가 있으면 그 값이 우선합니다(Grok Build의 모델/Effort 제외). 에이전트가 지원하는 권한 모드와 Effort만 반영되며(Grok Build는 자동 모드가 없어 에이전트 모드로 시작), 채팅마다 입력창 아래에서 바꿀 수 있습니다.</p>
             <Row title="권한 모드" hint="모든 권한 건너뛰기(bypassPermissions)는 위험해서 기본값으로 고를 수 없습니다. 프로젝트에서 마지막으로 Bypass를 골랐다면 그 프로젝트의 새 채팅은 Bypass로 시작합니다.">
               <Dropdown label="새 채팅 권한 모드" value={settings.chatDefaultPermission} options={[{ value: 'cli', label: 'CLI 설정 따름' }, { value: 'default', label: '기본 (매번 확인)' }, { value: 'acceptEdits', label: '편집 자동 승인' }, { value: 'plan', label: '계획 모드' }, { value: 'auto', label: '자동' }]} onChange={value => set('chatDefaultPermission', value as Settings['chatDefaultPermission'])} /></Row>
             <Row title="Effort" hint="자동은 에이전트의 기본값을 따릅니다. 높을수록 오래 생각하고 비용이 늘어납니다.">
               <Dropdown label="새 채팅 Effort" className={`chat-effort effort-${effortLevel(settings.chatDefaultEffort) || 'medium'}`} value={settings.chatDefaultEffort} options={[{ value: 'auto', label: 'CLI 설정 따름' }, ...['low', 'medium', 'high', 'xhigh', 'max'].map(value => ({ value, label: effortLabel(value), ...effortStyle[effortLevel(value)] }))]} onChange={value => set('chatDefaultEffort', value as Settings['chatDefaultEffort'])} /></Row>
           </Group>
           <Group title="권한 모드 목록">
-            <p className="setting-note">각 Provider의 ‘모드 간소화’를 끈 경우에 입력창의 권한 모드 목록에 보일 모드를 고릅니다(간소화가 켜져 있으면 자동, 계획, Bypass만 보입니다). 계획, 자동, Bypass는 항상 보입니다. 지금 쓰는 모드는 숨겨도 그 채팅에서는 계속 보입니다. Cursor와 Grok Build는 에이전트, 질문, 계획만 있습니다.</p>
+            <p className="setting-note">각 Provider의 ‘모드 간소화’를 끈 경우에 입력창의 권한 모드 목록에 보일 모드를 고릅니다(간소화가 켜져 있으면 자동, 계획, Bypass만 보입니다). 계획, 자동, Bypass는 항상 보입니다. 지금 쓰는 모드는 숨겨도 그 채팅에서는 계속 보입니다. Grok Build는 에이전트, 질문, 계획만 있습니다.</p>
             {(['claude', 'codex'] as const).flatMap(agent => hideableModes(agent).map(mode => <Row key={`${agent}-${mode}`} title={`${{ claude: 'Claude', codex: 'Codex' }[agent]}: ${permissionLabel(mode, agent)}`} hint={mode === 'default' ? '매번 확인을 받는 모드입니다.' : '파일 편집은 허용하고 명령 실행은 확인하는 모드입니다.'}>
               <input type="checkbox" role="switch" disabled={agent === 'claude' ? settings.claudeSimpleModes : settings.codexSimpleModes} aria-label={`${agent === 'claude' ? 'Claude' : 'Codex'} ${permissionLabel(mode, agent)} 모드 표시`} checked={!(agent === 'claude' ? settings.claudeSimpleModes : settings.codexSimpleModes) && !(settings.chatModesOff?.[agent] ?? []).includes(mode)}
                 onChange={event => set('chatModesOff', { ...settings.chatModesOff, [agent]: event.target.checked ? (settings.chatModesOff?.[agent] ?? []).filter(item => item !== mode) : [...new Set([...(settings.chatModesOff?.[agent] ?? []), mode])] })} /></Row>))}
