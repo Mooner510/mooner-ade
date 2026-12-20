@@ -121,8 +121,8 @@ test('a chat of the orchestration mode starts every shell command in its own fol
   assert.equal(JSON.parse(await readFile(runner.settingsFile, 'utf8')).autoMemoryEnabled, undefined);
   // The orchestrator hands the work out: no shell, no file writes, no subagents or web, and only ADE's MCP servers. A runner keeps all of them.
   const denied = JSON.parse(await readFile(orchestrator.settingsFile, 'utf8')).permissions?.deny ?? [];
-  for (const tool of ['Bash', 'Edit', 'Write', 'Agent', 'Task', 'WebFetch', 'WebSearch', 'Glob', 'Grep', 'Workflow', 'ScheduleWakeup', 'RemoteTrigger', 'PublishPlugin', 'EnterPlanMode', 'ExitPlanMode', 'PushNotification', 'SendToProject', 'SendToProjectContext', 'McpTaskCheck']) assert.ok(denied.includes(tool), tool);
-  assert.ok(!denied.includes('Read') && !ORCHESTRATOR_DENY.includes('ToolSearch'), 'attachments are still read, and its deferred tools still found');
+  for (const tool of ['Bash', 'Edit', 'Write', 'Agent', 'Task', 'WebFetch', 'WebSearch', 'Glob', 'Grep', 'Read', 'Workflow', 'ScheduleWakeup', 'RemoteTrigger', 'PublishPlugin', 'EnterPlanMode', 'ExitPlanMode', 'PushNotification', 'SendToProject', 'SendToProjectContext', 'McpTaskCheck']) assert.ok(denied.includes(tool), tool);
+  assert.ok(!ORCHESTRATOR_DENY.includes('ToolSearch'), 'its deferred tools are still found');
   assert.equal(JSON.parse(await readFile(runner.settingsFile, 'utf8')).permissions?.deny?.includes('Bash') ?? false, false);
   assert.deepEqual([orchestrator.strictMcp, runner.strictMcp, plain.strictMcp], [true, undefined, undefined]);
   const text = async file => readFile(file, 'utf8');
