@@ -25,9 +25,9 @@ export const ROLE_ENV = Object.freeze({ CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR
 // written and are per orchestrator anyway. What an orchestrator keeps goes to its ledger and the user's standing rules (orchestration/rules.js).
 export const roleSettings = role => role === 'runner' ? { env: { ...ROLE_ENV } } : role === 'orchestrator' ? { env: { ...ROLE_ENV }, autoMemoryEnabled: false } : {};
 // An orchestrator gives the work to runners and answers from what its tools say (docs/ORCHESTRATOR.md "역할"). Asked in words only, it still ran
-// shells, read mail and wrote code itself; these tools are taken from it. Read stays for the files and images the user attaches. It also loads only
+// shells, read mail and wrote code itself; these tools are taken from it. Read goes too (about 1.0k tokens of the 31.9k it starts with): the images the user attaches reach it as image blocks of the message itself, and a file is for a runner to read. It also loads only
 // ADE's MCP servers (`--strict-mcp-config`): the user's own servers (mail, wiki, trackers) are for the runners.
-export const ORCHESTRATOR_DENY = Object.freeze(['Bash', 'PowerShell', 'BashOutput', 'KillShell', 'Monitor', 'Edit', 'MultiEdit', 'Write', 'NotebookEdit', 'Glob', 'Grep', 'WebFetch', 'WebSearch',
+export const ORCHESTRATOR_DENY = Object.freeze(['Bash', 'PowerShell', 'BashOutput', 'KillShell', 'Monitor', 'Edit', 'MultiEdit', 'Write', 'NotebookEdit', 'Glob', 'Grep', 'Read', 'WebFetch', 'WebSearch',
   // Work it would start itself instead of a runner: subagents and workflows, worktrees, and its own timers (the queue, queue_add, is the orchestrator's).
   'Agent', 'Task', 'Workflow', 'SendMessage', 'ListAgents', 'TaskStop', 'TaskOutput', 'EnterWorktree', 'ExitWorktree', 'CronCreate', 'CronDelete', 'CronList', 'ScheduleWakeup', 'DesignSync',
   // Outward actions a real run still showed it (CLI 2.1.335): cloud agents, publishing a plugin or a guide.
