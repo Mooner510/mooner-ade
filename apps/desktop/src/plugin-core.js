@@ -20,6 +20,11 @@ import { CHECK_EVERY_MS, DEFAULT_UPDATE_MODE, FIRST_CHECK_MS, HUB_CHECK_EVERY_MS
 export const TOOL_NAME = /^[A-Za-z0-9_.-]{1,128}$/;
 export const MAX_FILES = 2000, MAX_BYTES = 32 * 1024 * 1024;
 const MAX_MANIFEST = 64 * 1024;
+// A development folder (approveDev): any folder on this PC that the user picked once. It runs without being approved again after an
+// edit, so the folders a build or package manager fills are left out of its hash (they are neither watched nor listed).
+export const DEV_PREFIX = 'dev:';
+export const DEV_SKIP = new Set(['node_modules', '.git', 'dist', 'build', '.next', '.turbo', '.cache']);
+const MAX_DEV_PATH = 1024;
 const MAX_STORAGE = 64 * 1024;
 // A plugin's icon (plugin.json `icon`): one SVG file in its folder. The page draws it only as a CSS mask (an image: no script runs,
 // nothing is fetched), in the colour of the text around it, so a plugin's icon sits with the app's own line icons.
@@ -50,11 +55,13 @@ export function validManifest(value, registry = pluginApi) {
 // SHA-256 over every file's relative path, size and bytes, in path order. Links are refused: what is hashed must be what runs.
 // So is anything that is neither a file nor a folder: Node would read a FIFO or a device found at a module path, and the
 // hash would not cover what it reads.
-export function treeHash(dir) {
+// `skip`: folder names left out at any depth (a development folder's DEV_SKIP).
+export function treeHash(dir, { skip = null } = {}) {
   const files = [];
   let total = 0;
   const walk = (folder, prefix) => {
     for (const entry of fs.readdirSync(folder, { withFileTypes: true }).sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0)) {
+      if (skip?.has(entry.name) && entry.isDirectory()) continue;
       const full = path.join(folder, entry.name), rel = prefix ? `${prefix}/${entry.name}` : entry.name;
       const stat = fs.lstatSync(full);
       if (stat.isSymbolicLink()) throw fail(`링크는 플러그인에 넣을 수 없습니다: ${rel}`);
@@ -108,31 +115,79 @@ export function scanPlugins(dir, { builtin = false, seen = new Set(), registry =
   try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch (error) { if (error.code === 'ENOENT') return []; throw error; }
   const list = [];
   for (const entry of entries.filter(item => item.isDirectory()).sort((a, b) => a.name < b.name ? -1 : 1)) {
-    const folder = path.join(dir, entry.name), item = { folder: builtin ? `builtin:${entry.name}` : entry.name, dir: folder, manifest: null, hash: null, error: null, ...(builtin && { builtin: true }) };
+    const folder = path.join(dir, entry.name);
     if (!fs.lstatSync(path.join(folder, 'plugin.json'), { throwIfNoEntry: false })) continue;
-    try {
-      const value = readManifestValue(folder);
-      const identity = pluginIdentity(value);
-      const contract = registry.get(identity.apiVersion);
-      item.identity = identity;
-      if (contract) item.manifest = contract.host.validManifest(value, identity);
-      if (seen.has(identity.id)) throw fail(`같은 id(${identity.id})의 플러그인이 이미 있습니다.`);
-      seen.add(identity.id);
-      item.apiStatus = registry.status(identity.apiVersion);
-      if (!contract) {
-        try { identity.source = pluginSource(value, identity.id); } catch { /* The disabled item can still be replaced using a ZIP. */ }
-        throw fail(registry.describe(identity.apiVersion), 'PLUGIN_API_UNSUPPORTED');
-      }
-      checkPluginFiles(folder, item.manifest);
-      item.hash = treeHash(folder);
-      item.commands = binCommands(folder, item.manifest);
-      item.icon = readIcon(folder, item.manifest);
-      item.notes = readChangelog(folder);
-      item.slash = readSlashCommands(folder, item.manifest);
-    } catch (error) { item.error = error.message; }
-    list.push(item);
+    list.push(scanFolder(folder, builtin ? `builtin:${entry.name}` : entry.name, { builtin, seen, registry }));
   }
   return list;
+}
+// Watches the development folders (manager.devDirs()) and rescans shortly after an edit, which restarts an edited one (reconcile).
+// `sync()` follows the list after it may have changed (a folder added or removed, plugins turned on or off). Edits inside DEV_SKIP are
+// ignored, as are the editors' swap and backup files.
+export function createDevWatchers({ manager, delayMs = 300, watch = (folder, listener) => fs.watch(folder, { recursive: true }, listener), log = console }) {
+  const watchers = new Map();
+  let timer = null;
+  const ignored = file => !file || String(file).split(/[\\/]/).some(part => DEV_SKIP.has(part)) || /(^|[\\/])(\.#|#)|~$|\.sw[px]$|\.DS_Store$/.test(String(file));
+  const kick = file => {
+    if (ignored(file)) return;
+    clearTimeout(timer);
+    timer = setTimeout(() => { try { manager.rescan(); } catch (error) { log.warn(`개발 폴더를 다시 읽지 못했습니다: ${error.message}`); } }, delayMs);
+    timer.unref?.();
+  };
+  function sync() {
+    const want = new Set(manager.devDirs());
+    for (const [folder, watcher] of watchers) if (!want.has(folder)) { watcher.close(); watchers.delete(folder); }
+    for (const folder of want) {
+      if (watchers.has(folder)) continue;
+      try {
+        const watcher = watch(folder, (_event, file) => kick(file));
+        watcher.on?.('error', error => { watcher.close(); watchers.delete(folder); log.warn(`개발 폴더 감시 오류: ${error.message}`); });
+        watchers.set(folder, watcher);
+      } catch (error) { log.warn(`개발 폴더를 감시할 수 없습니다: ${error.message}`); }
+    }
+  }
+  const close = () => { clearTimeout(timer); for (const watcher of watchers.values()) watcher.close(); watchers.clear(); };
+  return { sync, close, get folders() { return [...watchers.keys()]; } };
+}
+// One plugin folder as a list item (scanPlugins). `dev` marks a development folder: its key is `dev:<absolute path>` and its hash
+// leaves out DEV_SKIP.
+export function scanFolder(folder, key, { builtin = false, dev = false, seen = new Set(), registry = pluginApi } = {}) {
+  const item = { folder: key, dir: folder, manifest: null, hash: null, error: null, ...(builtin && { builtin: true }), ...(dev && { dev: true }) };
+  try {
+    const value = readManifestValue(folder);
+    const identity = pluginIdentity(value);
+    const contract = registry.get(identity.apiVersion);
+    item.identity = identity;
+    if (contract) item.manifest = contract.host.validManifest(value, identity);
+    if (seen.has(identity.id)) throw fail(`같은 id(${identity.id})의 플러그인이 이미 있습니다.`);
+    seen.add(identity.id);
+    item.apiStatus = registry.status(identity.apiVersion);
+    if (!contract) {
+      try { identity.source = pluginSource(value, identity.id); } catch { /* The disabled item can still be replaced using a ZIP. */ }
+      throw fail(registry.describe(identity.apiVersion), 'PLUGIN_API_UNSUPPORTED');
+    }
+    checkPluginFiles(folder, item.manifest);
+    item.hash = folderHash(item);
+    item.commands = binCommands(folder, item.manifest);
+    item.icon = readIcon(folder, item.manifest);
+    item.notes = readChangelog(folder);
+    item.slash = readSlashCommands(folder, item.manifest);
+  } catch (error) { item.error = error.message; }
+  return item;
+}
+export const folderHash = item => treeHash(item.dir, item.dev ? { skip: DEV_SKIP } : undefined);
+// The development folders the user added (approveDev), each scanned in place. Its id must still be the one it was added with:
+// a folder whose plugin.json now names another id is listed with an error until it is added again.
+export function scanDevPlugins(entries, { seen = new Set(), registry = pluginApi } = {}) {
+  return entries.map(({ id, dir }) => {
+    const item = fs.lstatSync(path.join(dir, 'plugin.json'), { throwIfNoEntry: false })
+      ? scanFolder(dir, `${DEV_PREFIX}${dir}`, { dev: true, seen, registry })
+      : { folder: `${DEV_PREFIX}${dir}`, dir, dev: true, manifest: null, hash: null, error: '개발 폴더에 plugin.json이 없습니다.' };
+    const found = item.manifest?.id ?? item.identity?.id;
+    if (!item.error && found !== id) item.error = `plugin.json의 id가 ${id}에서 ${found}(으)로 바뀌었습니다. 개발 폴더를 다시 추가하세요.`;
+    if (!item.manifest && !item.identity) item.identity = { id, name: path.basename(dir), version: null };
+    return item;
+  });
 }
 
 // The chat slash commands of an API v3 plugin with their prompt text, read once at scan time (the tree hash covers the files, so what the
@@ -303,7 +358,10 @@ export function validPluginState(value) {
   state.enabled = value.enabled === true;
   if (typeof value.ghAccount === 'string' && /^[A-Za-z0-9-]{1,39}$/.test(value.ghAccount)) state.ghAccount = value.ghAccount;
   for (const [id, entry] of Object.entries(value.approved ?? {})) {
-    if (ID.test(id) && entry && /^[a-f0-9]{64}$/.test(entry.hash) && str(entry.folder, 200) && Number.isFinite(entry.approvedAt)) state.approved[id] = { hash: entry.hash, folder: entry.folder, version: String(entry.version ?? '').slice(0, 32), approvedAt: entry.approvedAt };
+    if (!ID.test(id) || !entry || !/^[a-f0-9]{64}$/.test(entry.hash) || !Number.isFinite(entry.approvedAt)) continue;
+    // A development folder (approveDev) is pinned to its absolute path, not its content.
+    const dev = entry.dev === true && typeof entry.folder === 'string' && entry.folder.startsWith(DEV_PREFIX) && entry.folder.length <= MAX_DEV_PATH + DEV_PREFIX.length && path.isAbsolute(entry.folder.slice(DEV_PREFIX.length));
+    if (dev || (str(entry.folder, 200) && !entry.folder.startsWith(DEV_PREFIX))) state.approved[id] = { hash: entry.hash, folder: entry.folder, version: String(entry.version ?? '').slice(0, 32), approvedAt: entry.approvedAt, ...(dev && { dev: true }) };
   }
   for (const [id, data] of Object.entries(value.data ?? {})) if (ID.test(id) && typeof data === 'string' && data.length <= MAX_STORAGE) state.data[id] = data;
   for (const [id, entry] of Object.entries(value.builtin && typeof value.builtin === 'object' && !Array.isArray(value.builtin) ? value.builtin : {})) if (ID.test(id) && entry && typeof entry.enabled === 'boolean') state.builtin[id] = { enabled: entry.enabled };
@@ -602,14 +660,16 @@ export function createPluginManager({ dir, builtinDir = null, dataRoot, stagingR
   const identityOf = item => item.manifest ?? item.identity;
   const approvedFor = item => item.manifest && store.state.approved[item.manifest.id];
   const builtinOn = item => store.state.builtin?.[item.manifest?.id]?.enabled !== false;
-  const eligible = item => Boolean(item.manifest) && !item.error && (item.builtin ? builtinOn(item) : store.state.enabled && approvedFor(item)?.hash === item.hash && approvedFor(item)?.folder === item.folder);
+  // A development folder is pinned to its path only: an edit restarts it (reconcile) instead of stopping it.
+  const matches = (approval, item) => Boolean(approval) && approval.folder === item.folder && (item.dev ? approval.dev === true : approval.hash === item.hash);
+  const eligible = item => Boolean(item.manifest) && !item.error && (item.builtin ? builtinOn(item) : store.state.enabled && matches(approvedFor(item), item));
   function stateOf(item) {
     if (item.apiStatus === 'removed' || item.apiStatus === 'unsupported') return 'incompatible';
     if (item.error) return 'invalid';
     if (item.builtin) return builtinOn(item) ? hosts.get(item.manifest.id)?.status ?? 'stopped' : 'off';
     const approval = approvedFor(item);
     if (!approval) return 'new';
-    if (approval.hash !== item.hash || approval.folder !== item.folder) return 'changed';
+    if (!matches(approval, item)) return 'changed';
     if (!store.state.enabled) return 'off';
     // A screen-only plugin (API v5 without main) has no process: approved and on, its screen is offered.
     if (!item.manifest.main) return 'ready';
@@ -636,7 +696,7 @@ export function createPluginManager({ dir, builtinDir = null, dataRoot, stagingR
         return {
           folder: item.folder, id: identity?.id ?? null, name: identity?.name ?? item.folder, version: identity?.version ?? null,
           apiVersion: identity?.apiVersion ?? null, apiStatus: item.apiStatus ?? null,
-          builtin: item.builtin === true, ...(item.builtin && { builtinEnabled: builtinOn(item) }),
+          builtin: item.builtin === true, ...(item.builtin && { builtinEnabled: builtinOn(item) }), ...(item.dev && { dev: true, devDir: item.dir }),
           description: identity?.description ?? '', icon: item.icon ?? null, hash: item.hash, state: stateOf(item), error: item.error ?? host?.error ?? null,
           terminal: Boolean(item.manifest?.terminal), mcp: item.manifest?.mcp?.name ?? null, mcpChatOnly: item.manifest?.mcp?.chatOnly === true, workspace: Boolean(item.manifest?.workspace), feedback: Boolean(item.manifest?.feedback), view: host?.status === 'running' ? host.view : null,
           badge: host?.status === 'running' ? host.badge : null,
@@ -652,7 +712,7 @@ export function createPluginManager({ dir, builtinDir = null, dataRoot, stagingR
           notes: item.notes ?? [],
           // The view it adds to the orchestration screen (API v5), offered while it is approved and on.
           orchestration: item.manifest?.ui?.orchestration && eligible(item) ? { name: item.manifest.ui.orchestration.name } : null,
-          update: identity && !item.builtin ? updateView(item) : null,
+          update: identity && !item.builtin && !item.dev ? updateView(item) : null,
           // A built-in that runs from a downloaded copy, or has one waiting for the next start (builtin-updates.js).
           ...(item.builtin && builtinUpdates && identity && { builtinUpdate: { ...builtinUpdates.view(identity.id), from: item.updatedFrom ?? null } })
         };
@@ -762,7 +822,7 @@ export function createPluginManager({ dir, builtinDir = null, dataRoot, stagingR
     const { manifest } = item;
     // Hashed again right before it runs: what starts is what was approved.
     let hash;
-    try { hash = treeHash(item.dir); } catch (error) { item.error = error.message; return; }
+    try { hash = folderHash(item); } catch (error) { item.error = error.message; return; }
     if (hash !== item.hash) { item.hash = hash; return; }
     const dataDir = path.join(dataRoot, manifest.id);
     fs.mkdirSync(dataDir, { recursive: true, mode: 0o700 });
@@ -1088,7 +1148,7 @@ export function createPluginManager({ dir, builtinDir = null, dataRoot, stagingR
     if (host) stop(host);
     await exited(child);
     crashes.delete(id);
-    const folders = list.filter(entry => !entry.builtin && (identityOf(entry)?.id === id || entry.folder === id)).map(entry => entry.dir);
+    const folders = list.filter(entry => !entry.builtin && !entry.dev && (identityOf(entry)?.id === id || entry.folder === id)).map(entry => entry.dir);
     try {
       replaceInstalledFolders(dir, watch.saved, id, folders, () => {
         store.update(state => ({ ...state, approved: { ...state.approved, [id]: { ...watch.approval, folder: id } } }));
@@ -1135,8 +1195,11 @@ export function createPluginManager({ dir, builtinDir = null, dataRoot, stagingR
     // restarts on them.
     for (const host of [...hosts.values()]) {
       const item = list.find(entry => entry.manifest?.id === host.id);
-      if (!item || !eligible(item) || item.hash !== host.item.hash || item.folder !== host.item.folder) stop(host);
-      else host.item = item;
+      if (!item || !eligible(item) || item.hash !== host.item.hash || item.folder !== host.item.folder) {
+        // An edited development folder starts again below; it starts with a clean slate even if the last version kept crashing.
+        if (item?.dev && eligible(item)) crashes.delete(host.id);
+        stop(host);
+      } else host.item = item;
     }
     for (const item of list) if (eligible(item) && item.manifest.main && !hosts.has(item.manifest.id)) start(item);
     emitTerminal();
@@ -1147,10 +1210,17 @@ export function createPluginManager({ dir, builtinDir = null, dataRoot, stagingR
     const seen = new Set();
     // A built-in with a newer, compatible downloaded copy starts from that copy (builtin-updates.js); the copy in the app stays as the seed.
     const seed = builtinDir ? scanPlugins(builtinDir, { builtin: true, seen, registry }) : [];
-    list = [...(builtinUpdates ? builtinUpdates.pick(seed) : seed), ...scanPlugins(dir, { seen, registry })];
+    // Then the development folders: one takes its id ahead of an installed copy in the user's folder.
+    list = [...(builtinUpdates ? builtinUpdates.pick(seed) : seed), ...scanDevPlugins(devEntries(), { seen, registry }), ...scanPlugins(dir, { seen, registry })];
     reconcile();
     return snapshot();
   }
+  // The development folders the user added. Read only while plugins are on (the approvals are sealed).
+  function devEntries() {
+    if (!store.state.enabled) return [];
+    return Object.entries(store.state.approved ?? {}).filter(([, entry]) => entry.dev).map(([id, entry]) => ({ id, dir: entry.folder.slice(DEV_PREFIX.length) }));
+  }
+  const devDirs = () => devEntries().map(entry => entry.dir);
   // A built-in that runs from a downloaded copy goes back to the copy in the app; that version is not taken again.
   function revertBuiltin(id) {
     const item = list.find(entry => entry.builtin && entry.manifest?.id === id);
@@ -1188,6 +1258,7 @@ export function createPluginManager({ dir, builtinDir = null, dataRoot, stagingR
     const item = list.find(entry => entry.folder === folder);
     if (!item) throw fail('플러그인을 찾을 수 없습니다.', 'NOT_FOUND');
     if (item.builtin) throw fail('내장 플러그인은 승인하지 않아도 됩니다.', 'PLUGIN_INVALID');
+    if (item.dev) return approveDev(item.dir);
     if (item.error) throw fail(item.error);
     const { manifest } = item;
     const answer = await ask({
@@ -1202,14 +1273,53 @@ export function createPluginManager({ dir, builtinDir = null, dataRoot, stagingR
     reconcile();
     return snapshot();
   }
+  // A development folder: any folder with a plugin.json, approved once. From then on an edit restarts it at once, with no dialog,
+  // until the user turns it off (revoke). It goes ahead of a copy of the same id in the plugin folder; a built-in id is refused.
+  async function approveDev(folder) {
+    if (!store.state.enabled) throw fail('먼저 플러그인 기능을 켜세요.', 'PLUGINS_OFF');
+    if (typeof folder !== 'string' || !path.isAbsolute(folder) || folder.length > MAX_DEV_PATH || folder.includes('\0')) throw fail('폴더 경로가 올바르지 않습니다.');
+    let real;
+    try { real = fs.realpathSync(folder); } catch { throw fail('폴더를 찾을 수 없습니다.', 'NOT_FOUND'); }
+    if (!fs.statSync(real).isDirectory()) throw fail('폴더를 골라 주세요.');
+    if (!fs.lstatSync(path.join(real, 'plugin.json'), { throwIfNoEntry: false })) throw fail('고른 폴더에 plugin.json이 없습니다.');
+    let base = dir;
+    try { base = fs.realpathSync(dir); } catch { /* not made yet: nothing can be inside it */ }
+    if (real === base || real.startsWith(base + path.sep)) throw fail('플러그인 폴더 안의 폴더는 개발 폴더로 추가하지 않아도 됩니다. 목록에서 승인하세요.');
+    const builtinIds = new Set(list.filter(entry => entry.builtin).map(entry => identityOf(entry)?.id).filter(Boolean));
+    const item = scanFolder(real, `${DEV_PREFIX}${real}`, { dev: true, seen: builtinIds, registry });
+    if (item.error) throw fail(item.error);
+    const { manifest } = item;
+    const other = store.state.approved[manifest.id];
+    const answer = await ask({
+      type: 'warning', title: '개발 폴더 추가', message: `“${manifest.name}” 플러그인을 개발 폴더에서 실행할까요?`,
+      detail: `${pluginDetail(manifest, item.hash, `폴더: ${shortPath(real)}`)}\n\n이 폴더의 파일이 바뀌면 확인 없이 다시 실행합니다. 에이전트나 다른 프로그램이 이 폴더를 고쳐도 바로 실행됩니다. 직접 만들고 있는 플러그인만 추가하세요.${other && !other.dev ? '\n\n플러그인 폴더에 설치한 같은 id의 플러그인 대신 실행됩니다.' : ''}`,
+      buttons: ['추가하고 실행', '취소'], defaultId: 1, cancelId: 1
+    });
+    if (answer !== 0) return snapshot();
+    store.update(state => ({ ...state, approved: { ...state.approved, [manifest.id]: { hash: item.hash, folder: item.folder, version: manifest.version, approvedAt: Date.now(), dev: true } } }));
+    crashes.delete(manifest.id);
+    rescan();
+    return snapshot();
+  }
+  // Starts a development folder's plugin again now (an edit does it by itself; this is for a change the watcher cannot see, like node_modules).
+  function reloadDev(id) {
+    if (!store.state.approved[id]?.dev) throw fail('개발 폴더 플러그인이 아닙니다.', 'NOT_FOUND');
+    const host = hosts.get(id);
+    crashes.delete(id);
+    if (host) stop(host);
+    rescan();
+    return snapshot();
+  }
   // Keeps the plugin's saved data (its keys and settings) unless `forget` is set.
   function revoke(id, { forget = false } = {}) {
+    // A development folder leaves the list with its approval, so the list is read again.
+    const dev = store.state.approved[id]?.dev === true;
     store.update(state => {
       const approved = { ...state.approved }, data = { ...state.data }, mcp = { ...state.mcp };
       delete approved[id]; if (forget) { delete data[id]; delete mcp[id]; }
       return { ...state, approved, data, mcp };
     });
-    reconcile();
+    if (dev) rescan(); else reconcile();
     return snapshot();
   }
   // Turns a plugin's whole MCP server (no `tool`) or one of its tools on or off for agents started from now on. Turning off
@@ -1343,7 +1453,8 @@ export function createPluginManager({ dir, builtinDir = null, dataRoot, stagingR
   // Folders the install replaces: every folder holding this id, and the folder named after it if its plugin.json is broken.
   // A folder of that name holding another plugin, or something that is not a plugin, is left alone and the install refused.
   function replaced(id) {
-    const own = list.filter(item => identityOf(item)?.id === id), named = list.find(item => item.folder === id);
+    // A development folder is the user's own source and never something an install replaces or removes.
+    const own = list.filter(item => !item.dev && identityOf(item)?.id === id), named = list.find(item => item.folder === id);
     if (named && identityOf(named) && identityOf(named).id !== id) throw fail(`플러그인 폴더의 ${id} 폴더에 다른 플러그인(${identityOf(named).id})이 있습니다.`);
     if (!named && fs.lstatSync(path.join(dir, id), { throwIfNoEntry: false })) throw fail(`플러그인 폴더에 플러그인이 아닌 ${id}이(가) 이미 있습니다. 옮기거나 지운 뒤 다시 시도하세요.`);
     const folders = own.map(item => item.dir);
@@ -1674,7 +1785,7 @@ export function createPluginManager({ dir, builtinDir = null, dataRoot, stagingR
     if (hubSignedIn()) await hubCatalog({ force: true }).catch(() => {});
     // A plugin that only names GitHub is left alone while the Hub, which may serve it, cannot be read.
     const usable = item => { const source = sourceOf(item); return source && clientFor(source) && (sourceKind(source) !== 'hub' || hubSignedIn()) && (!hubSignedIn() || hubCatalogRaw || identityOf(item).source?.hub); };
-    const targets = list.filter(item => !item.builtin && identityOf(item) && (!item.error || stateOf(item) === 'incompatible') && usable(item));
+    const targets = list.filter(item => !item.builtin && !item.dev && identityOf(item) && (!item.error || stateOf(item) === 'incompatible') && usable(item));
     if (!targets.length) {
       const waiting = list.some(item => !item.builtin && !item.error && identityOf(item) && sourceKind(sourceOf(item)) === 'hub' && !hubSignedIn());
       return { ...snapshot(), message: hubBlocked() ? HUB_LOCKED : waiting ? 'Hub에서 받은 플러그인을 확인하려면 설정 → 정보에서 MoonerADE Hub에 로그인하세요.' : '업데이트 출처를 알려 주는 플러그인이 없습니다.' };
@@ -1932,5 +2043,5 @@ export function createPluginManager({ dir, builtinDir = null, dataRoot, stagingR
 
   return { snapshot, rescan, refresh: () => changed(), storageRecovered, restart, revertBuiltin, setEnabled, setBuiltin, approve, revoke, action, consoleRequest, setMcp, refreshTools, installZip, droppedZips, close, emitTerminal, fromServer, serverReset, feedbackStatus, submitFeedback, queryFeedbackStatus, sendClipboard, stageClipboard, remoteDevices, peerIn, linksChanged: pushPeers,
     startUpdates, checkUpdates, installUpdate: id => installUpdate(id), setUpdateMode, connectGithub, disconnectGithub, signInGithub, cancelSignIn, probeGithub, selectGithubAccount, runUpdateRound: runRound,
-    hubCatalog, installFromHub, signInHub, cancelHubSignIn, signOutHub };
+    hubCatalog, installFromHub, signInHub, cancelHubSignIn, signOutHub, approveDev, reloadDev, devDirs };
 }

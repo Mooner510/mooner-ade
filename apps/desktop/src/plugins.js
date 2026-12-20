@@ -8,7 +8,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { readSystemClipboard, writeSystemClipboard } from './clipboard-share.js';
 import { createClipboardSync, watchClipboard } from './clipboard-sync.js';
-import { createPluginManager, createPluginStore, createZipExtractor, probeMcpHttp, probeMcpTools, scanPlugins } from './plugin-core.js';
+import { createDevWatchers, createPluginManager, createPluginStore, createZipExtractor, probeMcpHttp, probeMcpTools, scanPlugins } from './plugin-core.js';
 import { createBuiltinUpdates } from './builtin-updates.js';
 import { pluginApi } from '../../plugin-api/active.js';
 import { createSharedHost } from './builtin-host.js';
@@ -40,7 +40,7 @@ export function setupPlugins({ userData, nodeBinary, terminalNode = nodeBinary, 
   let retryDelay = RETRY_FIRST_MS, retryTimer = null, triedAt = 0;
   const retryStorage = () => {
     triedAt = Date.now();
-    try { if (store.retryUnavailable()) { manager.rescan(); manager.storageRecovered(); } }
+    try { if (store.retryUnavailable()) { manager.rescan(); manager.storageRecovered(); devWatchers.sync(); } }
     catch (failure) { console.warn(`보안 저장소를 다시 읽지 못했습니다: ${failure.message}`); }
   };
   const scheduleRetry = () => {
@@ -239,6 +239,14 @@ export function setupPlugins({ userData, nodeBinary, terminalNode = nodeBinary, 
     },
     // Where a personal access token is made (read-only access to chosen repositories).
     openTokenPage: async () => { openExternal('https://github.com/settings/personal-access-tokens/new'); return manager.snapshot(); },
+    // A development folder: picked here (a native folder dialog), then approved once in manager.approveDev's dialog.
+    addDev: async () => {
+      const window = getWindow(), options = { title: '개발 중인 플러그인 폴더 선택', properties: ['openDirectory'] };
+      const result = window ? await dialog.showOpenDialog(window, options) : await dialog.showOpenDialog(options);
+      if (result.canceled || !result.filePaths[0]) return manager.snapshot();
+      return manager.approveDev(result.filePaths[0]);
+    },
+    reloadDev: id => manager.reloadDev(String(id)),
     pickZip: async () => {
       const window = getWindow(), options = { title: '플러그인 zip 선택', properties: ['openFile'], filters: [{ name: '플러그인 zip', extensions: ['zip'] }] };
       const result = window ? await dialog.showOpenDialog(window, options) : await dialog.showOpenDialog(options);
@@ -259,7 +267,7 @@ export function setupPlugins({ userData, nodeBinary, terminalNode = nodeBinary, 
   // Only the app's own page in the app's own window may call these.
   for (const [name, handler] of Object.entries(handlers)) ipcMain.handle(`ade:plugins:${name}`, async (event, ...args) => {
     if (BrowserWindow.fromWebContents(event.sender) !== getWindow() || !trusted(event)) throw new Error('허용되지 않은 요청입니다.');
-    try { const result = await handler(...args); error = null; return { ...result, error: storageError() }; }
+    try { const result = await handler(...args); error = null; devWatchers.sync(); return { ...result, error: storageError() }; }
     catch (failure) {
       error = failure.message; publish(manager.snapshot());
       // Something the user did failed because the keychain was not approved: offer the one-time approval again (it never repeats on its own).
@@ -268,8 +276,11 @@ export function setupPlugins({ userData, nodeBinary, terminalNode = nodeBinary, 
     }
   });
 
+  // Development folders (approveDev) restart as soon as they are edited.
+  const devWatchers = createDevWatchers({ manager });
   store.load();
   try { manager.rescan(); } catch (failure) { error = failure.message; }
+  devWatchers.sync();
   installDropped();
   manager.startUpdates();
   builtinUpdates?.start(testApi && firstCheckMs > 0 ? { firstMs: firstCheckMs } : {});
@@ -303,6 +314,6 @@ export function setupPlugins({ userData, nodeBinary, terminalNode = nodeBinary, 
     remoteHostId: () => { try { const id = JSON.parse(store.state.data['mooner-remote'] ?? 'null')?.hostId; return typeof id === 'string' && /^[\w-]{1,64}$/.test(id) ? id : null; } catch { return null; } },
     // Right after the one-time Keychain approval, so the saved plugins come back without waiting for the next 30 s round.
     retryStorage,
-    close: () => { clearTimeout(retryTimer); sync.close(); builtinUpdates?.stop(); manager.close(); }
+    close: () => { clearTimeout(retryTimer); sync.close(); devWatchers.close(); builtinUpdates?.stop(); manager.close(); }
   };
 }

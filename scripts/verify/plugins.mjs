@@ -4,7 +4,7 @@ import path from 'node:path';
 import { inside, isSessionDir, real } from './session-dirs.mjs';
 import { spawn } from 'node:child_process';
 import { createCipheriv, createDecipheriv, randomBytes, randomUUID } from 'node:crypto';
-import { createPluginManager, createPluginStore, createZipExtractor, scanPlugins, validManifest } from '../../apps/desktop/src/plugin-core.js';
+import { createDevWatchers, createPluginManager, createPluginStore, createZipExtractor, scanPlugins, validManifest } from '../../apps/desktop/src/plugin-core.js';
 import { createBuiltinUpdates } from '../../apps/desktop/src/builtin-updates.js';
 import { pluginApi } from '../../apps/plugin-api/active.js';
 import { createHubClient } from '../../apps/desktop/src/hub-client.js';
@@ -68,6 +68,9 @@ export function createVerifyPlugins({ dataRoot, verifyOut, appVersion, env = pro
     spawnHost({ dir: cwd, main, builtin }) { return builtin ? builtins.spawn({ id: path.basename(cwd), main }) : launch(cwd, main); }
   });
   manager.rescan();
+  // Development folders (approveDev) restart as soon as they are edited, as in the app.
+  const devWatchers = createDevWatchers({ manager });
+  devWatchers.sync();
   let rescanTimer;
   const watcher = fs.watch(dir, { recursive: true }, () => { clearTimeout(rescanTimer); rescanTimer = setTimeout(() => { if (!closed) manager.rescan(); }, 500); });
   watcher.on('error', () => watcher.close());
@@ -78,6 +81,9 @@ export function createVerifyPlugins({ dataRoot, verifyOut, appVersion, env = pro
     setEnabled: input => manager.setEnabled(input.args?.[0] === true),
     setBuiltin: input => manager.setBuiltin(String(input.args?.[0]), input.args?.[1] === true),
     rescan: () => manager.rescan(),
+    // The browser has no folder dialog: the page asks for the path and the dialog of approveDev confirms it.
+    addDev: input => manager.approveDev(String(input.args?.[0] ?? '')),
+    reloadDev: input => manager.reloadDev(String(input.args?.[0])),
     approve: input => manager.approve(String(input.args?.[0])),
     revoke: input => manager.revoke(String(input.args?.[0]), { forget: input.args?.[1]?.forget === true }),
     restart: input => manager.restart(String(input.args?.[0])),
@@ -105,8 +111,8 @@ export function createVerifyPlugins({ dataRoot, verifyOut, appVersion, env = pro
     }
   };
   return {
-    async route(name, input) { if (closed || !Object.hasOwn(handlers, name)) throw new Error('지원하지 않는 플러그인 검증 작업입니다.'); return handlers[name](input); },
+    async route(name, input) { if (closed || !Object.hasOwn(handlers, name)) throw new Error('지원하지 않는 플러그인 검증 작업입니다.'); const result = await handlers[name](input); devWatchers.sync(); return result; },
     fromServer: message => manager.fromServer(message), submitFeedback: input => manager.submitFeedback(input), queryFeedbackStatus: input => manager.queryFeedbackStatus(input),
-    close() { closed = true; clearTimeout(rescanTimer); watcher.close(); for (const request of [...pending.values()]) request.finish(request.options.cancelId ?? 1); manager.close(); }
+    close() { closed = true; clearTimeout(rescanTimer); watcher.close(); devWatchers.close(); for (const request of [...pending.values()]) request.finish(request.options.cancelId ?? 1); manager.close(); }
   };
 }

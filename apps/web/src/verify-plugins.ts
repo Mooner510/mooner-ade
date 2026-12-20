@@ -39,7 +39,7 @@ export function installVerifyPlugins() {
     } catch { /* A server restart navigates this same tab; never retry a mutation. */ }
     finally { polling = false; }
   }
-  const names = ['state', 'setEnabled', 'setBuiltin', 'rescan', 'approve', 'revoke', 'restart', 'revertBuiltin', 'action', 'setMcp', 'refreshTools', 'openFolder', 'checkUpdates', 'installUpdate', 'setUpdateMode', 'connectGithub', 'disconnectGithub', 'signInGithub', 'cancelSignIn', 'probeGithub', 'selectGithubAccount', 'openTokenPage', 'signInHub', 'cancelHubSignIn', 'signOutHub', 'hubCatalog', 'hubInstall', 'console'];
+  const names = ['state', 'setEnabled', 'setBuiltin', 'rescan', 'approve', 'revoke', 'restart', 'revertBuiltin', 'action', 'setMcp', 'refreshTools', 'openFolder', 'checkUpdates', 'installUpdate', 'setUpdateMode', 'connectGithub', 'disconnectGithub', 'signInGithub', 'cancelSignIn', 'probeGithub', 'selectGithubAccount', 'openTokenPage', 'signInHub', 'cancelHubSignIn', 'signOutHub', 'hubCatalog', 'hubInstall', 'console', 'reloadDev'];
   const bridge = Object.fromEntries(names.map(name => [name, async (...args: unknown[]) => {
     const result = await call(name, ...args);
     if (typeof result.openUrl === 'string' && /^https:\/\/github\.com\//.test(result.openUrl)) window.open(result.openUrl, '_blank', 'noopener,noreferrer');
@@ -49,6 +49,12 @@ export function installVerifyPlugins() {
   bridge.onOpen = () => () => {};
   // Console events ride on the state poll; listening keeps the poll running like onState does.
   bridge.consoleEvents = listener => { const off = bridge.onState(() => {}); consoleListeners.add(listener); return () => { consoleListeners.delete(listener); off(); }; };
+  // No folder dialog in the browser: the path is typed, then the confirmation of the dev folder follows as for any approval.
+  bridge.addDev = async () => {
+    const folder = window.prompt('개발 중인 플러그인 폴더의 절대 경로');
+    if (!folder?.trim()) return bridge.state();
+    const result = await call('addDev', folder.trim()); void poll(); return result;
+  };
   bridge.installZip = () => Promise.reject(new Error('브라우저에서는 zip 선택 버튼을 사용하세요.'));
   bridge.pickZip = () => new Promise((resolve, reject) => {
     const input = document.createElement('input'); input.type = 'file'; input.accept = '.zip';

@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
-import { binCommands, createPluginManager, createPluginStore, pluginTerminal, probeMcpTools, readIcon, scanPlugins, treeHash, updateReview, validBadge, validManifest, validPluginState, validTools, validView } from '../apps/desktop/src/plugin-core.js';
+import { binCommands, createDevWatchers, createPluginManager, createPluginStore, pluginTerminal, probeMcpTools, readIcon, scanPlugins, treeHash, updateReview, validBadge, validManifest, validPluginState, validTools, validView } from '../apps/desktop/src/plugin-core.js';
 import { deniedMcpTools, setAgentMcpServers, terminalAgentCommand } from '../apps/local-server/src/terminal-sessions.js';
 
 const sealer = (available = true) => ({
@@ -294,6 +294,122 @@ test('nothing runs until plugins are on and the plugin is approved, and a change
   assert.equal(child.sent.at(-1).type, 'shutdown');
   assert.deepEqual(terminals.at(-1).plugins, []);
   assert.equal(hosts.length, 1);
+});
+
+test('a development folder is approved once and restarts on every edit without asking again', async t => {
+  const { root, dir, manager, hosts, asked, store } = setup(t, { answers: [0, 1, 0] });
+  const source = plugin(path.join(root, 'src'));
+  await assert.rejects(manager.approveDev(source), /먼저 플러그인/);
+  await manager.setEnabled(true);
+  // Refused: not absolute, missing, no plugin.json, inside the plugin folder.
+  await assert.rejects(manager.approveDev('relative/path'), /경로/);
+  await assert.rejects(manager.approveDev(path.join(root, 'nope')), /찾을 수 없습니다/);
+  fs.mkdirSync(path.join(root, 'empty'));
+  await assert.rejects(manager.approveDev(path.join(root, 'empty')), /plugin.json/);
+  plugin(dir, 'inside', manifest({ id: 'inside' }));
+  await assert.rejects(manager.approveDev(path.join(dir, 'inside')), /플러그인 폴더 안/);
+  fs.rmSync(path.join(dir, 'inside'), { recursive: true });
+  // Cancelled: nothing is saved.
+  const cancelled = await manager.approveDev(source); assert.equal(cancelled.plugins.length, 0);
+  assert.match(asked.at(-1).detail, /확인 없이 다시 실행/);
+  const before = asked.length;
+  const added = await manager.approveDev(source);
+  const real = fs.realpathSync(source);
+  assert.equal(asked.length, before + 1);
+  assert.deepEqual(added.plugins.map(entry => [entry.id, entry.dev, entry.devDir, entry.state, entry.update]), [['example', true, real, 'starting', null]]);
+  assert.equal(store.state.approved.example.dev, true);
+  assert.equal(store.state.approved.example.folder, `dev:${real}`);
+  assert.equal(hosts.length, 1);
+  assert.equal(hosts[0].options.dir, real);
+  hosts[0].child.emit('message', { type: 'ready' });
+
+  // An edit restarts it: the old host is shut down, a new one starts, and no dialog appears.
+  fs.writeFileSync(path.join(source, 'host.js'), '// edited');
+  const after = manager.rescan();
+  assert.equal(after.plugins[0].state, 'starting');
+  assert.equal(hosts[0].child.sent.at(-1).type, 'shutdown');
+  assert.equal(hosts.length, 2);
+  assert.equal(asked.length, before + 1);
+  // What a package manager fills is not part of it.
+  fs.mkdirSync(path.join(source, 'node_modules', 'x'), { recursive: true });
+  fs.writeFileSync(path.join(source, 'node_modules', 'x', 'index.js'), '// dep');
+  fs.symlinkSync(path.join(source, 'host.js'), path.join(source, 'node_modules', 'link.js'));
+  manager.rescan();
+  assert.equal(hosts.length, 2);
+  // Started again by hand (a change the watcher cannot see).
+  manager.reloadDev('example');
+  assert.equal(hosts.length, 3);
+  assert.throws(() => manager.reloadDev('other'), /개발 폴더/);
+
+  // Turned off: it stops and leaves the list.
+  const off = manager.revoke('example');
+  assert.equal(off.plugins.length, 0);
+  assert.equal(hosts[2].child.sent.at(-1).type, 'shutdown');
+  assert.equal(store.state.approved.example, undefined);
+});
+
+test('a development folder goes ahead of an installed copy and an install never replaces it', async t => {
+  const { root, dir, manager, hosts } = setup(t, { answers: [0, 0] });
+  plugin(dir);
+  const source = plugin(path.join(root, 'src'), 'example', manifest({ version: '2.0.0-dev' }));
+  await manager.setEnabled(true);
+  const added = await manager.approveDev(source);
+  const [dev, installed] = added.plugins;
+  assert.equal(dev.dev, true);
+  assert.equal(dev.version, '2.0.0-dev');
+  assert.equal(installed.state, 'invalid');
+  assert.match(installed.error, /같은 id/);
+  assert.equal(hosts.length, 1);
+  assert.equal(hosts[0].options.dir, fs.realpathSync(source));
+  // A plugin.json that now names another id is shown, not run.
+  fs.writeFileSync(path.join(source, 'plugin.json'), JSON.stringify(manifest({ id: 'renamed' })));
+  const renamed = manager.rescan().plugins.find(entry => entry.dev);
+  assert.equal(renamed.state, 'invalid');
+  assert.match(renamed.error, /다시 추가/);
+  assert.ok(fs.existsSync(source));
+});
+
+test('a built-in id cannot be taken by a development folder, and the watcher follows the list', async t => {
+  const { root, manager } = setup(t, { answers: [0, 0, 0] });
+  await manager.setEnabled(true);
+  const source = plugin(path.join(root, 'src'));
+  const watched = [], closed = [];
+  let listener = null;
+  const watchers = createDevWatchers({ manager, delayMs: 5, log: { warn() {} }, watch: (folder, fn) => { watched.push(folder); listener = fn; const watcher = { close: () => closed.push(folder), on() {} }; return watcher; } });
+  t.after(() => watchers.close());
+  watchers.sync();
+  assert.deepEqual(watched, []);
+  await manager.approveDev(source);
+  watchers.sync();
+  assert.deepEqual(watched, [fs.realpathSync(source)]);
+  // Noise is ignored; a real edit rescans after the delay.
+  let rescans = 0;
+  const original = manager.rescan;
+  manager.rescan = () => { rescans++; return original(); };
+  for (const file of ['node_modules/x/index.js', '.git/index', 'host.js.swp', 'host.js~', null]) listener('change', file);
+  await new Promise(resolve => setTimeout(resolve, 30));
+  assert.equal(rescans, 0);
+  listener('change', 'host.js');
+  listener('change', 'bin/cli.js');
+  await new Promise(resolve => setTimeout(resolve, 30));
+  assert.equal(rescans, 1);
+  manager.rescan = original;
+  manager.revoke('example');
+  watchers.sync();
+  assert.deepEqual(closed, [fs.realpathSync(source)]);
+});
+
+test('a development approval survives a reload of the store and a bad one is dropped', t => {
+  const real = path.resolve('/tmp/some-plugin');
+  const state = validPluginState({ version: 1, approved: {
+    good: { hash: 'a'.repeat(64), folder: `dev:${real}`, version: '1', approvedAt: 1, dev: true },
+    relative: { hash: 'a'.repeat(64), folder: 'dev:some/where', version: '1', approvedAt: 1, dev: true },
+    unmarked: { hash: 'a'.repeat(64), folder: `dev:${real}`, version: '1', approvedAt: 1 },
+    plain: { hash: 'a'.repeat(64), folder: 'plain', version: '1', approvedAt: 1, dev: true }
+  } });
+  assert.deepEqual(Object.keys(state.approved).sort(), ['good', 'plain']);
+  assert.equal(state.approved.good.dev, true);
+  assert.equal(state.approved.plain.dev, undefined);
 });
 
 test('a plugin can ask through a labelled dialog and answer actions', async t => {
