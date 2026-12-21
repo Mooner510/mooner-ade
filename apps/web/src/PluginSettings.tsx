@@ -612,7 +612,8 @@ function PluginRow({ plugin, busy, updated, onOpen, onUpdate, onSwitch }: { plug
     onKeyDown={event => { if (event.target === event.currentTarget && (event.key === 'Enter' || event.key === ' ')) { event.preventDefault(); onOpen(); } }}>
     <PluginMark plugin={plugin} />
     <span className="plugin-row-text">
-      <span className="plugin-row-name"><strong>{plugin.name}</strong>{plugin.version && <span className="plugin-version">v{plugin.version}</span>}
+      {/* <wbr>: a name ending in Latin ("오케스트레이터 V1") breaks before its version on a phone, not inside the name. */}
+      <span className="plugin-row-name"><strong>{plugin.name}</strong><wbr />{plugin.version && <span className="plugin-version">v{plugin.version}</span>}
         {plugin.apiVersion != null && <span className="plugin-tag">API v{plugin.apiVersion}</span>}
         {plugin.apiStatus === 'deprecated' && <span className="plugin-tag" data-tone="warn">{apiStatusLabel(plugin.apiStatus)}</span>}
         {plugin.dev && <span className="plugin-tag" data-tone="info">개발 중</span>}

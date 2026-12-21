@@ -8,6 +8,7 @@ import { closeAll, PopupMenu, type MenuEntry } from '../GitMenu';
 import { Icon, IconButton, type IconName } from '../Icon';
 import type { PaletteEntry } from '../palette';
 import { toast } from '../toast';
+import { useOrchOn } from '../orchestration/store';
 import { RunControl, schedReport, useNow } from './RunControl';
 import { statusChip } from './SchedulerView';
 import {
@@ -241,6 +242,8 @@ const PLACE_HINT: Record<Where, string> = {
 };
 // `project`: the workflow belongs to a project and shows only there.
 export function Placements({ target, project, state }: { target: string; project?: boolean; state: SchedState }) {
+  // With the PC's Orchestrator V1 off there is no orchestration screen to name (docs/ORCHESTRATOR.md "V1 동결").
+  const orchOn = useOrchOn();
   if (!schedEditable) return null;
   const mine = (state.placements ?? []).filter(item => item.ref === target);
   const toggle = (where: Where) => {
@@ -263,7 +266,7 @@ export function Placements({ target, project, state }: { target: string; project
         {on && <Icon name="check" size={12} />}{WHERE_LABEL[where]}{where === 'widget' && widgets > 1 ? ` ${widgets}` : ''}
       </button>;
     })}</div>
-    {PLACES.filter(where => mine.some(item => item.where === where)).map(where => <p key={where} className="sched-empty sched-place-note"><Icon name="check" size={12} />{WHERE_LABEL[where]}: {PLACE_HINT[where]}</p>)}
+    {PLACES.filter(where => mine.some(item => item.where === where)).map(where => <p key={where} className="sched-empty sched-place-note"><Icon name="check" size={12} />{WHERE_LABEL[where]}: {where === 'widget' && !orchOn ? 'ADE 화면 위에 떠 있는 작은 창' : PLACE_HINT[where]}</p>)}
     {widgets > 0 && <p className="sched-empty">위젯의 X는 숨기기만 하고, 상태 바의 눈 버튼으로 다시 띄웁니다.</p>}
     {project && <p className="sched-empty">이 프로젝트가 열려 있을 때만 보입니다.</p>}
   </section>;
