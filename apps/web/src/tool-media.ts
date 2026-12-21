@@ -12,7 +12,8 @@ const DATA_URL = /^data:((?:image|video)\/[\w.+-]+);base64,([A-Za-z0-9+/=\s]+)$/
 const BASE64 = /^[A-Za-z0-9+/=\s]+$/;
 const EXT = 'png|jpe?g|gif|webp|avif|mp4|webm';
 const LINK = new RegExp(`https://[^\\s"'<>()\\[\\]\`]+?\\.(?:${EXT})(?=[?#\\s"'<>()\\[\\]\`,]|$)(?:\\?[^\\s"'<>()\\[\\]\`]*)?`, 'gi');
-const MEDIA_PATH = new RegExp(`^[^\\s"'<>|]+\\.(?:${EXT})$`, 'i');
+// A whole output that is one path; it may hold spaces (the chat's media folder is under "Application Support" on macOS).
+const MEDIA_PATH = new RegExp(`^[^\\n"'<>|]+\\.(?:${EXT})$`, 'i');
 
 // Which media a tool name makes, or null for any other tool.
 export function toolMediaKind(name: string): 'image' | 'video' | null {

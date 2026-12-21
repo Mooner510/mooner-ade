@@ -12,7 +12,7 @@ import { createAcpModelCache, acpSurface } from '../apps/local-server/src/acp-mo
 import { createApiSpend } from '../apps/local-server/src/api-spend.js';
 import { CODEX_KEY_ENV } from '../apps/local-server/src/agent-accounts.js';
 import { listCommands } from '../apps/local-server/src/slash-commands.js';
-import { chatCapabilities, codexPermissions, createChatProtocol, sandboxOf, elicitationContent, elicitationQuestions } from '../apps/local-server/src/chat-rpc.js';
+import { chatCapabilities, codexPermissions, createChatProtocol, keepGeneratedImage, sandboxOf, elicitationContent, elicitationQuestions } from '../apps/local-server/src/chat-rpc.js';
 import { chatLaunchFiles } from '../apps/local-server/src/chat-launch-files.js';
 import { agentsOf, contextGauge, contextReported, fromReplay, pendingAsyncQuestions } from '../apps/web/src/chat-model.ts';
 
@@ -1892,6 +1892,26 @@ test('Codex elicitation forms become question cards and approval-tagged ones sta
   assert.equal(sent.find(message => message.id === 'e1').error.code, -32601);
   assert.deepEqual(elicitationQuestions({ message: '하나만' }), [{ id: 'answer', prompt: '하나만', allowOther: true }]);
   assert.deepEqual(elicitationContent({ requestedSchema: { properties: { n: { type: 'integer' } } } }, { n: ['3'] }), { n: 3 });
+});
+
+test('Codex image generation is kept as a file in the chat media folder, not as base64 in the log', async t => {
+  const mediaDir = await mkdtemp(path.join(os.tmpdir(), 'ade-chat-image-'));
+  t.after(() => rm(mediaDir, { recursive: true, force: true }));
+  const png = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(64, 1)]);
+  const events = [];
+  const protocol = createChatProtocol('codex', { write: async () => {}, emit: event => events.push(event), mediaDir });
+  protocol.handle({ method: 'item/started', params: { item: { id: 'ig_1', type: 'imageGeneration', status: 'inProgress', revisedPrompt: null, result: '' } } });
+  assert.deepEqual(events.find(event => event.kind === 'delta'), { kind: 'delta', phase: 'tool', messageId: 'ig_1', index: 0, id: 'ig_1', name: 'imageGeneration', input: {} });
+  protocol.handle({ method: 'item/completed', params: { item: { id: 'ig_1', type: 'imageGeneration', status: 'completed', revisedPrompt: '고양이', result: png.toString('base64') } } });
+  const use = events.find(event => event.kind === 'message').blocks[0], done = events.find(event => event.kind === 'tool_result');
+  assert.deepEqual(use.input, { prompt: '고양이' });
+  assert.equal(done.content, path.join(mediaDir, 'ig_1.png'));
+  assert.deepEqual(await readFile(done.content), png);
+  protocol.handle({ method: 'item/completed', params: { item: { id: 'ig_2', type: 'imageGeneration', status: 'failed', failure: { type: 'usageLimitExceeded', limitId: 'x' } } } });
+  assert.equal(events.filter(event => event.kind === 'tool_result')[1].isError, true);
+  assert.equal(keepGeneratedImage({ id: '../x', result: png.toString('base64') }, mediaDir), null, 'an id is never a path');
+  assert.equal(keepGeneratedImage({ id: 'ig_3', result: Buffer.from('not a picture').toString('base64') }, mediaDir), null);
+  protocol.dispose();
 });
 
 test('Codex compaction reports token counts only when the item has them', () => {
