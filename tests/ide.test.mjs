@@ -173,8 +173,8 @@ test('a new chat is told how to write file paths, the UI blocks only when enable
   assert.ok(!chatPrompt(false, false, 'codex', false, false, true).includes('# Working next to other chats'), 'only Claude has EnterWorktree');
   assert.equal(chatPrompt(false, false, 'cursor', false, false, true), undefined);
   assert.ok(!WORKTREE_PROMPT.includes('`'), 'plain text: it travels in a file and a JSON field');
-  for (const word of ['[[file:src/app.ts]]', ':42', 'relative to the project', 'folder', 'outside the project', '[[file:../', 'only when the user asks']) assert.ok(FILE_PROMPT.includes(word), word);
-  assert.ok(!/outside the project stays in backticks/.test(FILE_PROMPT), 'a path outside the project is a chip too');
+  for (const word of ['[[file:/Users/me/app/src/app.ts]]', ':42', 'absolute path', 'Never write a relative path', 'folder', 'only when the user asks']) assert.ok(FILE_PROMPT.includes(word), word);
+  assert.ok(!/relative to the project|\[\[file:\.\.\//.test(FILE_PROMPT), 'no relative path is taught');
   assert.ok(FILE_PROMPT.length < 1200, `cached, but every word competes for attention: ${FILE_PROMPT.length} chars`);
 });
 

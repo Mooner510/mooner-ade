@@ -296,7 +296,7 @@ export const RESULT_GUIDE = [
   '- 마지막에 sched_issue_result를 한 번 부르세요: summary(지금 사용자가 할 일을 한 문장), todo(사용자가 할 일, 최대 3개), done(AI가 한 일), blanks(빈칸마다 question, 고를 수 있으면 options, 제안 suggest와 이유 why), actions(지금 누를 버튼: open은 열 주소, ask는 AI에게 이어서 시킬 말, status는 옮길 상태).',
   '- 같은 대화로 이어 받은 요청("다시 써 줘" 같은 것)으로 초안이나 상황이 바뀌면 sched_issue_result를 다시 불러 결과를 지금 상태로 바꾸세요. 사용자가 정했거나 초안에 이미 넣은 빈칸은 blanks에서 뺍니다.',
   '- blanks의 options에는 고를 값만 넣습니다("직접 입력" 같은 선택지는 넣지 마세요. 입력칸은 화면에 따로 있습니다).',
-  '- 만든 파일(zip, HTML, 문서, 이미지)은 답에 `ADE_ARTIFACT: <경로>` 줄로 적고(만든 파일이 없으면 이 줄을 쓰지 않습니다), 예전에 만든 관련 파일이나 작업 폴더는 sched_issue_attach로 이슈에 연결하세요.',
+  '- 만든 파일(zip, HTML, 문서, 이미지)은 답에 `ADE_ARTIFACT: <절대 경로>` 줄로 적고(만든 파일이 없으면 이 줄을 쓰지 않습니다), 예전에 만든 관련 파일이나 작업 폴더는 sched_issue_attach로 이슈에 연결하세요.',
   '- sched_issue_note는 짧은 경위 한두 줄에만 씁니다. 긴 분석을 노트에 늘어놓지 마세요.'
 ].join('\n');
 
