@@ -1,5 +1,5 @@
 import { AppKeysContext, appKey, appKeysOf, keyBelongsToField, keyPlace, matches, showAppKey } from './shortcuts';
-import { QuickInput, type QuickItem, type QuickRequest } from './QuickInput';
+import { QuickInput, fuzzy, type QuickItem, type QuickRequest, type QuickSource } from './QuickInput';
 import { agentOrder, dispatchProjects, noteDispatchAgent, onTaskNews, orphanRoots, pickDetail, queueBackgroundChat, queuedTasks, readDispatchAgent, setQueuedTasks, tellTaskNews, type AgentPick, type QueuedTask } from './task-dispatch';
 import { TaskRow, useQueuedTasks } from './TaskRows';
 import { modelChoices, type AgentModels } from './ModelSelect';
@@ -773,7 +773,7 @@ function Shell() {
   // The server opens the project (it joins the sidebar here without being selected), opens a chat in it and sends the text; `task/changed` adds the tab.
   const hiddenAgents = useHiddenAgents(settings.agentsOff);
   const hiddenRef = useRef(hiddenAgents); hiddenRef.current = hiddenAgents;
-  const quick = (request: { kind: 'pick'; title: string; items: QuickItem[] } | { kind: 'input'; title: string; initial?: string }) =>
+  const quick = (request: { kind: 'pick'; title: string; items: QuickItem[]; source?: QuickSource } | { kind: 'input'; title: string; initial?: string }) =>
     new Promise<string | null>(resolve => setWelcomeQuick(previous => { previous?.request.resolve(null); return { key: (previous?.key ?? 0) + 1, request: { ...request, resolve } }; }));
   async function sendTask() {
     const recentNow = await api<Recent[]>('recent').then(list => { setRecent(list); return list; }, () => recentRef.current);
@@ -789,15 +789,25 @@ function Shell() {
     // Another model than the last pick: the agents' model lists, asked of a project open here (the target if it is open).
     const listFrom = entriesRef.current.find(entry => entry.root === project.root)?.id ?? entriesRef.current.find(entry => entry.id)?.id;
     const chosen = await quick({ kind: 'pick', title: 'AI 에이전트', items: [
-      ...agents.map((agent): QuickItem => ({ id: agent, label: agentNames[agent], icon: agent, detail: pickDetail(picks[agent], value => displayModel(value, agent), effortLabel) })),
-      ...(listFrom ? [{ id: 'models', label: '모델 고르기…', icon: 'tune' as const, divider: true }] : [])
+      // A line under the agents sets "모델 고르기…" apart (`divider` draws it below its row).
+      ...agents.map((agent, index): QuickItem => ({ id: agent, label: agentNames[agent], icon: agent, detail: pickDetail(picks[agent], value => displayModel(value, agent), effortLabel), ...(listFrom && index === agents.length - 1 && { divider: true }) })),
+      ...(listFrom ? [{ id: 'models', label: '모델 고르기…', icon: 'tune' as const }] : [])
     ] });
     if (!chosen) return;
     let agent = agents.find(item => item === chosen), model: string | undefined;
     if (chosen === 'models' && listFrom) {
-      const lists = await Promise.all(agents.map(item => api<AgentModels>('chat/models', { projectId: listFrom, agent: item }).catch(() => null)));
-      const items = agents.flatMap((item, index) => modelChoices(item, lists[index]).map((option, at): QuickItem => ({ id: `${item}\t${option.value}`, label: option.label, icon: item, detail: agentNames[item], ...(at === 0 && index > 0 && { divider: true }) })));
-      const value = await quick({ kind: 'pick', title: '모델', items });
+      // The list opens at once and each agent's models join it as that agent answers (one that is not installed can take half a minute to fail).
+      let items: QuickItem[] = [], pending = agents.length; const lists: (AgentModels | null)[] = agents.map(() => null), heard = new Set<() => void>();
+      agents.forEach((item, index) => void api<AgentModels>('chat/models', { projectId: listFrom, agent: item }).catch(() => null).then(list => {
+        lists[index] = list; pending -= 1;
+        const groups = agents.map((name, at) => modelChoices(name, lists[at]).map((option): QuickItem => ({ id: `${name}\t${option.value}`, label: option.label, icon: name, detail: agentNames[name] }))).filter(group => group.length);
+        items = groups.flatMap((group, at) => group.map((entry, row) => row === group.length - 1 && at < groups.length - 1 ? { ...entry, divider: true } : entry));
+        for (const listener of heard) listener();
+      }));
+      const value = await quick({ kind: 'pick', title: '모델', items: [], source: {
+        filter: typed => { const query = typed.trim(); return !query ? items : items.map(item => ({ item, score: fuzzy(query, item.label) })).filter(entry => entry.score >= 0).sort((x, y) => y.score - x.score).map(entry => entry.item); },
+        subscribe: listener => { heard.add(listener); listener(); return () => { heard.delete(listener); }; },
+        empty: typed => pending ? '모델을 불러오는 중…' : typed.trim() ? '일치하는 항목이 없습니다.' : '사용할 수 있는 모델이 없습니다.' } });
       if (!value) return;
       const [name, id] = value.split('\t');
       agent = agents.find(item => item === name); model = id;
@@ -843,12 +853,18 @@ function Shell() {
       }, cause => report(new Error(`${basename(root)}: ${errorText(cause)}`)));
     }
   }, [tasks, booted, report]);
-  const editTask = async (task: QueuedTask) => {
-    const value = await quick({ kind: 'input', title: task.state === 'failed' ? `시작하지 못했습니다\n${task.reason ?? ''}` : '시작하지 않은 작업', initial: task.text });
-    if (value && value !== task.text) await api('task/edit', { id: task.id, text: value }).catch(report);
-  };
-  const startQueued = (task: QueuedTask) => void api<{ state: string; reason?: string }>('task/start', { id: task.id }).then(result => { if (result.state === 'failed') report(new Error(result.reason ?? '시작하지 못했습니다.')); }, report);
+  // A waiting row's menu: the same choice list the palette uses, under the whole text (the row shows its first line). A failed task says why instead.
   const cancelQueued = (task: QueuedTask) => void api('task/cancel', { id: task.id }).catch(report);
+  const openQueued = async (task: QueuedTask) => {
+    const choice = await quick({ kind: 'pick', title: task.state === 'failed' ? `시작하지 못했습니다\n${task.reason ?? ''}` : task.text, items: [
+      { id: 'start', label: '지금 시작', icon: 'play' }, { id: 'edit', label: '내용 고치기…', icon: 'edit' }, { id: 'cancel', label: '취소', icon: 'x' }] });
+    if (choice === 'start') void api<{ state: string; reason?: string }>('task/start', { id: task.id }).then(result => { if (result.state === 'failed') report(new Error(result.reason ?? '시작하지 못했습니다.')); }, report);
+    else if (choice === 'cancel') cancelQueued(task);
+    else if (choice === 'edit') {
+      const value = await quick({ kind: 'input', title: '내용 고치기', initial: task.text });
+      if (value && value !== task.text) await api('task/edit', { id: task.id, text: value }).catch(report);
+    }
+  };
   const actions = useRef({ select: (_index: number) => {}, cycle: (_step: number) => {}, close: () => {}, add: () => {}, toggle: () => {}, settings: () => {}, tutorial: () => {}, sendTask: () => {} });
   actions.current = {
     select: index => { const entry = entriesRef.current[index === 8 ? entriesRef.current.length - 1 : index]; if (entry) setActiveRoot(entry.root); },
@@ -1265,8 +1281,8 @@ function Shell() {
                 onDrop={event => { event.preventDefault(); event.stopPropagation(); owner()?.movePane(drag.id, drag.pane!, undefined, 'after'); haptic('generic'); endTabDrag(); }}>
                 <Icon name="plus" size={13} />여기에 놓으면 새 탭으로 분리
               </li>}
-              {tasks.filter(task => task.root === entry.root).map(task => <TaskRow key={task.id} task={task} tree={treeItem(`w:${task.id}`, 2)} onEdit={() => void editTask(task)} onStart={() => startQueued(task)} onCancel={() => cancelQueued(task)} />)}
-              {item.loaded && !item.tabs.length && <li className="folder-empty">탭 없음 — <button onClick={() => owner()?.newTab()}>새 터미널</button></li>}
+              {tasks.filter(task => task.root === entry.root).map(task => <TaskRow key={task.id} task={task} tree={treeItem(`w:${task.id}`, 2)} onOpen={() => void openQueued(task)} onCancel={() => cancelQueued(task)} />)}
+              {item.loaded && !item.tabs.length && !tasks.some(task => task.root === entry.root) && <li className="folder-empty">탭 없음 — <button onClick={() => owner()?.newTab()}>새 터미널</button></li>}
               {drag?.root === entry.root && dropAt && dropAt.mode !== 'merge' && <li className="tab-drop-line" role="presentation" aria-hidden="true" style={{ top: dropAt.y }} />}
             </ul>}
           </section>;

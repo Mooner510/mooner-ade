@@ -533,10 +533,19 @@ export const Workspace = memo(forwardRef<WorkspaceHandle, WorkspaceProps>(functi
     onChatOpened?.(requestedChat);
   }, [active, project, restoring, requestedChat, onChatOpened]);
   // A chat 새 작업 보내기 started in this project (task-dispatch.ts): a tab in the background, shown or not, like a chat a plugin opened with `background`.
-  const loaded = Boolean(project) && !restoring;
+  const loaded = Boolean(project) && !restoring, activeRef = useRef(active); activeRef.current = active;
   useEffect(() => {
     if (!loaded) return;
-    const add = () => { for (const chat of takeBackgroundChats(root)) if (!tabOf(chat.id)) void takeOver(undefined, { ...chatLeaf(chat.cwd, chat.agent), id: chat.id }, true); };
+    const add = () => {
+      for (const chat of takeBackgroundChats(root)) {
+        if (tabOf(chat.id)) continue;
+        const leaf = { ...chatLeaf(chat.cwd, chat.agent), id: chat.id }, tabs = refs.paneTabs.current, only = tabs.length === 1 ? tabs[0] : null;
+        // A project opened just for this task has only the empty 새 탭 a fresh project starts with: the chat takes its place instead of sitting under it
+        // (not while the user is looking at this project).
+        if (!activeRef.current && only && (!only.pane || isLeaf(only.pane) && only.pane.kind === 'launcher')) { commitTabs([{ ...only, pane: leaf }]); continue; }
+        void takeOver(undefined, leaf, true);
+      }
+    };
     add();
     return onBackgroundChat(add);
   }, [loaded, root]);

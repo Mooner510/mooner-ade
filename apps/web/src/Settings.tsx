@@ -1138,7 +1138,7 @@ export function SettingsModal({ settings, onChange, onClose, initialSection, ini
               <Dropdown label="새 채팅 Effort" className={`chat-effort effort-${effortLevel(settings.chatDefaultEffort) || 'medium'}`} value={settings.chatDefaultEffort} options={[{ value: 'auto', label: 'CLI 설정 따름' }, ...['low', 'medium', 'high', 'xhigh', 'max'].map(value => ({ value, label: effortLabel(value), ...effortStyle[effortLevel(value)] }))]} onChange={value => set('chatDefaultEffort', value as Settings['chatDefaultEffort'])} /></Row>
           </Group>
           {!isRemote && <Group title="새 작업 보내기">
-            <Row title="동시에 일하는 채팅 수" hint="새 작업 보내기로 보낸 작업은 모든 프로젝트에서 일하는 채팅이 이 수 이상이면 대기했다가 자리가 나면 오래된 것부터 시작합니다. 0이면 기다리지 않습니다. (0–16)">{number('chatConcurrency', 0, 16)}</Row>
+            <Row title="동시에 일하는 채팅 수" hint="모든 프로젝트에서 일하는 채팅이 이 수 이상이면 새 작업 보내기로 보낸 작업은 기다렸다가 시작합니다. 0이면 기다리지 않습니다. (0–16)">{number('chatConcurrency', 0, 16)}</Row>
           </Group>}
           <Group title="권한 모드 목록">
             <p className="setting-note">각 Provider의 ‘모드 간소화’를 끈 경우에 입력창의 권한 모드 목록에 보일 모드를 고릅니다(간소화가 켜져 있으면 자동, 계획, Bypass만 보입니다). 계획, 자동, Bypass는 항상 보입니다. 지금 쓰는 모드는 숨겨도 그 채팅에서는 계속 보입니다. Grok Build는 에이전트, 질문, 계획만 있습니다.</p>

@@ -616,7 +616,9 @@ summary { cursor: pointer; }
 .quick li.selected { background: var(--selected); }
 .quick li.divider { margin-bottom: 7px; position: relative; }
 .quick li.divider::after { content: ""; position: absolute; left: 4px; right: 4px; bottom: -4px; border-bottom: 1px solid var(--border); }
-.quick li small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* A name with its path beside it (projects, files): the name keeps its width and the path takes what is left, so a narrow window cuts the path, not the name into lines. */
+.quick li > span:has(+ small) { flex: none; max-width: 70%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.quick li small { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .quick li kbd { margin-left: auto; }
 .quick li.none { color: var(--muted); cursor: default; }
 
@@ -728,12 +730,6 @@ body.resizing .shell { transition: none; }
 .folder-tab > .question-alert, .group-pane > .question-alert { margin-left: auto; margin-right: 2px; }
 .folder-tab > .attn-dot + .ptab-close, .group-pane > .attn-dot + .ptab-close { margin-left: -9px; }
 .folder-tab > .question-alert + .ptab-close, .group-pane > .question-alert + .ptab-close { margin-left: -6px; }
-/* A task that waits to start (TaskRows.tsx): muted like a tab not yet open; its state word gives way to the start and cancel buttons on hover. */
-.task-row > .folder-tab-label { color: var(--muted); }
-.task-row > .task-state { margin-left: auto; padding-right: 4px; font-size: 11px; color: var(--muted); }
-.task-row[data-task-state="failed"] > .task-state, .task-row[data-task-state="failed"] .mark-chat { color: var(--error); }
-.task-row:not([data-task-state="starting"]):is(:hover, :focus-within) > .task-state { display: none; }
-.task-row > .ptab-close + .ptab-close { margin-left: 0; }
 /* Sidebar: only on tabs you are not looking at, pushed right; whatever follows it (alert, dot, close) sits right after it. */
 .folder-tab > .cache-timer, .group-pane > .cache-timer { margin-left: auto; height: 18px; --pad: 4px; }
 .folder-tab > .cache-timer ~ *, .group-pane > .cache-timer ~ * { margin-left: 0; }
