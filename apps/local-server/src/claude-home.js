@@ -121,9 +121,11 @@ export async function removeClaudeHome(home) {
 }
 
 // Who is signed in in this home, from its `.claude.json` (no token): the account id, e-mail and plan.
-export async function readClaudeHomeIdentity(home) {
+export const readClaudeHomeIdentity = home => readClaudeStateIdentity(path.join(home, '.claude.json'));
+// The same from a `.claude.json` anywhere (the default folder keeps its own at ~/.claude.json, outside it).
+export async function readClaudeStateIdentity(file) {
   let data;
-  try { data = JSON.parse(await fs.readFile(path.join(home, '.claude.json'), 'utf8')); } catch { return null; }
+  try { data = JSON.parse(await fs.readFile(file, 'utf8')); } catch { return null; }
   const account = data?.oauthAccount;
   if (!account || typeof account !== 'object') return null;
   const text = value => typeof value === 'string' ? value : '';
