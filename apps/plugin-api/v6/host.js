@@ -46,14 +46,34 @@ function validScheduler(value) {
   return out;
 }
 
-// What a plugin's process may send besides v5's: `{ type: 'page', data }` for its open pages.
+const COMMAND_ID = /^[a-z][a-z0-9-]{0,31}$/, MAX_COMMANDS = 20; // an action id (v1 actionValues)
+// What a plugin's process may send besides v5's:
+// - `{ type: 'page', data }` for its open pages;
+// - `{ type: 'commands', commands: [{ id, label }] }`: its entries in the command palette (replacing the last list); one picked comes back as
+//   `{ type: 'action', id, action: <command id> }`, answered with `action-result` as a view's button is;
+// - `notify` with `push: true`: the notice reaches the person's phone too (through the remote-access plugin, its quiet hours apply).
 export function onMessage(host, message, context) {
-  if (message?.type !== 'page') return v5.onMessage(host, message, context);
-  if (!host.item.manifest.ui?.page) return;
-  context.relayPage?.(host, message.data);
+  if (message?.type === 'page') {
+    if (host.item.manifest.ui?.page) context.relayPage?.(host, message.data);
+    return;
+  }
+  if (message?.type === 'commands') {
+    const list = Array.isArray(message.commands) ? message.commands : [];
+    host.palette = list.filter(item => item && COMMAND_ID.test(String(item.id ?? '')) && typeof item.label === 'string' && item.label.trim() && !UNSAFE_TEXT.test(item.label)).slice(0, MAX_COMMANDS)
+      .map(item => ({ id: item.id, label: plainText(item.label).trim().slice(0, 60) }));
+    context.changed?.();
+    return;
+  }
+  const notices = host.notices?.length ?? 0;
+  v5.onMessage(host, message, context);
+  // Only a notice v1 let through (its limit per minute) goes to the phone.
+  if (message?.type === 'notify' && message.push === true && (host.notices?.length ?? 0) > notices) {
+    const title = plainText(String(message.title ?? '')).slice(0, 100), body = plainText(String(message.body ?? '')).slice(0, 300);
+    context.pushNotice?.(host, { title: `${host.item.manifest.name}${title ? `: ${title}` : ''}`, body, ...(message.level === 'attention' && { level: 'attention' }) });
+  }
 }
 
 export function encode(message, context = {}) {
   const out = v5.encode(message, context);
-  return out.type === 'init' ? { ...out, features: [...out.features, 'ui.page', 'scheduler.data'] } : out;
+  return out.type === 'init' ? { ...out, features: [...out.features, 'ui.page', 'scheduler.data', 'palette', 'notify.push'] } : out;
 }

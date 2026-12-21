@@ -380,7 +380,7 @@ export function validPluginState(value) {
   for (const [id, entry] of Object.entries(mcp)) {
     if (!ID.test(id) || !entry || typeof entry !== 'object') continue;
     const disabled = [...new Set(Array.isArray(entry.disabled) ? entry.disabled.filter(name => typeof name === 'string' && TOOL_NAME.test(name)) : [])].slice(0, 200);
-    if (entry.off === true || disabled.length) state.mcp[id] = { off: entry.off === true, disabled };
+    if (entry.off === true || disabled.length || entry.autoApprove === true) state.mcp[id] = { off: entry.off === true, disabled, ...(entry.autoApprove === true && { autoApprove: true }) };
   }
   const hasGlobalMode = UPDATE_MODES.includes(value.updateMode);
   if (hasGlobalMode) state.updateMode = value.updateMode;
@@ -725,6 +725,8 @@ export function createPluginManager({ dir, builtinDir = null, dataRoot, stagingR
           orchestration: item.manifest?.ui?.orchestration && eligible(item) ? { name: item.manifest.ui.orchestration.name } : null,
           // The page it adds to the scheduler (API v6), offered while it is approved and on.
           page: item.manifest?.ui?.page && eligible(item) ? { name: item.manifest.ui.page.name } : null,
+          // The commands it puts in the command palette while it runs (API v6 `commands`); one picked comes back to it as an `action`.
+          palette: host?.status === 'running' ? host.palette ?? [] : [],
           update: identity && !item.builtin && !item.dev ? updateView(item) : null,
           // A built-in that runs from a downloaded copy, or has one waiting for the next start (builtin-updates.js).
           ...(item.builtin && builtinUpdates && identity && { builtinUpdate: { ...builtinUpdates.view(identity.id), from: item.updatedFrom ?? null } })
@@ -735,7 +737,7 @@ export function createPluginManager({ dir, builtinDir = null, dataRoot, stagingR
   function toolsView(id, host) {
     const prefs = mcpPrefs(id), found = tools.get(id);
     return {
-      enabled: !prefs.off,
+      enabled: !prefs.off, autoApprove: prefs.autoApprove === true,
       // The plugin hands its server to new terminals and chats now (one that is not set up yet may hold it back).
       offered: host?.status === 'running' && Boolean(host.terminal?.mcp),
       status: found?.status ?? 'idle', error: found?.error ?? null, checkedAt: found?.at ?? null,
@@ -799,7 +801,8 @@ export function createPluginManager({ dir, builtinDir = null, dataRoot, stagingR
     if (!terminal.mcp) return terminal;
     const prefs = mcpPrefs(terminal.id);
     if (prefs.off) return { ...terminal, mcp: null };
-    return prefs.disabled.length ? { ...terminal, mcp: { ...terminal.mcp, disabledTools: [...prefs.disabled] } } : terminal;
+    const mcp = { ...terminal.mcp, ...(prefs.disabled.length && { disabledTools: [...prefs.disabled] }), ...(prefs.autoApprove === true && { autoApprove: true }) };
+    return { ...terminal, mcp };
   }
   function emitTerminal() {
     const running = [...hosts.values()].filter(host => host.status === 'running');
@@ -909,7 +912,7 @@ export function createPluginManager({ dir, builtinDir = null, dataRoot, stagingR
   // Output of a command run from a console tab: straight to the window, never through snapshot(), and to the remote devices that have one open.
   const emitConsole = (host, event) => { const full = { plugin: host.id, ...event }; onConsole(full); toRemoteConsole(full); };
   const hostContext = { ask, changed, dataRoot, discoverTools, emitConsole, emitFeedback, emitTerminal, log, notify,
-    relayWorkspace, relayPage, sendHost, store, terminalNode, writeStorageFile };
+    relayWorkspace, relayPage, pushNotice, sendHost, store, terminalNode, writeStorageFile };
 
   function onHostMessage(host, message) {
     if (hosts.get(host.id) !== host || !message || typeof message.type !== 'string') return;
@@ -1230,6 +1233,9 @@ export function createPluginManager({ dir, builtinDir = null, dataRoot, stagingR
     if (size > host.contract.host.MAX_PAGE_MESSAGE) { log.warn(`[plugin ${host.id}] 화면에 보낼 메시지가 너무 큽니다.`); return; }
     toServer({ type: 'plugin/page', plugin: host.id, data: data ?? null });
   }
+  // A notice the plugin wants on the person's phone too (API v6 `notify { push: true }`): the server hands it to the remote-access plugin,
+  // as it does the scheduler's notices (its quiet hours apply).
+  function pushNotice(host, notice) { toServer({ type: 'plugin/push', plugin: host.id, ...notice }); }
   // What a page sent with ade.send(data): to its plugin's process, if it runs.
   function pageMessage(message) {
     const host = hosts.get(message.plugin);
@@ -1376,17 +1382,20 @@ export function createPluginManager({ dir, builtinDir = null, dataRoot, stagingR
   }
   // Turns a plugin's whole MCP server (no `tool`) or one of its tools on or off for agents started from now on. Turning off
   // needs no dialog, and turning back on gives no more than the plugin's approval already did.
-  function setMcp(id, { tool, enabled } = {}) {
+  // `autoApprove`: the person lets the agents use this plugin's tools without asking each time (only they can turn it on, in settings).
+  function setMcp(id, { tool, enabled, autoApprove } = {}) {
     const item = list.find(entry => entry.manifest?.id === id);
     if (!item?.manifest?.mcp) throw fail('MCP 도구를 주는 플러그인이 아닙니다.', 'NOT_FOUND');
     if (tool !== undefined && !TOOL_NAME.test(String(tool))) throw fail('잘못된 도구 이름입니다.');
     const on = enabled === true;
     store.update(state => {
       const current = state.mcp?.[id] ?? { off: false, disabled: [] };
-      const next = tool === undefined ? { ...current, off: !on }
+      const next = autoApprove !== undefined ? { ...current, ...(autoApprove === true ? { autoApprove: true } : { autoApprove: undefined }) }
+        : tool === undefined ? { ...current, off: !on }
         : { ...current, disabled: on ? current.disabled.filter(name => name !== tool) : [...new Set([...current.disabled, String(tool)])] };
+      if (!next.autoApprove) delete next.autoApprove;
       const mcp = { ...state.mcp };
-      if (next.off || next.disabled.length) mcp[id] = next; else delete mcp[id];
+      if (next.off || next.disabled.length || next.autoApprove) mcp[id] = next; else delete mcp[id];
       return { ...state, mcp };
     });
     emitTerminal();

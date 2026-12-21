@@ -299,7 +299,15 @@ test('v6 adds a page and the scheduler data a plugin declares: ui.page, schedule
     assert.throws(() => v6.host.validManifest(bad, id), undefined, JSON.stringify(bad));
   // v5 never had a page.
   assert.throws(() => v5.host.validManifest({ ui: { page } }, { ...id, apiVersion: 5 }));
-  assert.deepEqual(v6.host.encode({ type: 'init' }, { apiVersions: [1, 2, 3, 4, 5, 6] }).features.slice(-3), ['ui.orchestration', 'ui.page', 'scheduler.data']);
+  assert.deepEqual(v6.host.encode({ type: 'init' }, { apiVersions: [1, 2, 3, 4, 5, 6] }).features.slice(-5), ['ui.orchestration', 'ui.page', 'scheduler.data', 'palette', 'notify.push']);
+  // Palette commands: action ids and plain labels, at most 20; a notice with push goes to the phone only when v1 let it through.
+  const commandHost = { item: { manifest: { name: '내 일감' } }, notices: [] }, pushed = [];
+  v6.host.onMessage(commandHost, { type: 'commands', commands: [{ id: 'collect', label: '할 일 모으기' }, { id: 'Bad Id', label: 'x' }, { id: 'ok', label: '' }, ...Array.from({ length: 30 }, (_, i) => ({ id: `c${i}`, label: `명령 ${i}` }))] }, { changed() {} });
+  assert.deepEqual([commandHost.palette[0], commandHost.palette.length], [{ id: 'collect', label: '할 일 모으기' }, 20]);
+  const context = { notify() {}, pushNotice: (_, notice) => pushed.push(notice) };
+  v6.host.onMessage(commandHost, { type: 'notify', title: '초안 3개', body: '확인할 차례입니다', push: true, level: 'attention' }, context);
+  v6.host.onMessage(commandHost, { type: 'notify', title: '조용히' }, context);
+  assert.deepEqual(pushed, [{ title: '내 일감: 초안 3개', body: '확인할 차례입니다', level: 'attention' }]);
   // Requests: the data ones keep their fields and never a plugin's own `confirm`; the rest is v5's (v4's) as it was.
   assert.deepEqual(v6.workspace.request('sched/draft/exec', { db: 'd', issue: 'i', id: 'x', confirm: true, reviewed: { body: 'b' } }), { db: 'd', issue: 'i', id: 'x', reviewed: { body: 'b' } });
   assert.deepEqual(v6.workspace.request('sched/run', { id: 'w', input: { a: 1 }, wait: 5, trigger: 'x' }), { id: 'w', input: { a: 1 }, wait: 5 });

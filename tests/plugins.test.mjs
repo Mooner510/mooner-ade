@@ -977,3 +977,33 @@ test('a page plugin of API v6 is offered with its grants, relays its page messag
   const sent = server.at(-1);
   assert.deepEqual([sent.action, sent.confirmed, sent.input.confirm, sent.input.reviewed.body], ['sched/draft/exec', true, undefined, '처리했습니다.']);
 });
+
+test('API v6 entry points: palette commands while it runs, a notice pushed to the phone, and its MCP tools without asking only when the person says so', async t => {
+  const server = [];
+  const { dir, manager, hosts, terminals } = setup(t, { answers: [0, 0], toServer: message => { server.push(message); return true; } });
+  plugin(dir, 'flow', { id: 'flow', name: '내 일감', version: '0.1.0', apiVersion: 6, main: 'host.js', mcp: { name: 'flow_tools', script: 'bin/cli.js' } });
+  await manager.setEnabled(true);
+  await manager.approve('flow');
+  const { child } = hosts.at(-1);
+  child.emit('message', { type: 'ready' });
+  child.emit('message', { type: 'terminal' });
+  child.emit('message', { type: 'commands', commands: [{ id: 'collect', label: '할 일 모으기' }] });
+  assert.deepEqual(manager.snapshot().plugins[0].palette, [{ id: 'collect', label: '할 일 모으기' }]);
+  // A palette command comes back as an action.
+  const ran = manager.action('flow', 'collect', {});
+  const sent = child.sent.find(message => message.type === 'action');
+  assert.equal(sent.action, 'collect');
+  child.emit('message', { type: 'action-result', id: sent.id, ok: true, message: '3개 모음' });
+  assert.equal((await ran).message, '3개 모음');
+  child.emit('message', { type: 'notify', title: '초안', body: '확인할 차례', push: true });
+  assert.deepEqual(server.at(-1), { type: 'plugin/push', plugin: 'flow', title: '내 일감: 초안', body: '확인할 차례' });
+  // The tools ask by default; the person's switch lets them run without asking, and only then.
+  const flowMcp = () => terminals.at(-1).plugins.find(item => item.id === 'flow')?.mcp;
+  assert.equal(flowMcp()?.autoApprove, undefined);
+  manager.setMcp('flow', { autoApprove: true });
+  assert.equal(flowMcp().autoApprove, true);
+  assert.equal(manager.snapshot().plugins[0].tools.autoApprove, true);
+  child.emit('message', { type: 'terminal', autoApprove: true });
+  manager.setMcp('flow', { autoApprove: false });
+  assert.equal(flowMcp().autoApprove, undefined, 'a plugin of the user cannot ask for it itself');
+});
