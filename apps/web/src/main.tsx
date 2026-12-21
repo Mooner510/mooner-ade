@@ -1,5 +1,9 @@
 import { AppKeysContext, appKey, appKeysOf, keyBelongsToField, keyPlace, matches, showAppKey } from './shortcuts';
-import { QuickInput, type QuickRequest } from './QuickInput';
+import { QuickInput, type QuickItem, type QuickRequest } from './QuickInput';
+import { agentOrder, dispatchProjects, noteDispatchAgent, onTaskNews, pickDetail, queueBackgroundChat, readDispatchAgent, tellTaskNews, type AgentPick } from './task-dispatch';
+import { modelChoices, type AgentModels } from './ModelSelect';
+import { displayModel, effortLabel } from './chat-model';
+import { useHiddenAgents } from './installed-agents';
 import { installTooltips } from './tooltip';
 import { startFocusReturn } from './focus-return';
 import { dragStartsOnButton, notePress } from './drag-guard';
@@ -174,6 +178,8 @@ function useHub(enabled: boolean, onSettings: (changed: Partial<Settings>) => vo
       if (message.type === 'app/update') { if (isRemote) setRemoteUpdate(message.state); return; }
       // A console tab's events on a remote device (the remote-access plugin sends them while a tab is open; the PC's window has its bridge).
       if (message.type === 'plugin/console') { if (isRemote) remoteConsoleEvent(message.event); return; }
+      // …and 새 작업 보내기 (task-dispatch.ts): a task became a chat (its tab is added without moving there), or its send failed after it started.
+      if (message.type === 'task/changed') { tellTaskNews(message); return; }
       if (message.type === 'usage/changed') {
         if ((message.provider === 'claude' || message.provider === 'codex' || message.provider === 'grok') && typeof message.account === 'string') refreshUsageMeters(message.provider, message.account);
         return;
@@ -416,6 +422,7 @@ function Shell() {
   const [requestedChat, setRequestedChat] = useState<{ root: string; id: string; agent: ChatAgent; cwd: string }>();
   const clearChatRequest = useCallback((request: { id: string }) => setRequestedChat(previous => previous?.id === request.id ? undefined : previous), []);
   const [recent, setRecent] = useState<Recent[]>([]), [picker, setPicker] = useState(false);
+  const recentRef = useRef(recent); recentRef.current = recent;
   // splash: the launch animation, on every start once onboarded and when the tour ends.
   const [splash, setSplash] = useState(false);
   const [settings, setSettings] = useState<Settings>(defaultSettings), [settingsOpen, setSettingsOpen] = useState<false | 'default' | 'plugins' | ChatAgent>(false), [changelogOpen, setChangelogOpen] = useState(false), [usageOpen, setUsageOpen] = useState(false), [remotePcOpen, setRemotePcOpen] = useState(false), [changelogUnread, setChangelogUnread] = useState(hasUnreadChangelog), [animTip, setAnimTip] = useState(false);
@@ -756,16 +763,77 @@ function Shell() {
     setActiveRoot(watching !== root && rest.some(entry => entry.root === watching) ? watching : fallback);
     void api<Recent[]>('recent').then(setRecent).catch(() => {});
   }, [report]);
-  const actions = useRef({ select: (_index: number) => {}, cycle: (_step: number) => {}, close: () => {}, add: () => {}, toggle: () => {}, settings: () => {}, tutorial: () => {} });
+  // ---- 새 작업 보내기 (task-dispatch.ts, docs/CHAT_MODE_FEATURES.md §3): project → AI 에이전트 → request, sent without leaving the screen in front ----
+  // The server opens the project (it joins the sidebar here without being selected), opens a chat in it and sends the text; `task/changed` adds the tab.
+  const hiddenAgents = useHiddenAgents(settings.agentsOff);
+  const hiddenRef = useRef(hiddenAgents); hiddenRef.current = hiddenAgents;
+  const quick = (request: { kind: 'pick'; title: string; items: QuickItem[] } | { kind: 'input'; title: string; initial?: string }) =>
+    new Promise<string | null>(resolve => setWelcomeQuick(previous => { previous?.request.resolve(null); return { key: (previous?.key ?? 0) + 1, request: { ...request, resolve } }; }));
+  async function sendTask() {
+    const projects = dispatchProjects(entriesRef.current.map(entry => ({ root: entry.root, id: entry.id, name: statusRef.current[entry.root]?.name })), recentRef.current);
+    if (!projects.length) throw new Error('먼저 프로젝트를 하나 여세요.');
+    const root = await quick({ kind: 'pick', title: '새 작업 보내기', items: projects.map(item => ({ id: item.root, label: item.name, icon: 'folder', detail: item.root })) });
+    const project = projects.find(item => item.root === root);
+    if (!project) return;
+    // Also says, before anything is typed, that the folder is gone.
+    const { picks } = await api<{ picks: Record<string, AgentPick> }>('task/picks', { root: project.root });
+    const agents = agentOrder((['claude', 'codex', 'grok'] as const).filter(agent => !hiddenRef.current.includes(agent)), readDispatchAgent());
+    if (!agents.length) throw new Error('쓸 수 있는 AI 에이전트가 없습니다. 설정에서 켜세요.');
+    // Another model than the last pick: the agents' model lists, asked of a project open here (the target if it is open).
+    const listFrom = entriesRef.current.find(entry => entry.root === project.root)?.id ?? entriesRef.current.find(entry => entry.id)?.id;
+    const chosen = await quick({ kind: 'pick', title: 'AI 에이전트', items: [
+      ...agents.map((agent): QuickItem => ({ id: agent, label: agentNames[agent], icon: agent, detail: pickDetail(picks[agent], value => displayModel(value, agent), effortLabel) })),
+      ...(listFrom ? [{ id: 'models', label: '모델 고르기…', icon: 'tune' as const, divider: true }] : [])
+    ] });
+    if (!chosen) return;
+    let agent = agents.find(item => item === chosen), model: string | undefined;
+    if (chosen === 'models' && listFrom) {
+      const lists = await Promise.all(agents.map(item => api<AgentModels>('chat/models', { projectId: listFrom, agent: item }).catch(() => null)));
+      const items = agents.flatMap((item, index) => modelChoices(item, lists[index]).map((option, at): QuickItem => ({ id: `${item}\t${option.value}`, label: option.label, icon: item, detail: agentNames[item], ...(at === 0 && index > 0 && { divider: true }) })));
+      const value = await quick({ kind: 'pick', title: '모델', items });
+      if (!value) return;
+      const [name, id] = value.split('\t');
+      agent = agents.find(item => item === name); model = id;
+    }
+    if (!agent) return;
+    // The text is never lost to a failure: the box comes back with it and the reason.
+    let text = '', title = `${project.name}에 보낼 작업`;
+    for (;;) {
+      const typed = await quick({ kind: 'input', title, initial: text });
+      if (!typed) return;
+      text = typed;
+      try {
+        const opened = await api<{ id: string; root: string }>('project/open', { path: project.root });
+        if (!entriesRef.current.some(entry => entry.id === opened.id || entry.root === opened.root)) commit([...entriesRef.current, { root: opened.root, id: opened.id }]);
+        void api<Recent[]>('recent').then(setRecent).catch(() => {});
+        await api('task/send', { root: opened.root, agent, ...(model && { model }), text });
+        noteDispatchAgent(agent);
+        return;
+      } catch (cause) { title = `보내지 못했습니다\n${errorText(cause)}`; }
+    }
+  }
+  // The chat a task started: its project joins the sidebar if it is not there (without being selected) and its workspace adds the tab in the background.
+  useEffect(() => onTaskNews(news => {
+    const found = news.started ?? news.error;
+    if (!found) return;
+    const known = entriesRef.current.find(entry => entry.id === found.projectId || entry.root === found.root);
+    if (!known) commit([...entriesRef.current, { root: found.root, id: found.projectId }]);
+    queueBackgroundChat(known?.root ?? found.root, { id: found.chatId, agent: found.agent, cwd: found.cwd });
+    if (news.error) report(new Error(`${statusRef.current[known?.root ?? found.root]?.name || basename(found.root)}: ${news.error.message}`));
+  }), [report]);
+  const actions = useRef({ select: (_index: number) => {}, cycle: (_step: number) => {}, close: () => {}, add: () => {}, toggle: () => {}, settings: () => {}, tutorial: () => {}, sendTask: () => {} });
   actions.current = {
     select: index => { const entry = entriesRef.current[index === 8 ? entriesRef.current.length - 1 : index]; if (entry) setActiveRoot(entry.root); },
     cycle: step => { const list = entriesRef.current; if (list.length > 1) setActiveRoot(list[(Math.max(0, list.findIndex(entry => entry.root === current)) + step + list.length) % list.length].root); },
     close: () => void closeProject(current), add: () => setPicker(true), toggle: () => setCompact(value => !value), settings: () => setSettingsOpen('default'),
-    tutorial: () => { if (!isRemote) setSettings(previous => ({ ...previous, onboarded: false })); }
+    tutorial: () => { if (!isRemote) setSettings(previous => ({ ...previous, onboarded: false })); },
+    sendTask: () => void sendTask().catch(report)
   };
   // Stable identity, so a project that is not being shown does not re-render when another changes.
   const projectCommands = useMemo<Command[]>(() => [
     { id: 'addProject', label: '프로젝트 열기…', icon: 'folderOpen', run: () => actions.current.add() },
+    // The window's own requests (task/*): a remote window has no way to send them.
+    ...(isRemote ? [] : [{ id: 'sendTask', label: '새 작업 보내기…', icon: 'send' as const, run: () => actions.current.sendTask() }]),
     { id: 'toggleProjects', label: '프로젝트 사이드바 접기/펼치기', icon: 'panelLeft', run: () => actions.current.toggle() },
     { id: 'settings', label: '설정 열기', icon: 'settings', run: () => actions.current.settings() },
     { id: 'closeProject', label: '프로젝트 닫기', icon: 'x', run: () => actions.current.close() },
@@ -927,6 +995,7 @@ function Shell() {
   };
   const welcomeList: Command[] = [
     { id: 'addProject', label: '프로젝트 열기…', icon: 'folderOpen', run: async () => { const path = await chooseFolder('프로젝트 폴더 선택', ''); if (path) await addProject(path); } },
+    ...(isRemote ? [] : [{ id: 'sendTask', label: '새 작업 보내기…', icon: 'send' as const, run: () => sendTask() }]),
     { id: 'settings', label: '설정 열기', icon: 'settings', run: () => setSettingsOpen('default') },
     { id: 'feedback', label: '피드백 요청', icon: 'feedback', run: () => setWelcomeFeedback(value => !value) },
     { id: 'feedbackCapture', label: '피드백: 화면 캡쳐', icon: 'captureWindow', run: () => { if (!canCapture()) throw new Error('이 브라우저는 화면 캡쳐를 지원하지 않습니다. 이미지를 붙여넣거나 파일로 추가하세요.'); requestCapture('element'); } },

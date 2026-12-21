@@ -57,6 +57,7 @@ import { createRemoteUi, listFolders, gzipReply, cachedReply, CACHED_ACTIONS } f
 import { createLazyOutput, filledMessage, head, MAX_REPLY } from './lazy-output.js';
 import { terminalAsks, terminalTitle } from './terminal-question.js';
 import { chatLaunchFiles } from './chat-launch-files.js';
+import { TASK_AGENTS, createTaskStarter, taskFields } from './task-dispatch.js';
 import { claudeAiConnectorsEnv } from './claude-lean.js';
 import { toolsFor, callTool } from './orchestration/tools.js';
 import { mcpConnection } from './scheduler/mcp-http.js';
@@ -676,6 +677,24 @@ async function handOffPlan(project, fromId, { text, target }) {
   catch (error) { await chat.close?.().catch(() => {}); project.chats.delete(id); throw error; }
   broadcast(project, { type: 'plugin/chat', id, agent: target.agent, cwd });
   return { id, agent: target.agent };
+}
+// "새 작업 보내기" (task-dispatch.js): the chat opens through the same `chat/open` a window uses, in the project opened for it (it joins the recent list
+// like any project opened from a window). The windows add its tab without moving to it (`task/changed` `started`).
+const startTask = createTaskStarter({
+  async open(task) {
+    const project = await openProject(task.root), id = randomUUID();
+    try { await route('chat/open', { id, agent: task.agent, ...(task.model && { model: task.model }), ...(task.effort && { effort: task.effort }) }, project); }
+    catch (error) { if (error.code === 'CHAT_LIMIT') error.message = `${error.message} 채팅을 닫은 뒤 다시 보내세요.`; throw error; }
+    const chat = project.chats.get(id);
+    if (!chat) throw fault('NOT_FOUND', '채팅을 열지 못했습니다.', 404);
+    return { chat, info: { root: project.root, projectId: project.id, chatId: id, agent: chat.agent, cwd: chat.cwd },
+      discard: async () => { project.chats.delete(id); await chat.close({ forget: true }); } };
+  },
+  onLateError: (info, error) => tellTasks({ error: { ...info, message: error?.message || '보내지 못했습니다.' } })
+});
+// Every desktop window hears it (a plugin's or a remote device's session does not: the requests are the window's own).
+function tellTasks(message) {
+  for (const socket of clients) if (!socket.workspaceContract) send(socket, { type: 'task/changed', ...message });
 }
 // Chats whose agent a previous server left running in the pty-host are opened right away (not when a screen shows them), so their
 // output goes on being handled and stored.
@@ -1864,6 +1883,23 @@ async function route(action, input, project, plugin = null) {
     return { id: chatId, projectId, agent: 'scheduler', title: found.workflow.name };
   }
   if (action.startsWith('sched/')) return schedRoute(action, input, plugin);
+  // 새 작업 보내기: the window's own requests (no plugin or remote contract has them).
+  if (action.startsWith('task/') && plugin !== null) throw fault('NOT_FOUND', '지원하지 않는 작업입니다.', 404);
+  // What the project's next new chat would start on, per agent (last-picks.json), read without opening the project. A folder that is gone is said here,
+  // before anything is typed. The id comes from the open project or the recent list, never from the caller.
+  if (action === 'task/picks') {
+    const root = text(input.root, '프로젝트 경로', 4096);
+    if (!(await fs.stat(root).then(info => info.isDirectory(), () => false))) throw fault('NOT_FOUND', '프로젝트 폴더가 없습니다.', 404);
+    const id = [...projects.values()].find(item => !item.internal && item.root === root)?.id ?? (await readJson(path.join(dataRoot, 'recent.json'), []).catch(() => [])).find(item => item?.root === root)?.id;
+    const all = typeof id === 'string' && /^[\w-]{1,128}$/.test(id) ? await readJson(path.join(dataRoot, id, 'last-picks.json'), {}).catch(() => ({})) : {};
+    const clean = value => typeof value === 'string' && value.length <= 200 ? value : null;
+    return { picks: Object.fromEntries(TASK_AGENTS.map(agent => [agent, { model: clean(all?.[agent]?.model), effort: clean(all?.[agent]?.effort) }])) };
+  }
+  if (action === 'task/send') {
+    const started = await startTask(taskFields(input));
+    tellTasks({ started });
+    return { state: 'started', ...started };
+  }
   if (action === 'recent/remove') {
     const root = text(input.root, '프로젝트 경로');
     return registryWrite(async () => {
