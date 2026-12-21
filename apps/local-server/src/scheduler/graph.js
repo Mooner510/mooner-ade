@@ -30,11 +30,11 @@ export function loopItems(text) {
 // `run`: the run's record; `write(line)` adds to the run's log; `nodeLog(nodeId)` -> a writer for one node's own output ({ write, close });
 // `progress(nodes, vars)` keeps the run's record of its nodes; `asks`: the executor's table of questions waiting for a person
 // (`${runId}\0${nodeId}` -> answer({ option | text })); `resume`: { nodes, vars, from: [node ids] } of a run a restart cut off.
-export function runGraph({ workflow, run, actions, store, host, write, nodeLog, progress, now, setTimer, clearTimer, zone = '', asks = new Map(), resume = null, trigger = {}, issue = null, procOn = () => false }) {
+export function runGraph({ workflow, run, actions, store, host, write, nodeLog, progress, now, setTimer, clearTimer, zone = '', asks = new Map(), resume = null, trigger = {}, issue = null, input = null, procOn = () => false }) {
   const byId = new Map(workflow.nodes.map(node => [node.id, node]));
   const out = (id, handle) => workflow.edges.filter(edge => edge.from === id && edge.handle === handle);
   const incoming = id => workflow.edges.filter(edge => edge.to === id);
-  const context = { nodes: {}, vars: Object.fromEntries(workflow.vars.map(item => [item.name, item.value])), state: {}, issue, loop: null, failure: null, trigger, now, zone };
+  const context = { nodes: {}, vars: Object.fromEntries(workflow.vars.map(item => [item.name, item.value])), state: {}, issue, input, loop: null, failure: null, trigger, now, zone };
   const look = () => ({ ...context, procOn, text: value => substitute(value, context) });
   const nodes = {}, taken = new Map(), loops = new Map();
   let stopWhy = '', timedOut = false, current = null, saving = null;

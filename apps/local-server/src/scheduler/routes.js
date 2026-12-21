@@ -113,10 +113,10 @@ export function createSchedRoutes({ store, executor, engine = null, site = null,
       case 'sched/workflow/reorder': { await store.reorder(Array.isArray(input.ids) ? input.ids.filter(item => typeof item === 'string') : []); host.changed?.({}); return {}; }
 
       // `wait` (seconds): answer when the run ends (or the wait is over) with how it ended and a digest of its output instead of at its start.
-      // `issue`: { db, id } of the issue the run is about (its button on the issue detail).
+      // `issue`: { db, id } of the issue the run is about (its button on the issue detail). `input`: a JSON object the run reads as ${input.*}.
       case 'sched/run': {
         const workflowId = id(input.id), ref = object(input.issue);
-        const run = await executor.start(workflowId, { trigger: triggerOf(plugin), note: typeof input.note === 'string' ? input.note : undefined, ...(ref.id && { issue: { db: id(ref.db, '이슈 DB'), id: id(ref.id, '이슈') } }) });
+        const run = await executor.start(workflowId, { trigger: triggerOf(plugin), note: typeof input.note === 'string' ? input.note : undefined, ...(ref.id && { issue: { db: id(ref.db, '이슈 DB'), id: id(ref.id, '이슈') } }), ...(input.input !== undefined && { input: input.input }) });
         return input.wait === undefined ? run : awaitRun(workflowId, run.id, input);
       }
       case 'sched/wait': return awaitRun(id(input.id), id(input.runId, '실행'), input);

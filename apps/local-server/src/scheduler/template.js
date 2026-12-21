@@ -6,6 +6,7 @@
 //   ${loop.item}  ${loop.index}                 the turn of the innermost loop (an item that is an object reads as JSON: use |json:a.b)
 //   ${failure.node|type|error|output|at}        on the failure path: the node that failed and why
 //   ${trigger}  ${trigger.note}  ${now}         how the run started; the time now
+//   ${input}  ${input.<key>.<key>}              what the one who started the run passed (sched/run `input`, a JSON object); ${input} is all of it as JSON
 // each with filters after a bar, left to right: ${nodes.a.output|lastline|head:200} (FILTERS). A shell node gets the same values as environment
 // variables instead (nodeEnv), so its script is run as written.
 import { jsonAt } from './conditions.js';
@@ -69,8 +70,8 @@ const filtersOf = raw => raw.split('|').slice(1).map(item => { const text = item
 const badFilter = ({ name, arg }) => !Object.hasOwn(FILTERS, name) || !FILTERS[name].check(arg);
 
 // The roots a reference may start with; anything else (a shell's ${HOME} in a prompt) is left as written.
-export const ROOTS = ['nodes', 'vars', 'state', 'issue', 'loop', 'failure', 'trigger', 'now'];
-const REF = /\$\{\s*((?:nodes|vars|state|issue|loop|failure|trigger|now)(?:\.[A-Za-z0-9_]+)*)((?:\s*\|[^|{}]*)*)\s*\}/g;
+export const ROOTS = ['nodes', 'vars', 'state', 'issue', 'loop', 'failure', 'trigger', 'now', 'input'];
+const REF = /\$\{\s*((?:nodes|vars|state|issue|loop|failure|trigger|now|input)(?:\.[A-Za-z0-9_]+)*)((?:\s*\|[^|{}]*)*)\s*\}/g;
 const NODE_FIELDS = ['output', 'answer', 'exit', 'status'];
 
 // The value a reference names, or undefined when it names nothing known (a node that did not run, a variable never set).
@@ -83,6 +84,13 @@ function lookup(path, context) {
   if (root === 'nodes') { const node = rest.length === 2 && Object.hasOwn(context.nodes ?? {}, rest[0]) ? context.nodes[rest[0]] : null; return node && NODE_FIELDS.includes(rest[1]) ? node[rest[1]] ?? '' : undefined; }
   if (root === 'loop') { const loop = context.loop; return !loop || rest.length !== 1 ? undefined : rest[0] === 'item' ? loop.item : rest[0] === 'index' ? String(loop.index) : rest[0] === 'count' ? String(loop.count) : undefined; }
   if (root === 'failure') { const failure = context.failure; return failure && rest.length === 1 && Object.hasOwn(failure, rest[0]) ? failure[rest[0]] : undefined; }
+  if (root === 'input') {
+    // A key the input does not have reads as empty (the run had an input, it just left this out); no input at all leaves the reference as written.
+    let value = context.input;
+    if (!value) return undefined;
+    for (const key of rest) { value = value && typeof value === 'object' && Object.hasOwn(value, key) ? value[key] : undefined; if (value === undefined) return ''; }
+    return value;
+  }
   if (root === 'issue') {
     const issue = context.issue;
     if (!issue) return undefined;
@@ -118,7 +126,7 @@ export const substituteDeep = (value, context) => typeof value === 'string' ? su
   : value && typeof value === 'object' ? Object.fromEntries(Object.entries(value).map(([key, item]) => [key, substituteDeep(item, context)])) : value;
 
 // A shell node's environment: ADE_NODE_<NAME>_OUTPUT / _EXIT / _STATUS / _ANSWER, ADE_VAR_<NAME>, ADE_STATE_<NAME>, ADE_LOOP_ITEM / _INDEX,
-// ADE_ISSUE (JSON), ADE_ISSUE_ID / _KEY / _TITLE, ADE_FAILURE_* and ADE_TRIGGER.
+// ADE_ISSUE (JSON), ADE_ISSUE_ID / _KEY / _TITLE, ADE_INPUT (JSON), ADE_FAILURE_* and ADE_TRIGGER.
 const OUTPUT_ENV = 32 * 1024, STATE_ENV = 8 * 1024;
 const envName = name => name.toUpperCase();
 export function nodeEnv(context) {
@@ -135,6 +143,7 @@ export function nodeEnv(context) {
   if (context.loop) { env.ADE_LOOP_ITEM = textOf(context.loop.item).slice(-OUTPUT_ENV); env.ADE_LOOP_INDEX = String(context.loop.index); }
   if (context.issue) Object.assign(env, { ADE_ISSUE: JSON.stringify(context.issue).slice(0, OUTPUT_ENV), ADE_ISSUE_ID: context.issue.id ?? '', ADE_ISSUE_KEY: context.issue.key ?? '', ADE_ISSUE_TITLE: context.issue.title ?? '' });
   if (context.failure) for (const [key, value] of Object.entries(context.failure)) env[`ADE_FAILURE_${envName(key)}`] = String(value ?? '').slice(-OUTPUT_ENV);
+  if (context.input) env.ADE_INPUT = JSON.stringify(context.input).slice(0, OUTPUT_ENV);
   env.ADE_TRIGGER = context.trigger?.kind ?? '';
   return env;
 }

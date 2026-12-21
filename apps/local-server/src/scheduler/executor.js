@@ -44,6 +44,15 @@ export const SESSION_PRELOAD = Object.freeze({ scheduler: Object.freeze(['sched_
 const OWN_CHATS_MAX = 500;
 // An error a node throws: its message, and what it printed for ${failure.output}.
 const nodeError = (message, extra = {}) => Object.assign(new Error(message), extra);
+// What the one who started a run passes to it (sched/run `input`, read as ${input.*}): a JSON object, kept on the run so a resumed run has it too.
+export const RUN_INPUT_MAX = 32 * 1024;
+export function cleanRunInput(value) {
+  if (value === undefined || value === null) return null;
+  if (typeof value !== 'object' || Array.isArray(value)) throw fault('INVALID_INPUT', '실행 입력(input)은 JSON 객체여야 합니다.');
+  const text = JSON.stringify(value);
+  if (text.length > RUN_INPUT_MAX) throw fault('INVALID_INPUT', `실행 입력은 ${RUN_INPUT_MAX / 1024}KB까지입니다.`);
+  return Object.keys(value).length ? JSON.parse(text) : null;
+}
 
 export function createExecutor({ store, host, now = Date.now, newId = randomUUID, platform = process.platform, pollMs = POLL_MS, setTimer = setTimeout, clearTimer = clearTimeout }) {
   // runId -> { run, workflow, graph, output, ended, why, sessions: Map(tag -> session), artifacts }: what runs in this server.
@@ -372,8 +381,8 @@ export function createExecutor({ store, host, now = Date.now, newId = randomUUID
 
   // Starts a run: `why` is the rule that keeps it from starting now. `issue`: the issue it is about (an issue event, its button); `resume`: a run a
   // restart cut off goes on (graph.js `resume`).
-  async function begin(workflow, { trigger, scheduleId, note, issue = null, why = '', from, resume }) {
-    const base = { id: newId(), workflowId: workflow.id, trigger, ...(scheduleId && { scheduleId }), ...(note && { note: clip(note, 120) }), ...(from && { resumedFrom: from }), ...(issue && { issue: { db: issue.db, id: issue.id, title: clip(issue.title, 120) } }), startedAt: now() };
+  async function begin(workflow, { trigger, scheduleId, note, issue = null, input = null, why = '', from, resume }) {
+    const base = { id: newId(), workflowId: workflow.id, trigger, ...(scheduleId && { scheduleId }), ...(note && { note: clip(note, 120) }), ...(input && { input }), ...(from && { resumedFrom: from }), ...(issue && { issue: { db: issue.db, id: issue.id, title: clip(issue.title, 120) } }), startedAt: now() };
     if (why) {
       if (trigger === 'schedule' || trigger === 'event' || trigger === 'resume') { const run = await record(workflow, { ...base, status: 'skipped', endedAt: now(), reason: why }); ended(workflow, run); return run; }
       throw fault('SCHED_BLOCKED', why, 409);
@@ -384,7 +393,7 @@ export function createExecutor({ store, host, now = Date.now, newId = randomUUID
     changed(workflow, run);
     const graph = runGraph({
       workflow, run, actions: { ...actions, ...extensions.actions }, store, host, now, setTimer, clearTimer, asks, resume: resume ?? null,
-      trigger: { kind: trigger, note: note ?? '' }, issue,
+      trigger: { kind: trigger, note: note ?? '' }, issue, input,
       procOn: name => { const node = workflow.nodes.find(item => item.name === name); return Boolean(node) && [...procs.values()].some(item => item.workflowId === workflow.id && item.nodeId === node.id && !item.gone); },
       write: text => held.output.write(`${text}\n`),
       // A node's output goes to its own log and to the run's (the whole run reads in order, its digest sees every node).
@@ -411,12 +420,13 @@ export function createExecutor({ store, host, now = Date.now, newId = randomUUID
   const api = {
     // Starts a run. `trigger`: who asked (see the top). `issue`: { db, id } of the issue it is about. A schedule or an issue event that may not run
     // now gets a skipped run; anyone else gets the reason as an error.
-    async start(workflowId, { trigger = 'button', scheduleId, note, issue: ref = null } = {}) {
+    async start(workflowId, { trigger = 'button', scheduleId, note, issue: ref = null, input: given = undefined } = {}) {
+      const input = cleanRunInput(given);
       const workflow = await store.get(workflowId);
       if (!workflow) throw fault('NOT_FOUND', '워크플로를 찾을 수 없습니다.', 404);
       const issue = ref ? await extensions.issueOf(ref.db, ref.id) : null;
       if (ref && !issue) throw fault('NOT_FOUND', '이슈를 찾을 수 없습니다.', 404);
-      return begin(workflow, { trigger, scheduleId, note, issue, why: await blocked(workflow, { issue, trigger }) });
+      return begin(workflow, { trigger, scheduleId, note, issue, input, why: await blocked(workflow, { issue, trigger }) });
     },
     // Stops one run, or every run of a workflow (`runId` omitted).
     async stop(workflowId, runId, { why = 'user' } = {}) {
@@ -523,7 +533,7 @@ export function createExecutor({ store, host, now = Date.now, newId = randomUUID
         if (!from.length || now() - cut.startedAt > RESUME_MS) { await record(workflow, { id: cut.id, resumable: false }); continue; }
         try {
           const issue = cut.issue ? await extensions.issueOf(cut.issue.db, cut.issue.id) : null;
-          const next = await begin(workflow, { trigger: 'resume', note: '다시 시작한 뒤 이어서', from: cut.id, issue, resume: { nodes: cut.nodes, vars: cut.vars ?? {}, from, values: await valuesOf(workflow, cut) } });
+          const next = await begin(workflow, { trigger: 'resume', note: '다시 시작한 뒤 이어서', from: cut.id, issue, input: cut.input ?? null, resume: { nodes: cut.nodes, vars: cut.vars ?? {}, from, values: await valuesOf(workflow, cut) } });
           await record(workflow, { id: cut.id, resumedBy: next.id, resumable: false });
         } catch { /* it stays interrupted */ }
       }

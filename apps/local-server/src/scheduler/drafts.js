@@ -143,6 +143,7 @@ export function createDrafts({ issues, callTool = null, now = Date.now, newId = 
     if (!body.trim()) throw bad('초안 내용을 입력하세요.');
     let outlookNeeded = null;
     const out = await issues.update(dbId, issueId, async (issue, db) => {
+      issues.issueOnly?.(db, '초안');
       issue.drafts ??= [];
       const title = line(value.title, 200);
       let draft = typeof value.draft === 'string' && value.draft ? needDraft(issue, value.draft) : issue.drafts.find(item => item.channel === value.channel && item.title === title && !item.sent) ?? null;

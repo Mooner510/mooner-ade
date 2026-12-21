@@ -3,6 +3,11 @@
 //
 // On disk, under <scheduler>/db/<dbId>/: db.json (its statuses, fields, views, linked workflows) and issues.json. A deleted DB is moved to db-trash/.
 //
+// Two kinds of DB (`kind`, fixed when it is made):
+//   issue       the work of a person: statuses, priority, due date, next step, sources, questions, drafts, the AI's result, and the person's fields
+//   collection  a table of records shaped only by its own fields (and a title, a key and a body): no status, no questions, no drafts. A plugin page
+//               or a workflow keeps whatever it needs in it.
+//
 // Who changed what matters here:
 //   - A person's status change is a "move" kept on the issue until an AI acknowledges it (ack). Every AI node of a workflow that uses the DB is told
 //     of the moves not acknowledged yet, and an AI (an agent's tool or a workflow node) may not change the status of such an issue until it does.
@@ -22,12 +27,16 @@ export const PRIORITIES = [
   { id: 'none', name: '없음', rank: 0 }, { id: 'low', name: '낮음', rank: 1 }, { id: 'normal', name: '보통', rank: 2 }, { id: 'high', name: '높음', rank: 3 }, { id: 'urgent', name: '긴급', rank: 4 }
 ];
 export const SOURCE_TYPES = ['mail', 'teams', 'jira', 'confluence', 'calendar', 'link'];
-export const FIELD_TYPES = ['text', 'number', 'date', 'select', 'multi', 'link'];
+export const FIELD_TYPES = ['text', 'number', 'date', 'select', 'multi', 'link', 'bool', 'json'];
+export const DB_KINDS = ['issue', 'collection'];
 export const VIEW_KINDS = ['list', 'board'];
 export const DUE_FILTERS = ['overdue', 'today', 'week', 'none'];
 export const ISSUE_LIMITS = { dbs: 50, issues: 5000, statuses: 20, fields: 30, views: 20, workflows: 10, history: 200, moves: 50, tells: 10, sources: 20, options: 6, artifacts: 60, folders: 5, todo: 5, actions: 6, blanks: 5, title: 500, body: 50_000, next: 500, note: 4000, question: 2000 };
 const ID = /^[A-Za-z0-9-]{8,64}$/, KEY_ID = /^[A-Za-z0-9_-]{1,40}$/;
 const SORTS = ['updatedAt', 'createdAt', 'due', 'priority', 'title', 'status', 'key'];
+// What only an issue DB has: a collection refuses these parts of an issue, and the requests and nodes that work on them.
+const ISSUE_ONLY_PARTS = ['status', 'priority', 'due', 'next', 'sources', 'statusConfirmation', 'allowAi'];
+const JSON_MAX = 20_000;
 
 // What a new DB starts from. 내 일감: the person's own work in eight steps; its turn (mine) is 해야 하는 일, 조치 필요, 확인 필요.
 export const TEMPLATES = {
@@ -46,7 +55,8 @@ export const TEMPLATES = {
     // An open question shows the issue under 확인 필요; a draft run (sent) moves it to 확인 중.
     askStatus: 'check', sentStatus: 'waiting',
     views: [{ id: 'list', name: '목록', kind: 'list', group: 'status' }, { id: 'board', name: '보드', kind: 'board', group: 'status' }]
-  }
+  },
+  table: { name: '표', kind: 'collection', statuses: [], views: [{ id: 'list', name: '목록', kind: 'list', group: '' }] }
 };
 export const COLORS = ['gray', 'blue', 'teal', 'green', 'amber', 'orange', 'red', 'violet', 'pink'];
 
@@ -111,34 +121,46 @@ export function cleanFilter(input) {
   };
 }
 export const cleanSort = input => { const value = object(input); return { field: line(value.field, 40) || 'updatedAt', dir: value.dir === 'asc' ? 'asc' : 'desc' }; };
-function cleanView(input, index, newId) {
+function cleanView(input, index, newId, kind = 'issue') {
   const value = object(input);
   const name = line(value.name, 30);
   if (!name) throw bad(`보기 ${index + 1}: 이름을 입력하세요.`);
-  return { id: KEY_ID.test(value.id ?? '') ? value.id : newId().slice(0, 12), name, kind: VIEW_KINDS.includes(value.kind) ? value.kind : 'list', filter: cleanFilter(value.filter), search: line(value.search, 200), sort: cleanSort(value.sort), group: KEY_ID.test(value.group ?? '') || value.group === 'priority' || value.group === 'status' ? value.group : value.kind === 'board' ? 'status' : '' };
+  const view = { id: KEY_ID.test(value.id ?? '') ? value.id : newId().slice(0, 12), name, kind: VIEW_KINDS.includes(value.kind) ? value.kind : 'list', filter: cleanFilter(value.filter), search: line(value.search, 200), sort: cleanSort(value.sort), group: KEY_ID.test(value.group ?? '') || value.group === 'priority' || value.group === 'status' ? value.group : value.kind === 'board' ? 'status' : '' };
+  // A collection has no status or priority to group or filter by: such parts of a view are dropped.
+  if (kind === 'collection') {
+    if (view.group === 'status' || view.group === 'priority') view.group = '';
+    const { status: _s, mine: _m, open: _o, priority: _p, due: _d, source: _so, asked: _a, moved: _mv, ...filter } = view.filter;
+    view.filter = filter;
+    if (['status', 'priority', 'due'].includes(view.sort.field)) view.sort = { field: 'updatedAt', dir: view.sort.dir };
+  }
+  return view;
 }
 export function cleanDb(input, { previous = null, newId = randomUUID, now = Date.now(), workflowIds = null } = {}) {
   const value = object(input);
   const name = line(value.name, 40);
   if (!name) throw bad('DB 이름을 입력하세요.');
-  const statuses = (Array.isArray(value.statuses) ? value.statuses : []).map(cleanStatus);
-  if (!statuses.length) throw bad('상태가 하나 이상 있어야 합니다.');
+  // The kind is the one it was made with: a change never turns an issue DB into a collection or back.
+  const kind = previous?.kind ?? (previous ? 'issue' : value.kind ?? 'issue');
+  if (!DB_KINDS.includes(kind)) throw bad(`DB 종류는 ${DB_KINDS.join(', ')} 중 하나입니다.`);
+  const collection = kind === 'collection';
+  const statuses = collection ? [] : (Array.isArray(value.statuses) ? value.statuses : []).map(cleanStatus);
+  if (!collection && !statuses.length) throw bad('상태가 하나 이상 있어야 합니다.');
   if (statuses.length > ISSUE_LIMITS.statuses) throw bad(`상태는 ${ISSUE_LIMITS.statuses}개까지입니다.`);
   if (new Set(statuses.map(item => item.id)).size !== statuses.length) throw bad('상태 id가 겹칩니다.');
   const fields = (Array.isArray(value.fields) ? value.fields : []).map(cleanField);
   if (fields.length > ISSUE_LIMITS.fields) throw bad(`필드는 ${ISSUE_LIMITS.fields}개까지입니다.`);
   if (new Set(fields.map(item => item.id)).size !== fields.length) throw bad('필드 id가 겹칩니다.');
-  const views = (Array.isArray(value.views) ? value.views : []).map((item, index) => cleanView(item, index, newId)).slice(0, ISSUE_LIMITS.views);
-  if (!views.length) views.push(cleanView({ id: 'list', name: '목록', kind: 'list', group: 'status' }, 0, newId));
+  const views = (Array.isArray(value.views) ? value.views : []).map((item, index) => cleanView(item, index, newId, kind)).slice(0, ISSUE_LIMITS.views);
+  if (!views.length) views.push(cleanView({ id: 'list', name: '목록', kind: 'list', group: collection ? '' : 'status' }, 0, newId, kind));
   const ids = new Set(statuses.map(item => item.id));
   const statusRef = (key, name) => { if (value[key] === undefined || value[key] === null || value[key] === '') return {}; if (!ids.has(value[key])) throw bad(`${name}에 없는 상태 "${line(value[key], 40)}"를 골랐습니다.`); return { [key]: value[key] }; };
   const workflows = (Array.isArray(value.workflows) ? value.workflows : []).map(object).filter(item => ID.test(item.id ?? '')).slice(0, ISSUE_LIMITS.workflows)
     .map(item => { if (workflowIds && !workflowIds.has(item.id)) throw bad('연결할 워크플로를 찾을 수 없습니다.'); return { id: item.id, label: line(item.label, 30) }; });
   // Where the work of an issue lives on disk: a path whose last part may have * and ${key} (그 이슈의 키), e.g. ~/작업/*-${key}. Matching folders are linked.
-  const folders = [...new Set((Array.isArray(value.folders) ? value.folders : typeof value.folders === 'string' ? value.folders.split('\n') : []).map(item => line(item, 500)).filter(Boolean))].slice(0, ISSUE_LIMITS.folders);
+  const folders = collection ? [] : [...new Set((Array.isArray(value.folders) ? value.folders : typeof value.folders === 'string' ? value.folders.split('\n') : []).map(item => line(item, 500)).filter(Boolean))].slice(0, ISSUE_LIMITS.folders);
   return {
-    id: previous?.id ?? (ID.test(value.id ?? '') ? value.id : newId()), name, icon: line(value.icon, 8), description: clip(value.description, 2000),
-    statuses, fields, views, workflows, ...(folders.length && { folders }), ...statusRef('askStatus', '질문 상태'), ...statusRef('sentStatus', '보낸 뒤 상태'),
+    id: previous?.id ?? (ID.test(value.id ?? '') ? value.id : newId()), kind, name, icon: line(value.icon, 8), description: clip(value.description, 2000),
+    statuses, fields, views, workflows, ...(folders.length && { folders }), ...(!collection && { ...statusRef('askStatus', '질문 상태'), ...statusRef('sentStatus', '보낸 뒤 상태') }),
     order: Number.isFinite(value.order) ? value.order : previous?.order ?? now, createdBy: previous?.createdBy ?? (value.createdBy === 'agent' ? 'agent' : 'user'), createdAt: previous?.createdAt ?? now, updatedAt: now
   };
 }
@@ -168,6 +190,22 @@ function cleanFieldValue(field, value) {
       return [...new Set(items)];
     }
     case 'link': { const text = String(value).trim(); if (!/^https?:\/\//i.test(text)) throw bad(`필드 "${field.name}"는 http(s) 링크입니다.`); return text.slice(0, 2000); }
+    case 'bool': {
+      if (typeof value === 'boolean') return value;
+      const text = String(value).trim().toLowerCase();
+      if (['true', '1', 'yes', 'y', '예', '참'].includes(text)) return true;
+      if (['false', '0', 'no', 'n', '아니오', '거짓'].includes(text)) return false;
+      throw bad(`필드 "${field.name}"는 참/거짓(true, false)입니다.`);
+    }
+    case 'json': {
+      // A text is read as JSON when it is JSON (a workflow's ${...} gives text), and kept as a string otherwise.
+      let parsed = value;
+      if (typeof value === 'string') { try { parsed = JSON.parse(value); } catch { parsed = value; } }
+      const text = JSON.stringify(parsed);
+      if (text === undefined) throw bad(`필드 "${field.name}"에 JSON으로 쓸 수 없는 값입니다.`);
+      if (text.length > JSON_MAX) throw bad(`필드 "${field.name}"는 ${JSON_MAX / 1000}KB까지입니다.`);
+      return JSON.parse(text);
+    }
     default: return clip(value, 5000);
   }
 }
@@ -296,6 +334,8 @@ export function createIssues({ root, store, executor = null, host = {}, now = Da
     if (!found) throw bad(`상태 "${line(text, 40)}"${josa(line(text, 40), '은/는')} 이 DB에 없습니다. 상태: ${db.statuses.map(item => `${item.name}(${item.id})`).join(', ')}`);
     return found.id;
   };
+  // A part of the work only an issue DB has (a question, a draft, the AI's result, Jira leave): a collection refuses it.
+  const issueOnly = (db, what) => { if (db.kind === 'collection') throw fault('DB_KIND', `${what}${josa(what, '은/는')} 이슈 DB에서만 쓸 수 있습니다. "${db.name}"은 표(collection)입니다.`, 409); };
   const historyAdd = (issue, entry) => { issue.history.push({ at: now(), ...entry }); if (issue.history.length > ISSUE_LIMITS.history) issue.history.splice(0, issue.history.length - ISSUE_LIMITS.history); };
   const confirmStatus = (issue, status, by, evidence, from = issue.status) => {
     const confirmation = { ...evidence, id: newId().slice(0, 12), at: now(), status };
@@ -305,6 +345,8 @@ export function createIssues({ root, store, executor = null, host = {}, now = Da
 
   // What the window and an agent read of an issue in a list (the whole issue with its body and history comes from sched/issue/get).
   const brief = (db, issue) => {
+    // A record keeps an issue's shape (empty status, no sources, no drafts) so every list that reads issues reads it too.
+    if (db.kind === 'collection') return { id: issue.id, db: db.id, kind: 'collection', ...(issue.key && { key: issue.key }), title: issue.title, status: '', statusName: '', priority: 'none', sources: [], fields: issue.fields, ...(issue.failed && { failed: issue.failed }), drafts: 0, createdAt: issue.createdAt, updatedAt: issue.updatedAt };
     const status = db.statuses.find(item => item.id === issue.status);
     return {
       id: issue.id, db: db.id, ...(issue.key && { key: issue.key }), title: issue.title, status: issue.status, statusName: status?.name ?? issue.status, priority: issue.priority,
@@ -335,6 +377,8 @@ export function createIssues({ root, store, executor = null, host = {}, now = Da
   async function saveIssue(dbId, input, { by = 'user', match = 'id', creator, manualOnly = false } = {}) {
     const result = await serial(async () => {
       const stored = await needDb(dbId), db = stored.db, value = object(input);
+      const collection = db.kind === 'collection';
+      if (collection) { const wrong = ISSUE_ONLY_PARTS.find(key => value[key] !== undefined && value[key] !== null && value[key] !== ''); if (wrong) issueOnly(db, `이슈의 ${wrong}`); }
       const held = { db, issues: [...stored.issues] };
       let issue = match === 'new' ? null : typeof value.id === 'string' && value.id ? needIssue(held, value.id) : null;
       if (!issue && match !== 'new' && value.key) issue = held.issues.find(item => item.key === line(value.key, 300)) ?? null;
@@ -345,8 +389,8 @@ export function createIssues({ root, store, executor = null, host = {}, now = Da
       if (evidence && (creator || by.startsWith('workflow:'))) throw fault('FORBIDDEN', '사용자 대화 확인은 직접 확인을 받은 대화에서만 기록하세요.', 403);
       if (made) {
         if (held.issues.length >= ISSUE_LIMITS.issues) throw fault('SCHED_LIMIT', `이슈는 DB 하나에 ${ISSUE_LIMITS.issues}개까지입니다.`, 409);
-        if (!line(value.title, 10)) throw bad('새 이슈에는 제목이 필요합니다.');
-        issue = { id: newId(), title: '', body: '', status: db.statuses[0].id, priority: 'none', sources: [], fields: {}, drafts: [], artifacts: [], history: [], moves: [], allowAi: false, createdAt: now(), createdBy: by, ...(creator && { creator }) };
+        if (!collection && !line(value.title, 10)) throw bad('새 이슈에는 제목이 필요합니다.');
+        issue = { id: newId(), title: '', body: '', status: collection ? '' : db.statuses[0].id, priority: 'none', sources: [], fields: {}, drafts: [], artifacts: [], history: [], moves: [], allowAi: false, createdAt: now(), createdBy: by, ...(creator && { creator }) };
       }
       const before = issue;
       issue = { ...issue, history: [...issue.history], moves: [...issue.moves] };
@@ -356,7 +400,7 @@ export function createIssues({ root, store, executor = null, host = {}, now = Da
         if (open.length) throw fault('ISSUE_MOVED', `사용자가 이 이슈를 "${db.statuses.find(item => item.id === open.at(-1).to)?.name ?? open.at(-1).to}"(으)로 옮겼습니다. 상태를 바꾸기 전에 sched_issue_ack로 확인하거나, 이유를 모르겠으면 sched_issue_ask로 물어보세요.`, 409);
       }
       if (value.key !== undefined) issue.key = line(value.key, 300) || undefined;
-      if (value.title !== undefined) { const title = line(value.title, ISSUE_LIMITS.title); if (!title) throw bad('제목은 비울 수 없습니다.'); issue.title = title; }
+      if (value.title !== undefined) { const title = line(value.title, ISSUE_LIMITS.title); if (!title && !collection) throw bad('제목은 비울 수 없습니다.'); issue.title = title; }
       if (value.body !== undefined) issue.body = clip(value.body, ISSUE_LIMITS.body);
       if (value.next !== undefined) issue.next = line(value.next, ISSUE_LIMITS.next) || undefined;
       if (value.priority !== undefined) { const found = priorityOf(value.priority || 'none'); if (!found) throw bad(`중요도는 ${PRIORITIES.map(item => item.name).join(', ')} 중 하나입니다.`); issue.priority = found.id; }
@@ -439,6 +483,7 @@ export function createIssues({ root, store, executor = null, host = {}, now = Da
     const allowText = value.input !== false;
     if (!options.length && !allowText) throw bad('선택지를 넣거나 직접 입력을 허용하세요.');
     return update(dbId, issueId, (issue, db) => {
+      issueOnly(db, '질문');
       if (value.statusChange !== undefined) {
         const { to, evidence } = object(value.statusChange);
         const confirmation = issue.statusConfirmation;
@@ -472,6 +517,7 @@ export function createIssues({ root, store, executor = null, host = {}, now = Da
     const value = object(input);
     let fired = null;
     const out = await update(dbId, issueId, (issue, db) => {
+      issueOnly(db, '질문');
       if (!issue.ask) throw fault('NOT_FOUND', '답할 질문이 없습니다.', 404);
       const { statusChange } = issue.ask;
       if ((value.askId !== undefined || statusChange) && value.askId !== issue.ask.id) throw fault('CONFLICT', '질문이 바뀌었습니다. 현재 질문을 다시 확인하세요.', 409);
@@ -504,7 +550,8 @@ export function createIssues({ root, store, executor = null, host = {}, now = Da
   async function tell(dbId, issueId, text) {
     const body = clip(String(text ?? '').trim(), ISSUE_LIMITS.note);
     if (!body) throw bad('AI에게 할 말을 입력하세요.');
-    return update(dbId, issueId, issue => {
+    return update(dbId, issueId, (issue, db) => {
+      issueOnly(db, 'AI에게 지시');
       issue.tells = [...(issue.tells ?? []), { id: newId().slice(0, 12), at: now(), text: body }].slice(-ISSUE_LIMITS.tells);
       historyAdd(issue, { by: 'user', kind: 'tell', text: body });
       return { told: true };
@@ -512,7 +559,8 @@ export function createIssues({ root, store, executor = null, host = {}, now = Da
   }
   // An AI saw the person's moves: each one not acknowledged yet gets the note (why it agrees, what it found).
   async function ack(dbId, issueId, text, { by }) {
-    return update(dbId, issueId, issue => {
+    return update(dbId, issueId, (issue, db) => {
+      issueOnly(db, '이동 확인');
       const open = issue.moves.filter(item => !item.acked);
       if (!open.length) return { acked: 0 };
       const said = clip(String(text ?? '').trim(), 1000);
@@ -525,7 +573,8 @@ export function createIssues({ root, store, executor = null, host = {}, now = Da
   // ---- what the AI concluded, and the files of the issue ----
   async function setResult(dbId, issueId, input, { by }) {
     const cleaned = cleanResult(input);
-    return update(dbId, issueId, issue => {
+    return update(dbId, issueId, (issue, db) => {
+      issueOnly(db, 'AI 결과');
       // A blank the person already answered keeps its answer when the AI asks the same thing again.
       const answered = new Map((issue.result?.blanks ?? []).filter(item => item.answer).map(item => [item.id, item.answer]));
       issue.result = { ...cleaned, blanks: cleaned.blanks.map(item => answered.has(item.id) ? { ...item, answer: answered.get(item.id) } : item), at: now(), by };
@@ -620,7 +669,7 @@ export function createIssues({ root, store, executor = null, host = {}, now = Da
   };
   async function createDb(input, { by = 'user' } = {}) {
     const value = object(input);
-    const template = TEMPLATES[value.template] ?? (value.statuses ? null : TEMPLATES.blank);
+    const template = TEMPLATES[value.template] ?? (value.kind === 'collection' ? TEMPLATES.table : value.statuses ? null : TEMPLATES.blank);
     const made = await serial(async () => {
       await load();
       if (cache.size >= ISSUE_LIMITS.dbs) throw fault('SCHED_LIMIT', `이슈 DB는 ${ISSUE_LIMITS.dbs}개까지입니다.`, 409);
@@ -639,7 +688,7 @@ export function createIssues({ root, store, executor = null, host = {}, now = Da
       const held = await needDb(dbId);
       const db = cleanDb({ ...held.db, ...object(set), id: held.db.id }, { previous: held.db, newId, now: now(), workflowIds: new Set((await store.list()).map(item => item.id)) });
       const kept = new Set(db.statuses.map(item => item.id));
-      const stranded = held.issues.filter(item => !kept.has(item.status));
+      const stranded = db.kind === 'collection' ? [] : held.issues.filter(item => !kept.has(item.status));
       if (isAi(by) && stranded.some(item => item.statusConfirmation)) throw fault('ISSUE_STATUS_CONFIRMED', '사용자가 확인한 상태를 없애려면 사용자가 직접 변경해야 합니다.', 409);
       if (stranded.length) {
         if (!moveTo || !kept.has(moveTo)) throw fault('ISSUE_STATUS_USED', `지울 상태에 이슈 ${stranded.length}개가 있습니다. 옮길 상태(moveTo)를 고르세요.`, 409);
@@ -823,9 +872,13 @@ export function createIssues({ root, store, executor = null, host = {}, now = Da
   async function route(action, input = {}, plugin = null) {
     const by = byOf(plugin);
     if (by === 'plugin') throw fault('NOT_FOUND', '지원하지 않는 작업입니다.', 404); // an installed plugin does not see issue DBs (routes.js stops it first)
+    if (['sched/issue/check', 'sched/issue/allow-ai', 'sched/issue/move'].includes(action) || action.startsWith('sched/draft/')) {
+      const dbId = input.db;
+      if (typeof dbId === 'string' && ID.test(dbId)) { await load(); const held = cache.get(dbId); if (held) issueOnly(held.db, action.startsWith('sched/draft/') ? '초안' : action === 'sched/issue/move' ? '상태' : action === 'sched/issue/check' ? 'AI 결과' : 'Jira 허락'); }
+    }
     if (action.startsWith('sched/draft/')) { if (!draftRoute) throw fault('NOT_FOUND', '지원하지 않는 작업입니다.', 404); return draftRoute(action, input, plugin); }
     switch (action) {
-      case 'sched/db/templates': return { templates: Object.entries(TEMPLATES).map(([id, item]) => ({ id, name: item.name, statuses: item.statuses })) };
+      case 'sched/db/templates': return { templates: Object.entries(TEMPLATES).map(([id, item]) => ({ id, name: item.name, kind: item.kind ?? 'issue', statuses: item.statuses })) };
       case 'sched/db/list': return { dbs: await listDbs() };
       case 'sched/db/get': return { db: (await needDb(idOf(input.id, '이슈 DB'))).db };
       case 'sched/db/create': return { db: await createDb(input.db, { by }) };
@@ -913,7 +966,7 @@ export function createIssues({ root, store, executor = null, host = {}, now = Da
     ready: load, dbIds: async () => { await load(); return [...cache.keys()]; }, list: listDbs, asked, mine, recentConfirmations, route, find,
     createDb, updateDb, removeDb, saveIssue, removeIssue, update, note, ask, answer, ack, issueOf, setResult, attach, detach,
     db: async dbId => (await needDb(dbId)).db, issue: async (dbId, issueId) => needIssue(await needDb(dbId), issueId), folder: dbId => path.join(base, dbId),
-    historyAdd, brief, contextOf, later,
+    historyAdd, brief, contextOf, later, issueOnly,
     // drafts.js adds its requests and its node.
     useDrafts: handler => { draftRoute = handler; },
     extension: { actions, promptExtra, runEnded, issueOf }
