@@ -512,6 +512,13 @@ body.resizing .right-panel { transition: none; }
 .file-preview-source { display: flex; flex-direction: column; flex: 1; min-height: 0; min-width: 0; }
 .file-preview-source[hidden] { display: none; }
 .md-file-preview { flex: 1; min-height: 0; overflow: auto; padding: 34px 24px 16px; }
+/* A document, not a chat reply: its # to #### map to the h3 to h6 tags (see Markdown.tsx), so the chat's near-body sizes are stretched into a real scale here. */
+.md-file-preview .md { gap: 10px; font-size: 14px; line-height: 1.65; }
+.md-file-preview .md > :is(h3, h4, h5, h6):not(:first-child) { margin-top: 18px; }
+.md-file-preview .md h3 { font-size: 1.85em; line-height: 1.25; padding-bottom: 6px; border-bottom: 1px solid var(--border); }
+.md-file-preview .md h4 { font-size: 1.5em; line-height: 1.3; padding-bottom: 4px; border-bottom: 1px solid color-mix(in srgb, var(--border) 60%, transparent); }
+.md-file-preview .md h5 { font-size: 1.25em; }
+.md-file-preview .md h6 { font-size: 1.1em; }
 .file-view-scroll { flex: 1; min-height: 0; overflow: auto; padding: 38px 18px 16px; }
 .file-view-bar { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; font-size: 12px; color: var(--muted); }
 .file-view-bar button { padding: 2px 9px; border: 1px solid var(--border); border-radius: 6px; color: var(--muted); }
@@ -2411,6 +2418,14 @@ dialog.image-gallery { --image-gutter: clamp(54px, 9vw, 76px); }
 .md h3 { font-size: 1.22em; } .md h4 { font-size: 1.12em; } .md h5 { font-size: 1.06em; }
 .md ul, .md ol { padding-left: 22px; display: grid; gap: 2px; }
 .md li.nested { margin-left: 18px; }
+.md li[data-depth="2"] { margin-left: 36px; } .md li[data-depth="3"] { margin-left: 54px; }
+.md blockquote { display: grid; gap: 6px; min-width: 0; }
+.md blockquote > * { margin: 0; }
+.md del { color: var(--muted); }
+.md kbd { padding: 1px 5px; border-radius: 4px; border: 1px solid var(--border-strong); border-bottom-width: 2px; background: var(--raised); font: 0.88em var(--mono); }
+/* A picture of a README (a badge, a screenshot): small ones sit inline in a row, big ones shrink to the column. */
+.md .md-doc-img { max-width: 100%; height: auto; vertical-align: middle; border-radius: 4px; }
+.md .md-doc-imgs { line-height: 0; }
 .md li.task { list-style: none; }
 .md-task { position: relative; display: inline-block; box-sizing: border-box; width: 14px; height: 14px; margin: 0 6px 0 -20px; vertical-align: -2px; border: 1.5px solid var(--border-strong); border-radius: 4px; }
 .md-task[data-done] { border-color: var(--accent); background: var(--accent); }

@@ -195,3 +195,38 @@ test('GitHub task items lose their [ ] / [x] and say which they were', () => {
   assert.deepEqual(list.items.map(item => [item.text, item.task]), [['1. 출처 확인', 'open'], ['2. 문서 작성', 'done'], ['대문자도', 'done'], ['[ ]없음', undefined], ['[] 비었음', undefined], ['보통 항목', undefined]]);
   assert.equal(parse('1. [ ] 번호 있는 할 일')[0].items[0].task, 'open');
 });
+
+test('tables: a single dash per column, an escaped pipe in a cell, and a table under a list item all render as tables', () => {
+  assert.deepEqual(parse('| a | b |\n|-|-|\n| 1 | 2 |'), [{ t: 'table', head: ['a', 'b'], rows: [['1', '2']] }]);
+  assert.deepEqual(parse('| a | b |\n| - | :-: |\n| 1 | 2 |')[0].t, 'table');
+  assert.deepEqual(parse('| a | `x\\|y` |\n|--|--|\n| 1 | 2 |'), [{ t: 'table', head: ['a', '`x|y`'], rows: [['1', '2']] }]);
+  assert.deepEqual(parse('- item\n  | a | b |\n  |---|---|\n  | 1 | 2 |')[0].items[0].blocks, [{ t: 'table', head: ['a', 'b'], rows: [['1', '2']] }]);
+  assert.deepEqual(parse('a | b\n-').map(n => n.t), ['p'], 'a lone dash without a pipe is not a separator row');
+});
+
+test('a document (doc) reads what a README writes: front matter, setext headings, HTML, indented code, reference links, loose lists, deep lists, quoted blocks', () => {
+  const kinds = (text) => parse(text, true).map(n => n.t);
+  assert.deepEqual(parse('---\ntitle: x\n---\n# A', true).slice(0, 2), [{ t: 'code', lang: 'yaml', code: 'title: x' }, { t: 'h', level: 1, text: 'A' }]);
+  assert.deepEqual(parse('Title\n=====\n\nSub\n---', true), [{ t: 'h', level: 1, text: 'Title' }, { t: 'h', level: 2, text: 'Sub' }]);
+  assert.deepEqual(kinds('text\n---'), ['h'], 'in a document a dash line under text is a heading');
+  assert.deepEqual(parse('text\n---').map(n => n.t), ['p', 'hr'], 'in a chat reply it is a rule');
+  assert.deepEqual(parse('<h1 align="center">Logo</h1>\n<p align="center"><img src="https://x.io/a.png" alt="A"></p>\n<!-- gone -->\n<details>\n<summary>More</summary>', true), [
+    { t: 'h', level: 1, text: 'Logo' }, { t: 'img', alt: 'A', src: 'https://x.io/a.png' }, { t: 'p', text: '**More**' }]);
+  assert.deepEqual(parse('para\n\n    code line\n\nnext', true).map(n => n.t), ['p', 'code', 'p']);
+  assert.equal(parse('See [docs][d].\n\n[d]: https://example.com "T"', true)[0].text, 'See [docs](https://example.com).');
+  const loose = parse('- one\n\n  under one\n\n- two\n    - deep\n        - deeper', true);
+  assert.deepEqual(loose.map(n => n.t), ['list']);
+  assert.deepEqual(loose[0].items.map(i => i.depth), [0, 0, 1, 2]);
+  assert.deepEqual(loose[0].items[0].blocks, [{ t: 'p', text: 'under one' }]);
+  assert.deepEqual(parse('- a\n1. b').map(n => n.t), ['list', 'list'], 'a numbered item after a bullet list is another list');
+  assert.deepEqual(parse('> - a\n> - b\n>\n> | x | y |\n> |---|---|\n> | 1 | 2 |')[0].text, '- a\n- b\n\n| x | y |\n|---|---|\n| 1 | 2 |');
+});
+
+test('inline spans of a document: strikethrough, escapes, bold italic, nested emphasis, autolinks, titles, double-backtick code', async () => {
+  const { INLINE, DOC_INLINE } = await import('../apps/web/src/markdown-parse.ts');
+  const spans = (re, text) => [...text.matchAll(re)].map(m => m[0]);
+  assert.deepEqual(spans(INLINE, '~~gone~~ and ***both*** and **a *b* c**'), ['~~gone~~', '***both***', '**a *b* c**']);
+  assert.deepEqual(spans(INLINE, '[a](https://x.io "Title") ``a`b``'), ['[a](https://x.io "Title")', '``a`b``']);
+  assert.deepEqual(spans(DOC_INLINE, '\\*not\\* <https://x.io> <kbd>Ctrl</kbd> ![b](https://x.io/b.svg)'), ['\\*', '\\*', '<https://x.io>', '<kbd>Ctrl</kbd>', '![b](https://x.io/b.svg)']);
+  assert.deepEqual(spans(INLINE, '\\*x*'), ['*x*'], 'a chat reply keeps its old reading of a backslash');
+});
