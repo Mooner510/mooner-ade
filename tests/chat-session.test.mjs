@@ -1909,6 +1909,8 @@ test('Codex image generation is kept as a file in the chat media folder, not as 
   assert.deepEqual(await readFile(done.content), png);
   protocol.handle({ method: 'item/completed', params: { item: { id: 'ig_2', type: 'imageGeneration', status: 'failed', failure: { type: 'usageLimitExceeded', limitId: 'x' } } } });
   assert.equal(events.filter(event => event.kind === 'tool_result')[1].isError, true);
+  protocol.handle({ method: 'item/completed', params: { item: { id: 'ig_4', type: 'imageGeneration', status: 'declined' } } });
+  assert.equal(events.filter(event => event.kind === 'tool_result')[2].isError, true, 'a declined generation is not a success');
   assert.equal(keepGeneratedImage({ id: '../x', result: png.toString('base64') }, mediaDir), null, 'an id is never a path');
   assert.equal(keepGeneratedImage({ id: 'ig_3', result: Buffer.from('not a picture').toString('base64') }, mediaDir), null);
   protocol.dispose();

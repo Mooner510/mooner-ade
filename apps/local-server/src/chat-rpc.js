@@ -221,7 +221,7 @@ export function createChatProtocol(agent, { write, emit, fail, trusted = () => [
       const input = typeof item.revisedPrompt === 'string' && item.revisedPrompt ? { prompt: item.revisedPrompt } : {};
       if (!completed) { emit({ kind: 'delta', phase: 'tool', messageId: item.id, index: 0, id: item.id, name: 'imageGeneration', input }); return; }
       message(item.id, [{ type: 'tool_use', id: item.id, name: 'imageGeneration', input }]);
-      const failed = item.status === 'failed' || Boolean(item.failure);
+      const failed = item.status === 'failed' || item.status === 'declined' || Boolean(item.failure);
       const content = failed ? (item.failure?.type === 'usageLimitExceeded' ? '이미지 생성 한도를 넘었습니다.' : '이미지를 만들지 못했습니다.')
         : keepGeneratedImage(item, mediaDir) ?? (item.result || item.savedPath || '완료');
       emit({ kind: 'tool_result', toolUseId: item.id, isError: failed, content });

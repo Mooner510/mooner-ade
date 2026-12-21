@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { ToolMediaView } from './ChatMedia';
-import { toolMedia } from './tool-media';
+import { toolMedia, type ToolMediaResult } from './tool-media';
+import { isRemote } from './transport';
 import type { ToolResultValue } from './chat-model';
 
 const RAMP = ' .:-=+*#%@';
@@ -124,9 +125,12 @@ function Reveal({ img, size, onDone }: { img: HTMLImageElement; size: Size; onDo
 // 그림을 만드는 도구(Codex imageGeneration 등)는 사용자가 기다리는 결과물이라 "과정"에 접지 않고 답 안에 그림째 둔다.
 // 자리(frame)는 처음부터 끝난 그림이 차지할 크기로 잡고, 실제 비율이 다르면 부드럽게 바뀐다. 그래서 그림이 와도 대화가 튀지 않고 스크롤도 따라 흐른다.
 // 이 화면에서 생성을 지켜본 경우에만 문자 연출을 하고, 다시 연 채팅에서는 그림을 바로 보여 준다.
-export function ImageGenCard({ result, running, header }: { result?: ToolResultValue; running: boolean; header: ReactNode }) {
+// 자리를 미리 잡는 건 이 화면이 직접 불러오는 그림 한 장일 때뿐이다. 링크 그림의 '원본 열기', 원격 기기의 줄임 안내, 여러 장, 영상은 제 크기대로 둔다
+const framable = (made: ToolMediaResult) => !isRemote && made.media.length === 1 && (made.media[0].kind === 'inline' ? made.media[0].type === 'image' : made.media[0].spec.type === 'image' && !made.media[0].spec.remote);
+
+export function ImageGenCard({ name, result, running, header }: { name: string; result?: ToolResultValue; running: boolean; header: ReactNode }) {
   const live = useRef(!result).current, stage = useRef<HTMLDivElement>(null), frameRef = useRef<HTMLDivElement>(null);
-  const made = result && !result.isError && !result.lazy ? toolMedia('imageGeneration', result.content) : null;
+  const made = result && !result.isError && !result.lazy ? toolMedia(name, result.content) : null, framed = !made || framable(made);
   const waiting = !result && running, shown = waiting || Boolean(made);
   const [size, setSize] = useState<Size | 'auto' | null>(null), [img, setImg] = useState<HTMLImageElement | null>(null);
   const [revealing, setRevealing] = useState(false), [smooth, setSmooth] = useState(false);
@@ -134,19 +138,21 @@ export function ImageGenCard({ result, running, header }: { result?: ToolResultV
   // 자리 크기: 그림이 오기 전에는 끝난 그림이 차지할 정사각형, 온 뒤에는 그 비율. 채팅 폭이 바뀌면 다시 잡는다
   useLayoutEffect(() => {
     const element = stage.current; if (!element || !shown) return;
-    const measure = () => setSize(now => now === 'auto' ? now : img ? fit(img, element.clientWidth) : placeholder(element.clientWidth));
+    const measure = () => setSize(now => now === 'auto' || !framed ? 'auto' : img ? fit(img, element.clientWidth) : placeholder(element.clientWidth));
     measure();
     const observer = new ResizeObserver(measure); observer.observe(element);
     return () => observer.disconnect();
-  }, [shown, img]);
+  }, [shown, img, framed]);
 
   // ChatMedia가 그림을 다 받으면 실제 비율로 넘어가며 문자 연출을 시작한다. 원격 기기의 카드처럼 그림이 아닌 것이 오면 자리를 풀어 준다
   useEffect(() => {
-    const frame = frameRef.current; if (!made || !frame) return;
+    const frame = frameRef.current; if (!made || !frame || !framed) return;
     let done = false;
     const found = (element: HTMLImageElement) => {
       if (done || !element.naturalWidth) return; done = true; watch.disconnect();
-      const animate = live && !calm();
+      const animate = live && !calm(), width = stage.current?.clientWidth;
+      // 연출은 실제 비율의 크기로 시작해야 문자가 늘어나 보이지 않는다
+      if (width) setSize(fit(element, width));
       setSmooth(animate); setImg(element); setRevealing(animate);
     };
     const look = () => {

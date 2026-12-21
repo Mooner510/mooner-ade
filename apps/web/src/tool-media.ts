@@ -12,8 +12,8 @@ const DATA_URL = /^data:((?:image|video)\/[\w.+-]+);base64,([A-Za-z0-9+/=\s]+)$/
 const BASE64 = /^[A-Za-z0-9+/=\s]+$/;
 const EXT = 'png|jpe?g|gif|webp|avif|mp4|webm';
 const LINK = new RegExp(`https://[^\\s"'<>()\\[\\]\`]+?\\.(?:${EXT})(?=[?#\\s"'<>()\\[\\]\`,]|$)(?:\\?[^\\s"'<>()\\[\\]\`]*)?`, 'gi');
-// A whole output that is one path; it may hold spaces (the chat's media folder is under "Application Support" on macOS).
-const MEDIA_PATH = new RegExp(`^[^\\n"'<>|]+\\.(?:${EXT})$`, 'i');
+// 출력 전체가 경로 하나일 때. 공백은 절대·상대 경로로 시작할 때만 허용한다(macOS의 "Application Support"). 그러지 않으면 "Saved image to x.png" 같은 문장까지 경로가 된다
+const MEDIA_PATH = new RegExp(`^(?:[^\\s"'<>|]+|(?:/|~/|\\.{1,2}/|[a-z]:[\\\\/])[^\\n"'<>|]*)\\.(?:${EXT})$`, 'i');
 
 // Which media a tool name makes, or null for any other tool.
 export function toolMediaKind(name: string): 'image' | 'video' | null {

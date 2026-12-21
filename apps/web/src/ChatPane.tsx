@@ -433,7 +433,7 @@ function ToolDetail({ block, result, settings, refused }: { block: Extract<Block
   const input = (out.data?.input ?? block.input ?? {}) as Record<string, any>;
   const shown = result?.lazy && !paged && !quiet && typeof out.data?.content === 'string' ? { content: out.data.content, isError: result.isError } : result;
   // 그림을 만든 도구는 카드 아래(ImageGenCard)에 그림을 이미 보여 준다. 기록이 커서 나중에 받는 옛 결과만 여기서 보여 준다
-  const mediaElsewhere = isImageMaker(block.name) && !result?.lazy;
+  const mediaElsewhere = isImageMaker(block.name) && Boolean(result && !result.isError && !result.lazy && toolMedia(block.name, result.content));
   return <ToolBody block={block} input={input} result={shown} settings={settings} refused={refused} lazyText={paged ? out : null} mediaElsewhere={mediaElsewhere} />;
 }
 function ToolBody({ block, input, result, settings, refused, lazyText, mediaElsewhere = false }: { block: Extract<Block, { type: 'tool_use' }>; input: Record<string, any>; result?: ToolResultValue; settings: Settings; refused: boolean; lazyText: LazyOutput | null; mediaElsewhere?: boolean }) {
@@ -516,7 +516,7 @@ function BlockView({ block, result, settings, running, plainThinking, enter, mes
   </details>;
   if (block.type === 'text' || (plainThinking && block.type === 'thinking')) return <RevealText text={block.text} live={live && Boolean(enter)} markdown smooth={settings.chatSmoothStream} assistantReply={block.type === 'text'} />;
   if (block.type === 'thinking') return <details className="chat-thinking" open={settings.chatThinkingOpen === 'always' ? true : settings.chatThinkingOpen === 'never' ? false : live}><summary>생각</summary><p><RevealText text={block.text} live={live && Boolean(enter)} markdown={false} smooth={settings.chatSmoothStream} /></p></details>;
-  if (block.type === 'tool_use') { const card = <ToolCard block={block} result={result} settings={settings} running={running} />; return isAgentTool(block.name) ? <AgentCard id={block.id} fallback={card} /> : isHandoffWait(block.name) ? <HandoffWaitCard input={block.input ?? {}} result={result} running={running} fallback={card} /> : isImageMaker(block.name) ? <ImageGenCard result={result} running={running} header={card} /> : card; }
+  if (block.type === 'tool_use') { const card = <ToolCard block={block} result={result} settings={settings} running={running} />; return isAgentTool(block.name) ? <AgentCard id={block.id} fallback={card} /> : isHandoffWait(block.name) ? <HandoffWaitCard input={block.input ?? {}} result={result} running={running} fallback={card} /> : isImageMaker(block.name) ? <ImageGenCard name={block.name} result={result} running={running} header={card} /> : card; }
   return null;
 }
 
