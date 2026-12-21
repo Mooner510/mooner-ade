@@ -4,6 +4,8 @@
 // process (`plugins/page-post`) and a request to show a DB or a workflow. A draft run is shown first in ADE's own dialog, drawn here, never in the frame.
 import { memo, useCallback, useEffect, useRef, useState } from 'react';
 import { errorText } from '../errors';
+import { openLink } from '../ExternalLink';
+import { copyText } from '../toast';
 import { call } from '../transport';
 import { fontsNow, themeNow } from '../UiFrame';
 import { onPageEvent, type PluginPageEntry } from './plugin-pages';
@@ -12,6 +14,7 @@ import { refreshScheduler } from './store';
 
 type Files = { id: string; entry: string; version: string; files: { path: string; type: string; text?: string; data?: string }[] };
 const BRIDGE = 1, READY_MS = 8_000, MAX_CALLS = 32;
+const LINK = /^(https?:\/\/|mailto:|msteams:)/i;
 // What a request may change: the scheduler's list is read again after it (a page that saves a record or runs a workflow shows in the sidebar too).
 const READS = new Set(['sched/list', 'sched/runs', 'sched/run-log', 'sched/instances', 'sched/wait', 'sched/db/list', 'sched/db/get', 'sched/issue/find', 'sched/issue/get', 'sched/draft/get']);
 
@@ -83,6 +86,9 @@ export const PluginPage = memo(function PluginPage({ page, active, onOpen }: { p
           .finally(() => { pending.current -= 1; });
       } else if (data.type === 'post') void call('plugins/page-post', { id: page.id, data: data.data ?? null }).catch(() => {});
       else if (data.type === 'open' && (data.kind === 'db' || data.kind === 'workflow') && typeof data.id === 'string' && data.id) latest.current.onOpen(data.kind, data.id);
+      // A link opens as every link of ADE does (the system browser or the app it names); only the kinds a link of an issue's source has.
+      else if (data.type === 'open' && data.kind === 'link' && typeof data.id === 'string' && LINK.test(data.id) && data.id.length <= 4000) openLink(data.id);
+      else if (data.type === 'copy' && typeof data.text === 'string' && data.text && data.text.length <= 200_000) copyText(data.text);
     };
     window.addEventListener('message', onMessage);
     return () => window.removeEventListener('message', onMessage);

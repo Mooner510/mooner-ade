@@ -21,7 +21,7 @@ export const PLUGIN_ACTIONS = new Set(['sched/list', 'sched/run', 'sched/stop', 
 // (`scheduler: { dbs, workflows }`, given to this server as `access.grants`). What it does there counts as the person's (its page is their screen):
 // it may move, answer, tell and edit drafts; a draft runs only after MoonerADE's own dialog showed it (`access.confirmed`, `reviewed`).
 export const PLUGIN_DATA_ACTIONS = new Set(['sched/wait', 'sched/db/list', 'sched/db/get', 'sched/db/create', 'sched/issue/find', 'sched/issue/get', 'sched/issue/save', 'sched/issue/remove',
-  'sched/issue/note', 'sched/issue/move', 'sched/issue/answer', 'sched/issue/tell', 'sched/draft/get', 'sched/draft/save', 'sched/draft/edit', 'sched/draft/revert', 'sched/draft/fill', 'sched/draft/sent', 'sched/draft/exec']);
+  'sched/issue/note', 'sched/issue/move', 'sched/issue/answer', 'sched/issue/check', 'sched/issue/tell', 'sched/draft/get', 'sched/draft/save', 'sched/draft/edit', 'sched/draft/revert', 'sched/draft/fill', 'sched/draft/sent', 'sched/draft/exec']);
 const WORKFLOW_ACTIONS = new Set(['sched/run', 'sched/stop', 'sched/runs', 'sched/run-log', 'sched/instances', 'sched/wait']);
 // A grant names a DB or a workflow by its id or its name.
 const granted = (list, item) => Boolean(item) && (list ?? []).some(entry => entry === item.id || entry === item.name);

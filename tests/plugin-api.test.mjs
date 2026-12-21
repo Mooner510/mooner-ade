@@ -310,6 +310,8 @@ test('v6 adds a page and the scheduler data a plugin declares: ui.page, schedule
   assert.deepEqual(pushed, [{ title: '내 일감: 초안 3개', body: '확인할 차례입니다', level: 'attention' }]);
   // Requests: the data ones keep their fields and never a plugin's own `confirm`; the rest is v5's (v4's) as it was.
   assert.deepEqual(v6.workspace.request('sched/draft/exec', { db: 'd', issue: 'i', id: 'x', confirm: true, reviewed: { body: 'b' } }), { db: 'd', issue: 'i', id: 'x', reviewed: { body: 'b' } });
+  assert.deepEqual(v6.workspace.request('sched/issue/answer', { db: 'd', id: 'i', askId: 'a', option: 'approve', by: 'x' }), { db: 'd', id: 'i', askId: 'a', option: 'approve' });
+  assert.deepEqual(v6.workspace.request('sched/issue/check', { db: 'd', id: 'i', at: 5, index: 0, checked: true }), { db: 'd', id: 'i', at: 5, index: 0, checked: true });
   assert.deepEqual(v6.workspace.request('sched/run', { id: 'w', input: { a: 1 }, wait: 5, trigger: 'x' }), { id: 'w', input: { a: 1 }, wait: 5 });
   assert.equal(v6.workspace.request('sched/workflow/upsert', { workflow: {} }), null);
   assert.equal(v6.workspace.request('sched/db/update', { id: 'd' }), null);

@@ -592,6 +592,8 @@ xterm 터미널을 그립니다. 글꼴, 색, 커서 같은 설정은 앱의 터
 | `ade.on('changed', fn)` | 선언한 DB나 워크플로가 바뀜 `{ db?, issueId?, workflowId?, removed? }` |
 | `ade.on('theme' \| 'visible', fn)` | 테마 변수, 페이지가 앞에 있는지 |
 | `ade.open('db' \| 'workflow', id)` | 스케줄러의 그 DB나 워크플로 화면으로 갑니다 |
+| `ade.open('link', url)` | `http(s)`, `mailto:`, `msteams:` 주소를 ADE의 다른 링크처럼 엽니다(이슈 출처 같은 것) |
+| `ade.copy(text)` | 글을 클립보드에 넣습니다. 프레임은 클립보드를 직접 쓸 수 없습니다 |
 | `ade.asset(path)` | 페이지 폴더의 그림, `.json`, 글 |
 
 **스케줄러 요청** (페이지의 `ade.sched`, 프로세스의 `workspace` `api`). v4의 `sched/list|run|stop|runs|instances|run-log`에 더해:
@@ -603,7 +605,7 @@ xterm 터미널을 그립니다. 글꼴, 색, 커서 같은 설정은 앱의 터
 | `sched/db/list`, `sched/db/get` | `id` | 선언한 DB만 |
 | `sched/db/create` | `db { name, template?, kind?, fields? }` | 선언한 이름, 아직 없는 DB만. `template: 'table'`은 필드만 있는 표(collection) |
 | `sched/issue/find\|get\|save\|remove\|note` | [SCHEDULER.md](SCHEDULER.md#요청-sched) | 레코드(이슈) 읽기와 쓰기 |
-| `sched/issue/move\|answer\|tell` | | 사람의 조작으로 남습니다(기록의 `by`는 `plugin:<id>`). AI는 이 이동을 확인해야 다시 상태를 바꿉니다 |
+| `sched/issue/move\|answer\|tell\|check` | | 사람의 조작으로 남습니다(기록의 `by`는 `plugin:<id>`). AI는 이 이동을 확인해야 다시 상태를 바꿉니다. 상태를 묻는 질문은 `answer`에 그 질문의 `askId`를 함께 보냅니다. `check`는 AI 결과의 할 일 체크(`at`은 결과의 `at`, `index`, `checked`) |
 | `sched/draft/get\|save\|edit\|revert\|fill\|sent` | | 초안. 고친 것은 사람의 수정으로 남습니다 |
 | `sched/draft/exec` | `db`, `issue`, `id`, `reviewed { body, target }` | 초안 보내기. ADE가 대상과 본문을 자기 확인 창에 먼저 보이고, **보내기**를 눌러야 실행합니다. `reviewed`가 지금 초안과 다르면 `CONFLICT`. 메일은 보내지 않습니다 |
 
