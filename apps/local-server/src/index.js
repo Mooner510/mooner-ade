@@ -104,6 +104,7 @@ import { createWakaTime, PULSE } from './wakatime.js';
 import { watchGitFolders } from './git-watch.js';
 import { perfCounters } from './perf-counters.js';
 import { createAgentAccounts, CLI as CLI_ACCOUNT } from './agent-accounts.js';
+import { claudeStateFile, readCliIdentity } from './cli-login.js';
 import { appSealer } from './secret-seal.js';
 import { ensureCodexHome, readCodexIdentity } from './codex-home.js';
 import { ensureClaudeHome, removeClaudeHome, readClaudeHomeIdentity, claudeHomeFor, createClaudeHomeHolds, knownSources, restoreSession } from './claude-home.js';
@@ -317,7 +318,7 @@ const feedbackProgress = process.env.ADE_FEEDBACK_STATUS === '0' ? null : create
 });
 const withProgress = item => item.track ? { ...item, progress: viewOf(item.track, appVersion) } : item;
 // Settings > AI 툴's accounts (CLI login, API keys, subscription tokens, ChatGPT logins). Each chat keeps its own; see agent-accounts.js.
-const agentKeys = createAgentAccounts({ file: path.join(dataRoot, 'agent-accounts.json'), legacyFile: path.join(dataRoot, 'agent-keys.json'), sealer: appSealer() });
+const agentKeys = createAgentAccounts({ file: path.join(dataRoot, 'agent-accounts.json'), legacyFile: path.join(dataRoot, 'agent-keys.json'), sealer: appSealer(), cliIdentity: agent => readCliIdentity(agent, { env: { ...process.env, ...pluginEnv() } }) });
 await agentKeys.load();
 // Subscription logins added before organizations were told apart know their person only: read the organization from the account's own folder (no network),
 // so the same e-mail in another organization is not mistaken for them and their usage can be split.
@@ -1339,11 +1340,6 @@ function claudeInit(cwd, env, refresh = false) {
 const launchOf = (agent, account) => agentKeys.launch(agent, account === undefined ? agentKeys.defaultId(agent) : account);
 const chatEnv = agent => account => ({ ...pluginEnv(), ...signatureEnv, ...claudeAiConnectorsEnv(agent, claudeAiConnectors), ...launchOf(agent, account).env });
 const chatArgs = agent => account => launchOf(agent, account).args;
-// Where a Claude config folder keeps its state file (.claude.json): inside it, except the default folder, whose file is ~/.claude.json.
-const claudeStateFile = configDir => {
-  const inside = path.join(configDir, '.claude.json');
-  return configDir === path.join(os.homedir(), '.claude') && !fsSync.existsSync(inside) ? path.join(os.homedir(), '.claude.json') : inside;
-};
 // The running CLIs that use a signed-in Claude account folder (claude-home.js createClaudeHomeHolds). Chats register their process, terminals their pty.
 const claudeHomeHolds = createClaudeHomeHolds(), holdClaudeHome = claudeHomeHolds.hold, claudeHomeBusy = claudeHomeHolds.busy;
 // Chats and runners that start together must not relink an account folder under each other: choosing the folder and reserving it is one step at a time.
@@ -1421,11 +1417,11 @@ function accountUse() {
 }
 async function agentAccountAction(action, input = {}) {
   const agent = input.agent;
-  if (action === 'agent-accounts/status') { await agentKeys.unlock(); return { ...agentKeys.status(), use: accountUse() }; }
-  if (action === 'agent-accounts/cache-ttl') { await agentKeys.setCacheTtl(input.cacheTtl); accountsChanged(); return agentKeys.status(); }
+  if (action === 'agent-accounts/status') { await agentKeys.unlock(); return { ...await agentKeys.statusWithCli(), use: accountUse() }; }
+  if (action === 'agent-accounts/cache-ttl') { await agentKeys.setCacheTtl(input.cacheTtl); accountsChanged(); return agentKeys.statusWithCli(); }
   if (action === 'agent-accounts/add-key') { const added = await agentKeys.addKey(agent, { key: input.key, label: input.label }); if (input.makeDefault === true) await agentKeys.setDefault(agent, added.id); accountsChanged(); return added; }
   if (action === 'agent-accounts/update') { const updated = await agentKeys.update(agent, input.id, { label: input.label }); accountsChanged(); return updated; }
-  if (action === 'agent-accounts/default') { await agentKeys.setDefault(agent, input.id); accountsChanged(); return agentKeys.status(); }
+  if (action === 'agent-accounts/default') { await agentKeys.setDefault(agent, input.id); accountsChanged(); return agentKeys.statusWithCli(); }
   if (action === 'agent-accounts/remove') {
     const using = accountUse()[agent]?.[input.id] ?? 0;
     if (using && input.force !== true) throw fault('ACCOUNT_IN_USE', `열린 채팅 ${using}개가 이 계정을 쓰고 있습니다.`, 409);
@@ -1438,7 +1434,8 @@ async function agentAccountAction(action, input = {}) {
   if (action === 'agent-accounts/discover') {
     if (!['claude', 'codex'].includes(agent)) throw fault('INVALID_INPUT', '잘못된 에이전트입니다.');
     const listed = agentKeys.status().agents[agent].accounts;
-    const registered = { identities: new Set(listed.map(item => item.identity?.accountKey).filter(Boolean)), keys: new Set(listed.map(item => agentKeys.secretHash(agent, item.id)).filter(Boolean)), links: new Set(listed.map(item => item.link).filter(Boolean)) };
+    const cli = await readCliIdentity(agent, { env: { ...process.env, ...pluginEnv() } }).catch(() => null);
+    const registered = { identities: new Set([cli?.accountKey, ...listed.map(item => item.identity?.accountKey)].filter(Boolean)), keys: new Set(listed.map(item => agentKeys.secretHash(agent, item.id)).filter(Boolean)), links: new Set(listed.map(item => item.link).filter(Boolean)) };
     return discoverAccounts(agent, { env: { ...process.env, ...pluginEnv() }, registered, extraDirs: await envrcAccountDirs(agent), profile: accountProfile });
   }
   if (action === 'agent-accounts/import') {

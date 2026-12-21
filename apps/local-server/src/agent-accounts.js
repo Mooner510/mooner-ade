@@ -53,7 +53,9 @@ function cleanAccount(agent, raw) {
 }
 
 // `sealer`: { seal(text) → Promise<base64>, open(base64) → Promise<text> } from the app, or null (no app: the secrets stay in the 0600 file).
-export function createAgentAccounts({ file, legacyFile = null, sealer = null, now = Date.now }) {
+// `cliIdentity(agent)`: who the CLI itself is signed in as ({ accountKey, email, plan, org } or null, cli-login.js): the CLI login is shown with it and an
+// account added with the same login is refused as the same account.
+export function createAgentAccounts({ file, legacyFile = null, sealer = null, cliIdentity = async () => null, now = Date.now }) {
   const empty = () => Object.fromEntries(KEY_AGENTS.map(agent => [agent, { defaultId: CLI, accounts: [] }]));
   let agents = empty(), cacheTtl = 'auto', secrets = {}, sealed = null, locked = false, recovered = null, storage = sealer ? 'keychain' : 'file';
   let writing = Promise.resolve();
@@ -89,6 +91,12 @@ export function createAgentAccounts({ file, legacyFile = null, sealer = null, no
   const newId = prefix => `${prefix}_${randomBytes(6).toString('hex')}`;
   const requireAgent = agent => { if (!KEY_AGENTS.includes(agent)) throw fault('INVALID_INPUT', '잘못된 에이전트입니다.'); };
   const requireUnlocked = () => { if (locked) throw fault('SECRETS_LOCKED', '키체인이 잠겨 있어 계정을 바꿀 수 없습니다. 잠금을 푼 뒤 다시 시도하세요.', 409); };
+  // One login is one account: the CLI login counts too, so signing in (or importing) with what the CLI already uses adds nothing.
+  const refuseCliLogin = async (agent, identity) => {
+    if (!identity?.accountKey) return;
+    const cli = await cliIdentity(agent).catch(() => null);
+    if (cli?.accountKey && cli.accountKey === identity.accountKey) throw fault('ACCOUNT_EXISTS', `이미 CLI 로그인으로 쓰고 있는 계정입니다${identity.email ? ` (${identity.email})` : ''}. 따로 추가하지 않아도 'CLI 로그인'을 고르면 됩니다.`, 409);
+  };
   const sameSecret = (agent, secret) => list(agent).find(account => secretOf(agent, account.id) === secret) ?? null;
 
   async function openSealed() {
@@ -161,6 +169,17 @@ export function createAgentAccounts({ file, legacyFile = null, sealer = null, no
     status() {
       return { storage, locked, ...(recovered && { recovered }), cacheTtl, agents: Object.fromEntries(KEY_AGENTS.map(agent => [agent, { defaultId: agents[agent].defaultId, accounts: [cliAccount(agent), ...list(agent)].map(account => publicAccount(agent, account)) }])) };
     },
+    // status() with the CLI login's own e-mail and plan, which are read from the CLI's files and so are async.
+    async statusWithCli() {
+      const status = api.status();
+      for (const agent of ['claude', 'codex']) {
+        const identity = await cliIdentity(agent).catch(() => null);
+        if (!identity) continue;
+        const [cli, ...others] = status.agents[agent].accounts;
+        status.agents[agent].accounts = [{ ...cli, identity: { accountKey: identity.accountKey, email: text(identity.email, 160), plan: text(identity.plan, 80), org: text(identity.org, 80) } }, ...others];
+      }
+      return status;
+    },
     // The shape agent-keys/status used to return, for callers that still ask it (one key per agent: the default one when it is a key).
     legacyStatus() {
       return { ...Object.fromEntries(KEY_AGENTS.map(agent => { const id = agents[agent].defaultId, account = find(agent, id); return [agent, { use: account?.kind === 'key', key: account?.kind === 'key' ? maskAgentKey(secretOf(agent, id) || '') : '' }]; })), cacheTtl };
@@ -198,6 +217,7 @@ export function createAgentAccounts({ file, legacyFile = null, sealer = null, no
       if (!validKey(trimmed)) throw fault('INVALID_INPUT', '토큰 형식이 올바르지 않습니다.');
       const existing = sameSecret(agent, trimmed);
       if (existing) throw fault('ACCOUNT_EXISTS', `이미 등록된 계정입니다 (${existing.label}).`, 409);
+      await refuseCliLogin(agent, identity);
       const clean = cleanAccount(agent, { id: newId('t'), kind: 'token', label: text(label, 60) || autoLabel(agent, 'token', identity, '구독 계정'), hint: text(identity?.email, 80), addedAt: now(), identity });
       list(agent).push(clean); setSecret(agent, clean.id, trimmed);
       await save();
@@ -208,6 +228,7 @@ export function createAgentAccounts({ file, legacyFile = null, sealer = null, no
       await ensureUnlocked();
       if (!validId(id) || typeof home !== 'string' || !home) throw fault('INVALID_INPUT', '잘못된 Codex 계정입니다.');
       if (identity?.accountKey && list('codex').some(account => account.identity?.accountKey === identity.accountKey)) throw fault('ACCOUNT_EXISTS', '이미 등록된 ChatGPT 계정입니다.', 409);
+      await refuseCliLogin('codex', identity);
       const clean = cleanAccount('codex', { id, kind: 'codex-login', label: text(label, 60) || text(identity?.email, 60) || numbered('ChatGPT 계정', 'codex', 'codex-login'), hint: text(identity?.email || identity?.plan, 80), addedAt: now(), identity, home, link });
       list('codex').push(clean);
       await save();
@@ -218,6 +239,7 @@ export function createAgentAccounts({ file, legacyFile = null, sealer = null, no
       await ensureUnlocked();
       if (!validId(id) || typeof home !== 'string' || !home) throw fault('INVALID_INPUT', '잘못된 Claude 계정입니다.');
       if (identity?.accountKey && list('claude').some(account => account.identity?.accountKey === identity.accountKey)) throw fault('ACCOUNT_EXISTS', `이미 등록된 구독 계정입니다${identity.org ? ` (${identity.org})` : ''}. 같은 이메일이어도 조직이 다르면 따로 추가할 수 있습니다.`, 409);
+      await refuseCliLogin('claude', identity);
       const clean = cleanAccount('claude', { id, kind: 'claude-login', label: text(label, 60) || autoLabel('claude', 'claude-login', identity, '구독 계정'), hint: text(identity?.email || identity?.plan, 80), addedAt: now(), identity, home });
       list('claude').push(clean);
       await save();

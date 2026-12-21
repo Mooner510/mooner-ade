@@ -518,7 +518,6 @@ function ChatAuthSettings({ agent }: { agent: KeyAgent }) {
         <span className="icon material-symbols-outlined account-icon" aria-hidden="true">{item.kind.startsWith('env') ? 'key' : 'folder'}</span>
         <span className="account-text"><strong>{item.email || item.hint && `${item.path} ${'•'.repeat(4)}${item.hint}` || item.path || foundWord[item.kind]}</strong><small>{[foundWord[item.kind], item.org, item.plan, item.kind === 'login-dir' ? item.path : ''].filter(Boolean).join(', ')}</small></span>
         {item.registered ? <span className="account-badge done"><span className="icon material-symbols-outlined" aria-hidden="true">check</span>등록됨</span>
-          : item.kind === 'cli' ? <span className="account-badge muted">CLI 로그인</span>
           : item.action && <button type="button" className="set-btn" disabled={item.action === 'login' && login?.state === 'waiting'} title={item.action === 'login' ? '이 폴더의 로그인은 몇 시간마다 바뀌어 그대로 가져올 수 없습니다. 같은 계정으로 한 번 더 승인하면 추가됩니다.' : undefined} onClick={() => importFound(item)}>{item.action === 'login' ? '로그인해서 추가' : '추가'}</button>}
       </div>)}
     </div>}

@@ -35,7 +35,8 @@ const isDir = dir => fs.stat(dir).then(stat => stat.isDirectory(), () => false);
 // `extraDirs`: folders the projects' .envrc name for this agent. `env`: the server's environment plus the plugins'.
 export async function discoverAccounts(agent, { env = process.env, home = os.homedir(), registered, extraDirs = [], profile = claudeProfile, readClaude = readClaudeLogin } = {}) {
   const found = [];
-  const known = item => (item.accountKey && registered.identities.has(item.accountKey)) || (item.secretHash && registered.keys.has(item.secretHash)) || (item.link && registered.links.has(item.link));
+  // The CLI's own login is the built-in account: it is always registered, and so is any other folder signed in as the same person.
+  const known = item => item.kind === 'cli' || Boolean((item.accountKey && registered.identities.has(item.accountKey)) || (item.secretHash && registered.keys.has(item.secretHash)) || (item.link && registered.links.has(item.link)));
   const push = item => { const { secretHash, ...rest } = item; found.push({ ...rest, registered: known(item) }); };
   if (agent === 'claude') {
     const defaultDir = path.join(home, '.claude');
