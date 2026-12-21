@@ -7,7 +7,7 @@ button.wt-badge:active { transform: scale(.92); }
 button.wt-badge:hover { background: color-mix(in srgb, var(--wt) 22%, transparent); }
 .wt-badge > .icon { flex: none; }
 .wt-badge .wt-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.wt-badge[data-tone="dirty"] { --wt: var(--warn); }
+.wt-badge[data-tone="dirty"], .wt-badge[data-tone="setup"] { --wt: var(--warn); }
 .wt-badge[data-tone="merged"] { --wt: var(--done); }
 .wt-badge[data-tone="conflict"], .wt-badge[data-tone="missing"] { --wt: var(--error); }
 /* Kept but not in use: the chat works in its origin right now. */
@@ -99,3 +99,18 @@ button.wt-badge[data-compact]:hover { background: color-mix(in srgb, var(--wt) 1
 .folder-tab .wt-badge, .group-pane .wt-badge { flex: none; box-sizing: border-box; justify-content: center; width: 20px; height: 20px; margin-left: auto; padding: 0; border: 0; background: none; }
 .folder-tab .wt-badge + .cache-timer, .group-pane .wt-badge + .cache-timer { margin-left: -10px; }
 .folder-tab .wt-badge + :is(.attn-dot, .question-alert, .ptab-close), .group-pane .wt-badge + :is(.attn-dot, .question-alert, .ptab-close) { margin-left: 0; } /* the mark already carries the auto margin: a second one (the close button on hover) would split the free space and float the mark mid-row */
+
+/* A worktree's setup command waiting for a yes (WorktreeSetupCard): a card in the thread, like a tool's approval. */
+.wt-setup-card { padding: 10px 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); font-size: 12.5px; }
+.wt-setup-card[data-open] { border-color: color-mix(in srgb, var(--warn) 55%, transparent); }
+.wt-setup-head { display: flex; align-items: center; gap: 7px; min-width: 0; }
+.wt-setup-head code { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: 11.5px; }
+.wt-setup-head .wt-tag { margin-left: auto; }
+.wt-setup-body { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; }
+.wt-setup-body p { margin: 0; color: var(--muted); }
+.wt-setup-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.wt-setup-actions button { padding: 5px 11px; border: 1px solid var(--border-strong); border-radius: 7px; background: var(--raised); color: var(--fg); font-size: 12px; }
+.wt-setup-actions button:hover:not(:disabled) { border-color: var(--accent); }
+.wt-setup-actions button:disabled { opacity: .5; cursor: not-allowed; }
+.wt-setup-actions .wt-primary { border-color: var(--accent-strong); background: var(--accent); color: var(--accent-fg); font-weight: 600; }
+.wt-facts dd[data-tone="warn"] { color: var(--warn); }

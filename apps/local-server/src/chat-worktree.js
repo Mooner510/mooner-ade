@@ -37,6 +37,14 @@ export async function readSidecar(worktreePath) {
   try { const data = JSON.parse(await fs.readFile(sidecarOf(worktreePath), 'utf8')); return data && typeof data === 'object' ? data : null; } catch { return null; }
 }
 const writeSidecar = (worktreePath, data) => fs.writeFile(sidecarOf(worktreePath), JSON.stringify(data, null, 2), { mode: 0o600 });
+// Adds to the sidecar of a worktree ADE made (the setup's result, its ports); one with no sidecar is not ADE's and is left alone.
+export async function updateSidecar(worktreePath, patch) {
+  const data = await readSidecar(worktreePath);
+  if (!data) return null;
+  const next = { ...data, ...patch };
+  await writeSidecar(worktreePath, next);
+  return next;
+}
 
 // The chat's own worktree (made by ADE for it), kept while it exists whether or not the chat is in it right now.
 const ownFile = root => path.join(root, 'worktree.json');
@@ -63,7 +71,8 @@ export async function detectWorktree(cwd) {
   const claude = /[\\/]\.claude[\\/]worktrees[\\/][^\\/]+$/.test(top);
   if (!origin && claude) origin = path.resolve(top, '..', '..', '..');
   if (!origin) origin = path.resolve((await worktreeList(top).catch(() => []))[0]?.worktree ?? path.dirname(common));
-  return { path: top, cwd: path.resolve(cwd), branch, origin, base: extra?.base ?? '', baseBranch: extra?.baseBranch ?? '', createdAt: extra?.createdAt ?? null, chatId: extra?.chatId ?? '', kind: extra ? 'ade' : claude ? 'claude' : 'other' };
+  return { path: top, cwd: path.resolve(cwd), branch, origin, base: extra?.base ?? '', baseBranch: extra?.baseBranch ?? '', createdAt: extra?.createdAt ?? null, chatId: extra?.chatId ?? '', kind: extra ? 'ade' : claude ? 'claude' : 'other',
+    ...(extra?.setup && typeof extra.setup === 'object' && { setup: extra.setup }) };
 }
 
 // Where a new worktree starts. Without `want` (an ordinary chat): the commit the folder is on now. 'default': the repository's default branch, freshly

@@ -5,7 +5,9 @@ import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { Icon, SettingGlyph } from './Icon';
 import { Modal } from './views';
 import { copyText } from './toast';
-import { defaultCommitMessage, worktreeBadge, worktreeHelpPrompt, worktreeOf, type WorktreeInfo, type WorktreeMark } from './chat-worktree.ts';
+import { CodeBlock } from './Markdown';
+import type { Item } from './chat-model';
+import { defaultCommitMessage, setupWords, worktreeBadge, worktreeHelpPrompt, worktreeOf, type WorktreeInfo, type WorktreeMark } from './chat-worktree.ts';
 import './chat-worktree.css';
 
 type Call = <T = any>(action: string, input?: object) => Promise<T>;
@@ -48,6 +50,29 @@ export function WorktreeBadge({ info, compact = false, onClick }: { info: Worktr
   return onClick
     ? <button type="button" className="wt-badge" data-tone={badge.tone} data-out={info.inside ? undefined : ''} data-compact={compact || undefined} title={badge.title} aria-label={`worktree ${badge.label}`} onClick={event => { event.stopPropagation(); onClick(); }}>{body}</button>
     : <span className="wt-badge" data-tone={badge.tone} data-out={info.inside ? undefined : ''} data-compact={compact || undefined} title={badge.title}>{body}</span>;
+}
+
+// The repository's setup command for a new worktree (.ade/worktree.json), asked in the thread the first time its content is seen or after it changed. The
+// answer goes back as an approval (chat/approve), so a remote window answers it the same way. Answered, the card keeps the commands and what was chosen.
+export type SetupChoice = 'remember' | 'once' | 'skip';
+const SETUP_ANSWERS: Record<string, string> = { remember: '실행함', once: '이번만 실행함', skip: '건너뜀', expired: '답하지 않아 건너뜀' };
+export function WorktreeSetupCard({ item, enter, onAnswer }: { item: Extract<Item, { kind: 'worktree_setup' }>; enter?: true; onAnswer(choice: SetupChoice): void }) {
+  const open = !item.answer, [sent, setSent] = useState(false);
+  // An answer that did not reach the server (the error is shown by the pane) can be given again.
+  useEffect(() => { if (!sent) return; const timer = window.setTimeout(() => setSent(false), 4000); return () => window.clearTimeout(timer); }, [sent]);
+  const answer = (choice: SetupChoice) => { setSent(true); onAnswer(choice); };
+  return <div className="chat-tool wt-setup-card" data-open={open || undefined} data-enter={enter}>
+    <div className="wt-setup-head"><SettingGlyph icon="build" size={15} /><strong>worktree 준비 명령</strong><code>{item.file}</code>{!open && <span className="wt-tag">{SETUP_ANSWERS[item.answer!] ?? item.answer}</span>}</div>
+    <div className="wt-setup-body">
+      {open && <p>{item.changed ? '이전에 허용한 명령과 다릅니다. 새 worktree에서 실행할까요?' : '새 worktree에서 이 명령을 실행할까요?'}</p>}
+      <CodeBlock code={item.commands.join('\n')} lang="bash" />
+      {open && <div className="wt-setup-actions">
+        <button type="button" className="wt-primary" disabled={sent} onClick={() => answer('remember')}>실행하고 기억</button>
+        <button type="button" disabled={sent} onClick={() => answer('once')}>이번만 실행</button>
+        <button type="button" disabled={sent} onClick={() => answer('skip')}>건너뛰기</button>
+      </div>}
+    </div>
+  </div>;
 }
 
 // The sidebar's mark for a tab or pane whose chat holds a worktree (main.tsx): only the icon (its colour is the state), the counts are in the tooltip.
@@ -186,7 +211,8 @@ function WorktreePanel({ info, view, title, busy, working, actionError, ready, r
     <dt>위치</dt><dd>{info.inside ? <b className="wt-here">이 채팅은 worktree에서 작업 중</b> : <span>이 채팅은 원본에서 작업 중 (worktree는 남아 있음)</span>}{info.kind === 'claude' && <span className="wt-tag">에이전트가 만든 worktree</span>}</dd>
     <dt>경로</dt><dd className="wt-path"><code title={info.path}>{info.path}</code><button type="button" className="wt-icon" aria-label="경로 복사" title="경로 복사" onClick={() => copyText(info.path)}><Icon name="copy" size={13} /></button></dd>
     <dt>원본</dt><dd className="wt-path"><code title={info.origin}>{info.origin}</code>{status?.originBranch && <span className="wt-tag">{status.originBranch}</span>}</dd>
-    <dt>상태</dt><dd>{status?.exists === false ? '폴더가 없습니다' : badge.title.split('\n').at(-1)}</dd>
+    <dt>상태</dt><dd>{status?.exists === false ? '폴더가 없습니다' : badge.title.split('\n')[1]}</dd>
+    {info.setup && <><dt>준비 명령</dt><dd data-tone={setupWords(info.setup).failed ? 'warn' : undefined}>{setupWords(info.setup).text}{info.setup.error && <span className="wt-hint">{info.setup.error}</span>}</dd></>}
     {view === 'panel' && <><dt>새 채팅</dt><dd><WorktreeDefaultChoice call={call} /></dd></>}
   </dl>;
 

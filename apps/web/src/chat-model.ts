@@ -89,7 +89,8 @@ export type Item = ItemBase & (
   | { kind: 'btw'; question: string; status: 'pending' | 'done' | 'error'; answer?: string; error?: string; costUsd?: number | null; tokens?: Tokens; local?: boolean } // /btw: a side question and its answer, client-only (never enters the agent's context)
   | { kind: 'mcp'; local?: boolean } // /mcp: the MCP server list with its controls, client-only
   | { kind: 'usage'; snap: UsageSnap; local?: boolean } // /usage: the report card (context, cost, plan limits), client-only
-  | { kind: 'shell'; id: string; command: string; cwd: string; shell?: string; status: ShellStatus; startedAt: number; lastOutputAt?: number; ms?: number; exitCode?: number | null; signal?: string | null; stdout: string; stderr: string; lazy?: LazySizes; needsTerminal?: boolean; error?: string; sent?: boolean; skipped?: boolean } // `!command`: a shell command the user ran from the composer (not an agent tool call); stored with its whole output (a remote device gets it left out: `lazy` holds the sizes, the card fetches the text)
+  | { kind: 'shell'; id: string; command: string; cwd: string; shell?: string; status: ShellStatus; startedAt: number; lastOutputAt?: number; ms?: number; exitCode?: number | null; signal?: string | null; stdout: string; stderr: string; lazy?: LazySizes; needsTerminal?: boolean; error?: string; sent?: boolean; skipped?: boolean; setup?: boolean } // `!command`: a shell command the user ran from the composer (not an agent tool call); stored with its whole output (a remote device gets it left out: `lazy` holds the sizes, the card fetches the text)
+  | { kind: 'worktree_setup'; requestId: string; commands: string[]; file: string; changed?: boolean; answer?: string } // a worktree's setup command waiting for the user's yes (chat.js askSetup); `answer` once given: remember, once, skip, expired
   | { kind: 'info'; text: string; local?: boolean } // a reply shown as a chat message (markdown): /cost /status /usage /context, whether ADE or the CLI answers
   | ({ kind: 'file_rewind' } & FileRewindData)); // Rewind put the work folder's files back (or an undo of that), turn-changes.ts
 /** How a `!command` run stands: still running, or how it ended (stopped: by the user, interrupted: the app closed under it, limit: it printed too much and was stopped). */
@@ -352,7 +353,7 @@ function reduceShell(view: ChatView, event: any, key: string, fresh: boolean): C
   const patch = (change: (item: Extract<Item, { kind: 'shell' }>) => Partial<Extract<Item, { kind: 'shell' }>>) => ({ ...view, items: view.items.map(item => item.kind === 'shell' && item.id === id ? { ...item, ...change(item), fresh: false } : item) });
   const known = view.items.some(item => item.kind === 'shell' && item.id === id);
   switch (event.phase) {
-    case 'start': return known || !id ? view : append(view, { kind: 'shell', key: `shell:${id}`, id, command: String(event.command ?? ''), cwd: String(event.cwd ?? ''), ...(event.shell && { shell: String(event.shell) }), status: 'running', startedAt: Number(event.at) || Date.now(), stdout: '', stderr: '', fresh });
+    case 'start': return known || !id ? view : append(view, { kind: 'shell', key: `shell:${id}`, id, command: String(event.command ?? ''), cwd: String(event.cwd ?? ''), ...(event.shell && { shell: String(event.shell) }), ...(event.setup === true && { setup: true }), status: 'running', startedAt: Number(event.at) || Date.now(), stdout: '', stderr: '', fresh });
     case 'output': {
       if (!known) return view;
       const text = String(event.text ?? ''), stream = event.stream === 'stderr' ? 'stderr' : 'stdout';
@@ -540,7 +541,12 @@ export function reduce(view: ChatView, event: any): ChatView {
     }
     // The agent moved the session into a worktree or back out: file paths and the branch it works on differ from here on.
     // Also the user's own moves, commits, merges and the worktree let go (chat-worktree.ts).
-    case 'worktree': { const line = worktreeLine(event); return line ? append(view, { kind: 'note', key, ...line, fresh }) : view; }
+    case 'worktree': {
+      // The setup question is a card of its own (ChatWorktree.tsx WorktreeSetupCard); its answer settles that card.
+      if (event.phase === 'setup-ask' && typeof event.requestId === 'string') return append(view, { kind: 'worktree_setup', key, requestId: event.requestId, commands: Array.isArray(event.commands) ? event.commands.map(String) : [], file: String(event.file ?? ''), ...(event.changed === true && { changed: true }), fresh });
+      if (event.phase === 'setup-answer') return { ...view, items: view.items.map(item => item.kind === 'worktree_setup' && item.requestId === event.requestId ? { ...item, answer: String(event.choice ?? 'skip'), fresh: false } : item) };
+      const line = worktreeLine(event); return line ? append(view, { kind: 'note', key, ...line, fresh }) : view;
+    }
     case 'limit': {
       // The CLI reports again whenever the rounded share moves, so one window keeps one line that follows the latest reading (not a new line per percent, and not the first reading for good).
       const line = limitLine(event), id = `limit:${event.limit}:${event.status}:${event.resetsAt}:${event.overage}`, at = view.items.findIndex(item => item.key === id);

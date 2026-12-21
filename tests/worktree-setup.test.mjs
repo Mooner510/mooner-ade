@@ -115,3 +115,128 @@ test('the thread line of a new worktree says what .worktreeinclude copied, and o
   assert.equal(worktreeLine({ kind: 'worktree', phase: 'create', branch: 'ade/chat-1', entered: true, by: 'user', copied: 3, copySkipped: 1 }).text, 'worktree에서 시작 (ade/chat-1), 파일 3개 복사, 1개 건너뜀');
   assert.match(worktreeLine({ kind: 'worktree', phase: 'create', branch: 'b', entered: true, copyError: 'x' }).text, /파일 복사 실패$/);
 });
+
+// ---- the setup command (.ade/worktree.json) ----
+import { approveSetup, readSetupConfig, setupApproval, setupHash } from '../apps/local-server/src/worktree-setup.js';
+import { fileURLToPath } from 'node:url';
+
+test('.ade/worktree.json: a string or a list of commands, unknown fields ignored, archive checked too, a bad file is an error not a throw', async t => {
+  const { origin, data } = await repo(t);
+  const write = text => mkdir(path.join(origin, '.ade'), { recursive: true }).then(() => writeFile(path.join(origin, '.ade', 'worktree.json'), text));
+  assert.equal(await readSetupConfig(origin), null);
+  await write(JSON.stringify({ setup: ' pnpm install ', other: 1 }));
+  const one = await readSetupConfig(origin);
+  assert.deepEqual(one.setup, ['pnpm install']); assert.deepEqual(one.archive, []);
+  assert.equal(one.hash, setupHash(['pnpm install']));
+  await write(JSON.stringify({ setup: ['pnpm install'] }));
+  assert.equal((await readSetupConfig(origin)).hash, one.hash, 'a string and a one-item list are the same content');
+  await write(JSON.stringify({ setup: ['a', 'b'], archive: 'docker compose down' }));
+  const two = await readSetupConfig(origin);
+  assert.deepEqual(two.setup, ['a', 'b']); assert.deepEqual(two.archive, ['docker compose down']); assert.notEqual(two.hash, one.hash);
+  await write('{ not json'); assert.match((await readSetupConfig(origin)).error, /JSON/);
+  await write(JSON.stringify({ setup: 3 })); assert.match((await readSetupConfig(origin)).error, /setup/);
+  await write(JSON.stringify({ setup: ['ok'], archive: [1] })); assert.match((await readSetupConfig(origin)).error, /archive/);
+  await write(JSON.stringify([])); assert.match((await readSetupConfig(origin)).error, /객체/);
+
+  // Approvals: per project, by content.
+  assert.deepEqual(await setupApproval(data, one.hash), { approved: false, changed: false });
+  await approveSetup(data, one.hash);
+  assert.deepEqual(await setupApproval(data, one.hash), { approved: true, changed: false });
+  assert.deepEqual(await setupApproval(data, two.hash), { approved: false, changed: true });
+});
+
+const fake = fileURLToPath(new URL('./fixtures/fake-claude-control.mjs', import.meta.url));
+const until = async (predicate, what = 'chat did not settle') => { for (let i = 0; i < 600; i++) { if (await predicate()) return; await new Promise(resolve => setTimeout(resolve, 10)); } assert.fail(what); };
+async function setupChat(t, origin, data, id) {
+  const config = path.join(data, '..', 'claude'); await mkdir(config, { recursive: true });
+  const events = [];
+  const chat = await openChatSession({ directory: data, id, cwd: origin, agent: 'claude', executable: process.execPath, executableArgs: [fake], env: { CLAUDE_CONFIG_DIR: config, ADE_TEST_CLAUDE_SESSION: '0f0f0f0f-1111-4222-8333-55555555555' + id.slice(-1) }, onEvent: event => events.push({ ...event, at: Date.now() }) });
+  t.after(() => chat.close());
+  await chat.set({ worktree: true });
+  return { chat, events };
+}
+
+test('the first message waits for the setup: asked in the thread, run in the worktree with its variables, and only then the agent starts', { timeout: 60_000 }, async t => {
+  const { origin, data } = await repo(t);
+  await mkdir(path.join(origin, '.ade'));
+  await writeFile(path.join(origin, '.ade', 'worktree.json'), JSON.stringify({ setup: ['sleep 0.3', 'printf "%s|%s|%s" "$ADE_BRANCH" "$ADE_WORKTREE_PATH" "$ADE_ORIGIN_PATH" > setup-env.txt'] }));
+  const { chat, events } = await setupChat(t, origin, data, 'wtsetup1-aaaa-bbbb-cccc-dddddddddd01');
+  const sending = chat.send('whereami');
+  await until(() => events.some(event => event.kind === 'worktree' && event.phase === 'setup-ask'), 'no setup question');
+  const ask = events.find(event => event.phase === 'setup-ask');
+  assert.deepEqual(ask.commands, ['sleep 0.3', 'printf "%s|%s|%s" "$ADE_BRANCH" "$ADE_WORKTREE_PATH" "$ADE_ORIGIN_PATH" > setup-env.txt']);
+  assert.equal(chat.state().status, 'attention');
+  await new Promise(resolve => setTimeout(resolve, 300));
+  assert.equal(chat.state().sessionId, null, 'the agent has not started while the question is open');
+  await chat.approve(ask.requestId, { allow: true, always: true });
+  await sending;
+  await until(() => chat.state().status === 'idle');
+  const info = await chat.refreshWorktree();
+  assert.equal(await readFile(path.join(info.path, 'setup-env.txt'), 'utf8'), `${info.branch}|${info.path}|${origin}`);
+  const order = events.map(event => event.kind === 'shell' ? `shell:${event.phase}` : event.kind === 'worktree' ? `worktree:${event.phase}` : event.kind === 'session' ? 'session' : event.kind === 'message' ? 'message' : '').filter(Boolean);
+  const lastSetupEnd = order.lastIndexOf('shell:end'), firstAgent = Math.min(...['session', 'message'].map(kind => order.indexOf(kind)).filter(at => at >= 0));
+  assert.ok(lastSetupEnd >= 0 && lastSetupEnd < firstAgent, order.join(' '));
+  assert.ok(events.filter(event => event.kind === 'shell' && event.phase === 'start').every(event => event.setup === true));
+  assert.equal(info.setup.status, 'done');
+  // On screen: the question card settled with the answer, the runs as setup cards.
+  const { fromReplay } = await import('../apps/web/src/chat-model.ts');
+  const items = fromReplay(chat.replay()).items;
+  assert.deepEqual(items.filter(item => item.kind === 'worktree_setup').map(item => item.answer), ['remember']);
+  assert.deepEqual(items.filter(item => item.kind === 'shell').map(item => `${item.setup}:${item.status}`), ['true:done', 'true:done']);
+  // The setup's output is ADE's: it does not go to the agent with the next message.
+  await chat.send('whereami'); await until(() => chat.state().status === 'idle');
+  assert.ok(events.filter(event => event.kind === 'user').every(event => !event.shells), 'no console results handed over');
+
+  // Remembered: the next chat of the project runs it without asking.
+  const second = await setupChat(t, origin, data, 'wtsetup1-aaaa-bbbb-cccc-dddddddddd02');
+  await second.chat.send('whereami'); await until(() => second.chat.state().status === 'idle');
+  assert.ok(!second.events.some(event => event.phase === 'setup-ask'));
+  assert.equal((await second.chat.refreshWorktree()).setup.status, 'done');
+});
+
+test('a changed setup is asked again; skipping, a failure and a bad file never stop the chat', { timeout: 60_000 }, async t => {
+  const { origin, data } = await repo(t);
+  await mkdir(path.join(origin, '.ade'));
+  await approveSetup(data, setupHash(['true']));
+  await writeFile(path.join(origin, '.ade', 'worktree.json'), JSON.stringify({ setup: 'exit 3' }));
+  const first = await setupChat(t, origin, data, 'wtsetup2-aaaa-bbbb-cccc-dddddddddd01');
+  const sending = first.chat.send('whereami');
+  await until(() => first.events.some(event => event.phase === 'setup-ask'), 'no setup question');
+  const ask = first.events.find(event => event.phase === 'setup-ask');
+  assert.equal(ask.changed, true, 'another content was approved before');
+  await first.chat.approve(ask.requestId, { allow: true }); // once
+  await sending; await until(() => first.chat.state().status === 'idle');
+  const failed = await first.chat.refreshWorktree();
+  assert.equal(failed.setup.status, 'failed'); assert.equal(failed.setup.exitCode, 3);
+  assert.equal(first.chat.state().sessionId !== null, true, 'the agent answered anyway');
+  assert.deepEqual(await setupApproval(data, setupHash(['exit 3'])), { approved: false, changed: true }, 'run once is not remembered');
+
+  const second = await setupChat(t, origin, data, 'wtsetup2-aaaa-bbbb-cccc-dddddddddd02');
+  const again = second.chat.send('whereami');
+  await until(() => second.events.some(event => event.phase === 'setup-ask'), 'asked again');
+  await second.chat.approve(second.events.find(event => event.phase === 'setup-ask').requestId, { allow: false });
+  await again; await until(() => second.chat.state().status === 'idle');
+  assert.equal((await second.chat.refreshWorktree()).setup.status, 'skipped');
+  assert.ok(!second.events.some(event => event.kind === 'shell'), 'nothing ran');
+  assert.ok(second.events.some(event => event.kind === 'worktree' && event.phase === 'setup' && event.status === 'skipped'));
+
+  await writeFile(path.join(origin, '.ade', 'worktree.json'), '{ broken');
+  const third = await setupChat(t, origin, data, 'wtsetup2-aaaa-bbbb-cccc-dddddddddd03');
+  await third.chat.send('whereami'); await until(() => third.chat.state().status === 'idle');
+  assert.equal((await third.chat.refreshWorktree()).setup.status, 'invalid');
+  assert.ok(third.events.some(event => event.phase === 'setup' && event.status === 'invalid' && /JSON/.test(event.error)));
+});
+
+test('stopping while the setup asks skips it, and the message still goes to the agent', { timeout: 60_000 }, async t => {
+  const { origin, data } = await repo(t);
+  await mkdir(path.join(origin, '.ade'));
+  await writeFile(path.join(origin, '.ade', 'worktree.json'), JSON.stringify({ setup: 'true' }));
+  const { chat, events } = await setupChat(t, origin, data, 'wtsetup3-aaaa-bbbb-cccc-dddddddddd01');
+  const sending = chat.send('whereami');
+  await until(() => events.some(event => event.phase === 'setup-ask'), 'no setup question');
+  await chat.interrupt();
+  await sending; await until(() => chat.state().status === 'idle');
+  assert.equal(events.find(event => event.phase === 'setup-answer').choice, 'skip');
+  assert.equal((await chat.refreshWorktree()).setup.status, 'skipped');
+  assert.ok(chat.state().sessionId);
+});
