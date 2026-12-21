@@ -60,7 +60,8 @@ test('issues are saved, found by key, filtered, searched and sorted; fields keep
   const find = async query => (await route('sched/issue/find', { db: db.id, ...query })).issues.map(item => item.title);
   assert.deepEqual(await find({ filter: { mine: true }, sort: { field: 'priority', dir: 'desc' } }), ['팝업 시안 메일', 'OPS-1 회신']);
   assert.deepEqual(await find({ filter: { open: false } }), ['배포 확인']);
-  assert.deepEqual(await find({ filter: { source: ['mail'] } }), ['팝업 시안 메일', 'OPS-1 회신'], 'a source whose link was dropped still counts');
+  // Two saves can share a millisecond, so the default order (last changed first) may tie: only which issues match is checked here.
+  assert.deepEqual((await find({ filter: { source: ['mail'] } })).sort(), ['OPS-1 회신', '팝업 시안 메일'], 'a source whose link was dropped still counts');
   assert.deepEqual(await find({ filter: { due: 'overdue' } }), ['OPS-1 회신'], 'a done issue is never overdue');
   assert.deepEqual(await find({ search: '시안 팝업' }), ['팝업 시안 메일']);
   assert.deepEqual(await find({ search: 'ops-1' }), ['OPS-1 회신'], 'the search reads the key too');
