@@ -1210,6 +1210,8 @@ body:has(dialog.settings-modal.bar-live) .app > .statusbar { color: var(--fg); b
 .plugin-cap-controls .icon-btn { width: 28px; height: 28px; padding: 0; display: inline-grid; place-items: center; color: var(--muted); border-radius: 6px; }
 .plugin-chips { display: flex; flex-wrap: wrap; gap: 6px; }
 .plugin-chips code, .plugin-cap code, .plugin-tool code { padding: 1px 6px; border-radius: 5px; background: color-mix(in srgb, var(--fg) 7%, transparent); font-size: 11.5px; }
+.plugin-tool-ask { display: flex; align-items: center; gap: 8px; margin: 0 0 6px; font-size: 12.5px; color: var(--muted); cursor: pointer; }
+.plugin-tool-ask input { margin: 0; }
 .plugin-tools { display: flex; flex-direction: column; margin: 2px 0 0; padding: 0; list-style: none; border: 1px solid var(--plugin-line); border-radius: 10px; overflow: hidden; }
 .plugin-tools.off { opacity: .55; }
 .plugin-tool { display: flex; align-items: flex-start; gap: 12px; padding: 10px 12px; }

@@ -27,7 +27,7 @@ import { useWindowAttention } from './window-attention';
 import { toast } from './toast';
 import type { PaletteEntry, PaletteHost } from './palette';
 import { AppUpdate, RemoteUpdateLayer, remoteUpdateReconnected, setRemoteUpdate } from './AppUpdate';
-import { onPluginChatOpen, onPluginNotice, onPluginsOpen, usePluginUpdateCount, type PluginChatNotice } from './PluginSettings';
+import { onPluginChatOpen, onPluginNotice, onPluginsOpen, pluginsBridge, usePluginsState, usePluginUpdateCount, type PluginChatNotice } from './PluginSettings';
 import { remoteConsoleEvent, remoteConsoleReconnected } from './console-events';
 import { AppVersion, Modal } from './views';
 import { CacheTimer } from './Panes';
@@ -814,6 +814,8 @@ function Shell() {
   };
   // What the shell adds to each project's command palette (palette.ts): every project's tabs and chats, the projects, the settings sections.
   const paletteEntries = useRef<() => PaletteEntry[]>(() => []);
+  // The plugins' own palette entries (API v6): their scheduler pages, and the commands a running plugin registered (sent back to it as an action).
+  const pluginsNow = usePluginsState(), pluginsRef = useRef(pluginsNow); pluginsRef.current = pluginsNow;
   paletteEntries.current = () => {
     const state = (pane: { asking: boolean; attention: boolean; working: boolean }) => pane.asking ? '응답 필요' : pane.attention ? '확인 필요' : pane.working ? '작업 중' : '';
     const kind = (pane: { kind?: string; agent?: keyof typeof agentNames }) => pane.kind === 'chat' ? `${agentNames[pane.agent ?? 'claude']} 채팅` : pane.kind === 'editor' ? '편집기' : pane.kind === 'launcher' ? '새 창' : pane.agent ? `${agentNames[pane.agent]} CLI` : '터미널';
@@ -828,6 +830,13 @@ function Shell() {
       list.push({ id: `proj:${entry.root}`, kind: 'project', label: project, icon: 'folder', detail: entry.root, run: () => setActiveRoot(entry.root) });
     }
     list.push(...schedPaletteEntries(entriesRef.current.map(entry => entry.root)));
+    for (const plugin of pluginsRef.current?.plugins ?? []) {
+      if (!plugin.id) continue;
+      const id = plugin.id;
+      if (plugin.page && schedHere) list.push({ id: `page:${id}`, kind: 'command', label: `화면 열기: ${plugin.page.name}`, icon: 'plugin', detail: plugin.name, search: plugin.name, run: () => { selectSched(`pl:${id}`); setMode('scheduler'); } });
+      for (const command of plugin.palette ?? []) list.push({ id: `plug:${id}:${command.id}`, kind: 'command', label: command.label, icon: 'plugin', detail: plugin.name, search: plugin.name,
+        run: () => pluginsBridge()?.action(id, command.id, {}).catch((error: unknown) => pushError('plugins', `${plugin.name}: ${errorText(error)}`)) });
+    }
     for (const section of visibleSections(remoteClient === 'phone', isRemote, orchSettingsHere)) list.push({ id: `set:${section.id}`, kind: 'setting', label: `설정: ${section.label}`, icon: section.icon, run: () => openSettingsSection(section.id) });
     return list;
   };

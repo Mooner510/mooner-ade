@@ -3377,7 +3377,12 @@ function fromApp(message) {
   else if (message?.type === 'media/shrink-result') shrinkRequests.get(message.id)?.(message), shrinkRequests.delete(message.id);
   // A plugin host (in the main process) relays its workspace sessions to this process this way.
   else if (message?.type === 'plugin/workspace') pluginWorkspace(message);
-  // What a plugin's process sends its open pages (API v6 `{ type: 'page', data }`), and the answer of a draft run it asked MoonerADE to confirm.
+  // A plugin's notice for the phone too (API v6 `notify { push: true }`): the remote-access plugin pushes it as it does the scheduler's notices.
+  else if (message?.type === 'plugin/push' && PLUGIN_ID.test(message.plugin ?? '')) {
+    const title = String(message.title ?? '').slice(0, 120), body = String(message.body ?? '').slice(0, 200);
+    if (title || body) for (const socket of clients) if (socket.plugin === 'mooner-remote') send(socket, { type: 'sched/changed', events: [{ kind: message.level === 'attention' ? 'needs' : 'done', title, body }] });
+  }
+  // What a plugin's process sends its open pages (API v6 `{ type: 'page', data }`).
   else if (message?.type === 'plugin/page' && PLUGIN_ID.test(message.plugin ?? '') && pluginPages.list().some(page => page.id === message.plugin)) {
     for (const socket of clients) if (!socket.workspaceContract) send(socket, { type: 'plugin/page', plugin: message.plugin, op: 'message', value: message.data ?? null });
   }
