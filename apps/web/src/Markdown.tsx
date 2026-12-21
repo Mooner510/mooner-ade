@@ -6,7 +6,7 @@ import { Icon } from './Icon';
 import { requestOpen } from './ide-open';
 import { useFileExists } from './file-exists';
 import { copyText } from './toast';
-import { holdBack, INLINE, markdownImageSource, parse, stableSplit, TABLE_INLINE, tableSpans, type Node } from './markdown-parse';
+import { decodeEntities, DOC_INLINE, holdBack, INLINE, markdownImageSource, parse, stableSplit, TABLE_INLINE, tableSpans, type Node } from './markdown-parse';
 import { COLOR_COPY_EVENT, swatchColor, type ColorCopyTarget } from './color-chip';
 import { ChatUiContext, UiFrame } from './UiFrame';
 import { UI_LANG } from './ui-frame-protocol';
@@ -59,25 +59,44 @@ function link(href: string, label: ReactNode, key: number) {
   if (!/^https?:\/\//i.test(href)) return <Fragment key={key}>{label}</Fragment>;
   return <ExternalLink key={key} href={href}>{label}</ExternalLink>;
 }
-export function inline(source: string, tableCell = false, assistantReply = false): ReactNode[] {
+// Text between spans. In a document it keeps what HTML in a README means: entities, <br>, and the tags whose content is all that matters.
+const DROPPED_TAG = /<\/?(?:p|div|span|b|i|u|em|strong|small|sub|sup|center|details|summary|a|font|mark|ins|s|picture|source|section|table|thead|tbody|tr|td|th|ul|ol|li|h[1-6])(?:\s[^>]*)?>/gi;
+function plain(text: string, doc: boolean, key: number): ReactNode[] {
+  if (!doc) return [text];
+  const clean = decodeEntities(text.replace(/<img\b[^>]*?\balt\s*=\s*"([^"]*)"[^>]*>/gi, '$1').replace(DROPPED_TAG, ''));
+  return clean.split(/<br\s*\/?>/i).flatMap((part, index) => index ? [<br key={`${key}b${index}`} />, part] : [part]);
+}
+export function inline(source: string, tableCell = false, assistantReply = false, doc = false): ReactNode[] {
   const out: ReactNode[] = []; let last = 0, key = 0;
-  for (const match of source.matchAll(tableCell ? TABLE_INLINE : INLINE)) {
-    const [text] = match; if (match.index > last) out.push(source.slice(last, match.index));
-    if (match.groups?.src) {
-      const { alt, src } = match.groups;
+  for (const match of source.matchAll(doc ? DOC_INLINE : tableCell ? TABLE_INLINE : INLINE)) {
+    const [text] = match; if (match.index > last) out.push(...plain(source.slice(last, match.index), doc, key++));
+    const groups = match.groups;
+    if (groups?.src) {
+      const { alt, src } = groups;
       const media = assistantReply && markdownMedia(markdownImageSource(src), alt);
-      out.push(media ? <ChatMedia key={`${key++}:${media.src}`} media={media} /> : alt || src);
+      // A file shown as a document has no chat to serve its pictures: an https one is fetched by the browser, a path in the project is named by its alt text.
+      if (doc && /^https:\/\//i.test(src)) out.push(<img key={key++} className="md-doc-img" src={src} alt={alt} loading="lazy" referrerPolicy="no-referrer" />);
+      else out.push(media ? <ChatMedia key={`${key++}:${media.src}`} media={media} /> : alt || src);
     }
-    else if (match[1]) out.push(<code key={key++}>{text.slice(1, -1)}</code>);
-    else if (match[2] || match[3]) out.push(<strong key={key++}>{inline(text.slice(2, -2), tableCell, assistantReply)}</strong>);
-    else if (match[4] || match[5]) out.push(<em key={key++}>{inline(text.slice(1, -1), tableCell, assistantReply)}</em>);
-    else if (match[6]) { const split = text.indexOf(']('); out.push(link(text.slice(split + 2, -1), inline(text.slice(1, split)), key++)); }
+    else if (groups?.esc) out.push(text.slice(1));
+    else if (groups?.auto) out.push(link(text.slice(1, -1), text.slice(1, -1), key++));
+    else if (groups?.htn) out.push(groups.htn === 'kbd' ? <kbd key={key++}>{groups.htx}</kbd> : <code key={key++}>{groups.htx}</code>);
+    else if (groups?.del) out.push(<del key={key++}>{inline(text.slice(2, -2), tableCell, assistantReply, doc)}</del>);
+    else if (match[1]) { const n = text.startsWith('``') ? 2 : 1, code = text.slice(n, -n); out.push(<code key={key++}>{n === 2 ? code.replace(/^ (.*) $/, '$1') : code}</code>); }
+    else if (match[2]) {
+      const both = text.startsWith('***') && text.endsWith('***') && text.length > 6;
+      const body = inline(text.slice(both ? 3 : 2, both ? -3 : -2), tableCell, assistantReply, doc);
+      out.push(<strong key={key++}>{both ? <em>{body}</em> : body}</strong>);
+    }
+    else if (match[3]) out.push(<strong key={key++}>{inline(text.slice(2, -2), tableCell, assistantReply, doc)}</strong>);
+    else if (match[4] || match[5]) out.push(<em key={key++}>{inline(text.slice(1, -1), tableCell, assistantReply, doc)}</em>);
+    else if (match[6]) { const split = text.indexOf(']('); out.push(link(text.slice(split + 2, -1).replace(/\s+"[^"\n]*"$/, ''), inline(text.slice(1, split), false, false, doc), key++)); }
     else if (match[8]) { const file = fileRef(text.slice(7, -2)); out.push(file ? <FileChip key={key++} file={file} /> : text); }
     else if (match[9]) out.push(<ColorChip key={key++} label={match[9]} />);
     else { const url = text.replace(/[.,;:!?]+$/, ''); out.push(link(url, url, key++)); if (url.length < text.length) out.push(text.slice(url.length)); }
     last = match.index + text.length;
   }
-  if (last < source.length) out.push(source.slice(last));
+  if (last < source.length) out.push(...plain(source.slice(last), doc, key++));
   return out;
 }
 
@@ -113,9 +132,9 @@ function UiBlock({ code, lang, open, live }: { code: string; lang: string; open?
 }
 
 // Text with its line breaks: each line through `inline`, joined by <br>.
-const lines = (text: string) => text.split('\n').flatMap((line, index) => index ? [<br key={`br${index}`} />, <Fragment key={`l${index}`}>{inline(line)}</Fragment>] : [<Fragment key="l0">{inline(line)}</Fragment>]);
+const lines = (text: string, doc = false) => text.split('\n').flatMap((line, index) => index ? [<br key={`br${index}`} />, <Fragment key={`l${index}`}>{inline(line, false, false, doc)}</Fragment>] : [<Fragment key="l0">{inline(line, false, false, doc)}</Fragment>]);
 
-function MarkdownTable({ head, rows, assistantReply }: Extract<Node, { t: 'table' }> & { assistantReply: boolean }) {
+function MarkdownTable({ head, rows, assistantReply, doc }: Extract<Node, { t: 'table' }> & { assistantReply: boolean; doc: boolean }) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const [left, setLeft] = useState(false);
   const [right, setRight] = useState(false);
@@ -142,20 +161,20 @@ function MarkdownTable({ head, rows, assistantReply }: Extract<Node, { t: 'table
 
   return <div className={`md-table${head.length >= 5 ? ' wide' : ''}`} data-scroll-left={left || undefined} data-scroll-right={right || undefined}>
     <div className="md-table-scroll" ref={scrollRef}>
-      <table><thead><tr>{head.map((cell, i) => <th key={i} data-prose={prose[i] || undefined}>{inline(cell, true, assistantReply)}</th>)}</tr></thead>
+      <table><thead><tr>{head.map((cell, i) => <th key={i} data-prose={prose[i] || undefined}>{inline(cell, true, assistantReply, doc)}</th>)}</tr></thead>
         <tbody>{rows.map((row, r) => <tr key={r}>{head.map((_, c) => {
           const span = spans[r][c];
           if (!span) return null;
           // A merged cell that reaches the last row would draw the table's bottom border inside the frame; `last:` rows drop theirs, so it must too.
-          return <td key={c} rowSpan={span > 1 ? span : undefined} data-prose={prose[c] || undefined} data-merge-end={span > 1 && r + span >= rows.length ? '' : undefined}>{inline(row[c] ?? '', true, assistantReply)}</td>;
+          return <td key={c} rowSpan={span > 1 ? span : undefined} data-prose={prose[c] || undefined} data-merge-end={span > 1 && r + span >= rows.length ? '' : undefined}>{inline(row[c] ?? '', true, assistantReply, doc)}</td>;
         })}</tr>)}</tbody></table>
     </div>
   </div>;
 }
 
-function renderNode(node: Node, key: string, live: boolean, assistantReply: boolean) {
+function renderNode(node: Node, key: string, live: boolean, assistantReply: boolean, doc = false) {
   switch (node.t) {
-    case 'h': { const Tag = `h${Math.min(6, node.level + 2)}` as 'h3'; return <Tag key={key}>{inline(node.text)}</Tag>; }
+    case 'h': { const Tag = `h${Math.min(6, node.level + 2)}` as 'h3'; return <Tag key={key}>{inline(node.text, false, false, doc)}</Tag>; }
     case 'code':
       if (assistantReply && node.lang === MEDIA_LANG) {
         if (node.open && live) return <div key={key} className="ade-ui-pending">미디어 준비 중…</div>;
@@ -172,25 +191,28 @@ function renderNode(node: Node, key: string, live: boolean, assistantReply: bool
       return <CodeBlock key={key} code={node.code} lang={node.lang} />;
     case 'img': {
       const spec = assistantReply && markdownMedia(node.src, node.alt);
+      if (doc && /^https:\/\//i.test(node.src)) return <p key={key} className="md-doc-imgs"><img className="md-doc-img" src={node.src} alt={node.alt} loading="lazy" referrerPolicy="no-referrer" /></p>;
       return spec ? <ChatMedia key={`${key}:${spec.type}:${spec.src}`} media={spec} /> : <p key={key}>{node.alt || node.src}</p>;
     }
-    case 'quote': return <blockquote key={key}>{lines(node.text)}</blockquote>;
+    // What is quoted is Markdown too: a list, a table or a code block inside it is drawn as one.
+    case 'quote': return <blockquote key={key}>{parse(node.text, doc).map((inner, index) => renderNode(inner, `${key}q${index}`, live, assistantReply, doc))}</blockquote>;
     case 'hr': return <hr key={key} />;
     case 'list': {
       const Tag = node.ordered ? 'ol' : 'ul';
-      return <Tag key={key}>{node.items.map((item, i) => <li key={i} value={item.num} style={{ listStyleType: item.task ? 'none' : item.num === undefined ? 'disc' : 'decimal' }} className={[item.depth ? 'nested' : '', item.task ? 'task' : ''].filter(Boolean).join(' ')}>
-        {item.task && <span className="md-task" role="checkbox" aria-checked={item.task === 'done'} aria-readonly="true" data-done={item.task === 'done' || undefined} />}{inline(item.text)}{item.blocks?.map((block, b) => renderNode(block, `${key}-${i}-${b}`, live, assistantReply))}</li>)}</Tag>;
+      return <Tag key={key}>{node.items.map((item, i) => <li key={i} value={item.num} style={{ listStyleType: item.task ? 'none' : item.num === undefined ? 'disc' : 'decimal' }} className={[item.depth ? 'nested' : '', item.task ? 'task' : ''].filter(Boolean).join(' ')} data-depth={item.depth > 1 ? item.depth : undefined}>
+        {item.task && <span className="md-task" role="checkbox" aria-checked={item.task === 'done'} aria-readonly="true" data-done={item.task === 'done' || undefined} />}{inline(item.text, false, false, doc)}{item.blocks?.map((block, b) => renderNode(block, `${key}-${i}-${b}`, live, assistantReply, doc))}</li>)}</Tag>;
     }
-    case 'table': return <MarkdownTable key={key} {...node} assistantReply={assistantReply} />;
-    default: return <p key={key}>{lines(node.text)}</p>;
+    case 'table': return <MarkdownTable key={key} {...node} assistantReply={assistantReply} doc={doc} />;
+    default: return <p key={key}>{lines(node.text, doc)}</p>;
   }
 }
 // Parsed nodes without a wrapper, memoized by text: the finished part of a streaming reply is parsed once, not on every revealed character.
-const Nodes = memo(function Nodes({ text, prefix, live = false, assistantReply = false }: { text: string; prefix: string; live?: boolean; assistantReply?: boolean }) { return <>{parse(text).map((node, index) => renderNode(node, `${prefix}${index}`, live, assistantReply))}</>; });
+const Nodes = memo(function Nodes({ text, prefix, live = false, assistantReply = false, doc = false }: { text: string; prefix: string; live?: boolean; assistantReply?: boolean; doc?: boolean }) { return <>{parse(text, doc).map((node, index) => renderNode(node, `${prefix}${index}`, live, assistantReply, doc))}</>; });
 
 // Only assistant reply text opts in to chat UI fences, media fences and Markdown images. Other chat content shares the same context for file chips.
-export const Markdown = memo(function Markdown({ text, assistantReply }: { text: string; assistantReply?: boolean }) {
-  const nodes = <Nodes text={text} prefix="n" assistantReply={assistantReply} />;
+// `doc`: the text is a file shown as a document (README HTML, setext headings, front matter); see parse().
+export const Markdown = memo(function Markdown({ text, assistantReply, doc }: { text: string; assistantReply?: boolean; doc?: boolean }) {
+  const nodes = <Nodes text={text} prefix="n" assistantReply={assistantReply} doc={doc} />;
   return <div className="md">{assistantReply ? <ImageGallery>{nodes}</ImageGallery> : nodes}</div>;
 });
 

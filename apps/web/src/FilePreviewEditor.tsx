@@ -39,7 +39,7 @@ export function PreviewFileView({ kind, ...props }: EditorProps & { kind: Previe
       case 'csv': return <CsvPreview text={draft} path={path} />;
       case 'html': return <HtmlPreview text={draft} />;
       case 'mermaid': return <MermaidPreview text={draft} />;
-      default: return <div className="md-file-preview"><Markdown text={draft} /></div>;
+      default: return <div className="md-file-preview"><Markdown text={draft} doc /></div>;
     }
   }} />;
 }
