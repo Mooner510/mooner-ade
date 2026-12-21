@@ -33,7 +33,7 @@ import { CodeBlock, inline, LiveMarkdown, Markdown } from './Markdown';
 import { ChatUiContext } from './UiFrame';
 import { useChatUi } from './ChatSurface';
 import { useReadMap } from './orchestration/report-read';
-import { OPEN_REPORT_EVENT, reportLink, useBoardTick } from './orchestration/store';
+import { OPEN_REPORT_EVENT, reportLink, useBoardTick, useOrchOn } from './orchestration/store';
 import { beginUiSend, releaseUiSends, syncUiSends, UI_SEND_GRACE_MS } from './ui-sent';
 import { Collapse, useHeightMorph } from './Collapse';
 import { ShellCard } from './ShellCard';
@@ -1560,8 +1560,9 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
     });
   }, [view.state]);
   // Handing this chat to an orchestrator, opened from its header (orchestration/SuggestCard.tsx, a card at the end of the conversation). ADE never proposes it by itself.
-  const [promoting, setPromoting] = useState(false);
-  const handable = !embed && ctx.projectId !== 'tour' && (agent === 'claude' || agent === 'codex') && can('orch/promote');
+  // Not while the PC's Orchestrator V1 plugin is off (docs/ORCHESTRATOR.md "V1 동결").
+  const [promoting, setPromoting] = useState(false), orchOn = useOrchOn();
+  const handable = orchOn && !embed && ctx.projectId !== 'tour' && (agent === 'claude' || agent === 'codex') && can('orch/promote');
   const [statsOpen, setStatsOpen] = useState(false), [modelsOpen, setModelsOpen] = useState(false), [resuming, setResuming] = useState(false), [resumeOpen, setResumeOpen] = useState(false);
   // Opening any chat counts as having tried Chat: the "try Chat" card in CLI terminals stops.
   useEffect(() => { if (ctxRef.current.settings.chatTipPending) ctxRef.current.onSettingsChange({ ...ctxRef.current.settings, chatTipPending: false }); }, []);
@@ -2520,7 +2521,7 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
       {agent === 'claude' && ctx.settings.cacheTimer && view.state.cache && <CacheTimer cache={view.state.cache} working={view.state.status === 'working'} warn={ctx.settings.cacheWarn} />}
       <span className="pane-title" data-copy={view.state.sessionId ? '' : undefined} title={view.state.sessionId ? '세션 ID 복사' : undefined} onClick={() => view.state.sessionId && copyText(view.state.sessionId)}><span className="pane-mark"><Icon name={agent} size={12} /></span><span className="pane-label">{title || `${agentLabel}, ${basename(cwd.replace(/\\/g, '/'))}`}</span>{worktree.head}
         {view.approvals.length > 0 && <span className="question-alert" role="img" aria-label="승인 필요" title="도구 실행 승인 대기"><Icon name="alert" size={12} /></span>}
-        {!embed && view.state.role === 'runner' && view.state.adopted && <span className="pane-orch" role="img" aria-label="오케스트레이터 러너" title="오케스트레이터 러너"><Icon name="hub" size={11} /></span>}</span>
+        {orchOn && !embed && view.state.role === 'runner' && view.state.adopted && <span className="pane-orch" role="img" aria-label="오케스트레이터 러너" title="오케스트레이터 러너"><Icon name="hub" size={11} /></span>}</span>
       <span className="pane-actions">
         {!embed && !isMobile() && <PaneQuickBar where="pane" />}
         {/* Buttons that cannot work right now are hidden, not dimmed. */}

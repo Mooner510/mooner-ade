@@ -133,6 +133,8 @@ void pruneChatText();
 const webRoot = path.resolve(import.meta.dirname, '../../web/dist');
 // ADE_DEV=1 serves the web UI through an in-process Vite dev server (same origin, so cookie auth keeps working) instead of web/dist.
 const devWeb = process.env.ADE_DEV === '1', devTokenEnv = process.env.ADE_DEV_TOKEN ?? ''; // read here: both are removed from the environment below
+// Whether the app's built-in Orchestrator V1 is on as this server starts (desktop main.js startServer); removed below too.
+const orchestratorEnv = process.env.ADE_ORCHESTRATOR ?? '';
 const verifyPluginsEnabled = devWeb && process.env.ADE_VERIFY_PLUGINS === '1' && !process.connected;
 let verifyPlugins = null;
 let verifyUsage = null;
@@ -161,7 +163,7 @@ let ptyHostLost = false;
 ptyHost?.onClose(() => { ptyHostLost = true; });
 // Terminals inherit process.env: a server started from one (e.g. a test run) would otherwise take over the pty-host and orphan every live terminal.
 // ADE_DEV likewise: an app launched from such a terminal would start in dev mode and look for Vite.
-delete process.env.ADE_PTY_ENDPOINT; delete process.env.ADE_PTY_TOKEN; delete process.env.ADE_DEV; delete process.env.ADE_DEV_TOKEN; delete process.env.ADE_VERIFY_PLUGINS;
+delete process.env.ADE_PTY_ENDPOINT; delete process.env.ADE_PTY_TOKEN; delete process.env.ADE_DEV; delete process.env.ADE_DEV_TOKEN; delete process.env.ADE_VERIFY_PLUGINS; delete process.env.ADE_ORCHESTRATOR;
 // Same for Claude Code's session markers: an app launched from a Claude session would make every `claude` in its terminals a "child session" (no transcripts).
 for (const name of ['CLAUDECODE', 'CLAUDE_PID', 'CLAUDE_CODE_CHILD_SESSION', 'CLAUDE_CODE_ENTRYPOINT', 'CLAUDE_CODE_SESSION_ID', 'CLAUDE_CODE_SESSION_ATTENDED', 'CLAUDE_CODE_MESSAGING_SOCKET', 'CLAUDE_CODE_MESSAGING_TOKEN']) delete process.env[name];
 const localPty = ptyHost ? null : await import('node-pty').catch(() => null);
@@ -719,6 +721,20 @@ function orchChanged(events = []) {
   const message = { type: 'orch/changed', ...(events.length && { events }) };
   for (const socket of clients) if (!socket.workspaceContract || socket.plugin === 'mooner-remote') send(socket, message);
 }
+// Orchestrator V1 (docs/ORCHESTRATOR.md "V1 동결"): while the built-in plugin `orchestrator` is off, the mode does nothing here. No orchestrator or runner
+// is opened again, nothing is swept, rechecked or run on a timer, `orch/state` says `off` and every other `orch/` request of a window is refused; the data
+// stays as it is, and turning the plugin on picks it all up (startOrchestration). Later changes come with the plugin config (configurePlugins).
+// The app says it when it starts the server (ADE_ORCHESTRATOR, read below); the verify session's plugins say it with their first config, before the server
+// listens. A server with neither (tests, a server run by hand) keeps the mode on, as before.
+let orchOn = verifyPluginsEnabled ? false : orchestratorEnv !== 'off', orchStarted = false;
+function setOrchOn(on) {
+  const was = orchOn;
+  orchOn = on;
+  if (on && !orchStarted) startOrchestration();
+  // Turned on again: what came due while it was off runs now.
+  else if (on && !was) void orchQueue.tick().catch(() => {});
+  if (was !== on) orchChanged();
+}
 // An orchestrator made before 0.7.0-beta9 started on opus with high effort, the old default. Once, it moves to what the settings name now, unless the
 // user picked that model in the settings or changed the chat's own model since (then it is not the old default). `model-moved.json` lists the ones done.
 async function moveOffLegacyModel(entry, chat) {
@@ -970,6 +986,7 @@ const orchLimits = createLimits({ store: orchStore, host: {
 } });
 // Work an orchestrator put off (orchestration/queue.js): it runs at its time whether or not that chat is awake, and after a restart when its time has passed.
 const orchQueue = createQueue({ root: path.join(dataRoot, 'orchestration'), store: orchStore, host: {
+  paused: () => !orchOn,
   run: (orchId, tool, args, options) => tool === 'task_recheck' ? orchBlocked.recheck(orchId, args) : tool === 'runner_start' ? orchRunners.start(orchId, args, options) : orchRunners.send(orchId, args, options),
   said: orchId => orchRunners.words.now(orchId),
   rechecked: (orchId, taskId) => orchBlocked.rechecked(orchId, taskId),
@@ -1152,10 +1169,11 @@ const schedChatReading = {
 const schedRoute = createSchedRoutes({ store: schedStore, executor: schedExecutor, engine: schedEngine, site: schedSites, issues: schedIssues, host: { changed: schedChanged, tools: schedTools, ...schedChatReading } });
 // A runner that works without any output is reported to its orchestrator (runners.js tick), and the spending rules are looked at again (limits.js tick:
 // only for orchestrators with live runners or a stop). The queue keeps its own timer.
-setInterval(() => { if (orchRunners.live()) void orchRunners.tick().catch(() => {}); void orchRunners.thinSessions().catch(() => {}); void orchLimits.tick().catch(() => {}); }, 60_000).unref();
-setInterval(() => void orchRunners.sweep().catch(() => {}), 3_600_000).unref(); // parked runners past their keep time are retired
-setInterval(() => void orchLedger.sweep().catch(() => {}), 3_600_000).unref(); // closed tasks past their keep time (tasks.keepDays) are removed for good
-setInterval(() => void orchBlocked.sweep().catch(() => {}), NEGLECT.everyMs).unref(); // a task that waits with no reason, or is open with nobody on it, is marked and told to its orchestrator
+// None of them while Orchestrator V1 is off (setOrchOn).
+setInterval(() => { if (!orchOn) return; if (orchRunners.live()) void orchRunners.tick().catch(() => {}); void orchRunners.thinSessions().catch(() => {}); void orchLimits.tick().catch(() => {}); }, 60_000).unref();
+setInterval(() => { if (orchOn) void orchRunners.sweep().catch(() => {}); }, 3_600_000).unref(); // parked runners past their keep time are retired
+setInterval(() => { if (orchOn) void orchLedger.sweep().catch(() => {}); }, 3_600_000).unref(); // closed tasks past their keep time (tasks.keepDays) are removed for good
+setInterval(() => { if (orchOn) void orchBlocked.sweep().catch(() => {}); }, NEGLECT.everyMs).unref(); // a task that waits with no reason, or is open with nobody on it, is marked and told to its orchestrator
 
 // A chat is busy while it answers, waits for an approval or still runs a background subagent.
 const chatBusy = chat => chat.busy();
@@ -1302,6 +1320,8 @@ function configurePlugins(config) {
   const plugins = Array.isArray(config?.plugins) ? config.plugins.filter(plugin => plugin && typeof plugin.id === 'string' && plugin.env && typeof plugin.env === 'object' && strings(plugin.path) && Object.values(plugin.env).every(value => typeof value === 'string')
     && (plugin.mcp === null || (typeof plugin.mcp?.name === 'string' && typeof plugin.mcp.command === 'string' && strings(plugin.mcp.args) && (plugin.mcp.disabledTools === undefined || strings(plugin.mcp.disabledTools))))) : [];
   pluginTerminal = { node: typeof config?.node === 'string' ? config.node : null, plugins };
+  // A config without the list (a sender that does not know it) leaves the mode on.
+  setOrchOn(!Array.isArray(config?.builtins) || config.builtins.includes('orchestrator'));
   // The PC's own windows ask for the screens again when they change: the plugin state they hear of may come before this list (a remote window asks on focus).
   if (pluginUi.configure(config?.ui)) for (const socket of clients) if (!socket.workspaceContract) send(socket, { type: 'plugins/ui-changed' });
   const pagesChanged = pluginPages.configure(config?.pages);
@@ -1850,7 +1870,13 @@ async function route(action, input, project, plugin = null) {
     if (action === 'orch/tools') return { tools: toolsFor(caller.role) };
     return callTool(caller, text(input.name, '도구 이름', 64), input.args && typeof input.args === 'object' ? input.args : {});
   }
-  if (action.startsWith('orch/')) return orchRoute(action, input, plugin);
+  if (action.startsWith('orch/')) {
+    if (!orchOn) {
+      if (action === 'orch/state') return { off: true, homeId: '', orchestrators: [], settings: orchSettings };
+      throw fault('ORCH_OFF', '오케스트레이터 V1 플러그인이 꺼져 있습니다.', 409);
+    }
+    return orchRoute(action, input, plugin);
+  }
   // A running `ade` step calls ADE control or the agent bus with an id this server signed (schedCallTool): those plugins ask here who it is.
   if (action === 'sched/caller') {
     if (plugin !== 'ade-control' && plugin !== 'agent-bus') throw fault('NOT_FOUND', '지원하지 않는 작업입니다.', 404);
@@ -3129,10 +3155,15 @@ const pluginBufferTimer = setInterval(() => { for (const client of [...pluginSes
 pluginBufferTimer.unref();
 applyAppState(await readJson(path.join(dataRoot, 'app-state.json'), null));
 // Runners that were live when the last server stopped are opened again, so what their agents do goes on being stored and told to their orchestrators.
-void orchLedger.sweep().catch(() => {});
-void orchRunners.recover().catch(error => console.warn(`러너를 다시 열지 못했습니다: ${error.message}`)).then(() => orchRunners.sweep()).catch(() => {}).then(() => orchInbox.recover()).then(() => orchClaims.recover()).catch(() => {})
-  // What came due while ADE was closed runs now, once the runners are back.
-  .then(() => orchQueue.recover()).then(() => orchBlocked.sweep().catch(() => {})).catch(error => console.warn(`예약한 작업을 실행하지 못했습니다: ${error.message}`));
+// Once, when Orchestrator V1 is first known to be on (setOrchOn): at once without an app, else when the plugin config says so.
+function startOrchestration() {
+  orchStarted = true;
+  void orchLedger.sweep().catch(() => {});
+  void orchRunners.recover().catch(error => console.warn(`러너를 다시 열지 못했습니다: ${error.message}`)).then(() => orchRunners.sweep()).catch(() => {}).then(() => orchInbox.recover()).then(() => orchClaims.recover()).catch(() => {})
+    // What came due while ADE was closed runs now, once the runners are back.
+    .then(() => orchQueue.recover()).then(() => orchBlocked.sweep().catch(() => {})).catch(error => console.warn(`예약한 작업을 실행하지 못했습니다: ${error.message}`));
+}
+if (orchOn) startOrchestration();
 void schedExecutor.recover().catch(error => console.warn(`스케줄러 실행을 이어받지 못했습니다: ${error.message}`)).then(() => schedEngine.start()).catch(error => console.warn(`스케줄을 시작하지 못했습니다: ${error.message}`));
 applyMcpServers();
 const wakatimeTimer = setInterval(() => wakatime.pulse(), PULSE / 4);

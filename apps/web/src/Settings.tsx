@@ -29,6 +29,7 @@ import { setSwipeOpenChoice, useMobile, useSwipeOpenChoice } from './mobile';
 import { Advanced, Group, Row, lookHover, queryHit, settingsQuery } from './settings-rows';
 import { OrchestrationSection } from './orchestration/OrchSettings';
 import { orchSettingsHere } from './orchestration/remote';
+import { useOrchOn } from './orchestration/store';
 export { lookHover };
 
 type Desktop = { setZoom(percent: number): void; appInfo(): Promise<{ version: string; dev?: boolean }>; checkUpdate(): Promise<string>; getSystemCa(): Promise<boolean>; setSystemCa(on: boolean): Promise<boolean>; getLoginStart(): Promise<boolean | null>; setLoginStart(on: boolean): Promise<boolean | null> };
@@ -782,10 +783,11 @@ export function SettingsModal({ settings, onChange, onClose, initialSection, ini
   const [scope, setScope] = useState<'pc' | 'device'>('pc'), device = phone && scope === 'device';
   const [deviceDetail, setDeviceDetail] = useState(false);
   const searching = !device && query.trim() !== '';
-  const listed = visibleSections(phone, isRemote, orchSettingsHere);
+  const orchOn = useOrchOn();
+  const listed = visibleSections(phone, isRemote, orchSettingsHere, orchOn);
   const selected = listed.find(item => item.id === section) ?? (narrow ? undefined : listed[0]);
   const home = narrow && (device ? !deviceDetail : !selected);
-  const shown = (id: Section) => !device && (!phone || !PHONE_HIDDEN.includes(id)) && (!isRemote || orchSettingsHere || !REMOTE_HIDDEN.includes(id)) && (searching || selected?.id === id);
+  const shown = (id: Section) => !device && (!phone || !PHONE_HIDDEN.includes(id)) && (!isRemote || orchSettingsHere || !REMOTE_HIDDEN.includes(id)) && (orchOn || id !== 'orchestration') && (searching || selected?.id === id);
   const missing = useMissingAgents(true);
   const set = <K extends keyof Settings>(key: K, value: Settings[K]) => onChange({ ...settings, [key]: value });
   const number = (key: 'fontSize' | 'terminalFontSize' | 'scrollback' | 'sidebarWidth' | 'diffRefresh' | 'lineHeight' | 'cacheWarn' | 'cacheSendWarnMinutes' | 'idleCompactMinK' | 'usageRefresh' | 'letterSpacing' | 'scrollSensitivity' | 'minimumContrast' | 'diffContextLines' | 'systemRefresh' | 'reviewWidth' | 'chatFontSize' | 'chatComposerMax' | 'uiZoom' | 'diffComputeMs' | 'schedKeepRuns' | 'schedKeepOutputKB', min: number, max: number, step = 1) =>

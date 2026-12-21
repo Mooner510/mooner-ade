@@ -79,8 +79,11 @@ test('the dev folder proposal: where the known projects lie and the usual folder
 
 test('the shell: one switch, the projects stay mounted, and a remote window has them only when its PC lets it ask', async () => {
   const main = await read('../apps/web/src/main.tsx'), view = await read('../apps/web/src/orchestration/OrchestrationView.tsx'), css = await read('../apps/web/src/orchestration/orchestration.css');
-  assert.match(main, /const mode = settings\.appMode === 'orchestration' \? \(orchHere \? 'orchestration' : 'ade'\) : settings\.appMode === 'scheduler' \? \(schedHere \? 'scheduler' : 'ade'\) : 'ade'/, 'a remote window whose PC\'s plugin does not allow orch/state (or sched/list) stays on the ADE screen');
+  assert.match(main, /const mode = settings\.appMode === 'orchestration' \? \(orchKept \? 'orchestration' : 'ade'\) : settings\.appMode === 'scheduler' \? \(schedHere \? 'scheduler' : 'ade'\) : 'ade'/, 'a remote window whose PC\'s plugin does not allow orch/state (or sched/list) stays on the ADE screen');
   assert.match(main, /useOrchestration\(booted && orchHere\)/);
+  // Orchestrator V1 off on the PC (docs/ORCHESTRATOR.md "V1 동결"): no switch, no button, no count, no screen.
+  assert.match(main, /const orchShown = orchHere && orchAvailable\(orch\.state, false\), orchKept = orchHere && orchAvailable\(orch\.state, true\);/);
+  assert.doesNotMatch(main.replace(/const orch = useOrchestration\(booted && orchHere\);\n.*orchKept = orchHere && orchAvailable\(orch\.state, true\);/, ''), /\borchHere\b(?! ?[,}])/, 'every other use goes through orchShown or orchKept');
   assert.match(main, /active=\{mode === 'ade' && entry\.root === current\}/, 'a project is hidden, not unmounted: terminals and chats keep running');
   assert.match(main, /<div className="folders" hidden=\{orchestrating \|\| scheduling\}/);
   assert.match(css, /\.folders\[hidden\] \{ display: none; \}/, 'the tree\'s own display rule would beat the attribute');
