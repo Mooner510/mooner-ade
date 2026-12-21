@@ -28,7 +28,7 @@ mark = streams().length;
 await send('hello new'); await sleep(6000);
 const fresh = streams().slice(mark).at(-1);
 ok(fresh, 'the new chat started its CLI');
-ok(fresh && /# File paths/.test(fresh.systemPrompt ?? '') && /\[\[file:src\/app\.ts:42\]\]/.test(fresh.systemPrompt ?? ''), 'new chat: told to write [[file:path:line]]');
+ok(fresh && /# File paths/.test(fresh.systemPrompt ?? '') && /\[\[file:\/Users\/me\/app\/src\/app\.ts:42\]\]/.test(fresh.systemPrompt ?? ''), 'new chat: told to write [[file:/absolute/path:line]]');
 ok(fresh && /# UI blocks/.test(fresh.systemPrompt ?? ''), 'new chat: UI blocks instructions still there (setting is on)');
 c.close();
 process.exit(failed ? 1 : 0);
