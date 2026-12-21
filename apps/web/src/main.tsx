@@ -1,6 +1,7 @@
 import { AppKeysContext, appKey, appKeysOf, keyBelongsToField, keyPlace, matches, showAppKey } from './shortcuts';
 import { QuickInput, type QuickItem, type QuickRequest } from './QuickInput';
-import { agentOrder, dispatchProjects, noteDispatchAgent, onTaskNews, pickDetail, queueBackgroundChat, readDispatchAgent, tellTaskNews, type AgentPick } from './task-dispatch';
+import { agentOrder, dispatchProjects, noteDispatchAgent, onTaskNews, orphanRoots, pickDetail, queueBackgroundChat, queuedTasks, readDispatchAgent, setQueuedTasks, tellTaskNews, type AgentPick, type QueuedTask } from './task-dispatch';
+import { TaskRow, useQueuedTasks } from './TaskRows';
 import { modelChoices, type AgentModels } from './ModelSelect';
 import { displayModel, effortLabel } from './chat-model';
 import { useHiddenAgents } from './installed-agents';
@@ -752,9 +753,14 @@ function Shell() {
   const openFileFromOrch = useCallback(async (folder: string, path: string, location: FileLocation) => { await openExternalFile(folder, path, location); setMode('ade'); }, [openExternalFile]);
   const closeProject = useCallback(async (root: string, forceAsk = false) => {
     const handle = handles.current.get(root); if (!handle) return;
+    // Tasks waiting to start in it would have no row left to show them: closing cancels them, after asking.
+    const waiting = queuedTasks().filter(task => task.root === root);
+    if (waiting.length && await quick({ kind: 'pick', title: `시작하지 않은 작업 ${waiting.length}개가 있습니다. 작업을 취소하고 프로젝트를 닫을까요?`, items: [{ id: 'yes', label: '확인' }, { id: 'no', label: '취소' }] }) !== 'yes') return;
     let closed = false;
     try { closed = await handle.requestClose(forceAsk); } catch (cause) { report(cause); }
     if (!closed) return;
+    triedRoots.current.add(root); // not opened again by the list that still holds them until the cancels land
+    for (const task of waiting) void api('task/cancel', { id: task.id }).catch(() => {});
     const list = entriesRef.current, index = list.findIndex(entry => entry.root === root), rest = list.filter(entry => entry.root !== root);
     commit(rest); setStatus(all => { const { [root]: _gone, ...others } = all; return others; });
     // Closing a project you are not looking at leaves you where you were. Closing the one on screen moves to its neighbour.
@@ -770,7 +776,8 @@ function Shell() {
   const quick = (request: { kind: 'pick'; title: string; items: QuickItem[] } | { kind: 'input'; title: string; initial?: string }) =>
     new Promise<string | null>(resolve => setWelcomeQuick(previous => { previous?.request.resolve(null); return { key: (previous?.key ?? 0) + 1, request: { ...request, resolve } }; }));
   async function sendTask() {
-    const projects = dispatchProjects(entriesRef.current.map(entry => ({ root: entry.root, id: entry.id, name: statusRef.current[entry.root]?.name })), recentRef.current);
+    const recentNow = await api<Recent[]>('recent').then(list => { setRecent(list); return list; }, () => recentRef.current);
+    const projects = dispatchProjects(entriesRef.current.map(entry => ({ root: entry.root, id: entry.id, name: statusRef.current[entry.root]?.name })), recentNow);
     if (!projects.length) throw new Error('먼저 프로젝트를 하나 여세요.');
     const root = await quick({ kind: 'pick', title: '새 작업 보내기', items: projects.map(item => ({ id: item.root, label: item.name, icon: 'folder', detail: item.root })) });
     const project = projects.find(item => item.root === root);
@@ -806,14 +813,17 @@ function Shell() {
         const opened = await api<{ id: string; root: string }>('project/open', { path: project.root });
         if (!entriesRef.current.some(entry => entry.id === opened.id || entry.root === opened.root)) commit([...entriesRef.current, { root: opened.root, id: opened.id }]);
         void api<Recent[]>('recent').then(setRecent).catch(() => {});
-        await api('task/send', { root: opened.root, agent, ...(model && { model }), text });
+        const sent = await api<{ state: 'started' | 'waiting' | 'failed'; reason?: string }>('task/send', { root: opened.root, agent, ...(model && { model }), text });
         noteDispatchAgent(agent);
+        // Not started: the row under the project keeps the text and the reason, to start again or cancel.
+        if (sent.state === 'failed') report(new Error(`${project.name}: ${sent.reason ?? '시작하지 못했습니다.'}`));
         return;
       } catch (cause) { title = `보내지 못했습니다\n${errorText(cause)}`; }
     }
   }
   // The chat a task started: its project joins the sidebar if it is not there (without being selected) and its workspace adds the tab in the background.
   useEffect(() => onTaskNews(news => {
+    if (news.tasks) setQueuedTasks(news.tasks);
     const found = news.started ?? news.error;
     if (!found) return;
     const known = entriesRef.current.find(entry => entry.id === found.projectId || entry.root === found.root);
@@ -821,6 +831,24 @@ function Shell() {
     queueBackgroundChat(known?.root ?? found.root, { id: found.chatId, agent: found.agent, cwd: found.cwd });
     if (news.error) report(new Error(`${statusRef.current[known?.root ?? found.root]?.name || basename(found.root)}: ${news.error.message}`));
   }), [report]);
+  // 시작 전 대기열 (TaskRows.tsx): the list once connected (again), and a project with tasks that is not in the sidebar opened there in the background, once.
+  const tasks = useQueuedTasks(), triedRoots = useRef(new Set<string>());
+  useEffect(() => { if (!isRemote && booted && connection === '연결됨') void api<{ tasks: QueuedTask[] }>('task/list').then(result => setQueuedTasks(result.tasks)).catch(() => {}); }, [booted, connection]);
+  useEffect(() => {
+    if (!booted) return;
+    for (const root of orphanRoots(tasks, entriesRef.current.map(entry => entry.root), triedRoots.current)) {
+      triedRoots.current.add(root);
+      void api<{ id: string; root: string }>('project/open', { path: root }).then(opened => {
+        if (!entriesRef.current.some(entry => entry.id === opened.id || entry.root === opened.root)) commit([...entriesRef.current, { root: opened.root, id: opened.id }]);
+      }, cause => report(new Error(`${basename(root)}: ${errorText(cause)}`)));
+    }
+  }, [tasks, booted, report]);
+  const editTask = async (task: QueuedTask) => {
+    const value = await quick({ kind: 'input', title: task.state === 'failed' ? `시작하지 못했습니다\n${task.reason ?? ''}` : '시작하지 않은 작업', initial: task.text });
+    if (value && value !== task.text) await api('task/edit', { id: task.id, text: value }).catch(report);
+  };
+  const startQueued = (task: QueuedTask) => void api<{ state: string; reason?: string }>('task/start', { id: task.id }).then(result => { if (result.state === 'failed') report(new Error(result.reason ?? '시작하지 못했습니다.')); }, report);
+  const cancelQueued = (task: QueuedTask) => void api('task/cancel', { id: task.id }).catch(report);
   const actions = useRef({ select: (_index: number) => {}, cycle: (_step: number) => {}, close: () => {}, add: () => {}, toggle: () => {}, settings: () => {}, tutorial: () => {}, sendTask: () => {} });
   actions.current = {
     select: index => { const entry = entriesRef.current[index === 8 ? entriesRef.current.length - 1 : index]; if (entry) setActiveRoot(entry.root); },
@@ -1036,7 +1064,7 @@ function Shell() {
     if (compact || !open) return [head];
     return [head, ...item.tabs.flatMap(tab => tab.panes.length
       ? [{ key: `t:${entry.root}\t${tab.id}`, level: 2, expanded: true, fixed: true }, ...tab.panes.map(pane => ({ key: `q:${entry.root}\t${tab.id}\t${pane.id}`, level: 3 }))]
-      : [{ key: `t:${entry.root}\t${tab.id}`, level: 2 }])];
+      : [{ key: `t:${entry.root}\t${tab.id}`, level: 2 }]), ...tasks.filter(task => task.root === entry.root).map(task => ({ key: `w:${task.id}`, level: 2 }))];
   });
   const rovingKey = treeRows.some(row => row.key === roving) ? roving : treeRows.some(row => row.key === currentRowKey()) ? currentRowKey() : treeRows[0]?.key;
   const treeItem = (key: string, level: number) => ({ 'data-tree-key': key, 'aria-level': level, tabIndex: key === rovingKey ? 0 : -1, onFocus: (event: React.FocusEvent) => { if (event.target === event.currentTarget) setRoving(key); } });
@@ -1237,6 +1265,7 @@ function Shell() {
                 onDrop={event => { event.preventDefault(); event.stopPropagation(); owner()?.movePane(drag.id, drag.pane!, undefined, 'after'); haptic('generic'); endTabDrag(); }}>
                 <Icon name="plus" size={13} />여기에 놓으면 새 탭으로 분리
               </li>}
+              {tasks.filter(task => task.root === entry.root).map(task => <TaskRow key={task.id} task={task} tree={treeItem(`w:${task.id}`, 2)} onEdit={() => void editTask(task)} onStart={() => startQueued(task)} onCancel={() => cancelQueued(task)} />)}
               {item.loaded && !item.tabs.length && <li className="folder-empty">탭 없음 — <button onClick={() => owner()?.newTab()}>새 터미널</button></li>}
               {drag?.root === entry.root && dropAt && dropAt.mode !== 'merge' && <li className="tab-drop-line" role="presentation" aria-hidden="true" style={{ top: dropAt.y }} />}
             </ul>}

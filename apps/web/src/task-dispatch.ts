@@ -25,9 +25,23 @@ export type AgentPick = { model: string | null; effort: string | null };
 export const pickDetail = (pick: AgentPick | undefined, model: (value: string) => string, effort: (value: string) => string) =>
   pick?.model ? [model(pick.model), pick.effort && effort(pick.effort)].filter(Boolean).join(' ') : '기본 모델';
 
-// What the server says about tasks (`task/changed`): a task became a chat (`started`), or a chat's send failed after it had started (`error`).
+// What the server says about tasks (`task/changed`): the queue as it is now (`tasks`), a task that became a chat (`started`), or a chat whose send
+// failed after it had started (`error`).
 export type StartedTask = { taskId?: string; root: string; projectId: string; chatId: string; agent: 'claude' | 'codex' | 'grok'; cwd: string };
-export type TaskNews = { started?: StartedTask; error?: StartedTask & { message: string } };
+export type QueuedTask = { id: string; root: string; agent: StartedTask['agent']; model?: string; effort?: string; text: string; createdAt: number; state: 'waiting' | 'starting' | 'failed'; reason?: string };
+export type TaskNews = { tasks?: QueuedTask[]; started?: StartedTask; error?: StartedTask & { message: string } };
+
+// 시작 전 대기열 (server task-queue.js): the tasks that have not become chats, for the sidebar rows under their projects.
+let queued: QueuedTask[] = [];
+const queueListeners = new Set<() => void>();
+export const queuedTasks = () => queued;
+export function setQueuedTasks(list: QueuedTask[]) { queued = list; queueListeners.forEach(listener => listener()); }
+export function onQueuedTasks(listener: () => void) { queueListeners.add(listener); return () => { queueListeners.delete(listener); }; }
+// A row's name: the request's first line, cut like a tab title.
+export const taskLabel = (text: string) => { const line = text.trim().split('\n')[0].trim(); return line.length > 60 ? `${line.slice(0, 59)}…` : line; };
+// The roots that have tasks but are not in the sidebar (their project was never opened in this window): opened in the background once.
+export const orphanRoots = (list: readonly QueuedTask[], open: readonly string[], tried: ReadonlySet<string>) =>
+  [...new Set(list.map(task => task.root))].filter(root => !open.includes(root) && !tried.has(root));
 const newsListeners = new Set<(news: TaskNews) => void>();
 export const tellTaskNews = (news: TaskNews) => newsListeners.forEach(listener => listener(news));
 export function onTaskNews(listener: (news: TaskNews) => void) { newsListeners.add(listener); return () => { newsListeners.delete(listener); }; }

@@ -728,6 +728,12 @@ body.resizing .shell { transition: none; }
 .folder-tab > .question-alert, .group-pane > .question-alert { margin-left: auto; margin-right: 2px; }
 .folder-tab > .attn-dot + .ptab-close, .group-pane > .attn-dot + .ptab-close { margin-left: -9px; }
 .folder-tab > .question-alert + .ptab-close, .group-pane > .question-alert + .ptab-close { margin-left: -6px; }
+/* A task that waits to start (TaskRows.tsx): muted like a tab not yet open; its state word gives way to the start and cancel buttons on hover. */
+.task-row > .folder-tab-label { color: var(--muted); }
+.task-row > .task-state { margin-left: auto; padding-right: 4px; font-size: 11px; color: var(--muted); }
+.task-row[data-task-state="failed"] > .task-state, .task-row[data-task-state="failed"] .mark-chat { color: var(--error); }
+.task-row:not([data-task-state="starting"]):is(:hover, :focus-within) > .task-state { display: none; }
+.task-row > .ptab-close + .ptab-close { margin-left: 0; }
 /* Sidebar: only on tabs you are not looking at, pushed right; whatever follows it (alert, dot, close) sits right after it. */
 .folder-tab > .cache-timer, .group-pane > .cache-timer { margin-left: auto; height: 18px; --pad: 4px; }
 .folder-tab > .cache-timer ~ *, .group-pane > .cache-timer ~ * { margin-left: 0; }

@@ -57,7 +57,8 @@ import { createRemoteUi, listFolders, gzipReply, cachedReply, CACHED_ACTIONS } f
 import { createLazyOutput, filledMessage, head, MAX_REPLY } from './lazy-output.js';
 import { terminalAsks, terminalTitle } from './terminal-question.js';
 import { chatLaunchFiles } from './chat-launch-files.js';
-import { TASK_AGENTS, createTaskStarter, taskFields } from './task-dispatch.js';
+import { TASK_AGENTS, createTaskStarter } from './task-dispatch.js';
+import { createTaskQueue, taskCap } from './task-queue.js';
 import { claudeAiConnectorsEnv } from './claude-lean.js';
 import { toolsFor, callTool } from './orchestration/tools.js';
 import { mcpConnection } from './scheduler/mcp-http.js';
@@ -351,6 +352,8 @@ const usage = createUsage({ version: appVersion, account: accounts, accountLogin
 } });
 const ledger = createUsageLedger({ root: path.join(dataRoot, 'usage-ledger'), deviceId: installationUUID, keyOf: (provider, key) => apiSpend.idOf(provider, key) });
 // The window's active project (app-state.json), for what runs with no project of its own (a global Command's terminal, its tool list and `ade` steps).
+// chatConcurrency: 설정 › 채팅 › 동시에 일하는 채팅 수, the cap of the queue of tasks sent with 새 작업 보내기 (task-queue.js), made just below the chats.
+let chatConcurrency = taskCap(undefined), taskQueue = null;
 let activeProjectId = '', terminalShell = '', feedbackAgentTool = true, claudeAiConnectors = true, claudeSyncedPlugins = true, mcpTrust = {}, idleCompactSetting = { enabled: false, minK: DEFAULT_K };
 // The orchestration mode's app-wide defaults (docs/ORCHESTRATOR.md), as saved in the app settings.
 let orchSettings = orchestrationSettings();
@@ -373,6 +376,8 @@ function applyAppState(state) {
     for (const project of projects.values()) for (const chat of project.chats.values()) chat.resyncIdleCompact?.();
   }
   wakatime.configure(state?.settings?.wakatime === true, { ai: state?.settings?.wakatimeAiSync === true });
+  const cap = taskCap(state?.settings?.chatConcurrency);
+  if (cap !== chatConcurrency) { chatConcurrency = cap; taskQueue?.poke(); } // a higher cap starts what waits now
   const keep = state?.settings ?? {};
   schedRetention.runs = Number.isInteger(keep.schedKeepRuns) ? keep.schedKeepRuns : RETENTION.runs;
   schedQuiet.configure(keep.schedQuiet);
@@ -639,7 +644,7 @@ async function openChat(project, id, { cwd, agent, defaults }) {
       const chat = project.chats.get(id), dir = chat?.usageDir?.();
       return verifyUsage?.(provider) ?? usage.status(provider, { ...options, project, account: chat?.accountId?.() ?? undefined, ...(dir && { dir }) });
     }, acpModels: agent === 'grok' ? dir => grokModels.bind(grokModels.key(dir, agentKeys.signature(agent))) : null,
-    onEvent: event => { if (event.kind === 'tool_result' || event.kind === 'result') wakatime.markAiActivity(); chatEventOut(project, id, event); orchRunners.onChatEvent(project.id, id, event); schedExecutor.onChatEvent(project.id, id, event); orchInbox.onChatEvent(project.id, id, event); orchAutopost.onChatEvent(project.id, id, event); orchArtifacts.onChatEvent(project.id, id, event); if (!project.internal) orchClaims.onChatEvent(project.id, id, event); }, onState: (state, patch) => { broadcast(project, { type: 'chat/state', id, state }, patch && { type: 'chat/state', id, state: patch, patch: true }); if ((state.role === 'runner' || state.role === 'orchestrator') && state.orch) orchGroup.touch(state.orch); if (state.role === 'orchestrator' && state.orch) void orchAutoName.touch(state.orch, { chatTitle: project.chats.get(id)?.ownTitle?.() ?? state.chatTitle }); },
+    onEvent: event => { if (event.kind === 'tool_result' || event.kind === 'result') wakatime.markAiActivity(); chatEventOut(project, id, event); orchRunners.onChatEvent(project.id, id, event); schedExecutor.onChatEvent(project.id, id, event); orchInbox.onChatEvent(project.id, id, event); orchAutopost.onChatEvent(project.id, id, event); orchArtifacts.onChatEvent(project.id, id, event); if (!project.internal) orchClaims.onChatEvent(project.id, id, event); }, onState: (state, patch) => { broadcast(project, { type: 'chat/state', id, state }, patch && { type: 'chat/state', id, state: patch, patch: true }); taskQueue?.poke(); if ((state.role === 'runner' || state.role === 'orchestrator') && state.orch) orchGroup.touch(state.orch); if (state.role === 'orchestrator' && state.orch) void orchAutoName.touch(state.orch, { chatTitle: project.chats.get(id)?.ownTitle?.() ?? state.chatTitle }); },
     // A runner takes no message while a spending rule of its orchestrator covers it (orchestration/limits.js).
     guard: () => { const chat = project.chats.get(id); return chat?.role?.() === 'runner' ? orchLimits.guard(chat.orch(), id) : undefined; },
     prepare: chatLaunchFiles(dataRoot, { syncedOff: () => !claudeSyncedPlugins, preload: context => schedExecutor.preload(context.projectId, context.chatId) }), recover: () => checkAgents({ force: true }), defaults, chatText, onPlanHandoff: input => handOffPlan(project, id, input),
@@ -696,6 +701,20 @@ const startTask = createTaskStarter({
 function tellTasks(message) {
   for (const socket of clients) if (!socket.workspaceContract) send(socket, { type: 'task/changed', ...message });
 }
+// 시작 전 대기열 (task-queue.js): a sent task waits while this many chats work across ADE, every project's, the orchestration mode's and the
+// scheduler's alike (a working chat is a working chat: the same `working` status the sidebar shows). A chat a previous server left running in the
+// pty-host counts as working until its project opens and the chat is adopted: nothing more is known of it then. The queue starts nothing before
+// the server listens (`begin` below); after that every chat state change, a changed setting and a look every 15 s let it start the next one.
+async function workingChats() {
+  const open = new Set();
+  let count = 0;
+  for (const project of projects.values()) for (const [id, chat] of project.chats) { open.add(id); if (chat.working()) count++; }
+  if (chatProcHost) for (const item of await ptyHost.listProcs().catch(() => [])) if (typeof item.meta?.chatId === 'string' && !open.has(item.meta.chatId)) count++;
+  return count;
+}
+taskQueue = createTaskQueue({ file: path.join(dataRoot, 'task-queue.json'), onChange: (tasks, news) => tellTasks({ tasks, ...news }),
+  host: { cap: () => chatConcurrency, working: workingChats, exists: root => fs.stat(root).then(info => info.isDirectory(), () => false), start: startTask } });
+const taskTimer = setInterval(() => taskQueue.poke(), 15_000); taskTimer.unref();
 // Chats whose agent a previous server left running in the pty-host are opened right away (not when a screen shows them), so their
 // output goes on being handled and stored.
 async function adoptChats(project) {
@@ -1895,11 +1914,13 @@ async function route(action, input, project, plugin = null) {
     const clean = value => typeof value === 'string' && value.length <= 200 ? value : null;
     return { picks: Object.fromEntries(TASK_AGENTS.map(agent => [agent, { model: clean(all?.[agent]?.model), effort: clean(all?.[agent]?.effort) }])) };
   }
-  if (action === 'task/send') {
-    const started = await startTask(taskFields(input));
-    tellTasks({ started });
-    return { state: 'started', ...started };
-  }
+  // Started now, or kept as waiting (the cap, older tasks first) or failed (its reason and text stay): { state, id, … }. The windows hear `task/changed`.
+  if (action === 'task/send') return taskQueue.submit(input);
+  if (action === 'task/list') return { tasks: await taskQueue.list() };
+  // 지금 시작 (past the cap, once; a failed task tries again), 취소, and the text of one that has not started.
+  if (action === 'task/start') return taskQueue.startNow(text(input.id, '작업 ID', 128));
+  if (action === 'task/cancel') return taskQueue.cancel(text(input.id, '작업 ID', 128));
+  if (action === 'task/edit') return taskQueue.edit(text(input.id, '작업 ID', 128), input.text);
   if (action === 'recent/remove') {
     const root = text(input.root, '프로젝트 경로');
     return registryWrite(async () => {
@@ -3357,6 +3378,7 @@ if (!process.env.NODE_TEST_CONTEXT && process.env.ADE_NO_AGENT_PROBE !== '1') {
   setInterval(() => void syncClaudeCatalog(), 3_600_000).unref();
 }
 origin = `http://127.0.0.1:${server.address().port}`;
+taskQueue.begin(); // the queue starts what waits only now: the server answers and knows the chats that work
 void watchFeedback();
 console.log(`무너에이드: ${origin}/#token=${bootstrap}`);
 let closing = false;
@@ -3373,7 +3395,7 @@ async function syncSessionsBeforeExit() {
 // `keep: false` (the user quit the app): chats end instead of being left to the next server. Anything else (update, dev reload, background) keeps them.
 // `quit`: the app itself quits (not a dev reload or an update that replaces only this server): processes the scheduler left running end with it.
 async function shutdown({ keep = true, clearChatText = !keep, quit = true } = {}) {
-  if (closing) return; closing = true; clearInterval(sshTimer); clearInterval(remoteTimer); clearInterval(wakatimeTimer); clearInterval(lockTimer); clearInterval(pasteTimer); clearInterval(pluginBufferTimer); feedbackQueue.stop(); feedbackProgress?.stop();
+  if (closing) return; closing = true; taskQueue.stop(); clearInterval(taskTimer); clearInterval(sshTimer); clearInterval(remoteTimer); clearInterval(wakatimeTimer); clearInterval(lockTimer); clearInterval(pasteTimer); clearInterval(pluginBufferTimer); feedbackQueue.stop(); feedbackProgress?.stop();
   clearInterval(chatTextTimer);
   await chatText.stop(clearChatText).catch(error => console.warn(`채팅 임시 파일 정리 실패: ${error.message}`));
   void schedEngine.stop(); // no new runs; what runs now is ended just below
