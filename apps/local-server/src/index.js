@@ -50,6 +50,7 @@ import { resolveTerminalCommand, spawnAgent } from './agent-spawn.js';
 import { readClaudeCache, transcriptOf } from './claude-cache.js';
 import { UI_FRAME_CSP, UI_FRAME_HTML } from './ui-frame.js';
 import { STAGE_FRAME_CSP, STAGE_FRAME_HTML } from './orch-stage-frame.js';
+import { PAGE_FRAME_CSP, PAGE_FRAME_HTML } from './plugin-page-frame.js';
 import { createPluginUi } from './plugin-ui.js';
 import { createRemoteMedia } from './remote-media.js';
 import { createRemoteUi, listFolders, gzipReply, cachedReply, CACHED_ACTIONS } from './remote-ui.js';
@@ -179,6 +180,11 @@ const projects = new Map();
 // The feedback inbox (feedback-store.js). Every screen is told when an item changes and fetches the list again.
 const feedback = createFeedbackStore({ root: path.join(dataRoot, 'feedback'), onChange: id => { for (const socket of clients) send(socket, { type: 'feedback/changed', ...(id && { id }) }); } });
 const pluginUi = createPluginUi();
+// The pages plugins add to the scheduler (API v6 `ui.page`): the same reading of a screen's folder, another list.
+const pluginPages = createPluginUi();
+// What each approved plugin of API v6 declared it uses of the scheduler (`scheduler: { dbs, workflows }`) and whether it may use the workspace
+// beyond it (`workspace`): every scheduler request of its process or its page is checked against this (scheduler/routes.js checkGrant).
+let pluginGrants = new Map();
 const remoteUi = createRemoteUi({ webRoot, frame: { csp: UI_FRAME_CSP, html: UI_FRAME_HTML }, stageFrame: { csp: STAGE_FRAME_CSP, html: STAGE_FRAME_HTML }, feedbackFile: (id, name) => feedback.filePath(id, name) });
 const feedbackIncoming = feedback.incomingDir;
 await fs.mkdir(feedbackIncoming, { recursive: true, mode: 0o700 });
@@ -990,7 +996,18 @@ const schedStore = createSchedulerStore({ root: path.join(dataRoot, 'scheduler')
 // An installed plugin on API v4 hears it too, as its contract shapes it (which workflow changed, never the run's notices).
 function schedChanged(event = {}) {
   const message = { type: 'sched/changed', ...event };
-  for (const socket of clients) if (!socket.workspaceContract || socket.plugin === 'mooner-remote' || socket.apiVersion >= 4) send(socket, message);
+  for (const socket of clients) if (!socket.workspaceContract || socket.plugin === 'mooner-remote' || (socket.apiVersion >= 4 && socket.apiVersion < 6)) send(socket, message);
+  // A plugin of API v6 (its process, and its pages through the windows) hears only of what it declared.
+  if (!pluginGrants.size || (!event.workflowId && !event.db)) return;
+  void (async () => {
+    const workflow = event.workflowId ? await schedStore.get(event.workflowId).catch(() => null) : null;
+    const db = event.db ? await schedIssues.db(event.db).catch(() => null) : null;
+    const sees = grant => Boolean(grant) && ((workflow && grant.workflows.some(name => name === workflow.id || name === workflow.name)) || (db && grant.dbs.some(name => name === db.id || name === db.name))
+      || (event.removed && event.workflowId && grant.workflows.includes(event.workflowId)));
+    const value = { ...(event.workflowId && { workflowId: event.workflowId }), ...(event.db && { db: event.db }), ...(event.issueId && { issueId: event.issueId }), ...(event.removed && { removed: true }) };
+    for (const socket of clients) if (socket.workspaceContract && socket.apiVersion >= 6 && socket.plugin !== 'mooner-remote' && sees(pluginGrants.get(socket.plugin))) send(socket, message);
+    for (const page of pluginPages.list()) if (sees(pluginGrants.get(page.id))) for (const socket of clients) if (!socket.workspaceContract) send(socket, { type: 'plugin/page', plugin: page.id, op: 'changed', value });
+  })();
 }
 // An OS notification on this PC (the app shows it), and the same news for a phone.
 const NOTICE_KIND = { done: 'done', attention: 'needs', on: 'on', off: 'off' };
@@ -1287,6 +1304,13 @@ function configurePlugins(config) {
   pluginTerminal = { node: typeof config?.node === 'string' ? config.node : null, plugins };
   // The PC's own windows ask for the screens again when they change: the plugin state they hear of may come before this list (a remote window asks on focus).
   if (pluginUi.configure(config?.ui)) for (const socket of clients) if (!socket.workspaceContract) send(socket, { type: 'plugins/ui-changed' });
+  const pagesChanged = pluginPages.configure(config?.pages);
+  const names = value => Array.isArray(value) ? value.filter(item => typeof item === 'string' && item.length <= 60).slice(0, 32) : [];
+  const grants = new Map(Object.entries(config?.grants && typeof config.grants === 'object' ? config.grants : {}).filter(([id, grant]) => PLUGIN_ID.test(id) && grant && typeof grant === 'object')
+    .map(([id, grant]) => [id, { dbs: names(grant.dbs), workflows: names(grant.workflows), workspace: grant.workspace === true }]));
+  const grantsChanged = JSON.stringify([...grants]) !== JSON.stringify([...pluginGrants]);
+  pluginGrants = grants;
+  if (pagesChanged || grantsChanged) for (const socket of clients) if (!socket.workspaceContract) send(socket, { type: 'plugins/pages-changed' });
   pluginSlash = (Array.isArray(config?.slash) ? config.slash : []).filter(item => item && /^[a-z0-9][a-z0-9-]{1,39}$/.test(item.plugin ?? '') && SLASH_NAME.test(item.name ?? '') && typeof item.description === 'string' && typeof item.prompt === 'string' && item.prompt.length <= 16384 && (item.hint === undefined || typeof item.hint === 'string'))
     .slice(0, 64).map(({ plugin, name, description, hint, prompt }) => ({ name, description: description.slice(0, 200), ...(hint && { hint: hint.slice(0, 60) }), prompt, plugin }));
   applyMcpServers();
@@ -1904,6 +1928,19 @@ async function route(action, input, project, plugin = null) {
   // The orchestration screens plugins add (API v5, plugin-ui.js): the list for the view switch, and one screen's files for its frame.
   if (action === 'plugins/ui') return { screens: pluginUi.list() };
   if (action === 'plugins/ui-files') return pluginUi.files(input);
+  // The pages plugins add to the scheduler (API v6, plugin-page-frame.js): the list for its sidebar, one page's files, what the page asks of the
+  // scheduler (only what its plugin declared) and what it sends its plugin's process. Only a window of this PC gets here: a page's frame has no network.
+  if (action === 'plugins/pages') return { pages: pluginPages.list() };
+  if (action === 'plugins/page-files') return pluginPages.files(input);
+  if (action === 'plugins/page-api') return pageApi(input);
+  if (action === 'plugins/page-post') {
+    const id = String(input.id ?? '');
+    if (!pluginPages.list().some(page => page.id === id)) throw fault('PLUGIN_UI_UNAVAILABLE', '이 화면을 쓸 수 있는 플러그인이 없습니다.', 404);
+    const size = JSON.stringify(input.data ?? null).length;
+    if (size > 256 * 1024) throw fault('PAYLOAD_TOO_LARGE', '플러그인에 보낼 메시지가 너무 큽니다.', 413);
+    toApp({ type: 'plugin/page', plugin: id, op: 'message', data: input.data ?? null });
+    return {};
+  }
   if (action === 'app/state') {
     const file = path.join(dataRoot, 'app-state.json');
     if (input.state === undefined) return readJson(file, { version: 1, openProjects: [], activeProjectId: '', settings: null });
@@ -2751,6 +2788,7 @@ const server = http.createServer(async (request, response) => {
       if (request.method !== 'GET') throw fault('NOT_FOUND', '경로가 없습니다.', 404);
       // Interactive chat UIs run in an iframe on this page; it has its own, much tighter CSP and needs no session.
       // A plugin's orchestration screen (API v5) runs in a frame of its own, as closed as the one above (orch-stage-frame.js).
+      if (url.pathname === '/plugin-page-frame.html') { response.setHeader('Content-Security-Policy', PAGE_FRAME_CSP.replace('font-src data:', `font-src data: http://${request.headers.host}`)); response.setHeader('Content-Type', 'text/html; charset=utf-8'); response.end(PAGE_FRAME_HTML); return; }
       if (url.pathname === '/orch-stage-frame.html') { response.setHeader('Content-Security-Policy', STAGE_FRAME_CSP.replace('font-src data:', `font-src data: http://${request.headers.host}`)); response.setHeader('Content-Type', 'text/html; charset=utf-8'); response.end(STAGE_FRAME_HTML); return; }
       if (url.pathname === '/ade-ui-frame.html') { response.setHeader('Content-Security-Policy', UI_FRAME_CSP.replace('font-src data:', `font-src data: http://${request.headers.host}`)); response.setHeader('Content-Type', 'text/html; charset=utf-8'); response.end(UI_FRAME_HTML); return; }
       // Feedback screenshots for the inbox: same session cookie as the API, names checked by the store.
@@ -3004,6 +3042,12 @@ async function pluginApi(client, action, input, { confirmed = false } = {}) {
     try { return workspaceContract.result(action, await feedbackSubmit(item.id)); }
     catch (error) { throw Object.assign(error, { message: `${error.message} 초안은 피드백 요청에 남아 있습니다.` }); }
   }
+  // API v6: what the plugin declared decides. A plugin that declared only `scheduler` has sessions for the scheduler alone.
+  if (client.apiVersion >= 6 && plugin !== 'mooner-remote' && !internal) {
+    const grants = pluginGrants.get(plugin);
+    if (action.startsWith('sched/')) return workspaceContract.result(action, await schedRoute(action, request, plugin, { grants: grants ?? {}, confirmed }));
+    if (!grants?.workspace) throw fault('FORBIDDEN', '플러그인이 plugin.json에 workspace를 선언하지 않았습니다.', 403);
+  }
   const value = await route(action, request, projects.get(request.projectId), plugin);
   if (client.lazy?.enabled) {
     if ((action === 'chat/open' || action === 'chat/history') && Array.isArray(value?.events)) value.events = client.lazy.events(value.events);
@@ -3035,6 +3079,17 @@ async function pluginApi(client, action, input, { confirmed = false } = {}) {
   if (CACHED_ACTIONS.has(action) && typeof request.cache === 'string') return cachedReply(result, request);
   return GZIP_ACTIONS.has(action) ? gzipReply(result, request) : result;
 }
+// A plugin page's scheduler request (API v6 `ade.sched`, through the window that shows the page, plugin-page-frame.js): the v6 contract shapes it and
+// the plugin's grants decide, as for its process. `confirmed`: the window showed MoonerADE's own dialog for a draft run (web/src/scheduler/PluginPage.tsx);
+// the page's frame has no network and cannot reach this route itself.
+async function pageApi(input) {
+  const id = String(input.id ?? ''), action = String(input.action ?? '');
+  if (!pluginPages.list().some(page => page.id === id)) throw fault('PLUGIN_UI_UNAVAILABLE', '이 화면을 쓸 수 있는 플러그인이 없습니다.', 404);
+  const contract = pluginRegistry.get(6)?.workspace;
+  const request = contract && action.startsWith('sched/') ? contract.request(action, input.input ?? {}) : null;
+  if (!request) throw fault('NOT_FOUND', '플러그인 페이지에서 쓸 수 없는 요청입니다.', 404);
+  return contract.result(action, await schedRoute(action, request, id, { grants: pluginGrants.get(id) ?? {}, confirmed: input.confirmed === true }));
+}
 const GZIP_ACTIONS = new Set(['chat/open', 'chat/history', 'chat/blocks', 'chat/tool-output', 'chat/sessions', 'files/list', 'files/read', 'git/log', 'chat/turn-file']);
 
 function pluginWorkspace(message) {
@@ -3057,6 +3112,7 @@ function pluginWorkspace(message) {
     openPluginSession(address, key, contract, message.quiet === true, message.lazyOutput === true);
   } else if (op === 'close') client?.close();
   else if (op === 'send' && client) {
+    if (client.apiVersion >= 6 && !pluginGrants.get(plugin)?.workspace) return send(client, { type: 'error', error: { code: 'FORBIDDEN', message: '플러그인이 plugin.json에 workspace를 선언하지 않았습니다.' } });
     const input = client.workspaceContract.clientMessage(message.message);
     if (input) void handleClientMessage(client, input);
     else send(client, { type: 'error', projectId: message.message?.projectId, error: { code: 'INVALID_INPUT', message: '지원하지 않는 메시지입니다.' } });
@@ -3321,6 +3377,10 @@ function fromApp(message) {
   else if (message?.type === 'media/shrink-result') shrinkRequests.get(message.id)?.(message), shrinkRequests.delete(message.id);
   // A plugin host (in the main process) relays its workspace sessions to this process this way.
   else if (message?.type === 'plugin/workspace') pluginWorkspace(message);
+  // What a plugin's process sends its open pages (API v6 `{ type: 'page', data }`), and the answer of a draft run it asked MoonerADE to confirm.
+  else if (message?.type === 'plugin/page' && PLUGIN_ID.test(message.plugin ?? '') && pluginPages.list().some(page => page.id === message.plugin)) {
+    for (const socket of clients) if (!socket.workspaceContract) send(socket, { type: 'plugin/page', plugin: message.plugin, op: 'message', value: message.data ?? null });
+  }
   // The app's own update (updater.js): its progress, the countdown and the restart reach every window and remote device.
   else if (message?.type === 'app/update-state') tellAppUpdate(message.state && typeof message.state === 'object' ? message.state : null);
 }

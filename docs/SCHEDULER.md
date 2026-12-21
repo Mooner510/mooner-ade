@@ -171,6 +171,7 @@
 
 - v4 플러그인은 워크플로를 읽고 실행합니다(`sched/list|run|stop|runs|instances|run-log`). 이 계약은 처음 낸 이름을 유지합니다. "Command"는 워크플로이고 `commandId`는 그 id입니다(`apps/plugin-api/v4/workspace.js`). 자세한 것은 [PLUGINS.md](PLUGINS.md#스케줄러-api-v4).
 - 원격(`mooner-remote`)은 v1 목록으로 읽기 요청을 받고, 나머지 `sched/*`는 조작 권한으로 받습니다.
+- v6 플러그인은 `plugin.json`의 `scheduler { dbs, workflows }`에 적은 DB와 워크플로만 읽고 쓰고 실행합니다(`routes.js` `checkGrant`). 사이드바 **화면** 아래에 자기 페이지(`ui.page`)를 더할 수 있고, 페이지에서 한 이동, 답, 초안 수정은 사람의 조작으로 남습니다(`by: plugin:<id>`). 초안 보내기는 ADE의 확인 창을 거칩니다. 자세한 것은 [PLUGINS.md](PLUGINS.md#플러그인-페이지와-스케줄러-데이터-uipage-scheduler-api-v6).
 
 ## 테스트
 

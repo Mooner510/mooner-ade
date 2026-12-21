@@ -101,7 +101,7 @@ export type IssueDb = {
   askStatus?: string; sentStatus?: string; folders?: string[]; order: number; createdBy: 'user' | 'agent'; createdAt: number; updatedAt: number;
 };
 // What the list (`sched/list`, `sched/db/list`) says of each DB: how many issues, how many are the person's turn, asked or failed.
-export type DbBrief = { id: string; name: string; icon: string; order: number; count: number; mine: number; asked: number; failed: number };
+export type DbBrief = { id: string; name: string; icon: string; order: number; kind?: DbKind; count: number; mine: number; asked: number; failed: number };
 export type SourceType = 'mail' | 'teams' | 'jira' | 'confluence' | 'calendar' | 'link';
 export type Source = { type: SourceType; label: string; url?: string; ref?: string };
 export type Priority = 'none' | 'low' | 'normal' | 'high' | 'urgent';
@@ -277,11 +277,13 @@ export function dueText(due: string, now = Date.now()) {
 }
 
 // What the scheduler screen shows: home, an issue DB (and an issue in it), a workflow (and a run of it).
-export type SchedPage = { kind: 'home' } | { kind: 'db'; id: string; view?: string; issue?: string } | { kind: 'workflow'; id: string; run?: string; tab?: string };
+export type SchedPage = { kind: 'home' } | { kind: 'db'; id: string; view?: string; issue?: string } | { kind: 'workflow'; id: string; run?: string; tab?: string } | { kind: 'plugin'; id: string };
 export function pageOf(selected: string): SchedPage {
   const [kind, id, extra] = selected.split(':');
   if (kind === 'db' && id) return { kind: 'db', id, ...(extra && { issue: extra }) };
   if (kind === 'wf' && id) return { kind: 'workflow', id, ...(extra && { run: extra }) };
+  // A plugin's page (API v6 `ui.page`, PluginPage.tsx).
+  if (kind === 'pl' && id) return { kind: 'plugin', id };
   return { kind: 'home' };
 }
-export const pageId = (page: SchedPage) => page.kind === 'db' ? `db:${page.id}${page.issue ? `:${page.issue}` : ''}` : page.kind === 'workflow' ? `wf:${page.id}${page.run ? `:${page.run}` : ''}` : '';
+export const pageId = (page: SchedPage) => page.kind === 'plugin' ? `pl:${page.id}` : page.kind === 'db' ? `db:${page.id}${page.issue ? `:${page.issue}` : ''}` : page.kind === 'workflow' ? `wf:${page.id}${page.run ? `:${page.run}` : ''}` : '';

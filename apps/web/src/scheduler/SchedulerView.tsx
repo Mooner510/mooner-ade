@@ -19,6 +19,8 @@ import { ChatReader, ReaderEnvContext, type ReaderEnv } from './ChatReader';
 import { HomeFailuresSection } from './HomeFailures';
 import { InboxList, useInbox } from './HomeInbox';
 import { DbPage, IssueDetail, NewDbDialog } from './IssueDb';
+import { usePluginPages } from './plugin-pages';
+const PluginPage = lazy(() => import('./PluginPage').then(module => ({ default: module.PluginPage })));
 import { ButtonBoard, Placements } from './QuickRun';
 import { askConfirm, RunControl, schedReport, useNow } from './RunControl';
 import { ScheduleEditor } from './ScheduleEditor';
@@ -363,10 +365,14 @@ export function SchedulerView({ active, state, error, selected, onSelect, projec
   const page = useMemo(() => pageOf(selected), [selected]);
   const workflow = page.kind === 'workflow' ? state?.workflows.find(item => item.id === page.id) ?? null : null;
   const db = page.kind === 'db' ? state?.dbs.find(item => item.id === page.id) ?? null : null;
+  // Plugin pages (API v6): once opened, a page stays mounted behind the others, so what a person was doing in it survives a switch.
+  const pages = usePluginPages(), pluginPage = page.kind === 'plugin' ? pages.find(item => item.id === page.id) ?? null : null;
+  const [openedPages, setOpenedPages] = useState<string[]>([]);
+  useEffect(() => { if (pluginPage && !openedPages.includes(pluginPage.id)) setOpenedPages(list => [...list, pluginPage.id]); }, [pluginPage, openedPages]);
   const mobile = useMobile(), live = useSchedLive();
-  const title = workflow?.name ?? db?.name ?? '스케줄러';
+  const title = pluginPage?.name ?? workflow?.name ?? db?.name ?? '스케줄러';
   const heading = <h2 className="sched-page-title" title={title}>
-    <SchedulerIcon kind={workflow ? 'workflow' : db ? 'db' : 'home'} value={workflow?.icon ?? db?.icon} />
+    {pluginPage ? <Icon name="plugin" size={16} /> : <SchedulerIcon kind={workflow ? 'workflow' : db ? 'db' : 'home'} value={workflow?.icon ?? db?.icon} />}
     <span>{title}</span>
   </h2>;
   return <ReaderEnvContext.Provider value={env}><section className="sched-view" hidden={!active} aria-label="스케줄러" data-feedback-region="스케줄러">
@@ -378,7 +384,12 @@ export function SchedulerView({ active, state, error, selected, onSelect, projec
     </header>}
     {!mobile && <header className="tabbar sched-topbar" data-feedback-region="상단 바">{heading}<span className="drag-space" />{headerTools}</header>}
     {!live && state && <p className="sched-offline" role="status"><Icon name="wifi" size={13} />서버와 연결이 끊겨 화면이 최신이 아닐 수 있습니다. 다시 연결되면 저절로 맞춥니다.<button type="button" onClick={schedResync}>지금 다시 읽기</button></p>}
+    {state && openedPages.length > 0 && <Suspense fallback={null}>{pages.filter(item => openedPages.includes(item.id)).map(item => <div key={item.id} className="sched-plugin-slot" hidden={pluginPage?.id !== item.id}>
+      <PluginPage page={item} active={active && pluginPage?.id === item.id} onOpen={(kind, id) => onSelect(`${kind === 'db' ? 'db' : 'wf'}:${id}`)} />
+    </div>)}</Suspense>}
     {!state ? <div className="sched-welcome">{error ? <p className="setting-note orch-set-error">{error}</p> : <p>불러오는 중…</p>}</div>
+      : pluginPage ? null
+      : page.kind === 'plugin' ? <div className="sched-welcome"><p>이 화면을 더한 플러그인이 꺼져 있거나 없습니다.</p></div>
       : workflow ? <WorkflowPage key={workflow.id} workflow={workflow} state={state} runId={page.kind === 'workflow' ? page.run : undefined} onSelect={onSelect} settings={settings} />
       : db ? <DbPage key={db.id} dbId={db.id} issueId={page.kind === 'db' ? page.issue : undefined} state={state} onSelect={onSelect} />
       : <HomePage state={state} projects={projects} onSelect={onSelect} />}

@@ -325,3 +325,31 @@ test('a data-saving session gets a terminal\'s output only while it watches it',
   assert.match(rest.data, /ade-fourth/); assert.doesNotMatch(rest.data, /ade-first/);
   await api('window', 'terminal/close', { projectId, id });
 });
+
+test('a plugin of API v6 that declared only the scheduler: its DBs, nothing else, and the changes of what it declared', async t => {
+  const { child, until } = await boot(t, {}, 'flow');
+  child.send({ type: 'plugins/terminal', config: { plugins: [], grants: { flow: { dbs: ['할 일'], workflows: [], workspace: false } } } });
+  const send = (op, extra = {}) => child.send({ type: 'plugin/workspace', plugin: 'flow', apiVersion: 6, generation: 'generation-one', op, ...extra });
+  let ids = 0;
+  const api = async (action, input = {}) => {
+    const id = ++ids;
+    send('api', { session: 's1', id, action, input });
+    return until(message => message.type === 'plugin/workspace' && message.op === 'api-result' && message.id === id);
+  };
+  send('open', { session: 's1' });
+  assert.equal((await api('recent')).error.code, 'FORBIDDEN', 'no workspace beyond the scheduler');
+  assert.deepEqual((await api('sched/db/list')).value, { dbs: [] });
+  assert.equal((await api('sched/db/create', { db: { template: 'table', name: '다른 표' } })).error.code, 'FORBIDDEN');
+  const made = await api('sched/db/create', { db: { template: 'table', name: '할 일', fields: [{ id: 'kind', name: '종류', type: 'select', options: ['메일', 'Jira'] }] } });
+  assert.equal(made.ok, true, JSON.stringify(made.error));
+  const db = made.value.db.id;
+  const saved = await api('sched/issue/save', { db, issue: { title: '회신하기', fields: { kind: '메일' } } });
+  assert.equal(saved.ok, true, JSON.stringify(saved.error));
+  // It hears of a change of its own DB, in v6's shape.
+  const changed = await until(message => message.type === 'plugin/workspace' && message.op === 'message' && message.session === 's1' && JSON.parse(message.text).db === db);
+  const event = JSON.parse(changed.text);
+  assert.equal(event.type, 'sched/changed');
+  assert.ok(Object.keys(event).every(key => ['type', 'db', 'issueId', 'commandId', 'removed'].includes(key)), JSON.stringify(event));
+  assert.equal((await api('sched/issue/find', { db })).value.issues[0].fields.kind, '메일');
+  assert.equal((await api('sched/workflow/upsert', { workflow: { name: 'x' } })).error.code, 'NOT_FOUND');
+});

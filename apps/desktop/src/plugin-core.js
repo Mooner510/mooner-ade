@@ -102,7 +102,7 @@ export function readIcon(folder, manifest) {
 }
 // The files and folder the manifest names must be there (and be a file / a folder, not a link).
 export function checkPluginFiles(folder, manifest) {
-  for (const target of [manifest.main, manifest.mcp?.script, manifest.ui?.orchestration?.entry, ...(manifest.slashCommands ?? []).map(command => command.prompt)].filter(Boolean)) if (!fs.lstatSync(path.join(folder, target), { throwIfNoEntry: false })?.isFile()) throw fail(`${target} 파일이 없습니다.`);
+  for (const target of [manifest.main, manifest.mcp?.script, manifest.ui?.orchestration?.entry, manifest.ui?.page?.entry, ...(manifest.slashCommands ?? []).map(command => command.prompt)].filter(Boolean)) if (!fs.lstatSync(path.join(folder, target), { throwIfNoEntry: false })?.isFile()) throw fail(`${target} 파일이 없습니다.`);
   if (manifest.terminal?.bin && !fs.lstatSync(path.join(folder, manifest.terminal.bin), { throwIfNoEntry: false })?.isDirectory()) throw fail(`${manifest.terminal.bin} 폴더가 없습니다.`);
 }
 
@@ -315,11 +315,22 @@ function replaceInstalledFolders(dir, root, id, folders, commit, log) {
   }
 }
 
+// What a draft's target says in a dialog (API v6 sched/draft/exec): the tool and its arguments, each cut short.
+const draftTarget = target => {
+  const value = target && typeof target === 'object' ? target : {};
+  const args = Object.entries(value.args && typeof value.args === 'object' ? value.args : {}).slice(0, 8)
+    .map(([key, item]) => `${plainText(key).slice(0, 40)}: ${plainText(typeof item === 'string' ? item : JSON.stringify(item) ?? '').slice(0, 80)}`);
+  return [`대상: ${[value.server, value.tool].filter(item => typeof item === 'string').map(item => plainText(item).slice(0, 60)).join(' ') || '알 수 없음'}`, ...args].join('\n');
+};
 export function grantsFor(manifest) {
   return [
     manifest.main && '별도 프로세스로 실행되며 이 컴퓨터에서 MoonerADE와 같은 권한을 갖습니다.',
     // API v5: a screen in a sandboxed frame, with no network and nothing but what ADE hands it (apps/local-server/src/orch-stage-frame.js).
     manifest.ui?.orchestration && `오케스트레이션 화면에 보기(${manifest.ui.orchestration.name})를 더합니다. 이 보기는 격리된 창에서 돌며 네트워크와 파일에 닿지 못하고, 오케스트레이터의 현황만 받습니다.`,
+    // API v6: a page of its own in the scheduler, as closed as the screen above, and the scheduler data it declared.
+    manifest.ui?.page && `스케줄러에 화면(${manifest.ui.page.name})을 더합니다. 이 화면은 격리된 창에서 돌며 네트워크와 파일에 닿지 못하고, 아래에 선언한 스케줄러 데이터만 다룹니다.`,
+    manifest.scheduler?.dbs.length && `스케줄러 DB(${manifest.scheduler.dbs.join(', ')})의 레코드를 읽고 쓰고, 그 초안과 질문을 사용자 대신 다룹니다. 초안을 보낼 때는 MoonerADE가 먼저 확인 창을 띄웁니다.`,
+    manifest.scheduler?.workflows.length && `스케줄러 워크플로(${manifest.scheduler.workflows.join(', ')})를 실행하고 기록을 읽습니다.`,
     manifest.terminal && `새로 여는 MoonerADE 터미널에 명령${manifest.terminal.bin ? `(${manifest.terminal.bin} 폴더)` : ''}과 환경 변수${manifest.terminal.envPrefix ? `(${manifest.terminal.envPrefix}*)` : ''}를 추가합니다.`,
     manifest.mcp && `MoonerADE 터미널에서 실행한 Claude Code와 Codex에 MCP 도구(${manifest.mcp.name})를 줍니다. 에이전트가 그 도구를 직접 쓸 수 있습니다.`,
     manifest.workspace && '이 PC의 프로젝트와 터미널을 열고 조작할 수 있습니다.',
@@ -712,6 +723,8 @@ export function createPluginManager({ dir, builtinDir = null, dataRoot, stagingR
           notes: item.notes ?? [],
           // The view it adds to the orchestration screen (API v5), offered while it is approved and on.
           orchestration: item.manifest?.ui?.orchestration && eligible(item) ? { name: item.manifest.ui.orchestration.name } : null,
+          // The page it adds to the scheduler (API v6), offered while it is approved and on.
+          page: item.manifest?.ui?.page && eligible(item) ? { name: item.manifest.ui.page.name } : null,
           update: identity && !item.builtin && !item.dev ? updateView(item) : null,
           // A built-in that runs from a downloaded copy, or has one waiting for the next start (builtin-updates.js).
           ...(item.builtin && builtinUpdates && identity && { builtinUpdate: { ...builtinUpdates.view(identity.id), from: item.updatedFrom ?? null } })
@@ -796,7 +809,12 @@ export function createPluginManager({ dir, builtinDir = null, dataRoot, stagingR
       // The orchestration screens of approved plugins that are on (API v5): the server reads their files when a window asks (plugin-ui.js).
       // They need no running host, so a screen-only plugin is here too.
       ui: list.filter(item => !item.builtin && item.manifest?.ui?.orchestration && eligible(item))
-        .map(item => ({ id: item.manifest.id, dir: item.dir, hash: item.hash, entry: item.manifest.ui.orchestration.entry, name: item.manifest.ui.orchestration.name })) });
+        .map(item => ({ id: item.manifest.id, dir: item.dir, hash: item.hash, entry: item.manifest.ui.orchestration.entry, name: item.manifest.ui.orchestration.name })),
+      // The scheduler pages (API v6 `ui.page`), read the same way, and what each plugin of API v6 declared of the scheduler: the server refuses the rest.
+      pages: list.filter(item => !item.builtin && item.manifest?.ui?.page && eligible(item))
+        .map(item => ({ id: item.manifest.id, dir: item.dir, hash: item.hash, entry: item.manifest.ui.page.entry, name: item.manifest.ui.page.name })),
+      grants: Object.fromEntries(list.filter(item => !item.builtin && item.manifest?.apiVersion >= 6 && eligible(item))
+        .map(item => [item.manifest.id, { dbs: item.manifest.scheduler?.dbs ?? [], workflows: item.manifest.scheduler?.workflows ?? [], workspace: item.manifest.workspace === true }])) });
   }
   // Runs the plugin's MCP server once, as the agents would get it, to list its tools. Again only when what would run changes.
   function discoverTools(host, force = false) {
@@ -891,7 +909,7 @@ export function createPluginManager({ dir, builtinDir = null, dataRoot, stagingR
   // Output of a command run from a console tab: straight to the window, never through snapshot(), and to the remote devices that have one open.
   const emitConsole = (host, event) => { const full = { plugin: host.id, ...event }; onConsole(full); toRemoteConsole(full); };
   const hostContext = { ask, changed, dataRoot, discoverTools, emitConsole, emitFeedback, emitTerminal, log, notify,
-    relayWorkspace, sendHost, store, terminalNode, writeStorageFile };
+    relayWorkspace, relayPage, sendHost, store, terminalNode, writeStorageFile };
 
   function onHostMessage(host, message) {
     if (hosts.get(host.id) !== host || !message || typeof message.type !== 'string') return;
@@ -1010,9 +1028,11 @@ export function createPluginManager({ dir, builtinDir = null, dataRoot, stagingR
   }
   // ---- workspace sessions (plugins that declared `workspace`) --------------------------------------------------------
   // The server owns the sessions. The host identity and API come from the approved package.
+  // A plugin of API v6 that declared only `scheduler` gets sessions too; the server keeps them to the scheduler (local-server pluginApi).
+  const sessionsOf = manifest => Boolean(manifest.workspace || (manifest.apiVersion >= 6 && manifest.scheduler));
   function relayWorkspace(host, message) {
     const { manifest } = host.item;
-    if (!manifest.workspace || !SESSION_ID.test(message.session ?? '')) return;
+    if (!sessionsOf(manifest) || !SESSION_ID.test(message.session ?? '')) return;
     const { op, session } = message, base = { ...workspaceAddress(host), op, session };
     const reply = value => { if (host.child?.connected) sendHost(host, { type: 'workspace', session, ...value }); };
     if (op === 'open' || op === 'close') { if (!toServer(op === 'open' ? { ...base, ...(message.quiet === true && { quiet: true }), ...(message.lazyOutput === true && { lazyOutput: true }) } : base) && op === 'open') reply({ op: 'closed' }); }
@@ -1035,6 +1055,23 @@ export function createPluginManager({ dir, builtinDir = null, dataRoot, stagingR
           }).catch(() => 1);
           if (answer !== 0) return reply({ op: 'api-result', id: message.id, ok: false, error: { code: 'CANCELLED', message: '사용자가 제출하지 않았습니다.' } });
           if (!toServer({ ...base, id: message.id, action: 'feedback/propose', input: { ...input, title, body }, confirmed: true })) reply({ op: 'api-result', id: message.id, ok: false, error: { code: 'SERVER_UNAVAILABLE', message: '로컬 서버가 실행 중이 아닙니다.' } });
+        });
+        return;
+      }
+      // A draft a plugin of API v6 runs (sends a Teams message, posts to Jira): the person sees what goes where in MoonerADE's own dialog first.
+      // Only after 보내기 does it reach the server, marked `confirmed`, with what the dialog showed as `reviewed` (the server refuses it if the draft changed since).
+      if (message.action === 'sched/draft/exec' && host.contract.version >= 6) {
+        const input = host.contract.workspace.request(message.action, message.input ?? {});
+        const reviewed = input?.reviewed && typeof input.reviewed === 'object' ? input.reviewed : null;
+        if (!input || !reviewed || typeof reviewed.body !== 'string') return reply({ op: 'api-result', id: message.id, ok: false, error: { code: 'INVALID_INPUT', message: '보낼 본문(reviewed.body)과 대상(reviewed.target)이 필요합니다.' } });
+        host.confirms = host.confirms.then(async () => {
+          const answer = await ask({
+            type: 'question', title: `플러그인: ${manifest.name}`, message: '이 초안을 보낼까요?',
+            detail: `${draftTarget(reviewed.target)}\n\n${reviewed.body.length > 1500 ? `${reviewed.body.slice(0, 1500)}…` : reviewed.body}\n\n이 확인 창은 플러그인 “${manifest.name}”(${manifest.id})이 요청했습니다.`,
+            buttons: ['보내기', '취소'], defaultId: 1, cancelId: 1
+          }).catch(() => 1);
+          if (answer !== 0) return reply({ op: 'api-result', id: message.id, ok: false, error: { code: 'CANCELLED', message: '사용자가 보내지 않았습니다.' } });
+          if (!toServer({ ...base, id: message.id, action: message.action, input, confirmed: true })) reply({ op: 'api-result', id: message.id, ok: false, error: { code: 'SERVER_UNAVAILABLE', message: '로컬 서버가 실행 중이 아닙니다.' } });
         });
         return;
       }
@@ -1168,12 +1205,13 @@ export function createPluginManager({ dir, builtinDir = null, dataRoot, stagingR
     return { type: 'plugin/workspace', plugin: host.id, apiVersion: host.contract.version, generation: host.generation };
   }
   function closeWorkspace(host) {
-    if (host.item.manifest.workspace) toServer({ ...workspaceAddress(host), op: 'close-all' });
+    if (sessionsOf(host.item.manifest)) toServer({ ...workspaceAddress(host), op: 'close-all' });
   }
   // A message from the server for a plugin's session.
   function fromServer(message) {
+    if (message?.type === 'plugin/page') return pageMessage(message);
     const host = hosts.get(message?.plugin);
-    if (!host?.item.manifest.workspace || host.generation !== message.generation || host.contract.version !== message.apiVersion || !host.child?.connected || !SESSION_ID.test(message.session ?? '')) return;
+    if (!host || !sessionsOf(host.item.manifest) || host.generation !== message.generation || host.contract.version !== message.apiVersion || !host.child?.connected || !SESSION_ID.test(message.session ?? '')) return;
     const { op, session } = message;
     if (op === 'message' && typeof message.text === 'string') {
       // A host that stops reading would otherwise pile its output up in this process.
@@ -1184,9 +1222,23 @@ export function createPluginManager({ dir, builtinDir = null, dataRoot, stagingR
     } else if (op === 'closed') sendHost(host, { type: 'workspace', op, session });
     else if (op === 'api-result' && Number.isSafeInteger(message.id)) sendHost(host, { type: 'workspace', op, session, id: message.id, ok: message.ok === true, ...(message.ok === true ? { value: message.value ?? null } : { error: message.error ?? null }) });
   }
+  // ---- pages (API v6 `ui.page`) -------------------------------------------------------------------------------------
+  // What the plugin's process sends its open pages goes to the server, which hands it to every window that shows one (local-server fromApp).
+  function relayPage(host, data) {
+    let size = 0;
+    try { size = JSON.stringify(data ?? null).length; } catch { return; }
+    if (size > host.contract.host.MAX_PAGE_MESSAGE) { log.warn(`[plugin ${host.id}] 화면에 보낼 메시지가 너무 큽니다.`); return; }
+    toServer({ type: 'plugin/page', plugin: host.id, data: data ?? null });
+  }
+  // What a page sent with ade.send(data): to its plugin's process, if it runs.
+  function pageMessage(message) {
+    const host = hosts.get(message.plugin);
+    if (!host?.child?.connected || host.status !== 'running' || !host.item.manifest.ui?.page || message.op !== 'message') return;
+    sendHost(host, { type: 'page', op: 'message', data: message.data ?? null });
+  }
   // The server started again: every session is gone, so the hosts open what they need again.
   function serverReset() {
-    for (const host of hosts.values()) if (host.item.manifest.workspace && host.child?.connected) sendHost(host, { type: 'workspace', op: 'reset' });
+    for (const host of hosts.values()) if (sessionsOf(host.item.manifest) && host.child?.connected) sendHost(host, { type: 'workspace', op: 'reset' });
   }
 
   // Starts what should run and stops what should not.

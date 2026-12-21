@@ -561,6 +561,55 @@ xterm 터미널을 그립니다. 글꼴, 색, 커서 같은 설정은 앱의 터
 - 무대 안의 클릭·키 입력은 ADE에 "봄"으로 전해져, 답이 사라지기 시작하는 조건이 됩니다.
 - 파일을 넘겨받고 8초 안에 `ready`를 보내지 않거나 다리 버전이 다르면 ADE는 스페이스로 돌아가고 한 줄로 알립니다.
 
+### 플러그인 페이지와 스케줄러 데이터 (`ui.page`, `scheduler`, API v6)
+
+스케줄러는 워크플로를 돌리고 데이터를 저장합니다. 흐름에 맞는 화면은 플러그인이 그립니다. 플러그인은 스케줄러 사이드바의 **화면** 아래에 자기 페이지를 더하고, `plugin.json`에 선언한 DB와 워크플로만 읽고 쓰고 실행합니다.
+개발 폴더(아래 "개발 폴더")로 두면 파일을 저장할 때마다 바로 다시 그려집니다.
+
+```json
+{
+  "id": "my-flow", "name": "내 일감", "version": "0.1.0", "apiVersion": 6,
+  "main": "host.js",
+  "ui": { "page": { "entry": "ui/page.js", "name": "내 일감" } },
+  "scheduler": { "dbs": ["할 일", "업무 일감"], "workflows": ["초안 만들기", "이대로 진행"] }
+}
+```
+
+- `ui.page`: `entry`와 `name`은 `ui.orchestration`과 같은 규칙입니다(하위 폴더의 `.js`, 그 폴더의 파일만 넘김, 이름 20자 이하). `main`이 없어도 됩니다(페이지만 있는 플러그인).
+- `scheduler`: 쓰는 DB와 워크플로를 id나 이름으로 적습니다(각 32개까지). 승인 확인 창에 그대로 나옵니다. 선언 밖은 `FORBIDDEN`으로 거절합니다.
+  아직 없는 DB 이름이면 플러그인이 `sched/db/create`로 그 이름의 DB를 한 번 만들 수 있습니다. 워크플로는 사람이 만듭니다.
+- 요청에서도 DB와 워크플로를 선언한 이름으로 부를 수 있습니다(ADE가 id로 바꿉니다).
+- `scheduler`만 있고 `workspace`가 없는 플러그인도 세션을 열 수 있지만, 그 세션은 `sched/*`만 씁니다.
+
+**페이지** (`/plugin-page-frame.html`, 다리 버전 `ade.bridge` = 1): 오케스트레이션 화면과 같은 격리 창입니다(네트워크, 쿠키, 저장소 없음). 기본 모양은 채팅의 인터랙티브 UI와 같아, `card`, `row`, `stack`, `badge`, `muted`, `ok`/`warn`/`err`, `button.primary`, 표와 입력 칸이 ADE처럼 보입니다.
+
+| | 내용 |
+| --- | --- |
+| `ade.sched(action, input)` | 아래 스케줄러 요청. Promise로 답하고, 실패하면 `error.code`(`FORBIDDEN`, `NOT_FOUND`, `CONFLICT`, `CANCELLED` 등)를 가진 오류로 거절합니다 |
+| `ade.run(workflow, input?, { wait?, issue?, note? })` | `sched/run`의 줄임. `wait`(초)를 주면 끝날 때까지 기다려 `{ run, ended, output }`으로 답합니다(`output.text`: 출력 요약) |
+| `ade.send(data)` | 플러그인 프로세스에 보냅니다(`{ type: 'page', op: 'message', data }`로 받음). 256 KiB 이하 |
+| `ade.on('message', fn)` | 플러그인 프로세스가 `{ type: 'page', data }`로 보낸 것. 열린 페이지 모두가 받습니다 |
+| `ade.on('changed', fn)` | 선언한 DB나 워크플로가 바뀜 `{ db?, issueId?, workflowId?, removed? }` |
+| `ade.on('theme' \| 'visible', fn)` | 테마 변수, 페이지가 앞에 있는지 |
+| `ade.open('db' \| 'workflow', id)` | 스케줄러의 그 DB나 워크플로 화면으로 갑니다 |
+| `ade.asset(path)` | 페이지 폴더의 그림, `.json`, 글 |
+
+**스케줄러 요청** (페이지의 `ade.sched`, 프로세스의 `workspace` `api`). v4의 `sched/list|run|stop|runs|instances|run-log`에 더해:
+
+| 요청 | 입력 | 뜻 |
+| --- | --- | --- |
+| `sched/run` | `id`, `input?`, `issue? {db,id}`, `wait?`, `note?` | `input`(JSON 객체, 32 KB 이하)은 워크플로가 `${input.<키>}`로, 셸 노드가 `ADE_INPUT`으로 읽습니다 |
+| `sched/wait` | `id`, `runId`, `wait` | 실행이 끝나길 기다림 |
+| `sched/db/list`, `sched/db/get` | `id` | 선언한 DB만 |
+| `sched/db/create` | `db { name, template?, kind?, fields? }` | 선언한 이름, 아직 없는 DB만. `template: 'table'`은 필드만 있는 표(collection) |
+| `sched/issue/find\|get\|save\|remove\|note` | [SCHEDULER.md](SCHEDULER.md#요청-sched) | 레코드(이슈) 읽기와 쓰기 |
+| `sched/issue/move\|answer\|tell` | | 사람의 조작으로 남습니다(기록의 `by`는 `plugin:<id>`). AI는 이 이동을 확인해야 다시 상태를 바꿉니다 |
+| `sched/draft/get\|save\|edit\|revert\|fill\|sent` | | 초안. 고친 것은 사람의 수정으로 남습니다 |
+| `sched/draft/exec` | `db`, `issue`, `id`, `reviewed { body, target }` | 초안 보내기. ADE가 대상과 본문을 자기 확인 창에 먼저 보이고, **보내기**를 눌러야 실행합니다. `reviewed`가 지금 초안과 다르면 `CONFLICT`. 메일은 보내지 않습니다 |
+
+- 워크플로 고치기, DB 설정 바꾸기, 이슈 결과 쓰기, AI에게 Jira 쓰기 허락은 열지 않습니다.
+- 페이지는 이 PC의 창에서 보입니다. 원격 창과 폰에는 아직 나오지 않습니다.
+
 ### 작업공간 (`workspace`)
 
 `plugin.json`에 `"workspace": true`가 있는 플러그인은 세션을 열어 MoonerADE 화면과 같은 방식으로 프로젝트와 터미널을 쓸 수
