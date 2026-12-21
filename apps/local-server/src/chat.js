@@ -160,6 +160,8 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
     if (defaults.auth === 'login' || defaults.auth === 'key') meta.auth = defaults.auth;
     // The account Settings named for new chats at this moment (or the one asked for), copied: later changes of that setting never reach this chat.
     if (accounts && typeof defaults.account === 'string' && accounts.get(defaults.account)) meta.account = defaults.account;
+    // "Start in a worktree" already ticked: the project's "always" (index.js chat/open), or a caller that asked for it. Nothing is made until the first message.
+    if (defaults.worktree === true && chatCapabilities(agent).worktree) meta.worktree = true;
   }
   if (saved !== null && (meta.agent ?? 'claude') !== agent) throw fault('INVALID_INPUT', '저장된 대화의 에이전트가 다릅니다.');
   // This chat's secret for the agent bus header (chat-prompt.js busPrompt). Made with the chat, before its first message (the agent bus may write to it
@@ -1229,7 +1231,8 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
         own = { path: made.path, cwd: made.cwd, originCwd: made.originCwd, branch: made.branch, base: made.base };
         await writeOwnWorktree(root, own); created = true;
         // Made and entered in one go: the thread gets one line ("entered"), not a "created" and an "enter" line right after each other.
-        emit({ kind: 'worktree', phase: 'create', path: made.path, branch: made.branch, base: made.base, by: 'user', ...(!samePath(cwd, own.cwd) && { entered: true }) });
+        emit({ kind: 'worktree', phase: 'create', path: made.path, branch: made.branch, base: made.base, by: 'user', ...(!samePath(cwd, own.cwd) && { entered: true }),
+          ...(made.copy && { copied: made.copy.copied, copySkipped: made.copy.skipped.length, ...(made.copy.skipped.length && { skippedFiles: made.copy.skipped.slice(0, 20) }), ...(made.copy.error && { copyError: made.copy.error }) }) });
       }
       if (samePath(cwd, own.cwd)) return refreshWorktree();
       // A chat with nothing said yet just changes folder: there is no session to carry over and no child worth keeping.

@@ -96,6 +96,8 @@ import { formatMessage as busMessage } from '../../desktop/builtin-plugins/agent
 import { finishLine, sharedGitState } from './orchestrator.js';
 import { headOf as taskHead, taskMark } from './orchestration/changes.js';
 import { builtinWorkspaceRequest, chatWorktreeRoute, peerWorktree, tidyChatWorktree } from './chat-worktree-routes.js';
+import { isRepository } from './chat-worktree.js';
+import { worktreeDefault } from './worktree-setup.js';
 import { pluginPrompt, withPluginCommands } from './slash-commands.js';
 import { createChatTextStore } from './chat-text.js';
 import { MAX_CHAT_IMAGES, MAX_CHAT_SEND_BODY, MAX_IMAGE_BASE64, MAX_PREVIEW_CHARS } from './image-limit.js';
@@ -2252,6 +2254,9 @@ async function route(action, input, project, plugin = null) {
           const asked = { ...(input.model !== undefined && { model: input.model }), ...(input.effort !== undefined && { effort: input.effort }) };
           // Only the project's own last pick may start a chat in bypassPermissions: a mode the caller sent as a default cannot.
           const picked = last && typeof last === 'object' ? last : {}, { permissionMode: sent, ...rest } = defaults;
+          // The project's "always start in a worktree" (worktree-setup.js), for every new chat opened here, a plugin's or a remote device's too, unless the
+          // caller named `defaults.worktree` itself. A folder that is not a git repository just starts there.
+          if (rest.worktree === undefined && await worktreeDefault(project.directory) === 'always' && await isRepository(cwd)) rest.worktree = true;
           chat = await openChat(project, id, { cwd, agent, defaults: { ...rest, ...(sent !== 'bypassPermissions' && { permissionMode: sent }), ...picked, ...(picked.permissionMode === 'bypassPermissions' && { allowBypass: true }), ...asked, auth, account } });
           // A plugin asks for the chat to be shown: windows with this project open add it as a tab (`background`: without moving to it).
           if (input.show === true) broadcast(project, { type: 'plugin/chat', id, agent, cwd, ...(input.background === true && { background: true }) });

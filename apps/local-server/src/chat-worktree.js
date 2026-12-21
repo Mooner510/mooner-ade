@@ -2,7 +2,7 @@
 // and let it go. ADE makes the worktree itself for every agent (Claude, Codex, Grok Build), so it always knows the folder, the branch, the
 // repository it belongs to and the commit it started from. Every git call goes through runtime.js (argv only, the repository's hooks and
 // fsmonitor off) and never rewrites history: merges are fast-forward or a merge commit, never squash or rebase.
-import { promises as fs } from 'node:fs';
+import { constants as fsConstants, promises as fs } from 'node:fs';
 import path from 'node:path';
 import { LocalProcesses } from './runtime.js';
 import { fault } from './files.js';
@@ -96,6 +96,54 @@ export async function worktreeBase(origin, want, { fetchMs = 15_000 } = {}) {
   return { base, baseBranch: await value(origin, ['symbolic-ref', '--quiet', '--short', 'HEAD']) };
 }
 
+// Whether `cwd` is inside a git repository (a project's "always start in a worktree" only applies there).
+export const isRepository = async cwd => Boolean(await value(cwd, ['rev-parse', '--show-toplevel']));
+
+// `.worktreeinclude` (gitignore syntax, at the repository's top): the files git ignores that a fresh worktree still needs (`.env`, local config) are copied
+// from the checkout the worktree came from. Git decides both sets (no pattern parser here): the untracked files the include patterns match, kept only when
+// they are also ignored by the repository's own rules (`--directory` lists a wholly ignored folder once, so `node_modules/` stays one line). Tracked files
+// are never touched (the worktree has them already) and a file already in the worktree is never overwritten. Links are not followed, nothing that resolves
+// outside either folder is read or written, and the caps stop a pattern that matched far too much. Returns null when there is no `.worktreeinclude`.
+export const INCLUDE_FILE = '.worktreeinclude';
+export const COPY_LIMITS = { files: 2000, bytes: 200 * 1024 * 1024 };
+export async function copyIncluded(origin, worktree, { maxFiles = COPY_LIMITS.files, maxBytes = COPY_LIMITS.bytes } = {}) {
+  const include = path.join(origin, INCLUDE_FILE);
+  if (!(await fs.lstat(include).then(stat => stat.isFile(), () => false))) return null;
+  const result = { copied: 0, bytes: 0, kept: 0, skipped: [] };
+  const skip = (file, reason) => { result.skipped.push({ path: file, reason }); };
+  let wanted, ignored;
+  try {
+    wanted = (await git(origin, ['ls-files', '-z', '--others', '--ignored', `--exclude-from=${include}`], { maxOutputBytes: 16 * 1024 * 1024 })).stdout.split('\0').filter(Boolean);
+    ignored = (await git(origin, ['ls-files', '-z', '--others', '--ignored', '--exclude-standard', '--directory'], { maxOutputBytes: 16 * 1024 * 1024 })).stdout.split('\0').filter(Boolean);
+  } catch (error) { return { ...result, error: `${INCLUDE_FILE}에 맞는 파일을 읽지 못했습니다: ${error.message.split('\n')[0]}` }; }
+  const files = new Set(ignored.filter(item => !item.endsWith('/'))), folders = ignored.filter(item => item.endsWith('/'));
+  const isIgnored = file => files.has(file) || folders.some(folder => file.startsWith(folder));
+  const [realOrigin, realTree] = await Promise.all([fs.realpath(origin), fs.realpath(worktree)]);
+  for (const file of wanted) {
+    if (!isIgnored(file)) continue; // tracked-looking or merely untracked: not ours to copy
+    if (path.isAbsolute(file) || file.split(/[\\/]/).includes('..')) { skip(file, 'outside'); continue; }
+    if (result.copied >= maxFiles) { skip(file, 'limit'); continue; }
+    const source = path.join(origin, file), target = path.join(worktree, file);
+    const stat = await fs.lstat(source).catch(() => null);
+    if (!stat) continue;
+    if (stat.isSymbolicLink()) { skip(file, 'link'); continue; }
+    if (!stat.isFile()) continue;
+    if (!inside(realOrigin, await fs.realpath(source).catch(() => '/'))) { skip(file, 'outside'); continue; }
+    if (result.bytes + stat.size > maxBytes) { skip(file, 'limit'); continue; }
+    // The nearest folder that exists must resolve inside the worktree: a tracked link in it (`config -> /etc`) must not carry the copy out.
+    let near = path.dirname(target);
+    while (!(await fs.lstat(near).then(() => true, () => false)) && near !== path.dirname(near)) near = path.dirname(near);
+    if (!inside(realTree, await fs.realpath(near).catch(() => '/'))) { skip(file, 'outside'); continue; }
+    if (await fs.lstat(target).then(() => true, () => false)) { result.kept++; continue; }
+    try {
+      await fs.mkdir(path.dirname(target), { recursive: true });
+      await fs.copyFile(source, target, fsConstants.COPYFILE_EXCL);
+      result.copied++; result.bytes += stat.size;
+    } catch { skip(file, 'error'); }
+  }
+  return result;
+}
+
 // A new worktree for a chat, branched from the commit the chat's folder is on now (or from `base`, see worktreeBase). `cwd` may be a subfolder of the
 // repository: the chat then runs in the same subfolder of the worktree.
 export async function createChatWorktree({ directory, id, cwd, base: want }) {
@@ -113,7 +161,9 @@ export async function createChatWorktree({ directory, id, cwd, base: want }) {
   await git(origin, ['worktree', 'add', '-b', branch, '--', folder, base]);
   const createdAt = Date.now();
   await writeSidecar(folder, { chatId: id, origin, base, baseBranch, branch, createdAt });
-  return { path: folder, cwd: rel && !rel.startsWith('..') ? path.join(folder, rel) : folder, branch, origin, originCwd: path.resolve(cwd), base, baseBranch, createdAt, chatId: id, kind: 'ade' };
+  // A failed copy never costs the worktree: what happened is reported with it.
+  const copy = await copyIncluded(origin, folder).catch(error => ({ copied: 0, bytes: 0, kept: 0, skipped: [], error: error.message }));
+  return { path: folder, cwd: rel && !rel.startsWith('..') ? path.join(folder, rel) : folder, branch, origin, originCwd: path.resolve(cwd), base, baseBranch, createdAt, chatId: id, kind: 'ade', ...(copy && { copy }) };
 }
 
 // Porcelain v1 -z: "XY path" records; a rename carries its old path in the next record.

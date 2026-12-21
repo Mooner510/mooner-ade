@@ -55,6 +55,32 @@ export function WorktreeRowMark({ mark }: { mark: WorktreeMark }) {
   return <span className="wt-badge" data-tone={mark.tone} data-out={mark.inside ? undefined : ''} title={mark.title} aria-label={`worktree ${mark.label}`}><SettingGlyph icon="account_tree" size={11} /></span>;
 }
 
+// Whether a new chat of the project starts in a worktree: 'always', 'ask' (the start screen's checkbox), 'never' (no checkbox). null: not known (not asked
+// yet, or this window cannot ask). `load`: ask the server now.
+export type WorktreeDefault = 'always' | 'ask' | 'never';
+function useWorktreeDefault(call: Call, load: boolean) {
+  const [value, setValue] = useState<WorktreeDefault | null>(null);
+  useEffect(() => {
+    if (!load) return;
+    let live = true;
+    void call<{ value: WorktreeDefault }>('chat/worktree/default').then(answer => { if (live) setValue(answer.value); }, () => { if (live) setValue(null); });
+    return () => { live = false; };
+  }, [call, load]);
+  const change = useCallback(async (next: WorktreeDefault) => {
+    try { const answer = await call<{ value: WorktreeDefault }>('chat/worktree/default', { value: next }); setValue(answer.value); } catch { /* the choice stays as it was */ }
+  }, [call]);
+  return [value, change] as const;
+}
+const DEFAULT_CHOICES: [WorktreeDefault, string][] = [['always', '항상'], ['ask', '매번 고름'], ['never', '쓰지 않음']];
+// The three-way choice, in the worktree panel and the list of chat worktrees.
+function WorktreeDefaultChoice({ call }: { call: Call }) {
+  const [value, change] = useWorktreeDefault(call, true);
+  if (!value) return null;
+  return <div className="wt-default" role="radiogroup" aria-label="새 채팅을 worktree에서 시작">
+    {DEFAULT_CHOICES.map(([key, label]) => <button key={key} type="button" role="radio" aria-checked={value === key} onClick={() => void change(key)}>{label}</button>)}
+  </div>;
+}
+
 type WorktreeView = 'panel' | 'merge' | 'release';
 type Hook = { id: string; state: unknown; call: Call; busy: boolean; fresh: boolean; title: string; fail(cause: unknown): void; prefill(text: string): void; visible: boolean; ready: boolean; mergeRequest?: WorktreeMergeRequest | null; dismissMergeRequest?(id: string): void; startMerge?: StartWorktreeMerge };
 // Everything the chat pane shows for its worktree. `fresh`: the chat has said nothing yet (the start screen).
@@ -77,10 +103,17 @@ export function useChatWorktree({ id, state, call, busy, fresh, title, fail, pre
   const enter = () => void act('chat/worktree/enter');
   // Picked on the start screen, the worktree is not made yet: the first message makes it (the server's `worktree` setting), so nothing waits here.
   const flags = state as { worktree?: boolean; worktreeStarting?: boolean } | null, picked = flags?.worktree === true;
-  const startChoice = fresh && !info
-    ? <button type="button" className="wt-start" aria-pressed={picked} disabled={working || busy} title="첫 메시지를 보낼 때 이 채팅만의 브랜치와 폴더에서 시작합니다"
-      onClick={() => void act('chat/set', { worktree: !picked })}>
-      <SettingGlyph icon={picked ? 'check_box' : 'check_box_outline_blank'} size={16} />worktree에서 시작</button>
+  // The project's choice for new chats (chat/worktree/default, kept on this PC). A window that cannot ask (a remote device) keeps today's checkbox.
+  const [projectDefault, setProjectDefault] = useWorktreeDefault(call, fresh && !info);
+  const startChoice = fresh && !info && projectDefault !== 'never'
+    ? <>
+      <button type="button" className="wt-start" aria-pressed={picked} disabled={working || busy} title="첫 메시지를 보낼 때 이 채팅만의 브랜치와 폴더에서 시작합니다"
+        onClick={() => void act('chat/set', { worktree: !picked })}>
+        <SettingGlyph icon={picked ? 'check_box' : 'check_box_outline_blank'} size={16} />worktree에서 시작</button>
+      {projectDefault && (picked || projectDefault === 'always') && <button type="button" className="wt-start wt-always" aria-pressed={projectDefault === 'always'} disabled={working || busy}
+        onClick={() => void setProjectDefault(projectDefault === 'always' ? 'ask' : 'always')}>
+        <SettingGlyph icon={projectDefault === 'always' ? 'check_box' : 'check_box_outline_blank'} size={14} />이 프로젝트에서 항상</button>}
+    </>
     : null;
   const dialogView = requested ? 'merge' : open, dialogInfo = info ?? requested?.info;
   const view = visible && dialogView && dialogInfo ? <WorktreePanel
@@ -154,6 +187,7 @@ function WorktreePanel({ info, view, title, busy, working, actionError, ready, r
     <dt>경로</dt><dd className="wt-path"><code title={info.path}>{info.path}</code><button type="button" className="wt-icon" aria-label="경로 복사" title="경로 복사" onClick={() => copyText(info.path)}><Icon name="copy" size={13} /></button></dd>
     <dt>원본</dt><dd className="wt-path"><code title={info.origin}>{info.origin}</code>{status?.originBranch && <span className="wt-tag">{status.originBranch}</span>}</dd>
     <dt>상태</dt><dd>{status?.exists === false ? '폴더가 없습니다' : badge.title.split('\n').at(-1)}</dd>
+    {view === 'panel' && <><dt>새 채팅</dt><dd><WorktreeDefaultChoice call={call} /></dd></>}
   </dl>;
 
   if (view === 'merge') return <Modal className={`models-modal wt-modal${request?.closeAfter && !request.result ? ' wt-from-close' : ''}`} labelledBy="wt-title" region="worktree 합치기" onClose={dismiss} animateExit={false}>
@@ -256,6 +290,7 @@ export function WorktreeManager({ call, onClose, onOpenChat, fail }: { call: Cal
     <header><h2 id="wt-manager-title"><SettingGlyph icon="account_tree" size={17} /> 채팅 worktree</h2><button type="button" className="models-close" aria-label="닫기" onClick={onClose}><Icon name="x" size={16} /></button></header>
     <div className="wt-body">
       <p className="wt-hint">채팅이 쓰는 worktree와, 채팅을 잊어 남은 worktree입니다. 열린 채팅의 worktree는 그 채팅의 worktree 표시를 눌러 합치거나 해제하세요.</p>
+      <dl className="wt-facts"><dt>새 채팅</dt><dd><WorktreeDefaultChoice call={call} /></dd></dl>
       {items === null && <p className="wt-hint" role="status">불러오는 중…</p>}
       {items?.length === 0 && <p className="wt-callout">이 프로젝트에 채팅 worktree가 없습니다.</p>}
       <ul className="wt-list">{items?.map(item => <li key={item.path} data-orphan={item.orphan || undefined}>
