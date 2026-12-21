@@ -112,8 +112,8 @@ test('.worktreeinclude caps: past the file count or the byte total the rest is s
 test('the thread line of a new worktree says what .worktreeinclude copied, and only when there was something', async () => {
   const { worktreeLine } = await import('../apps/web/src/chat-worktree.ts');
   assert.equal(worktreeLine({ kind: 'worktree', phase: 'create', branch: 'ade/chat-1', entered: true, by: 'user' }).text, 'worktree에서 시작 (ade/chat-1)');
-  assert.equal(worktreeLine({ kind: 'worktree', phase: 'create', branch: 'ade/chat-1', entered: true, by: 'user', copied: 3, copySkipped: 1 }).text, 'worktree에서 시작 (ade/chat-1), 파일 3개 복사, 1개 건너뜀');
-  assert.match(worktreeLine({ kind: 'worktree', phase: 'create', branch: 'b', entered: true, copyError: 'x' }).text, /파일 복사 실패$/);
+  assert.equal(worktreeLine({ kind: 'worktree', phase: 'create', branch: 'ade/chat-1', entered: true, by: 'user', copied: 3, copySkipped: 1 }).text.replace(/\u2060/g, '').replace(/\u00a0/g, ' '), 'worktree에서 시작 (ade/chat-1), 파일 3개 복사, 1개 건너뜀'); // joiners keep each phrase on one line
+  assert.match(worktreeLine({ kind: 'worktree', phase: 'create', branch: 'b', entered: true, copyError: 'x' }).text.replace(/\u2060/g, '').replace(/\u00a0/g, ' '), /파일 복사 실패$/);
 });
 
 // ---- the setup command (.ade/worktree.json) ----

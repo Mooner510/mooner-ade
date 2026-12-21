@@ -25,13 +25,14 @@ button.wt-badge[data-compact]:hover { background: color-mix(in srgb, var(--wt) 1
 .wt-start:hover:not(:disabled) { color: var(--fg); border-color: var(--accent); background: var(--accent-soft); }
 .wt-start[aria-pressed="true"] { color: var(--accent); border-style: solid; border-color: color-mix(in srgb, var(--accent) 60%, transparent); }
 .wt-start b { font-family: var(--mono); font-weight: 500; }
-/* The project's "always", beside the checkbox: the same chip, a size smaller. */
-.wt-start.wt-always { gap: 5px; margin-left: 4px; padding: 4px 9px; font-size: 11.5px; }
-/* New chats of the project: always, ask, never (the panel and the list of chat worktrees). */
-.wt-default { display: inline-flex; padding: 2px; border: 1px solid var(--border-strong); border-radius: 7px; background: var(--raised); }
-.wt-default button { padding: 3px 10px; border: 0; border-radius: 5px; background: transparent; color: var(--muted); font-size: 12px; }
-.wt-default button:hover { color: var(--fg); }
-.wt-default button[aria-checked="true"] { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+/* New chats of the project: always, ask, never (the panel and the list of chat worktrees). The limit panel's segmented choice (.lp-seg), same metrics. */
+/* -4px above and below: the 26px control sits on its row's text line, so the row is as tall as its neighbours and the label lines up with it. */
+.wt-default { display: inline-grid; grid-auto-flow: column; grid-auto-columns: 1fr; align-items: center; gap: 2px; height: 26px; box-sizing: border-box; margin: -4px 0; padding: 2px; border-radius: 8px; background: var(--hover); }
+.wt-manager .wt-facts { margin: 4px 0; } /* the control's -4px stays off the hint above and the first worktree below */
+.wt-default button { display: grid; place-items: center; height: 100%; padding: 0 10px; border: 0; border-radius: 6px; background: none; color: var(--muted); font: inherit; font-size: 12px; line-height: 1; white-space: nowrap; cursor: pointer; }
+.wt-default button:hover:not([aria-checked=true]) { color: var(--fg); }
+.wt-default button[aria-checked=true] { color: var(--accent-fg); background: var(--accent); font-weight: 600; }
+.wt-default button:focus-visible { outline: 1px solid var(--focus); outline-offset: 1px; }
 
 .wt-modal { width: min(620px, 94vw); }
 /* The close picker has already dimmed the workspace. Keep it dimmed during the handoff. */
@@ -100,17 +101,4 @@ button.wt-badge[data-compact]:hover { background: color-mix(in srgb, var(--wt) 1
 .folder-tab .wt-badge + .cache-timer, .group-pane .wt-badge + .cache-timer { margin-left: -10px; }
 .folder-tab .wt-badge + :is(.attn-dot, .question-alert, .ptab-close), .group-pane .wt-badge + :is(.attn-dot, .question-alert, .ptab-close) { margin-left: 0; } /* the mark already carries the auto margin: a second one (the close button on hover) would split the free space and float the mark mid-row */
 
-/* A worktree's setup command waiting for a yes (WorktreeSetupCard): a card in the thread, like a tool's approval. */
-.wt-setup-card { padding: 10px 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); font-size: 12.5px; }
-.wt-setup-card[data-open] { border-color: color-mix(in srgb, var(--warn) 55%, transparent); }
-.wt-setup-head { display: flex; align-items: center; gap: 7px; min-width: 0; }
-.wt-setup-head code { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: 11.5px; }
-.wt-setup-head .wt-tag { margin-left: auto; }
-.wt-setup-body { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; }
-.wt-setup-body p { margin: 0; color: var(--muted); }
-.wt-setup-actions { display: flex; flex-wrap: wrap; gap: 6px; }
-.wt-setup-actions button { padding: 5px 11px; border: 1px solid var(--border-strong); border-radius: 7px; background: var(--raised); color: var(--fg); font-size: 12px; }
-.wt-setup-actions button:hover:not(:disabled) { border-color: var(--accent); }
-.wt-setup-actions button:disabled { opacity: .5; cursor: not-allowed; }
-.wt-setup-actions .wt-primary { border-color: var(--accent-strong); background: var(--accent); color: var(--accent-fg); font-weight: 600; }
 .wt-facts dd[data-tone="warn"] { color: var(--warn); }

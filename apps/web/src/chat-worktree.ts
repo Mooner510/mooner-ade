@@ -99,7 +99,9 @@ export function worktreeLine(event: Record<string, unknown>): { text: string; to
   if (phase === 'create') {
     // What `.worktreeinclude` brought over from the original checkout (chat-worktree.js copyIncluded): said only when there was something to say.
     const copied = Number(event.copied) || 0, passed = Number(event.copySkipped) || 0;
-    const copy = event.copyError ? ', 파일 복사 실패' : copied || passed ? `, 파일 ${copied}개 복사${passed ? `, ${passed}개 건너뜀` : ''}` : '';
+    // Each phrase is kept whole (word joiners, no-break spaces): Korean may break between any two syllables, and a narrow pane split "파일 1개 복사".
+    const whole = (phrase: string) => [...phrase].join('\u2060').replaceAll('\u2060 \u2060', '\u00a0');
+    const copy = event.copyError ? `, ${whole('파일 복사 실패')}` : copied || passed ? `, ${whole(`파일 ${copied}개 복사`)}${passed ? `, ${whole(`${passed}개 건너뜀`)}` : ''}` : '';
     return { text: `${event.entered === true ? `worktree에서 시작 (${branch})` : `새 worktree를 만들었습니다 · ${branch}`}${copy}`, tones: [BRANCH(branch)] };
   }
   // The setup command's own line: only when no card tells it (skipped, a bad file, out of time).

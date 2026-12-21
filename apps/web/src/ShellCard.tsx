@@ -39,7 +39,9 @@ function LazyStreams({ item, fetch }: { item: ShellItem; fetch: LazyFetch }) {
 }
 
 export const ShellCard = memo(function ShellCard({ item, onStop, onSkip, onWatch, onFetch, enter, note }: { item: ShellItem; onStop(id: string): void; onSkip(id: string, on: boolean): void; onWatch?: ((id: string, on: boolean) => void) | null; onFetch?: LazyFetch; enter?: true; note?: { pending: number } }) {
-  const [open, setOpen] = useState(true), running = item.status === 'running';
+  const [open, setOpen] = useState(!(item.setup && item.status === 'done')), running = item.status === 'running';
+  // A worktree's setup step that went fine folds to its one line once done: its output is there on a click, the thread stays short.
+  useEffect(() => { if (item.setup && item.status === 'done') setOpen(false); }, [item.setup, item.status]);
   // A remote device gets a running command's output only while this card is open.
   useEffect(() => { if (!running || !open || !onWatch) return; onWatch(item.id, true); return () => onWatch(item.id, false); }, [running, open, onWatch, item.id]);
   // Elapsed time and the "waiting for input?" hint need a clock only while the run is open.
@@ -72,7 +74,7 @@ export const ShellCard = memo(function ShellCard({ item, onStop, onSkip, onWatch
       {!running && empty && item.status !== 'error' && <p className="chat-tool-note">(출력 없음)</p>}
       {item.error && <p className="chat-tool-note">{item.error}</p>}
       {advice && <p className="chat-tool-note chat-shell-advice"><Icon name="terminal" size={13} />{advice}</p>}
-      {!running && !item.setup && item.status !== 'error' && (item.sent ? note && <p className="chat-tool-note chat-shell-sent">다음 메시지와 함께 에이전트에게 전달했습니다.</p>
+      {item.setup ? null : !running && item.status !== 'error' && (item.sent ? note && <p className="chat-tool-note chat-shell-sent">다음 메시지와 함께 에이전트에게 전달했습니다.</p>
         : <p className="chat-tool-note chat-shell-sent">{item.skipped ? '이 실행 결과는 에이전트에게 전달하지 않습니다.' : !note ? '' : note.pending > 1 ? `위 실행 결과 ${note.pending}건이 다음에 보내는 메시지와 함께 에이전트에게 전달됩니다.` : '다음에 보내는 메시지와 함께 에이전트에게 전달됩니다.'} <button type="button" className="chat-command-more" onClick={() => onSkip(item.id, !item.skipped)}>{item.skipped ? '다시 포함하기' : '이 메시지는 제외하기'}</button></p>)}
     </div></Collapse>
   </div>;
