@@ -3307,6 +3307,9 @@ if (verifyPluginsEnabled) {
 }
 await startVite(server);
 await new Promise((resolve, reject) => { server.once('error', reject); server.listen(Number(process.env.ADE_PORT) || 0, '127.0.0.1', resolve); });
+// `ADE_PORT` also names a chat worktree's port block (worktree-ports.js) in what this server starts. Its own listen port must not leak into a chat,
+// shell or terminal outside a worktree, where a dev server reading it would take this server's port.
+delete process.env.ADE_PORT;
 void ledger.backfill(dataRoot).catch(error => console.warn(`사용 기록을 소급하지 못했습니다: ${error.message}`));
 // Claude's model list is the CLI's own catalog file, which only the running CLI refreshes: a model the account gained meanwhile (Mythos after a CVP approval) would stay
 // out of the picker until a chat happens to start the CLI. At start (a little later, so the window opens first) and then hourly, a stale catalog is refreshed by one short CLI start.
