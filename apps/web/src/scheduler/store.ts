@@ -89,13 +89,15 @@ export type Placement = { id: string; kind: 'workflow'; ref: string; where: Wher
 // ---- issue DBs (server issues.js, drafts.js) ----
 export type DbColor = 'gray' | 'blue' | 'teal' | 'green' | 'amber' | 'orange' | 'red' | 'violet' | 'pink';
 export type DbStatus = { id: string; name: string; color: DbColor; mine?: boolean; done?: boolean };
-export type FieldType = 'text' | 'number' | 'date' | 'select' | 'multi' | 'link';
+export type FieldType = 'text' | 'number' | 'date' | 'select' | 'multi' | 'link' | 'bool' | 'json';
 export type DbField = { id: string; name: string; type: FieldType; options?: string[] };
 export type IssueFilter = { status?: string[]; mine?: boolean; open?: boolean; priority?: string[]; due?: 'overdue' | 'today' | 'week' | 'none'; source?: string[]; failed?: boolean; asked?: boolean; moved?: boolean; fields?: Record<string, string> };
 export type IssueSort = { field: string; dir: 'asc' | 'desc' };
 export type DbView = { id: string; name: string; kind: 'list' | 'board'; filter: IssueFilter; search: string; sort: IssueSort; group: string };
+// `collection`: a table of records shaped only by its fields (no statuses, questions or drafts), made by an agent or a plugin.
+export type DbKind = 'issue' | 'collection';
 export type IssueDb = {
-  id: string; name: string; icon: string; description: string; statuses: DbStatus[]; fields: DbField[]; views: DbView[]; workflows: { id: string; label: string }[];
+  id: string; kind?: DbKind; name: string; icon: string; description: string; statuses: DbStatus[]; fields: DbField[]; views: DbView[]; workflows: { id: string; label: string }[];
   askStatus?: string; sentStatus?: string; folders?: string[]; order: number; createdBy: 'user' | 'agent'; createdAt: number; updatedAt: number;
 };
 // What the list (`sched/list`, `sched/db/list`) says of each DB: how many issues, how many are the person's turn, asked or failed.
@@ -244,7 +246,7 @@ export const priorityName = (id: string) => PRIORITY.find(item => item.id === id
 export const SOURCE_LABEL: Record<SourceType, string> = { mail: '메일', teams: 'Teams', jira: 'Jira', confluence: 'Confluence', calendar: '일정', link: '링크' };
 export const SOURCE_ICON = { mail: 'send', teams: 'chat', jira: 'tag', confluence: 'book', calendar: 'calendar', link: 'link' } as const;
 export const CHANNEL_LABEL: Record<DraftChannel, string> = { mail: '메일 회신', teams: 'Teams 답장', 'jira-comment': 'Jira 댓글', 'jira-issue': 'Jira 등록', other: '기타' };
-export const FIELD_LABEL: Record<FieldType, string> = { text: '글', number: '숫자', date: '날짜', select: '선택', multi: '여러 선택', link: '링크' };
+export const FIELD_LABEL: Record<FieldType, string> = { text: '글', number: '숫자', date: '날짜', select: '선택', multi: '여러 선택', link: '링크', bool: '참/거짓', json: 'JSON' };
 export const COLORS: DbColor[] = ['gray', 'blue', 'teal', 'green', 'amber', 'orange', 'red', 'violet', 'pink'];
 export const workflowIcon = (workflow: Workflow) => workflow.icon || 'graph';
 

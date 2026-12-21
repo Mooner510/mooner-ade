@@ -654,6 +654,7 @@ html.quick-dragging iframe { pointer-events: none !important; }
 .issue-row-main { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 10px; }
 .issue-row-main b, .issue-row-main small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .issue-row-main b { font-weight: 450; }
+.issue-row-main b.issue-untitled { color: var(--muted); font-weight: 400; }
 .issue-row-main small { color: var(--muted); font-size: 12px; }
 .issue-row-main small .icon { vertical-align: middle; margin-right: 3px; }
 .issue-board { display: flex; gap: 14px; overflow-x: auto; padding: 8px 18px; }

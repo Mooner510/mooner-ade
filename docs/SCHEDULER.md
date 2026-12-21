@@ -68,12 +68,14 @@
 | | `issue.remove`, `issue.note`, `issue.ask`, `issue.draft` | 지우기, 기록 한 줄, 질문 달기, 초안 넣기 | `out` |
 
 - 모든 노드에 이름, 표시 이름, 메모, 재시도(횟수, 간격)가 있습니다. 실패 갈래 손잡이는 없습니다. 오류는 실패 노드로 가고, 결과로 나누려면 분기를 씁니다.
-- 변수는 `${nodes.<이름>.output|answer|exit|status}`, `${vars.*}`, `${state.*}`, `${issue.*}`, `${loop.item|index}`, `${failure.node|type|error|output|at}`, `${trigger}`, `${now}`입니다. 필터(`json:`, `line:`, `date:` 등)는 `template.js`에 있습니다.
+- 변수는 `${nodes.<이름>.output|answer|exit|status}`, `${vars.*}`, `${state.*}`, `${issue.*}`, `${input.*}`, `${loop.item|index}`, `${failure.node|type|error|output|at}`, `${trigger}`, `${now}`입니다. 필터(`json:`, `line:`, `date:` 등)는 `template.js`에 있습니다.
 - AI 답의 끝에 `ade-result` 블록이 있으면 `outcome`(done/failed), `title`, `summary`를 읽습니다. failed는 노드 오류입니다(`result.js`).
 - 실행의 `failure`는 `{ node, nodeId, type, error, output, at }`입니다. 실행 상세는 `nodeId`로 원인 노드를 펼칩니다.
 - 같은 세션에 두 길이 동시에 보내면 차례로 보냅니다. 같은 실행에서 같은 태그를 두 번 열면 오류입니다.
 - 서버가 재시작하면 24시간 안의 실행을 멈춘 노드부터 이어 갑니다(계기 `resume`). 묻기 대기도 복원합니다.
 - Bypass: AI 에이전트는 Bypass 권한 모드의 AI 노드나 세션 노드를 저장할 수 없습니다. 그런 노드가 있는 워크플로를 고치거나 지울 수도 없습니다.
+
+- **실행 입력**: `sched/run`의 `input`(JSON 객체, 32KB까지)은 노드에서 `${input.<키>.<키>}`로, 통째로는 `${input}`(JSON)으로 읽습니다. 셸 노드는 `ADE_INPUT`(JSON)을 받습니다. 입력이 있는 실행에서 없는 키는 빈 값입니다. 실행 기록(`run.input`)에 남아 재시작 뒤 이어 가는 실행도 같은 입력을 씁니다.
 
 ### 스케줄과 실행 규칙
 
@@ -91,7 +93,9 @@
 
 ## 이슈 DB
 
-- 서식(`db.json`): `{ id, name, icon, description, statuses[{ id, name, color, mine, done }], askStatus?, sentStatus?, fields[{ id, name, type, options? }], views[{ id, name, kind, filter, search, sort, group }], workflows[{ id, label }], folders? }`. `folders`는 이슈의 작업 폴더 규칙입니다(한 줄에 하나, 마지막 부분에 `*`와 `${key}`, 예: `~/작업/*-${key}`).
+- **종류**(`kind`, 만들 때 정하고 바뀌지 않음): `issue`(기본)는 아래의 상태, 중요도, 기한, 질문, 초안, AI 결과를 모두 갖습니다. `collection`(표)은 DB가 정한 필드와 제목·키·본문만 있는 레코드 모음입니다. 상태·중요도·기한·출처·질문·지시·이동 확인·AI 결과·초안·Jira 허락을 넣으면 `DB_KIND`로 거절합니다. 제목은 비워도 됩니다. 보기의 상태·중요도 묶음과 필터는 저장할 때 빠집니다. 플러그인 페이지나 워크플로가 흐름에 맞는 데이터를 자유롭게 쌓는 곳입니다. 서식 `table`이 빈 표입니다.
+- 필드 종류: 글, 숫자, 날짜, 선택, 여러 선택, 링크, 참/거짓(`bool`), JSON(`json`, 20KB까지. 글로 받으면 JSON으로 읽히는 경우 JSON으로 저장).
+- 서식(`db.json`): `{ id, kind, name, icon, description, statuses[{ id, name, color, mine, done }], askStatus?, sentStatus?, fields[{ id, name, type, options? }], views[{ id, name, kind, filter, search, sort, group }], workflows[{ id, label }], folders? }`. `folders`는 이슈의 작업 폴더 규칙입니다(한 줄에 하나, 마지막 부분에 `*`와 `${key}`, 예: `~/작업/*-${key}`).
 - 새 DB의 서식은 "빈 DB"와 "내 일감"입니다. "내 일감"은 8단계입니다: 아직 모름, 곧 하게 됨, 해야 하는 일, 진행 중, 확인 중, 조치 필요, 확인 필요, 완료. 내 차례는 해야 하는 일, 조치 필요, 확인 필요입니다. 질문이 열리면 확인 필요(`askStatus`)로, 초안을 실행하면 확인 중(`sentStatus`)으로 옮깁니다.
 - 이슈: `{ id, key?, title, body, status, priority, due?, next?, sources[], fields{}, drafts[], artifacts[], result?, history[], moves[], ask?, allowAi, failed?, createdBy }`.
 - **AI 결과**(`result`, `sched_issue_result`): `{ at, by, runId?, summary, todo[], done[], actions[], blanks[] }`. 이슈 상세의 추천 다음 동작에 표시됩니다. `summary`는 결론 한 문장, `todo`는 사람이 할 일, `done`은 AI가 한 일입니다. `actions`는 상황별 버튼입니다: `open {url}`(Outlook 초안, Figma, Jira), `draft {draft}`(그 초안 탭), `ask {text}`(같은 대화에 이어 보냄), `status {to}`, `run {workflow, note?}`. 새 결과는 앞 결과를 바꾸고, 기록에는 "AI 결과" 한 줄만 남습니다. 같은 대화의 후속 요청으로 초안이나 상태가 바뀌면 AI가 다시 남깁니다.
@@ -138,7 +142,7 @@
 | --- | --- |
 | 목록 | `sched/list`(워크플로, 요약, 스케줄, 버튼, DB 요약, 켜 둔 프로세스), `sched/home` |
 | 워크플로 | `sched/workflow/get|upsert|patch|delete|reorder` |
-| 실행 | `sched/run { id, issue?, wait?, view? }`, `sched/wait`, `sched/stop`, `sched/runs`, `sched/run-log { id, runId, node?, view? }`(`view: 'run'`은 출력 없이 실행만), `sched/run/seen`, `sched/ask/answer { id, runId, node, option|text }` |
+| 실행 | `sched/run { id, issue?, input?, wait?, view? }`, `sched/wait`, `sched/stop`, `sched/runs`, `sched/run-log { id, runId, node?, view? }`(`view: 'run'`은 출력 없이 실행만), `sched/run/seen`, `sched/ask/answer { id, runId, node, option|text }` |
 | 값과 세션 | `sched/state`, `sched/state/clear`, `sched/sessions`, `sched/session/reset` |
 | 대화 읽기 | `sched/chat/view`, `sched/chat/rest` (`{ id, runId, node }`. 사람만, 에이전트·플러그인은 쓸 수 없음) |
 | 프로세스 | `sched/procs`, `sched/proc/stop`, `sched/proc-log` |

@@ -285,3 +285,55 @@ test('toggling the AI Jira switch back and forth leaves no history, and a person
   await issues.extension.runEnded({ id: 'wf', name: 'wf' }, { id: 'r1', status: 'done', startedAt: Date.now() + 1, issue: { db: db.id, id: issue.id } });
   assert.equal((await route('sched/issue/get', { db: db.id, id: issue.id })).issue.tells.length, 0, 'a run that ended well took the instruction');
 });
+
+test('a collection is a table shaped by its own fields: no status, no questions, no drafts; its kind never changes', async t => {
+  const { route } = setup(t);
+  const { db } = await route('sched/db/create', { db: { kind: 'collection', name: '초안 검토', fields: [
+    { id: 'kind', name: '종류', type: 'select', options: ['메일', 'Teams'] }, { id: 'ok', name: '확인함', type: 'bool' }, { id: 'meta', name: '메타', type: 'json' }, { id: 'n', name: '순서', type: 'number' }
+  ], views: [{ id: 'b', name: '보드', kind: 'board', group: 'status', filter: { status: ['todo'], fields: { ok: 'false' } }, sort: { field: 'priority', dir: 'asc' } }] } });
+  assert.deepEqual([db.kind, db.statuses, db.views[0].group, db.views[0].filter, db.views[0].sort.field], ['collection', [], '', { fields: { ok: 'false' } }, 'updatedAt']);
+  assert.equal((await route('sched/db/templates')).templates.find(item => item.id === 'table').kind, 'collection');
+  // A record needs no title; bool and json fields keep their kind, a JSON text is read as JSON.
+  const { issue: a } = await route('sched/issue/save', { db: db.id, issue: { key: 'R-1', fields: { kind: '메일', ok: 'false', meta: '{"to":["a@b"],"n":2}', n: 2 } } });
+  const { issue: b } = await route('sched/issue/save', { db: db.id, issue: { title: '둘째', fields: { kind: 'Teams', ok: true, meta: { x: 1 }, n: 1 } } });
+  assert.deepEqual(a.fields, { kind: '메일', ok: false, meta: { to: ['a@b'], n: 2 }, n: 2 });
+  assert.equal(a.kind, 'collection');
+  assert.deepEqual([a.status, a.sources, a.drafts], ['', [], 0], 'a record keeps the shape of an issue, with no status');
+  assert.deepEqual((await route('sched/issue/find', { db: db.id, view: 'b' })).issues.map(item => item.id), [a.id], 'the view filters by a bool field');
+  assert.deepEqual((await route('sched/issue/find', { db: db.id, sort: { field: 'n', dir: 'asc' } })).issues.map(item => item.id), [b.id, a.id]);
+  await assert.rejects(route('sched/issue/save', { db: db.id, issue: { fields: { ok: '아마' } } }), /참\/거짓/);
+  // What only an issue DB has is refused.
+  for (const part of [{ status: 'todo' }, { priority: 'high' }, { due: '2026-12-31' }, { sources: [] }]) await assert.rejects(route('sched/issue/save', { db: db.id, issue: { id: a.id, ...part } }), error => error.code === 'DB_KIND');
+  await assert.rejects(route('sched/issue/ask', { db: db.id, id: a.id, text: '맞나요?' }, 'scheduler'), error => error.code === 'DB_KIND');
+  await assert.rejects(route('sched/issue/tell', { db: db.id, id: a.id, text: '고쳐' }), error => error.code === 'DB_KIND');
+  await assert.rejects(route('sched/issue/result', { db: db.id, id: a.id, result: { summary: 'x' } }, 'scheduler'), error => error.code === 'DB_KIND');
+  await assert.rejects(route('sched/issue/move', { db: db.id, id: a.id, status: 'x' }), error => error.code === 'DB_KIND');
+  await assert.rejects(route('sched/draft/get', { db: db.id, id: a.id, draft: 'x' }), error => error.code === 'DB_KIND');
+  // The kind stays: an update with other statuses or another kind changes neither.
+  const { db: kept } = await route('sched/db/update', { id: db.id, set: { kind: 'issue', statuses: [{ id: 'a', name: 'A' }], name: '초안 검토 2' } });
+  assert.deepEqual([kept.kind, kept.statuses, kept.name], ['collection', [], '초안 검토 2']);
+  const { db: plain } = await route('sched/db/create', { db: { template: 'blank' } });
+  const { db: still } = await route('sched/db/update', { id: plain.id, set: { kind: 'collection' } });
+  assert.equal(still.kind, 'issue');
+});
+
+test('a run takes an input: ${input.*} in its nodes, ADE_INPUT in a shell, kept on the run', { skip: !posix }, async t => {
+  const { route, flow, ends, store } = setup(t);
+  const { db } = await route('sched/db/create', { db: { kind: 'collection', name: '기록', fields: [{ id: 'say', name: '말', type: 'text' }, { id: 'raw', name: '원본', type: 'json' }] } });
+  const wf = await flow('입력', [
+    { id: 'sh', type: 'shell', name: 'sh', script: 'printf "%s" "$ADE_INPUT"' },
+    { id: 'save', type: 'issue.save', db: db.id, match: 'new', set: { title: '${input.record.title}', fields: { say: '${input.say}/${input.missing|default:없음}', raw: '${input}' } } }
+  ], [{ from: 's', to: 'sh' }, { from: 'sh', to: 'save' }]);
+  const input = { say: '그대로 진행', record: { title: '레코드' } };
+  const started = await route('sched/run', { id: wf.id, input });
+  const run = await ends(wf.id, started.id);
+  assert.equal(run.status, 'done', run.error);
+  assert.deepEqual(run.input, input, 'the run keeps its input');
+  const [made] = (await route('sched/issue/find', { db: db.id })).issues;
+  assert.equal(made.title, '레코드');
+  assert.equal(made.fields.say, '그대로 진행/없음', 'a key the input lacks reads as empty, so default fills it');
+  assert.deepEqual(made.fields.raw, input);
+  assert.equal((await store.readOutput(wf.id, run.id, null, 'sh')).trim(), JSON.stringify(input));
+  await assert.rejects(route('sched/run', { id: wf.id, input: [1, 2] }), /JSON 객체/);
+  await assert.rejects(route('sched/run', { id: wf.id, input: { big: 'x'.repeat(40 * 1024) } }), /32KB/);
+});

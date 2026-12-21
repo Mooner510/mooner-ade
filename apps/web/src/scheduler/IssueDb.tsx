@@ -103,19 +103,19 @@ type IssueActions = { db: IssueDb; onMove(id: string, status: string): void; onA
 type IssueCollection = IssueActions & { groups: Group[]; openId?: string; onOpen(id: string): void };
 
 function IssueRow({ db, issue, open, onOpen, onMove, board, tag }: Omit<IssueActions, 'onAdd'> & { issue: IssueBrief; open: boolean; onOpen(): void; board?: boolean; tag?: string }) {
-  const status = statusOf(db, issue.status);
-  return <div className="issue-entry" data-priority={issue.priority} data-current={open || undefined} data-issue-id={issue.id} data-status={issue.status} data-drag={board && schedEditable || undefined}>
-    <PriorityMark value={issue.priority} />
+  const status = statusOf(db, issue.status), record = db.kind === 'collection';
+  return <div className="issue-entry" data-priority={issue.priority} data-current={open || undefined} data-issue-id={issue.id} data-status={issue.status} data-drag={board && schedEditable && !record || undefined}>
+    {!record && <PriorityMark value={issue.priority} />}
     <span className="issue-key" title={issue.key}>{issue.key}</span>
     {tag && <small className="issue-db-tag" title={`${tag} 이슈 DB`}>{tag}</small>}
-    <StatusMark status={status}>
+    {!record && <StatusMark status={status}>
       {schedEditable ? <select aria-label={`${issue.title} 상태`} value={issue.status} onChange={event => onMove(issue.id, event.target.value)}>
         {db.statuses.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
       </select> : <span aria-label={status?.name} role="img" />}
-    </StatusMark>
+    </StatusMark>}
     <button type="button" className="issue-row" aria-current={open || undefined} onClick={onOpen}>
       <span className="issue-row-main">
-        <b>{issue.title}</b>
+        <b className={issue.title ? undefined : 'issue-untitled'}>{issue.title || '제목 없음'}</b>
         {(issue.next || issue.ask) && <small title={issue.ask?.text ?? issue.next}>{issue.ask ? <><Icon name="info" size={12} />{issue.ask.text}</> : issue.next}</small>}
       </span>
       <IssueMeta issue={issue} done={status?.done} />
@@ -310,7 +310,7 @@ export function DbPage({ dbId, issueId, state, onSelect }: { dbId: string; issue
           {schedEditable && <IconButton icon="plus" label="보기 더하기" onClick={addView} />}
           {schedEditable && db.views.length > 1 && <IconButton icon="x" label="이 보기 지우기" onClick={() => void askConfirm('보기 지우기', `"${view.name}" 보기를 지울까요? 이슈는 그대로 둡니다.`, '지우기').then(async yes => { if (yes) await schedCall('sched/db/view/delete', { db: dbId, id: view.id }).then(() => { pickView(''); void reload(); }); }).catch(schedReport)} />}
         </div>
-        {schedEditable && <button type="button" className="set-btn" onClick={() => setCreating(view.filter.status?.[0] ?? db.statuses[0].id)}><Icon name="plus" size={13} />새 이슈</button>}
+        {schedEditable && db.kind !== 'collection' && <button type="button" className="set-btn" onClick={() => setCreating(view.filter.status?.[0] ?? db.statuses[0].id)}><Icon name="plus" size={13} />새 이슈</button>}
         {schedEditable && <IconButton icon="settings" label="DB 설정" onClick={() => setSettingsOpen(true)} />}
       </header>
       <ViewBar db={db} view={view} search={search} setSearch={setSearch} count={total ?? issues?.length} onChange={changeView} onPick={pickView} />
@@ -384,6 +384,8 @@ export function IssueDetail({ db, issueId, state, navigation, onClose }: { db: I
   const showDraft = (id: string) => { setTab(id); drafts.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }); };
   const open = draftList.filter(item => !item.sent), waits = open.reduce((sum, item) => sum + (item.blanks?.length ?? 0) + (item.checks ?? 0), 0);
   const status = statusOf(db, issue.status), done = db.statuses.find(item => item.done);
+  // A record of a collection has only a title, its fields, a body and a history: the parts of an issue's work are left out.
+  const record = db.kind === 'collection';
   const confirmation = issue.userConfirmations?.find(item => item.protected && item.status === issue.status);
   const changeStatus = (to: string) => once('move', async () => {
     if (db.statuses.find(item => item.id === to)?.done && (open.length || issue.ask || running)) {
@@ -418,7 +420,7 @@ export function IssueDetail({ db, issueId, state, navigation, onClose }: { db: I
       <div className="issue-document">
         <div className="issue-detail-body">
           <EditableTitle value={issue.title} editable={editable} onSave={title => save({ title })} />
-          <div className="issue-props">
+          {!record && <div className="issue-props">
             <span className="issue-prop">
               <StatusMark status={status} /><span>{status?.name ?? issue.status}</span>
               {editable && <select aria-label="상태" value={issue.status} onChange={event => {
@@ -438,14 +440,14 @@ export function IssueDetail({ db, issueId, state, navigation, onClose }: { db: I
               {issue.due ? <Due due={issue.due} done={Boolean(status?.done)} detail /> : <><Icon name="calendar" size={15} />마감일 없음</>}
               {editable && <input type="date" aria-label="마감일" value={(issue.due ?? '').slice(0, 10)} onChange={event => save({ due: event.target.value })} />}
             </span>
-          </div>
+          </div>}
           {db.fields.length > 0 && <div className="issue-fields">{db.fields.map(field => <FieldValue key={field.id} field={field} value={issue.fields[field.id]} editable={editable} onSave={value => save({ fields: { ...issue.fields, [field.id]: value } })} />)}</div>}
           <section className="issue-request">
-            <header className="issue-section-head"><Icon name="file" size={15} /><b>요청한 일</b></header>
+            <header className="issue-section-head"><Icon name="file" size={15} /><b>{record ? '본문' : '요청한 일'}</b></header>
             <IssueBody value={issue.body} fallback={issue.title} editable={editable} onSave={body => save({ body })} />
           </section>
-          <SourceChips db={db} issue={issue} onSave={sources => save({ sources })} />
-          <section className="issue-next">
+          {!record && <SourceChips db={db} issue={issue} onSave={sources => save({ sources })} />}
+          {!record && <section className="issue-next">
             <header className="issue-section-head"><Icon name="arrowRight" size={15} /><b>추천 다음 동작</b>{issue.result && <small>AI · {when(issue.result.at)}</small>}</header>
             {issue.failed && <div className="sched-result" data-tone="fail"><span className="sched-result-head"><Icon name="error" size={14} /><b>{issue.failed.name ?? '워크플로'} 실행 실패</b></span>{issue.failed.error && <small className="sched-result-note">{issue.failed.error}</small>}
               <div className="sched-answer-bar">
@@ -463,7 +465,7 @@ export function IssueDetail({ db, issueId, state, navigation, onClose }: { db: I
             <NowCard checked={issue.result?.checked ?? []} onCheck={checkTask} db={db} issue={issue} chat={chat} workflows={data.workflows} busyWorkflows={busyWorkflows} onAsk={ask} onDraft={showDraft} onRun={runWorkflow} onChanged={load} />
             <BlankCard db={db} issue={issue} onAsk={ask} onChanged={load} />
             {editable && <NewDraftButton db={db} issue={issue} onMade={id => { setTab(id); void load().then(() => requestAnimationFrame(() => showDraft(id))); }} />}
-          </section>
+          </section>}
           <IssueFiles db={db} issue={issue} candidates={data.candidates ?? []} preview={preview} onChanged={load} />
           {draftTab && <section ref={drafts} className="issue-drafts-box" aria-label="초안 검토">
             <header className="issue-section-head"><Mark name={draftTab.channel.startsWith('jira') ? 'jira' : draftTab.channel === 'mail' ? 'mail' : draftTab.channel === 'teams' ? 'teams' : 'draft'} /><b>{CHANNEL_LABEL[draftTab.channel]} 초안</b>
@@ -478,7 +480,7 @@ export function IssueDetail({ db, issueId, state, navigation, onClose }: { db: I
           {editable && issue.drafts.some(item => item.channel.startsWith('jira')) && <details className="issue-optional"><summary>Jira 자동 등록 권한 · {issue.allowAi ? '허용됨' : '직접 확인'}</summary><label className="sched-setting issue-allow"><span>AI가 Jira에 직접 등록하고 댓글 달기<small>{issue.allowAi ? '켜져 있어요. AI가 초안을 확인 없이 Jira에 바로 올립니다.' : '꺼져 있어요. AI는 초안만 쓰고, 올리는 것은 위 초안의 버튼으로 직접 합니다.'}</small></span><input type="checkbox" role="switch" checked={issue.allowAi === true} disabled={pending.includes('allow-ai')} onChange={event => { const allow = event.target.checked; once('allow-ai', () => schedCall('sched/issue/allow-ai', { db: db.id, id: issue.id, allow })); }} /></label></details>}
           <HistoryList db={db} issue={issue} />
           {editable && <NoteBox onNote={text => track(schedCall('sched/issue/note', { db: db.id, id: issue.id, text })).then(load)} />}
-          {editable && <footer className="issue-decision">
+          {editable && !record && <footer className="issue-decision">
             <span>{status?.done ? '완료한 이슈' : open.length ? '미처리 초안 ' + open.length + '개 · ' : ''}{!status?.done && '워크플로 없이 상태만 변경'}</span>
             <select value={issue.status} aria-label="처리 상태 변경" disabled={pending.includes('move')} onChange={e => changeStatus(e.target.value)}>
               {db.statuses.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
@@ -488,7 +490,7 @@ export function IssueDetail({ db, issueId, state, navigation, onClose }: { db: I
           </footer>}
         </div>
         {chat ? <IssueTalk key={chat.at.runId} chat={chat} open={talking} onOpen={say => { setTalking(true); if (say) sayToChat(chat.chat.chatId, say.text, say.send); }} onClose={() => setTalking(false)} />
-          : editable && <TellAi db={db} issue={issue} workflows={data.workflows} running={running} text={tell} setText={setTell} onTold={load} />}
+          : editable && !record && <TellAi db={db} issue={issue} workflows={data.workflows} running={running} text={tell} setText={setTell} onTold={load} />}
       </div>
       <IssuePreview source={{ db: db.id, issue: issue.id }} files={issue.artifacts ?? []} preview={preview} />
     </div>
@@ -507,10 +509,11 @@ function IssueBody({ value, fallback, editable, onSave }: { fallback: string; va
     {value && editable && <IconButton icon="edit" label="본문 고치기" className="issue-body-edit-btn" onClick={() => setEditing(true)} />}</div>;
 }
 function FieldValue({ field, value, editable, onSave }: { field: DbField; value: unknown; editable: boolean; onSave(value: unknown): void }) {
-  const text = Array.isArray(value) ? value.join(', ') : value === undefined || value === null ? '' : String(value);
+  const text = field.type === 'json' ? value === undefined || value === null ? '' : JSON.stringify(value) : Array.isArray(value) ? value.join(', ') : value === undefined || value === null ? '' : String(value);
   const [draft, setDraft] = useState(text);
   useEffect(() => { setDraft(text); }, [text]);
-  const input = field.type === 'select' ? <Dropdown label={field.name} value={text} locked={editable ? undefined : '읽기 전용'} options={[{ value: '', label: '없음' }, ...(field.options ?? []).map(option => ({ value: option, label: option }))]} onChange={onSave} />
+  const input = field.type === 'bool' ? <input type="checkbox" aria-label={field.name} disabled={!editable} checked={value === true} onChange={event => onSave(event.target.checked)} />
+    : field.type === 'select' ? <Dropdown label={field.name} value={text} locked={editable ? undefined : '읽기 전용'} options={[{ value: '', label: '없음' }, ...(field.options ?? []).map(option => ({ value: option, label: option }))]} onChange={onSave} />
     : field.type === 'multi' ? <input type="text" aria-label={field.name} readOnly={!editable} value={draft} placeholder={(field.options ?? []).join(', ')} onChange={event => setDraft(event.target.value)} onBlur={() => { if (draft !== text) onSave(draft.split(',').map(item => item.trim()).filter(Boolean)); }} />
     : <input type={field.type === 'number' ? 'number' : field.type === 'date' ? 'date' : field.type === 'link' ? 'url' : 'text'} aria-label={field.name} readOnly={!editable} value={draft} onChange={event => setDraft(event.target.value)} onBlur={() => { if (draft !== text) onSave(field.type === 'number' && draft !== '' ? Number(draft) : draft); }} />;
   return <label className="issue-field"><span>{field.name}</span>{input}{field.type === 'link' && text && <ExternalLink href={text}><Icon name="externalLink" size={11} /></ExternalLink>}</label>;
@@ -722,7 +725,7 @@ function DbSettings({ db, state, onClose, onSaved, onDeleted }: { db: IssueDb; s
     <div className="sched-db-settings-body">
       <div className="wf-pair"><label className="wf-field"><span>이름</span><input type="text" maxLength={40} value={draft.name} onChange={event => set({ name: event.target.value })} /></label><DbIconPicker value={draft.icon} onChange={icon => set({ icon })} /></div>
       <label className="wf-field"><span>설명 (AI가 이 DB를 쓸 때 읽습니다)</span><textarea rows={2} value={draft.description} onChange={event => set({ description: event.target.value })} /></label>
-      <h3>상태</h3>
+      {db.kind !== 'collection' && <><h3>상태</h3>
       <ul className="sched-db-statuses">{draft.statuses.map((status, index) => <li key={index}>
         <input type="text" aria-label="상태 이름" maxLength={30} value={status.name} onChange={event => putStatus(index, { name: event.target.value, ...(!used.has(status.id) && { id: slug(event.target.value, draft.statuses.filter((_, at) => at !== index).map(item => item.id)) }) })} />
         <Dropdown label="색" value={status.color} options={COLORS.map(color => ({ value: color, label: color, color: `var(--issue-${color})` }))} onChange={color => putStatus(index, { color: color as DbColor })} />
@@ -735,7 +738,7 @@ function DbSettings({ db, state, onClose, onSaved, onDeleted }: { db: IssueDb; s
       <div className="wf-pair">
         <label className="wf-field"><span>질문이 달리면</span><Dropdown label="질문 상태" value={draft.askStatus ?? ''} options={[{ value: '', label: '상태 그대로' }, ...draft.statuses.map(item => ({ value: item.id, label: item.name }))]} onChange={askStatus => set({ askStatus: askStatus || undefined })} /></label>
         <label className="wf-field"><span>초안을 보내면</span><Dropdown label="보낸 뒤 상태" value={draft.sentStatus ?? ''} options={[{ value: '', label: '상태 그대로' }, ...draft.statuses.map(item => ({ value: item.id, label: item.name }))]} onChange={sentStatus => set({ sentStatus: sentStatus || undefined })} /></label>
-      </div>
+      </div></>}
       <h3>필드</h3>
       <ul className="sched-db-statuses">{draft.fields.map((field, index) => <li key={index}>
         <input type="text" aria-label="필드 이름" maxLength={40} value={field.name} onChange={event => putField(index, { name: event.target.value })} />
@@ -752,9 +755,9 @@ function DbSettings({ db, state, onClose, onSaved, onDeleted }: { db: IssueDb; s
         <IconButton icon="x" label="빼기" onClick={() => set({ workflows: draft.workflows.filter((_, at) => at !== index) })} />
       </li>)}</ul>
       {state.workflows.length > 0 && <button type="button" className="set-btn" disabled={draft.workflows.length >= 10} onClick={() => set({ workflows: [...draft.workflows, { id: state.workflows[0].id, label: '' }] })}><Icon name="plus" size={13} />워크플로</button>}
-      <h3>작업 폴더</h3>
+      {db.kind !== 'collection' && <><h3>작업 폴더</h3>
       <p className="setting-note">이슈마다 만든 폴더를 찾아 이슈의 파일로 이어 줍니다. 한 줄에 하나씩, 마지막 부분에 *와 {'${key}'}(이슈 키)를 쓸 수 있습니다.</p>
-      <textarea className="sched-db-folders" aria-label="작업 폴더 규칙" rows={2} placeholder={'~/Documents/작업/*-${key}'} value={(draft.folders ?? []).join('\n')} onChange={event => set({ folders: event.target.value.split('\n') })} onBlur={() => set({ folders: (draft.folders ?? []).map(item => item.trim()).filter(Boolean).slice(0, 5) })} />
+      <textarea className="sched-db-folders" aria-label="작업 폴더 규칙" rows={2} placeholder={'~/Documents/작업/*-${key}'} value={(draft.folders ?? []).join('\n')} onChange={event => set({ folders: event.target.value.split('\n') })} onBlur={() => set({ folders: (draft.folders ?? []).map(item => item.trim()).filter(Boolean).slice(0, 5) })} /></>}
       {error && <p className="sched-field-error" role="alert">{error}</p>}
     </div>
     <div className="sched-confirm-actions">
