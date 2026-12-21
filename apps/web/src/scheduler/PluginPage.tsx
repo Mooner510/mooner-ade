@@ -105,7 +105,9 @@ export const PluginPage = memo(function PluginPage({ page, active, onOpen }: { p
   }, [ready, post]);
   if (failed) return <div className="sched-welcome"><p className="setting-note orch-set-error">{failed}</p></div>;
   // sandbox without allow-same-origin: the frame cannot reach the app's cookies, storage or DOM.
+  // A new version (a saved file of a development folder, an update) gets a new frame: the one that ran the old code has booted once and
+  // would not say so again, so the new files would wait for a `boot` that never comes.
   return <div className="sched-plugin-page" data-ready={ready || undefined}>
-    <iframe ref={frame} title={page.name} sandbox="allow-scripts" src="/plugin-page-frame.html" onLoad={() => init(filesRef.current)} />
+    <iframe key={page.version} ref={frame} title={page.name} sandbox="allow-scripts" src="/plugin-page-frame.html" onLoad={() => init(filesRef.current)} />
   </div>;
 });
