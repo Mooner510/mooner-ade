@@ -52,7 +52,8 @@ export const decodeEntities = (text: string) => text.replace(/&(?:#(\d{1,6})|#x(
   const code = dec ? Number(dec) : Number.parseInt(hex, 16);
   return code > 0 && code < 0x110000 ? String.fromCodePoint(code) : all;
 });
-const HTML_ATTR = (tag: string, name: string) => new RegExp(String.raw`\b${name}\s*=\s*(?:"([^"]*)"|'([^']*)')`, 'i').exec(tag)?.slice(1).find(Boolean);
+const IMG_SRC = /\bsrc\s*=\s*(?:"([^"]*)"|'([^']*)')/i, IMG_ALT = /\balt\s*=\s*(?:"([^"]*)"|'([^']*)')/i;
+const htmlAttr = (pattern: RegExp, tag: string) => pattern.exec(tag)?.slice(1).find(Boolean);
 // A README's HTML (a centred logo, a <details> fold, a badge row): the text and pictures it holds are kept, the markup is dropped. `null`: not HTML at all.
 const BLOCK_HTML = /^\s*<\/?(?:div|p|details|center|section|span|table|thead|tbody|tr|td|th|a|picture|source|img|br|hr|summary|h[1-6]|ul|ol|li|b|strong|i|em|sup|sub|small|kbd|code)\b[^>]*>/i;
 function htmlLine(line: string): Node[] | null {
@@ -64,8 +65,8 @@ function htmlLine(line: string): Node[] | null {
   if (summary) return [{ t: 'p', text: `**${decodeEntities(summary[1].replace(/<[^>]+>/g, '').trim())}**` }];
   const out: Node[] = [];
   for (const img of line.matchAll(/<img\b[^>]*>/gi)) {
-    const src = HTML_ATTR(img[0], 'src');
-    if (src) out.push({ t: 'img', alt: decodeEntities(HTML_ATTR(img[0], 'alt') ?? ''), src: markdownImageSource(src) });
+    const src = htmlAttr(IMG_SRC, img[0]);
+    if (src) out.push({ t: 'img', alt: decodeEntities(htmlAttr(IMG_ALT, img[0]) ?? ''), src: markdownImageSource(src) });
   }
   const text = decodeEntities(line.replace(/<br\s*\/?>/gi, ' ').replace(/<[^>]+>/g, '')).trim();
   if (text) out.push({ t: 'p', text });
