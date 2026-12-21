@@ -4271,5 +4271,9 @@ dialog.usage-review > header .spacer { flex: 1; }
 .image-gen-frame[data-auto] { overflow: visible; background: none; }
 .image-gen-frame:not([data-auto]) :is(.chat-tool-media, .md-media, .md-media > button) { width: 100%; height: 100%; }
 .image-gen-frame:not([data-auto]) .md-media > button > img { width: 100%; height: 100%; max-height: none; object-fit: cover; border-radius: 0; }
-.image-gen-canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; pointer-events: none; }
-@media (prefers-reduced-motion: reduce) { .image-gen-frame[data-smooth] { transition: none; } }
+.image-gen-canvas { position: absolute; left: 0; top: 0; display: block; pointer-events: none; }
+/* 문자 연출 동안은 밑의 실제 그림을 숨긴다(틀이 커지는 사이 캔버스 밖으로 비쳐 보이지 않게). 캔버스가 사라지기 시작하면 드러난다 */
+.image-gen-frame[data-veil] img { opacity: 0; }
+.image-gen-frame[data-live] { animation: image-gen-in .4s cubic-bezier(.22, 1, .36, 1); }
+@keyframes image-gen-in { from { opacity: 0; transform: translateY(6px); } }
+@media (prefers-reduced-motion: reduce) { .image-gen-frame[data-smooth] { transition: none; } .image-gen-frame[data-live] { animation: none; } }
