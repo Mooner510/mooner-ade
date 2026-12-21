@@ -17,6 +17,14 @@ const VIEWS = ['digest', 'tail', 'grep'];
 const object = value => value && typeof value === 'object' && !Array.isArray(value) ? value : {};
 // What a plugin the user installed may do (plugin API v4 workspace requests): read and run, never change a workflow.
 export const PLUGIN_ACTIONS = new Set(['sched/list', 'sched/run', 'sched/stop', 'sched/runs', 'sched/run-log', 'sched/instances']);
+// What a plugin of API v6 may also ask (docs/PLUGINS.md "스케줄러 데이터 (API v6)"), each only on the DBs and workflows its plugin.json declares
+// (`scheduler: { dbs, workflows }`, given to this server as `access.grants`). What it does there counts as the person's (its page is their screen):
+// it may move, answer, tell and edit drafts; a draft runs only after MoonerADE's own dialog showed it (`access.confirmed`, `reviewed`).
+export const PLUGIN_DATA_ACTIONS = new Set(['sched/wait', 'sched/db/list', 'sched/db/get', 'sched/db/create', 'sched/issue/find', 'sched/issue/get', 'sched/issue/save', 'sched/issue/remove',
+  'sched/issue/note', 'sched/issue/move', 'sched/issue/answer', 'sched/issue/tell', 'sched/draft/get', 'sched/draft/save', 'sched/draft/edit', 'sched/draft/revert', 'sched/draft/fill', 'sched/draft/sent', 'sched/draft/exec']);
+const WORKFLOW_ACTIONS = new Set(['sched/run', 'sched/stop', 'sched/runs', 'sched/run-log', 'sched/instances', 'sched/wait']);
+// A grant names a DB or a workflow by its id or its name.
+const granted = (list, item) => Boolean(item) && (list ?? []).some(entry => entry === item.id || entry === item.name);
 // How far back the home looks for failed runs nobody looked at.
 export const FAILURE_WINDOW_MS = 24 * 3600_000;
 // Who asked: 'user' (the window, a remote device), 'agent' (an agent's MCP tool), 'plugin' (an installed plugin).
@@ -73,9 +81,46 @@ export function createSchedRoutes({ store, executor, engine = null, site = null,
     return out.sort((a, b) => b.startedAt - a.startedAt).slice(0, 50);
   }
 
-  return async function route(action, input = {}, plugin = null) {
-    if (plugin && plugin !== REMOTE && plugin !== AGENT && !PLUGIN_ACTIONS.has(action)) throw fault('NOT_FOUND', '지원하지 않는 작업입니다.', 404);
-    if (issues && /^sched\/(db|issue|draft)\//.test(action)) return issues.route(action, input, plugin);
+  // A v6 plugin's request: refused unless it names a DB or a workflow its plugin.json declares. A plugin may name them as it declared them (by
+  // name), so a name is turned into the id here. Returns the request to answer.
+  async function checkGrant(action, input, grants) {
+    const findWorkflow = async ref => await store.get(ref).catch(() => null) ?? (await store.list()).find(item => item.name === ref) ?? null;
+    const findDb = async ref => await issues?.db(ref).catch(() => null) ?? (await issues?.list() ?? []).find(item => item.name === ref) ?? null;
+    const out = { ...input };
+    if (WORKFLOW_ACTIONS.has(action)) {
+      const workflow = await findWorkflow(String(input.id ?? ''));
+      if (!granted(grants.workflows, workflow)) throw fault('FORBIDDEN', '플러그인이 plugin.json에 선언하지 않은 워크플로입니다.', 403);
+      out.id = workflow.id;
+    }
+    if (action === 'sched/run' && object(input.issue).db !== undefined) {
+      const db = await findDb(String(input.issue.db));
+      if (!granted(grants.dbs, db)) throw fault('FORBIDDEN', '플러그인이 plugin.json에 선언하지 않은 DB입니다.', 403);
+      out.issue = { ...input.issue, db: db.id };
+    }
+    if (action === 'sched/db/create') {
+      const name = String(object(input.db).name ?? '');
+      if (!(grants.dbs ?? []).includes(name)) throw fault('FORBIDDEN', '플러그인은 plugin.json에 선언한 이름의 DB만 만들 수 있습니다.', 403);
+      if ((await issues.list()).some(item => item.name === name)) throw fault('CONFLICT', `"${name}" DB가 이미 있습니다.`, 409);
+    }
+    if (/^sched\/(issue|draft)\//.test(action) || action === 'sched/db/get') {
+      const key = action === 'sched/db/get' ? 'id' : 'db';
+      const db = typeof input[key] === 'string' ? await findDb(input[key]) : null;
+      if (!granted(grants.dbs, db)) throw fault('FORBIDDEN', '플러그인이 plugin.json에 선언하지 않은 DB입니다.', 403);
+      out[key] = db.id;
+    }
+    return out;
+  }
+
+  // `access` (a plugin of API v6 only): { grants: { dbs, workflows }, confirmed } from the server, never from the plugin's own input.
+  return async function route(action, input = {}, plugin = null, access = null) {
+    const own = plugin && plugin !== REMOTE && plugin !== AGENT;
+    if (own && !PLUGIN_ACTIONS.has(action) && !(access && PLUGIN_DATA_ACTIONS.has(action))) throw fault('NOT_FOUND', '지원하지 않는 작업입니다.', 404);
+    if (own && access) {
+      input = await checkGrant(action, input, access.grants ?? {});
+      if (action === 'sched/list') return { workflows: (await store.list()).filter(item => granted(access.grants?.workflows, item)), summary: await executor.summary() };
+      if (action === 'sched/db/list') return { dbs: (await issues.list()).filter(item => granted(access.grants?.dbs, item)) };
+    }
+    if (issues && /^sched\/(db|issue|draft)\//.test(action)) return issues.route(action, input, plugin, access);
     switch (action) {
       // The first page: questions that wait for an answer, the issues it is the person's turn on, failed runs nobody looked at.
       case 'sched/home': return { waiting: await executor.waiting(), asked: await issues?.asked() ?? [], mine: await issues?.mine() ?? [], failures: await failures(), userConfirmations: await issues?.recentConfirmations() ?? [] };

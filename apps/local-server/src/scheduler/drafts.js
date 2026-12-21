@@ -312,7 +312,7 @@ export function createDrafts({ issues, callTool = null, now = Date.now, newId = 
     if (!confirm) throw bad('실행하려면 확인이 필요합니다(confirm: true).');
     const issue = await issues.issue(dbId, issueId), draft = needDraft(issue, draftId);
     if (draft.channel === 'mail') throw bad('메일은 ADE에서 보내지 않습니다. Outlook에서 직접 보내세요.');
-    if (by !== 'user' && !(draft.channel.startsWith('jira') && issue.allowAi)) throw fault('FORBIDDEN', '이 이슈는 AI가 직접 실행하도록 허락되지 않았습니다. 초안으로 두세요.', 403);
+    if (!isPerson(by) && !(draft.channel.startsWith('jira') && issue.allowAi)) throw fault('FORBIDDEN', '이 이슈는 AI가 직접 실행하도록 허락되지 않았습니다. 초안으로 두세요.', 403);
     if (draft.sent) throw fault('CONFLICT', '이미 실행한 초안입니다.', 409);
     const target = draft.target ?? {};
     if (!target.tool) throw bad('이 초안은 실행할 도구가 없습니다. 복사해서 보내고 "보냈음"을 누르세요.');
@@ -384,30 +384,37 @@ export function createDrafts({ issues, callTool = null, now = Date.now, newId = 
       return { output: out.draft.id };
     }
   };
-  const byOf = plugin => plugin === 'scheduler' ? 'agent' : plugin && plugin !== 'mooner-remote' ? 'plugin' : 'user';
-  const person = plugin => { if (byOf(plugin) !== 'user') throw fault('NOT_FOUND', '지원하지 않는 작업입니다.', 404); };
+  // `access`: a plugin of API v6 acting on a DB it declared (routes.js): the person's side, named plugin:<id>; its drafts run only `confirmed` by
+  // MoonerADE's own dialog, which showed what it sends (`reviewed`).
+  const byOf = (plugin, access = null) => plugin === 'scheduler' ? 'agent' : plugin && plugin !== 'mooner-remote' ? access ? `plugin:${plugin}` : 'plugin' : 'user';
+  const isPerson = by => by === 'user' || by.startsWith('plugin:');
+  const person = (plugin, access = null) => { if (!isPerson(byOf(plugin, access))) throw fault('NOT_FOUND', '지원하지 않는 작업입니다.', 404); };
   const idOf = (value, name) => { if (typeof value !== 'string' || !ID.test(value)) throw bad(`${name} ID가 필요합니다.`); return value; };
-  async function route(action, input = {}, plugin = null) {
-    const by = byOf(plugin), db = idOf(input.db, '이슈 DB'), issue = idOf(input.issue, '이슈');
+  async function route(action, input = {}, plugin = null, access = null) {
+    const by = byOf(plugin, access), db = idOf(input.db, '이슈 DB'), issue = idOf(input.issue, '이슈');
     const draft = () => idOf(input.id, '초안');
     switch (action) {
       case 'sched/draft/get': return get(db, issue, draft(), { version: Number.isInteger(input.version) ? input.version : null });
-      case 'sched/draft/save': return by === 'user' ? personDraft(db, issue, input) : fromAi(db, issue, input, { by });
-      case 'sched/draft/edit': person(plugin); return edit(db, issue, draft(), input.body, input.fields);
-      case 'sched/draft/revert': person(plugin); return revert(db, issue, draft(), Number.isInteger(input.version) ? input.version : null);
-      case 'sched/draft/exec': return exec(db, issue, draft(), { by, confirm: input.confirm === true, reviewed: by === 'user' ? input.reviewed : undefined });
-      case 'sched/draft/sent': person(plugin); return markSent(db, issue, draft());
+      case 'sched/draft/save': return isPerson(by) ? personDraft(db, issue, input) : fromAi(db, issue, input, { by });
+      case 'sched/draft/edit': person(plugin, access); return edit(db, issue, draft(), input.body, input.fields);
+      case 'sched/draft/revert': person(plugin, access); return revert(db, issue, draft(), Number.isInteger(input.version) ? input.version : null);
+      case 'sched/draft/exec': {
+        // A plugin's page runs a draft only after MoonerADE's dialog showed the person what it sends (the reviewed body and target, checked against the draft).
+        if (access) { if (!access.confirmed || !input.reviewed) throw fault('FORBIDDEN', '플러그인의 초안 실행은 MoonerADE 확인 창에서 사용자가 허락해야 합니다.', 403); return exec(db, issue, draft(), { by, confirm: true, reviewed: input.reviewed }); }
+        return exec(db, issue, draft(), { by, confirm: input.confirm === true, reviewed: by === 'user' ? input.reviewed : undefined });
+      }
+      case 'sched/draft/sent': person(plugin, access); return markSent(db, issue, draft());
       case 'sched/draft/remove': return remove(db, issue, draft(), { by });
-      case 'sched/draft/fill': person(plugin); return fill(db, issue, input.answers);
+      case 'sched/draft/fill': person(plugin, access); return fill(db, issue, input.answers);
       case 'sched/draft/source': {
-        person(plugin);
+        person(plugin, access);
         const ref = needDraft(await issues.issue(db, issue), draft()).target?.replyTo;
         if (!ref) throw bad('회신할 원본 메일 ID가 없습니다.');
         const message = await graph('GET', '/me/messages/' + encodeURIComponent(ref) + '?$select=webLink,subject');
         if (!/^https:\/\//i.test(message.webLink)) throw bad('Outlook이 원문 링크를 반환하지 않았습니다.');
         return { url: message.webLink, label: line(message.subject, 200) };
       }
-      case 'sched/draft/outlook': person(plugin); return input.use ? resolveOutlook(db, issue, draft(), input.use) : syncOutlook(db, issue, draft(), { create: true });
+      case 'sched/draft/outlook': person(plugin, access); return input.use ? resolveOutlook(db, issue, draft(), input.use) : syncOutlook(db, issue, draft(), { create: true });
       default: throw fault('NOT_FOUND', '지원하지 않는 작업입니다.', 404);
     }
   }

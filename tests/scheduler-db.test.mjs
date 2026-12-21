@@ -337,3 +337,41 @@ test('a run takes an input: ${input.*} in its nodes, ADE_INPUT in a shell, kept 
   await assert.rejects(route('sched/run', { id: wf.id, input: [1, 2] }), /JSON 객체/);
   await assert.rejects(route('sched/run', { id: wf.id, input: { big: 'x'.repeat(40 * 1024) } }), /32KB/);
 });
+
+test('a plugin of API v6 reaches only the DBs and workflows its plugin.json declares, and acts there as the person', async t => {
+  const { route, flow } = setup(t);
+  const mine = (await route('sched/db/create', { db: { template: 'mine' } })).db;
+  const other = (await route('sched/db/create', { db: { template: 'table', name: '비밀' } })).db;
+  const allowed = await flow('초안 만들기', [], []), hidden = await flow('다른 일', [], []);
+  const access = { grants: { dbs: [mine.name, '새 표'], workflows: ['초안 만들기'] }, confirmed: false };
+  const ask = (action, input = {}) => route(action, input, 'my-flow', access);
+  const forbidden = error => error.code === 'FORBIDDEN';
+  // Lists show only what was declared; the rest is refused, by id or name alike.
+  assert.deepEqual((await ask('sched/db/list')).dbs.map(item => item.id), [mine.id]);
+  assert.deepEqual((await ask('sched/list')).workflows.map(item => item.id), [allowed.id]);
+  await assert.rejects(ask('sched/db/get', { id: other.id }), forbidden);
+  await assert.rejects(ask('sched/issue/find', { db: other.id }), forbidden);
+  await assert.rejects(ask('sched/issue/save', { db: other.id, issue: { title: 'x' } }), forbidden);
+  await assert.rejects(ask('sched/run', { id: hidden.id }), forbidden);
+  await assert.rejects(ask('sched/run', { id: allowed.id, issue: { db: other.id, id: 'x' } }), forbidden);
+  // What a v6 plugin may never do, even on its own DB: change a workflow or the DB itself.
+  await assert.rejects(ask('sched/workflow/upsert', { workflow: { name: 'x' } }), error => error.code === 'NOT_FOUND');
+  await assert.rejects(ask('sched/db/update', { id: mine.id, set: { name: 'y' } }), error => error.code === 'NOT_FOUND');
+  await assert.rejects(ask('sched/issue/allow-ai', { db: mine.id, id: 'x', allow: true }), error => error.code === 'NOT_FOUND');
+  // A DB it declared by a name not yet taken may be made, once; another name may not.
+  await assert.rejects(ask('sched/db/create', { db: { template: 'table', name: '다른 표' } }), forbidden);
+  const made = (await ask('sched/db/create', { db: { template: 'table', name: '새 표' } })).db;
+  assert.equal(made.kind, 'collection');
+  await assert.rejects(ask('sched/db/create', { db: { template: 'table', name: '새 표' } }), error => error.code === 'CONFLICT');
+  // Records of its DB: saved, moved (recorded as a person's move, by the plugin) and run with an input.
+  const { issue } = await ask('sched/issue/save', { db: mine.id, issue: { title: 'OPS-2 회신', status: 'todo' } });
+  await ask('sched/issue/move', { db: mine.id, id: issue.id, status: 'doing' });
+  const got = (await ask('sched/issue/get', { db: mine.id, id: issue.id })).issue;
+  assert.equal(got.status, 'doing');
+  assert.deepEqual(got.moves.map(item => [item.from, item.to]), [['todo', 'doing']], 'a person\'s move, which an AI must acknowledge');
+  assert.equal(got.history.find(item => item.kind === 'status')?.by, 'plugin:my-flow');
+  const run = await ask('sched/run', { id: allowed.id, input: { record: issue.id }, wait: 5 });
+  assert.equal(run.run?.status ?? run.status, 'done');
+  // What only an AI reports stays the AI's.
+  await assert.rejects(ask('sched/issue/result', { db: mine.id, id: issue.id, result: { summary: 'x' } }), error => error.code === 'NOT_FOUND');
+});

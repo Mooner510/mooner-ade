@@ -66,8 +66,10 @@ const line = (value, max) => String(value ?? '').replace(/[\r\n\t]+/g, ' ').trim
 const clip = (value, max) => String(value ?? '').slice(0, max);
 const localDay = (at = Date.now()) => new Date(at).toLocaleDateString('sv');
 const priorityOf = value => PRIORITIES.find(item => item.id === value || item.name === value);
-const byName = (by, names = {}) => by === 'user' ? '나' : by === 'agent' ? 'AI 에이전트' : by?.startsWith('workflow:') ? names[by.slice(9)] ?? '워크플로' : by === 'ade' ? 'ADE' : '플러그인';
+const byName = (by, names = {}) => by === 'user' ? '나' : by === 'agent' ? 'AI 에이전트' : by?.startsWith('workflow:') ? names[by.slice(9)] ?? '워크플로' : by === 'ade' ? 'ADE' : by?.startsWith('plugin:') ? `나 (${by.slice(7)})` : '플러그인';
 const isAi = by => by === 'agent' || String(by).startsWith('workflow:');
+// The person: in a window or on a phone (user), or through a plugin's page (plugin:<id>, API v6) that works on what its plugin.json declares.
+export const isPerson = by => by === 'user' || String(by).startsWith('plugin:');
 const CONFIRMATION_GUIDE = '상태를 판단하기 전 sched_issue_get의 userConfirmations, history, moves를 읽으세요. protected가 true인 사용자 확인 상태는 조사에서 근거를 찾지 못해도 유지하세요. 이를 뒤집을 새 근거가 있을 때만 sched_issue_ask의 statusChange에 목표 상태(to)와 새 근거(evidence)를 넣으세요. 이미 열린 질문은 다시 만들지 말고, 메일이나 초안으로 재확인하지 마세요.';
 
 function chatConfirmation(input) {
@@ -418,7 +420,7 @@ export function createIssues({ root, store, executor = null, host = {}, now = Da
       }
       if (status) {
         if (status !== issue.status) {
-          if (!made && by === 'user') { issue.moves.push({ id: newId().slice(0, 12), at: now(), from: issue.status, to: status }); if (issue.moves.length > ISSUE_LIMITS.moves) issue.moves.splice(0, issue.moves.length - ISSUE_LIMITS.moves); }
+          if (!made && isPerson(by)) { issue.moves.push({ id: newId().slice(0, 12), at: now(), from: issue.status, to: status }); if (issue.moves.length > ISSUE_LIMITS.moves) issue.moves.splice(0, issue.moves.length - ISSUE_LIMITS.moves); }
           if (!made && !evidence) historyAdd(issue, { by, kind: 'status', from: issue.status, to: status });
           delete issue.statusConfirmation;
           if (issue.ask?.statusChange) issue.ask = null;
@@ -664,7 +666,7 @@ export function createIssues({ root, store, executor = null, host = {}, now = Da
     await load();
     return [...cache.values()].map(({ db, issues }) => {
       const mine = new Set(db.statuses.filter(item => item.mine).map(item => item.id));
-      return { id: db.id, name: db.name, icon: db.icon, order: db.order, count: issues.length, mine: issues.filter(item => mine.has(item.status)).length, asked: issues.filter(item => item.ask).length, failed: issues.filter(item => item.failed).length };
+      return { id: db.id, name: db.name, icon: db.icon, order: db.order, kind: db.kind ?? 'issue', count: issues.length, mine: issues.filter(item => mine.has(item.status)).length, asked: issues.filter(item => item.ask).length, failed: issues.filter(item => item.failed).length };
     }).sort((a, b) => a.order - b.order);
   };
   async function createDb(input, { by = 'user' } = {}) {
@@ -865,18 +867,19 @@ export function createIssues({ root, store, executor = null, host = {}, now = Da
 
   // ---- requests (routes.js hands sched/db/* and sched/issue/* here) ----
   const idOf = (value, name) => { if (typeof value !== 'string' || !ID.test(value)) throw bad(`${name} ID가 필요합니다.`); return value; };
-  const byOf = plugin => plugin === 'scheduler' ? 'agent' : plugin && plugin !== 'mooner-remote' ? 'plugin' : 'user';
-  const person = plugin => { if (byOf(plugin) !== 'user') throw fault('NOT_FOUND', '지원하지 않는 작업입니다.', 404); };
+  // `access`: a plugin of API v6 (routes.js checked its grants): it acts as the person, named plugin:<id>.
+  const byOf = (plugin, access = null) => plugin === 'scheduler' ? 'agent' : plugin && plugin !== 'mooner-remote' ? access ? `plugin:${plugin}` : 'plugin' : 'user';
+  const person = (plugin, access = null) => { if (!isPerson(byOf(plugin, access))) throw fault('NOT_FOUND', '지원하지 않는 작업입니다.', 404); };
   let draftRoute = null;
 
-  async function route(action, input = {}, plugin = null) {
-    const by = byOf(plugin);
-    if (by === 'plugin') throw fault('NOT_FOUND', '지원하지 않는 작업입니다.', 404); // an installed plugin does not see issue DBs (routes.js stops it first)
+  async function route(action, input = {}, plugin = null, access = null) {
+    const by = byOf(plugin, access);
+    if (by === 'plugin') throw fault('NOT_FOUND', '지원하지 않는 작업입니다.', 404); // a plugin before API v6 does not see issue DBs (routes.js stops it first)
     if (['sched/issue/check', 'sched/issue/allow-ai', 'sched/issue/move'].includes(action) || action.startsWith('sched/draft/')) {
       const dbId = input.db;
       if (typeof dbId === 'string' && ID.test(dbId)) { await load(); const held = cache.get(dbId); if (held) issueOnly(held.db, action.startsWith('sched/draft/') ? '초안' : action === 'sched/issue/move' ? '상태' : action === 'sched/issue/check' ? 'AI 결과' : 'Jira 허락'); }
     }
-    if (action.startsWith('sched/draft/')) { if (!draftRoute) throw fault('NOT_FOUND', '지원하지 않는 작업입니다.', 404); return draftRoute(action, input, plugin); }
+    if (action.startsWith('sched/draft/')) { if (!draftRoute) throw fault('NOT_FOUND', '지원하지 않는 작업입니다.', 404); return draftRoute(action, input, plugin, access); }
     switch (action) {
       case 'sched/db/templates': return { templates: Object.entries(TEMPLATES).map(([id, item]) => ({ id, name: item.name, kind: item.kind ?? 'issue', statuses: item.statuses })) };
       case 'sched/db/list': return { dbs: await listDbs() };
@@ -911,7 +914,7 @@ export function createIssues({ root, store, executor = null, host = {}, now = Da
         };
       }
       case 'sched/issue/check': {
-        person(plugin);
+        person(plugin, access);
         return update(idOf(input.db, '이슈 DB'), idOf(input.id, '이슈'), current => {
           const result = current.result;
           if (!result || input.at !== result.at) throw fault('CONFLICT', '추천 동작이 바뀌었습니다. 다시 확인하세요.', 409);
@@ -923,29 +926,29 @@ export function createIssues({ root, store, executor = null, host = {}, now = Da
         });
       }
       case 'sched/issue/result': {
-        if (by === 'user') throw fault('NOT_FOUND', '지원하지 않는 작업입니다.', 404);
+        if (isPerson(by)) throw fault('NOT_FOUND', '지원하지 않는 작업입니다.', 404);
         return setResult(idOf(input.db, '이슈 DB'), idOf(input.id, '이슈'), input.result ?? input, { by });
       }
       case 'sched/issue/attach': return attach(idOf(input.db, '이슈 DB'), idOf(input.id, '이슈'), input.paths ?? input.path, { by });
-      case 'sched/issue/detach': person(plugin); return detach(idOf(input.db, '이슈 DB'), idOf(input.id, '이슈'), typeof input.path === 'string' ? input.path : '', { by });
+      case 'sched/issue/detach': person(plugin, access); return detach(idOf(input.db, '이슈 DB'), idOf(input.id, '이슈'), typeof input.path === 'string' ? input.path : '', { by });
       case 'sched/issue/save': {
         const value = object(input.issue);
         if (by !== 'user' && value.allowAi !== undefined) throw fault('FORBIDDEN', 'AI의 Jira 허락은 사용자만 바꿀 수 있습니다.', 403);
         const { issue, made } = await saveIssue(idOf(input.db, '이슈 DB'), value, { by, creator: by === 'agent' ? executor?.activeNode?.(value._creator) : undefined });
         return { issue: brief((await needDb(input.db)).db, issue), made };
       }
-      case 'sched/issue/move': { person(plugin); const { issue } = await saveIssue(idOf(input.db, '이슈 DB'), { id: idOf(input.id, '이슈'), status: input.status }, { by, manualOnly: input.manualOnly === true }); return { issue: brief((await needDb(input.db)).db, issue) }; }
+      case 'sched/issue/move': { person(plugin, access); const { issue } = await saveIssue(idOf(input.db, '이슈 DB'), { id: idOf(input.id, '이슈'), status: input.status }, { by, manualOnly: input.manualOnly === true }); return { issue: brief((await needDb(input.db)).db, issue) }; }
       case 'sched/issue/remove': return { removed: (await removeIssue(idOf(input.db, '이슈 DB'), idOf(input.id, '이슈'))).id };
       case 'sched/issue/note': return note(idOf(input.db, '이슈 DB'), idOf(input.id, '이슈'), input.text, { by });
-      case 'sched/issue/tell': person(plugin); return tell(idOf(input.db, '이슈 DB'), idOf(input.id, '이슈'), input.text);
+      case 'sched/issue/tell': person(plugin, access); return tell(idOf(input.db, '이슈 DB'), idOf(input.id, '이슈'), input.text);
       case 'sched/issue/ask': return ask(idOf(input.db, '이슈 DB'), idOf(input.id, '이슈'), input, { by });
-      case 'sched/issue/answer': person(plugin); return answer(idOf(input.db, '이슈 DB'), idOf(input.id, '이슈'), input);
+      case 'sched/issue/answer': person(plugin, access); return answer(idOf(input.db, '이슈 DB'), idOf(input.id, '이슈'), input);
       case 'sched/issue/ack': {
-        if (by === 'user') throw fault('NOT_FOUND', '지원하지 않는 작업입니다.', 404);
+        if (isPerson(by)) throw fault('NOT_FOUND', '지원하지 않는 작업입니다.', 404);
         return ack(idOf(input.db, '이슈 DB'), idOf(input.id, '이슈'), input.text, { by });
       }
       case 'sched/issue/allow-ai': {
-        person(plugin);
+        person(plugin, access);
         const allow = input.allow === true;
         return update(idOf(input.db, '이슈 DB'), idOf(input.id, '이슈'), issue => {
           if (Boolean(issue.allowAi) === allow) return { allowAi: allow };
@@ -957,7 +960,7 @@ export function createIssues({ root, store, executor = null, host = {}, now = Da
           return { allowAi: allow };
         });
       }
-      case 'sched/issue/clear-failed': person(plugin); return update(idOf(input.db, '이슈 DB'), idOf(input.id, '이슈'), issue => { issue.failed = null; return { cleared: true }; });
+      case 'sched/issue/clear-failed': person(plugin, access); return update(idOf(input.db, '이슈 DB'), idOf(input.id, '이슈'), issue => { issue.failed = null; return { cleared: true }; });
       default: throw fault('NOT_FOUND', '지원하지 않는 작업입니다.', 404);
     }
   }

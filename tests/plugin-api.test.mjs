@@ -107,7 +107,7 @@ test('the packaging stage excludes an inactive API directory and checks bundled 
 test('v2 adds the console tab: manifest, init features, events to the window and requests to the plugin', async t => {
   const real = pluginApi.get(2);
   assert.ok(real, 'v2 is supported');
-  assert.deepEqual(pluginApi.versions, [1, 2, 3, 4, 5]);
+  assert.deepEqual(pluginApi.versions, [1, 2, 3, 4, 5, 6]);
   assert.equal(validManifest({ ...manifest(2), console: true }).console, true);
   assert.equal(validManifest({ ...manifest(1), console: true }).console, undefined, 'v1 never had a console');
   assert.throws(() => validManifest({ ...manifest(2), console: 'yes' }), { code: 'PLUGIN_INVALID' });
@@ -284,6 +284,37 @@ test('v5 adds an orchestration screen: ui.orchestration, main optional, and v4 w
   assert.ok(v5.host.encode({ type: 'init' }, { apiVersions: [1, 2, 3, 4, 5] }).features.includes('ui.orchestration'));
   assert.equal(v5.workspace.request('sched/list', {}) !== undefined, true);
   assert.deepEqual(v5.workspace.request('sched/run', { id: 'c1', note: 'n', trigger: 'button' }), v4.workspace.request('sched/run', { id: 'c1', note: 'n', trigger: 'button' }));
+});
+
+test('v6 adds a page and the scheduler data a plugin declares: ui.page, scheduler { dbs, workflows }, and the data requests', () => {
+  const v6 = pluginApi.get(6), v5 = pluginApi.get(5);
+  const id = { id: 'my-flow', name: '내 일감', version: '0.1.0', apiVersion: 6 };
+  const page = { entry: 'ui/page.js', name: '내 일감' };
+  assert.deepEqual(v6.host.validManifest({ ui: { page }, scheduler: { dbs: ['할 일', '할 일'], workflows: ['초안 만들기'] } }, id),
+    { ...id, ui: { page }, scheduler: { dbs: ['할 일'], workflows: ['초안 만들기'] } }, 'a page-only plugin, its grants without repeats');
+  const both = v6.host.validManifest({ main: 'host.js', workspace: true, ui: { orchestration: { entry: 'ui/s.js', name: '무대' }, page } }, id);
+  assert.deepEqual([both.main, both.ui.orchestration.name, both.ui.page.name, both.scheduler], ['host.js', '무대', '내 일감', undefined]);
+  for (const bad of [{ ui: {} }, { ui: { page: { entry: 'page.js', name: 'x' } } }, { ui: { page: { entry: 'ui/x.js', name: 'x', extra: 1 } } }, { ui: { panel: {} } },
+    { main: 'host.js', scheduler: {} }, { main: 'host.js', scheduler: { dbs: [] } }, { main: 'host.js', scheduler: { dbs: 'x' } }, { main: 'host.js', scheduler: { dbs: ['a\nb'] } }, { main: 'host.js', scheduler: { tables: ['x'] } }])
+    assert.throws(() => v6.host.validManifest(bad, id), undefined, JSON.stringify(bad));
+  // v5 never had a page.
+  assert.throws(() => v5.host.validManifest({ ui: { page } }, { ...id, apiVersion: 5 }));
+  assert.deepEqual(v6.host.encode({ type: 'init' }, { apiVersions: [1, 2, 3, 4, 5, 6] }).features.slice(-3), ['ui.orchestration', 'ui.page', 'scheduler.data']);
+  // Requests: the data ones keep their fields and never a plugin's own `confirm`; the rest is v5's (v4's) as it was.
+  assert.deepEqual(v6.workspace.request('sched/draft/exec', { db: 'd', issue: 'i', id: 'x', confirm: true, reviewed: { body: 'b' } }), { db: 'd', issue: 'i', id: 'x', reviewed: { body: 'b' } });
+  assert.deepEqual(v6.workspace.request('sched/run', { id: 'w', input: { a: 1 }, wait: 5, trigger: 'x' }), { id: 'w', input: { a: 1 }, wait: 5 });
+  assert.equal(v6.workspace.request('sched/workflow/upsert', { workflow: {} }), null);
+  assert.equal(v6.workspace.request('sched/db/update', { id: 'd' }), null);
+  assert.equal(v5.workspace.request('sched/issue/find', { db: 'd' }), null, 'v5 reads no DB');
+  assert.deepEqual(v6.workspace.request('sched/list', {}), v5.workspace.request('sched/list', {}));
+  assert.deepEqual(v6.workspace.event({ type: 'sched/changed', db: 'd', issueId: 'i', events: [{ kind: 'done' }] }), { type: 'sched/changed', db: 'd', issueId: 'i' });
+  assert.deepEqual(v6.workspace.event({ type: 'sched/changed', workflowId: 'w' }), { type: 'sched/changed', commandId: 'w' });
+  // A page message from the plugin's process goes to the app's relay only when it declared a page.
+  const relayed = [];
+  const host = { item: { manifest: { ui: { page } } } };
+  v6.host.onMessage(host, { type: 'page', data: { a: 1 } }, { relayPage: (_, data) => relayed.push(data) });
+  v6.host.onMessage({ item: { manifest: {} } }, { type: 'page', data: { b: 1 } }, { relayPage: (_, data) => relayed.push(data) });
+  assert.deepEqual(relayed, [{ a: 1 }]);
 });
 
 test('remote scheduler requests retain their required fields while plugin v4 stays read-and-run only', () => {

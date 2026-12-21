@@ -262,3 +262,21 @@ test('an issue keeps the creating node even after a later run, and only an activ
   assert.equal(detail.chat.chat.chatId, 'original');
   assert.equal((await route('sched/issue/get', { db: db.id, id: (await create()).issue.id })).chat, null);
 });
+
+test('a plugin page (API v6) runs a draft only confirmed by MoonerADE, with what the dialog showed; its edits count as the person', async t => {
+  const { route, db, issue, get, mcp } = await setup(t);
+  const access = (confirmed = false) => ({ grants: { dbs: [db.name], workflows: [] }, confirmed });
+  const jira = (await route('sched/draft/save', { db: db.id, issue: issue.id, channel: 'jira-comment', body: '처리했습니다.', target: { args: { issue_key: 'OPS-1' } } }, 'scheduler')).draft;
+  // A plugin without the dialog (or with `confirm` of its own) is refused; so is one that did not say what it showed.
+  await assert.rejects(route('sched/draft/exec', { db: db.id, issue: issue.id, id: jira.id, confirm: true }, 'my-flow', access()), error => error.code === 'FORBIDDEN');
+  await assert.rejects(route('sched/draft/exec', { db: db.id, issue: issue.id, id: jira.id }, 'my-flow', access(true)), error => error.code === 'FORBIDDEN');
+  // Its edit is the person's (a page is their screen), so what it reviews afterwards must be the edited text.
+  await route('sched/draft/edit', { db: db.id, issue: issue.id, id: jira.id, body: '처리했습니다. 확인 부탁드립니다.' }, 'my-flow', access());
+  const { draft } = await route('sched/draft/get', { db: db.id, issue: issue.id, id: jira.id }, 'my-flow', access());
+  await assert.rejects(route('sched/draft/exec', { db: db.id, issue: issue.id, id: jira.id, reviewed: { body: '처리했습니다.', target: draft.target } }, 'my-flow', access(true)), error => error.code === 'CONFLICT');
+  assert.equal(mcp.calls.length, 0);
+  const done = await route('sched/draft/exec', { db: db.id, issue: issue.id, id: jira.id, reviewed: { body: '처리했습니다. 확인 부탁드립니다.', target: draft.target } }, 'my-flow', access(true));
+  assert.equal(done.sent.how, 'exec');
+  assert.deepEqual(mcp.calls.at(-1).args, { issue_key: 'OPS-1', comment: '처리했습니다. 확인 부탁드립니다.' });
+  assert.ok((await get()).history.some(item => item.kind === 'draft-edit'));
+});

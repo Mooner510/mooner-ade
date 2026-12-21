@@ -937,3 +937,43 @@ test('a screen-only plugin (API v5 ui.orchestration) runs no process, is offered
   fs.rmSync(path.join(folder, 'ui', 'stage.js'));
   assert.equal(manager.rescan().plugins[0].state, 'invalid');
 });
+
+test('a page plugin of API v6 is offered with its grants, relays its page messages, and runs a draft only after MoonerADE\'s dialog', async t => {
+  const server = [];
+  const { dir, manager, hosts, asked, terminals } = setup(t, { answers: [0, 0, 1, 0], toServer: message => { server.push(message); return true; } });
+  const folder = plugin(dir, 'flow', { id: 'flow', name: '내 일감', version: '0.1.0', apiVersion: 6, main: 'host.js', ui: { page: { entry: 'ui/page.js', name: '내 일감' } }, scheduler: { dbs: ['할 일'], workflows: ['초안 만들기'] } });
+  fs.mkdirSync(path.join(folder, 'ui'));
+  fs.writeFileSync(path.join(folder, 'ui', 'page.js'), '// page');
+  await manager.setEnabled(true);
+  const approved = await manager.approve('flow');
+  const detail = asked.at(-1).detail;
+  assert.match(detail, /스케줄러에 화면\(내 일감\)/);
+  assert.match(detail, /스케줄러 DB\(할 일\)/);
+  assert.match(detail, /스케줄러 워크플로\(초안 만들기\)/);
+  assert.doesNotMatch(detail, /프로젝트와 터미널을 열고/, 'no workspace grant it did not declare');
+  assert.deepEqual(approved.plugins[0].page, { name: '내 일감' });
+  assert.deepEqual(terminals.at(-1).pages, [{ id: 'flow', dir: folder, hash: approved.plugins[0].hash, entry: 'ui/page.js', name: '내 일감' }]);
+  assert.deepEqual(terminals.at(-1).grants, { flow: { dbs: ['할 일'], workflows: ['초안 만들기'], workspace: false } });
+  const { child } = hosts.at(-1);
+  child.emit('message', { type: 'ready' });
+  // Its process talks to its pages through the server, and hears what they send.
+  child.emit('message', { type: 'page', data: { records: 3 } });
+  assert.deepEqual(server.at(-1), { type: 'plugin/page', plugin: 'flow', data: { records: 3 } });
+  manager.fromServer({ type: 'plugin/page', plugin: 'flow', op: 'message', data: { pick: 'r1' } });
+  assert.deepEqual(child.sent.at(-1), { type: 'page', op: 'message', data: { pick: 'r1' } });
+  // A scheduler-only plugin has sessions (the server keeps them to the scheduler).
+  child.emit('message', { type: 'workspace', op: 'open', session: 's1' });
+  assert.equal(server.at(-1).op, 'open');
+  // A draft run: the dialog shows where it goes and what; 취소 sends nothing, 보내기 sends it marked confirmed.
+  const exec = id => child.emit('message', { type: 'workspace', op: 'api', session: 's1', id, action: 'sched/draft/exec', input: { db: 'd', issue: 'i', id: 'x', confirm: true, reviewed: { body: '처리했습니다.', target: { server: 'onestore', tool: 'jira_add_comment', args: { issue_key: 'OPS-1' } } } } });
+  const before = server.length;
+  exec(1);
+  await new Promise(resolve => setTimeout(resolve, 20));
+  assert.match(asked.at(-1).detail, /대상: onestore jira_add_comment\nissue_key: OPS-1\n\n처리했습니다\./);
+  assert.equal(server.length, before);
+  assert.deepEqual(child.sent.at(-1), { type: 'workspace', session: 's1', op: 'api-result', id: 1, ok: false, error: { code: 'CANCELLED', message: '사용자가 보내지 않았습니다.' } });
+  exec(2);
+  await new Promise(resolve => setTimeout(resolve, 20));
+  const sent = server.at(-1);
+  assert.deepEqual([sent.action, sent.confirmed, sent.input.confirm, sent.input.reviewed.body], ['sched/draft/exec', true, undefined, '처리했습니다.']);
+});

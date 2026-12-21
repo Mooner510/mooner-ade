@@ -69,6 +69,7 @@ import { needsCount, onOrchEvent, refreshOrchestration, tellOrchEvents, useOrche
 import { useNeeds } from './orchestration/topic-nav';
 import { orchNotice } from './orchestration/notify';
 import { readScreens } from './orchestration/stage-screens';
+import { pageEvent, readPages } from './scheduler/plugin-pages';
 import { goResult } from './orchestration/topic-nav';
 import { saveSettingsHere, settingsToSave, sharedSettings } from './remote-settings';
 import { deviceView, keepDeviceView, orchBack, orchHere, orchSettingsHere, orchSettingsOf, sameOrchSettings } from './orchestration/remote';
@@ -166,6 +167,9 @@ function useHub(enabled: boolean, onSettings: (changed: Partial<Settings>) => vo
       if (message.type === 'sched/changed') { onSchedChanged(message); return; }
       // …and the orchestration screens plugins offer (the stage): the view switch asks again.
       if (message.type === 'plugins/ui-changed') { readScreens(); return; }
+      // …and the pages plugins add to the scheduler (API v6): the list, and what the server relays to an open one.
+      if (message.type === 'plugins/pages-changed') { readPages(); return; }
+      if (message.type === 'plugin/page') { pageEvent(message); return; }
       // The PC's own update (a remote device draws its countdown and restart from this; the PC's window has its own bridge).
       if (message.type === 'app/update') { if (isRemote) setRemoteUpdate(message.state); return; }
       // A console tab's events on a remote device (the remote-access plugin sends them while a tab is open; the PC's window has its bridge).

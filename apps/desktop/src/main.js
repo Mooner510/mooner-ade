@@ -217,7 +217,7 @@ function startServer() {
     child.stderr.on('data', chunk => process.stderr.write(chunk));
     child.on('message', message => {
       if (server !== child) return;
-      if (message?.type === 'plugin/workspace') plugins?.fromServer(message);
+      if (message?.type === 'plugin/workspace' || message?.type === 'plugin/page') plugins?.fromServer(message);
       // A scheduler run that ended or waits for the person (docs/SCHEDULER.md): an OS notification; a click brings the window forward.
       else if (message?.type === 'notify' && typeof message.title === 'string') notifyFromServer(message);
       // Feedback submissions go out through the plugin that declared `feedback` (docs/PLUGINS.md); the answer goes back by id.

@@ -90,6 +90,7 @@ export type PluginInfo = {
   console?: boolean;
   // The view it adds to the orchestration screen (API v5 `ui.orchestration`), while it is approved and on.
   orchestration?: { name: string } | null;
+  page?: { name: string } | null;
   commands?: string[]; slash?: string[]; envPrefix?: string | null; env?: string[]; tools?: PluginTools | null;
   setup?: ManifestStep[]; update?: PluginUpdate | null;
   // The plugin's own patch notes (changelog.json in its package), newest first.

@@ -5,6 +5,7 @@ import { createPortal } from 'react-dom';
 import { closeAll, PopupMenu, type MenuEntry } from '../GitMenu';
 import { Icon, IconButton, type IconName } from '../Icon';
 import { SchedulerIcon } from './SchedulerIcon';
+import { usePluginPages } from './plugin-pages';
 import { quickRun } from './QuickRun';
 import { schedReport } from './RunControl';
 import { editWorkflow, newDb, newWorkflow } from './SchedulerView';
@@ -29,6 +30,8 @@ export function SchedulerList({ state, selected, compact, onSelect }: { state: S
   const query = compact ? '' : search.trim().toLowerCase();
   const matches = (item: { name: string }) => item.name.toLowerCase().includes(query);
   const found = state?.workflows.filter(matches) ?? [], dbs = state?.dbs.filter(matches) ?? [], waiting = needsOf(state), page = pageOf(selected);
+  // The pages plugins add (API v6 `ui.page`): the flows a person made for themselves, first.
+  const pages = usePluginPages().filter(matches);
   const folded = !compact && !query && !wfOpen, asking = found.reduce((sum, item) => sum + (state?.summary[item.id]?.asking ?? 0), 0);
   // Folded, the one that is open stays in view so the sidebar still says where the person is.
   const workflows = folded ? found.filter(item => page.kind === 'workflow' && page.id === item.id) : found;
@@ -58,7 +61,11 @@ export function SchedulerList({ state, selected, compact, onSelect }: { state: S
         const first = event.currentTarget.closest('ul')?.querySelector<HTMLButtonElement>('.sched-list-row:not(.sched-list-all)');
         if (event.key === 'Enter') first?.click(); else first?.focus();
       }} /></label></li>}
-    {query && !workflows.length && !dbs.length && <li className="sched-empty">검색 결과가 없습니다.</li>}
+    {query && !workflows.length && !dbs.length && !pages.length && <li className="sched-empty">검색 결과가 없습니다.</li>}
+    {pages.length > 0 && <li className="sched-list-group">{!compact && <small>화면</small>}</li>}
+    {pages.map(item => <li key={item.id}><button type="button" className="sched-list-row" aria-current={(page.kind === 'plugin' && page.id === item.id) || undefined} title={item.name} onClick={() => onSelect(`pl:${item.id}`)}>
+      <Icon name="plugin" size={15} />{!compact && <span className="sched-list-name">{item.name}</span>}
+    </button></li>)}
     {(!query || dbs.length > 0) && head('이슈 DB', newDb, '새 이슈 DB')}
     {dbs.map(db => <li key={db.id}><button type="button" className="sched-list-row" aria-current={(page.kind === 'db' && page.id === db.id) || undefined} title={`${db.name}\n이슈 ${db.count}개${db.mine ? `, 내 차례 ${db.mine}개` : ''}`} onClick={() => onSelect(`db:${db.id}`)}>
       <span className="sched-icon-dot"><SchedulerIcon kind="db" value={db.icon} size={15} />{db.failed > 0 && <i className="sched-unseen" aria-label={`실행 실패 ${db.failed}개`} />}</span>
