@@ -160,6 +160,9 @@ test('slash menu: handy ADE commands first, then recent ones, then the rest; a t
 test('placeholder by situation, with the user\'s keys and nothing extra when tips are off', async t => {
   const { composerPlaceholder, IDLE_LINES } = await load(t);
   const keys = name => `<${name}>`, base = { oneLine: false, busy: false, stash: false, foldIn: true, agent: 'claude', modSend: false, tips: true, turns: 0 };
+  const runner = { ...base, runnerName: '정렬 러너' };
+  assert.equal(composerPlaceholder(runner, keys), '정렬 러너에게 메시지 보내기');
+  for (const extra of [{ busy: true }, { stash: true }]) assert.equal(composerPlaceholder({ ...runner, ...extra }, keys), composerPlaceholder({ ...base, ...extra }, keys));
   assert.equal(composerPlaceholder(base, keys), '작업을 설명하거나 질문하세요, !명령으로 셸 실행');
   assert.equal(composerPlaceholder({ ...base, busy: true }, keys), 'Enter: 지금 끼워 넣기, Tab: 끝난 뒤 보내기, Esc: 중단');
   assert.equal(composerPlaceholder({ ...base, busy: true, modSend: true }, keys), 'Cmd/Ctrl+Enter: 지금 끼워 넣기, Tab: 끝난 뒤 보내기, Esc: 중단');
@@ -175,10 +178,10 @@ test('placeholder by situation, with the user\'s keys and nothing extra when tip
   // The orchestrator's conversation: what to say to it, never a shell command or a key.
   const orch = { ...base, orchestrator: true };
   // 7차 시안: one input for everything, sent to the right topic; on a topic's screen it names the topic; narrow, the short line.
-  assert.equal(composerPlaceholder(orch, keys), '새 일이든 추가 지시든 그냥 쓰세요. 알아서 맞는 작업으로 보내요');
-  assert.equal(composerPlaceholder({ ...orch, oneLine: true }, keys), '새 일이든 추가 지시든 그냥 쓰세요');
-  assert.equal(composerPlaceholder({ ...orch, topic: 'UI 재설계' }, keys), '「UI 재설계」 화면이에요. 새 일이든 이 얘기든 그냥 쓰세요');
-  assert.equal(composerPlaceholder({ ...orch, topic: 'UI 재설계', oneLine: true }, keys), '그냥 쓰면 알아서 맞는 곳으로 가요');
+  assert.equal(composerPlaceholder(orch, keys), '오케스트레이터에게 메시지 보내기');
+  assert.equal(composerPlaceholder({ ...orch, oneLine: true }, keys), '오케스트레이터에게 메시지 보내기');
+  assert.equal(composerPlaceholder({ ...orch, topic: 'UI 재설계' }, keys), '「UI 재설계」에 대해 오케스트레이터에게 메시지 보내기');
+  assert.equal(composerPlaceholder({ ...orch, topic: 'UI 재설계', oneLine: true }, keys), '오케스트레이터에게 메시지 보내기');
   assert.ok([1, 2, 3].map(turns => composerPlaceholder({ ...orch, turns }, keys)).every(line => !/[!{<]|셸/.test(line)));
   // While it works its one turn: where a new message goes, in the user's words (the same keys as any chat, Enter steers and Tab waits).
   assert.equal(composerPlaceholder({ ...orch, busy: true }, keys), 'Enter: 지금 턴에 반영, Tab: 턴이 끝나면 보냄, Esc: 중단');

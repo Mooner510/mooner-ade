@@ -391,12 +391,15 @@ dialog.orch-config { width: min(620px, 94vw); padding: 14px 0 0; }
 .orch-drawer-body { flex: 1; min-height: 0; display: flex; }
 .orch-drawer-wait { margin: auto; color: var(--muted); font-size: 12px; }
 .orch-drawer-body > .chat-pane { flex: 1; min-width: 0; border: 0; border-radius: 0; }
-/* Where the composer would be: why there is none, and the way to talk to the runner itself. */
+/* Keep the runner's input at the bottom even before the first message. */
+.orch-drawer-body .chat-bottom-space, .orch-drawer-body .chat-dock::before { display: none; }
+.orch-drawer-empty { margin: 0; padding: 12px; color: var(--muted); font-size: 13px; text-align: center; }
+.orch-drawer-body .chat-pane[data-empty] .chat-greeting { flex: 1; align-items: start; }
+.orch-drawer > .orch-pane-head > small { flex: 0 1 auto; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.orch-drawer-facts .orch-model-tag > span { padding: 2px 6px; border-radius: 5px; background: color-mix(in srgb, currentColor 9%, transparent); }
+.orch-drawer-facts .orch-model-tag { max-width: 100%; flex-wrap: wrap; white-space: normal; overflow-wrap: anywhere; }
 .orch-drawer-foot { flex: none; display: flex; align-items: center; gap: 8px; padding: 8px 10px 8px 14px; border-top: 1px solid var(--border); color: var(--muted); font-size: 12px; }
 .orch-drawer-foot > .icon { flex: none; }
-.orch-drawer-foot > span { flex: 1; min-width: 0; }
-.orch-drawer-foot > button { flex: none; display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 10px; }
-/* Read only: nothing to type into, no approval to answer here (those are the cards of "확인 필요"). */
 .chat-pane[data-embed=reader] .chat-dock { display: none; }
 
 /* ---- reports: what a task produced, as blocks (ReportViewer.tsx). The blocks are the chat's own (Markdown, media, ui, diff), so only the frame is styled here. ---- */

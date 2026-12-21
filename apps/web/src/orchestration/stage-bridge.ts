@@ -66,13 +66,14 @@ export function stageBoard(orch: Pick<Orchestrator, 'id' | 'title' | 'agent' | '
   const waitsOnUser = new Set((board.asks ?? []).filter(ask => ask.state === 'open' && ask.taskId).map(ask => ask.taskId!));
   for (const runner of runners) if (runner.state === 'need' && runner.task) waitsOnUser.add(runner.task.id); // its runner waits on the user
   const live = new Set(runners.map(runner => runner.id));
+  // Keep all eligible tasks. A global cut here can hide a pending decision behind newer results. The stage pages each column independently.
   const tasks = board.tasks
     .filter(task => task.status === 'active' || task.status === 'waiting' || ((task.status === 'done' || task.status === 'failed') && now - (task.closedAt ?? task.updatedAt) < DAY))
     .map(task => ({
       id: task.id, title: short(task.title, 60), steps: stepsOf(task), runner: task.runnerIds.find(id => live.has(id)) ?? null, at: task.closedAt ?? task.updatedAt,
       state: (task.status === 'done' || task.status === 'failed' ? task.status : waitsOnUser.has(task.id) ? 'need' : task.status) as StageTask['state']
     }))
-    .sort((a, b) => b.at - a.at).slice(0, 24);
+    .sort((a, b) => b.at - a.at);
   const log: StageLog[] = [
     ...board.reports.map(report => ({ at: report.createdAt, kind: 'result' as const, text: short(report.title, 80), who: report.by.kind === 'runner' ? short(report.by.title, 30) : short(orch.title, 30) })),
     ...board.decisions.map(item => ({ at: item.at, kind: 'decision' as const, text: short(item.text, 80), who: short(orch.title, 30) }))

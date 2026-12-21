@@ -104,10 +104,11 @@ export type ChatCtx = {
 };
 // `embed`: the pane is part of another screen instead of a tab (the orchestration mode, docs/ORCHESTRATOR.md). 'orchestrator': the user talks to the
 // orchestrator here, every turn in full; the tab's own tools (split, close, terminal) are not offered. 'reader': a runner's conversation, read in a
-// drawer of that screen: the whole of it, and nothing to type into (the user talks to a runner in a tab). 'issue': the conversation of an issue in the
+// drawer of that screen: the whole of it, and nothing to type into (a runner that ended or let go, or a user who may not send). 'runner': a runner's
+// conversation with its composer, in the drawer of that screen (`runnerName` names it in the placeholder). 'issue': the conversation of an issue in the
 // scheduler, with its composer (the person goes on talking to the AI that worked on the issue).
 // `dockTop`: what the embedding screen puts right above the composer (the orchestration mode's "확인 필요" cards).
-type Props = { leaf: Leaf; focused: boolean; zoomed: boolean; visible: boolean; ctx: ChatCtx; onFocus(id: string): void; onZoom(id: string): void; onSplit(id: string, direction: 'row' | 'column'): void; embed?: 'orchestrator' | 'reader' | 'issue'; dockTop?: ReactNode; orchDock?: OrchDock };
+type Props = { leaf: Leaf; focused: boolean; zoomed: boolean; visible: boolean; ctx: ChatCtx; onFocus(id: string): void; onZoom(id: string): void; onSplit(id: string, direction: 'row' | 'column'): void; embed?: 'orchestrator' | 'runner' | 'reader' | 'issue'; runnerName?: string; dockTop?: ReactNode; orchDock?: OrchDock };
 // `orchDock` (the orchestrator only, 7차 시안 입력 영역): its chips on the status line, the topic the screen shows (named in the placeholder), and what
 // the screen hears: each message sent (the receipt line) and the conversation's last message (the one line that opens the conversation).
 export type { OrchLast } from './chat-last';
@@ -1231,7 +1232,7 @@ function onlyTranscriptText(message: any) {
       !/^\s*(```+|~~~+)\s*(ade-ui|ade-media|ade-compare|ui)\b/m.test(block.text)));
 }
 
-export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom, onSplit, embed, dockTop, orchDock }: Props) {
+export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom, onSplit, embed, runnerName, dockTop, orchDock }: Props) {
   const id = leaf.id, cwd = leaf.cwd || ctx.root, agent = (leaf.agent ?? 'claude') as ChatAgent /* a retired chat (Cursor) is read only: its agent is only ever sent back to the server as stored */, retired = isRetiredAgent(leaf.agent), agentLabel = agent === 'claude' ? 'Claude Code' : agent === 'codex' ? 'Codex' : agent === 'grok' ? 'Grok Build' : 'Cursor (지원 종료)';
   type AgentModels = { models: Record<string, string>; catalog: CatalogModel[] };
   // A remote device starts from the lists it kept (transport.ts cachedCall); kept per chat, as the chat's account decides what the list holds.
@@ -1487,7 +1488,13 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
 
   // The pane handing focus to the input is not the user choosing it: the composer stays folded until they click, type or tab into it.
   const autoFocus = useRef(false);
-  useEffect(() => { if (focused && visible) { autoFocus.current = true; box.current?.focus({ preventScroll: true }); autoFocus.current = false; } }, [focused, visible]);
+  // A runner's field starts disabled while the drawer loads. Leave focus alone if the user has already moved to another input.
+  const focusReady = embed !== 'runner' || view.ready;
+  useEffect(() => {
+    if (!focused || !visible || !focusReady) return;
+    if (embed === 'runner' && (noKeyboard() || document.activeElement?.matches('input, textarea, [contenteditable=true]'))) return;
+    autoFocus.current = true; box.current?.focus({ preventScroll: true }); autoFocus.current = false;
+  }, [focused, visible, focusReady, embed]);
   // Grok's process takes several seconds to start. Warm it as soon as the pane is on screen, not only once it has focus.
   useEffect(() => { if (isAcpAgent(agent) && view.ready && visible) void ctxRef.current.call('chat/warm', { id }).catch(() => {}); }, [agent, id, view.ready, visible]);
   const [recovering, setRecovering] = useState(false);
@@ -1845,11 +1852,11 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
     return () => window.clearTimeout(timer);
   }, [id, busy, queue, queueSending]);
   useEffect(() => {
-    const on = (kind: 'send' | 'prefill') => (event: Event) => { const detail = (event as CustomEvent<{ chatId: string; text: string; replace?: boolean; form?: string; claimed?: boolean; sent?(ok: boolean): void }>).detail, { chatId, text: message, replace, form } = detail; if (chatId === id) { detail.claimed = true; fromUi.current(kind, message, replace, form, detail.sent); } };
+    const on = (kind: 'send' | 'prefill') => (event: Event) => { const detail = (event as CustomEvent<{ chatId: string; text: string; replace?: boolean; form?: string; claimed?: boolean; sent?(ok: boolean): void }>).detail, { chatId, text: message, replace, form } = detail; if (chatId === id && !detail.claimed && embed !== 'reader' && (visibleRef.current || embed === 'orchestrator')) { detail.claimed = true; fromUi.current(kind, message, replace, form, detail.sent); } };
     const send = on('send'), prefill = on('prefill');
     window.addEventListener('ade:ui-send', send); window.addEventListener('ade:ui-prefill', prefill);
     return () => { window.removeEventListener('ade:ui-send', send); window.removeEventListener('ade:ui-prefill', prefill); };
-  }, [id]);
+  }, [id, embed]);
   const uiBlocks = useChatUi({ projectId: ctx.projectId, chatId: id }, ctx.settings);
 
   const available = useMemo(() => {
@@ -2552,7 +2559,8 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
     {resumeOpen && <ResumeModal agent={agent} exclude={id} call={ctx.call} isOpen={ctx.isOpen} onClose={() => setResumeOpen(false)} onPick={choice => void pickResume(choice)} />}
     {modelsOpen && <ModelsModal projectId={ctx.projectId} current={modelValue(selectedModel, aliases)} call={ctx.call} agent={agent} id={id} fallback={catalog} aliases={aliases} settings={ctx.settings} onSettingsChange={ctx.onSettingsChange} onClose={() => setModelsOpen(false)} onPick={value => { setModelsOpen(false); void chooseModel(value).catch(ctx.fail); }} />}
     <div className="chat-start-slot chat-greeting" inert={!startScreen} aria-hidden={!startScreen}>
-      <div><div className="chat-empty"><h2><span className="chat-empty-mark"><Icon name={agent} size={32} /></span><span className="chat-empty-text">{greeting.split(/(?<=[.?!])\s+/).map(line => <span key={line}>{line}</span>)}</span></h2>{embed === 'orchestrator' && <p className="chat-empty-hint">하고 싶은 일을 적어 주세요. 작업으로 나눠 러너에게 맡기고, 진행은 보드에 보여 드립니다.<br />예: "결제 모듈의 실패 테스트를 고쳐 줘"</p>}</div></div>
+      {runnerName !== undefined ? <div><p className="orch-drawer-empty">아직 메시지가 없습니다.</p></div> :
+      <div><div className="chat-empty"><h2><span className="chat-empty-mark"><Icon name={agent} size={32} /></span><span className="chat-empty-text">{greeting.split(/(?<=[.?!])\s+/).map(line => <span key={line}>{line}</span>)}</span></h2>{embed === 'orchestrator' && <p className="chat-empty-hint">하고 싶은 일을 적어 주세요. 작업으로 나눠 러너에게 맡기고, 진행은 보드에 보여 드립니다.<br />예: "결제 모듈의 실패 테스트를 고쳐 줘"</p>}</div></div>}
     </div>
     <div className="chat-dock">
       {away && <button type="button" className="chat-jump" aria-label="맨 아래로 이동" title={`맨 아래로 (${keyName('threadBottom')})`} onClick={() => { jumpToEnd(); setPicked('keyturn'); }}><Icon name="arrowDown" size={16} /></button>}
@@ -2561,7 +2569,7 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
       {view.approvals.map((approval, index) => <ApprovalCard key={approval.requestId} handoff={state.planHandoff ? handoffLabel(state.planHandoff) : undefined} keys={index === 0 && focused ? cardBinding : undefined} order={view.approvals.length > 1 ? `${index + 1}/${view.approvals.length}` : undefined} approval={approval} modes={modes} settings={ctx.settings} claude={agent === 'claude'} autoMode={modes.includes('auto') && state.permissionMode !== 'auto' ? agent === 'claude' ? 'now' : agent === 'codex' ? 'nextTurn' : undefined : undefined} trust={agent === 'codex' ? undefined : entry => ctx.onSettingsChange({ ...ctx.settings, mcpTrust: { ...ctx.settings.mcpTrust, [agent]: addTrust(ctx.settings.mcpTrust[agent] ?? [], entry) } })} asker={agentsValue.agents.get(askingAgents.get(approval.requestId) ?? '')} askerColor={agentColors.get(askingAgents.get(approval.requestId) ?? '')} onAnswer={(allow, always, answers, extra) => answer(approval, allow, always, answers, extra)} onInterrupt={() => interrupt()} />)}
       {!view.approvals.length && asyncQuestions.length > 0 && <QuestionCard key={asyncQuestions[0].id} questions={asyncQuestions} submitting={sendingQuestion} onAnswer={answerAsyncQuestion} />}
       {agent === 'claude' && view.approvals.length === 0 && view.blocked && <BlockedCard items={Object.values(view.blocked).filter(item => !dismissedBlocked.has(item.toolUseId))} onAllow={allowBlocked} onDismiss={ids => setDismissedBlocked(current => new Set([...current, ...ids]))} />}
-      {queue.length > 0 && <div className="chat-queue"><div role="status">{sendQueueLabel(queue, embed === 'orchestrator')}</div>
+      {queue.length > 0 && <div className="chat-queue"><div role="status">{embed === 'runner' ? `전송 대기 ${queue.length}건, 창을 닫으면 대기가 취소됩니다` : sendQueueLabel(queue, embed === 'orchestrator')}</div>
         <ol>{queue.map((item, index) => editOpen && editingQueue!.item === item
           ? <li key={index} className="editing"><textarea autoFocus rows={2} aria-label="대기 메시지 수정" value={editingQueue!.text} onChange={event => setEditingQueue({ item, text: event.target.value })}
             onKeyDown={event => {
@@ -2603,7 +2611,7 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
         <div className="chat-input-row">
         <div className={`chat-input-field${commandHead ? ' has-command' : ''}`}>
         {commandHead && <div className="chat-input-mirror" aria-hidden ref={inputMirror}><span className="chat-input-command">{commandHead}</span>{`${text.slice(commandHead.length)} `}</div>}
-        <textarea ref={box} rows={1} value={shownDraft(text)} onScroll={event => { if (inputMirror.current) inputMirror.current.scrollTop = event.currentTarget.scrollTop; }} placeholder={composerPlaceholder({ oneLine, busy, stash: Boolean(stash || stashImages.length), foldIn, agent, modSend: ctx.settings.chatSendKey === 'mod-enter', tips: ctx.settings.tips && !isRemote && embed !== 'issue', turns: turns.length, noKeyboard: noKeyboard(), orchestrator: embed === 'orchestrator', topic: orchDock?.topic }, keyName)} aria-label="메시지 입력" disabled={!view.ready && !openError}
+        <textarea ref={box} rows={1} value={shownDraft(text)} onScroll={event => { if (inputMirror.current) inputMirror.current.scrollTop = event.currentTarget.scrollTop; }} placeholder={composerPlaceholder({ runnerName, oneLine, busy, stash: Boolean(stash || stashImages.length), foldIn, agent, modSend: ctx.settings.chatSendKey === 'mod-enter', tips: ctx.settings.tips && !isRemote && embed !== 'issue', turns: turns.length, noKeyboard: noKeyboard(), orchestrator: embed === 'orchestrator', topic: orchDock?.topic }, keyName)} aria-label="메시지 입력" disabled={!view.ready && !openError}
           onFocus={() => { if (!autoFocus.current) setCompact(false); }} onBlur={compactLater} onPointerDown={() => setCompact(false)}
           onChange={event => { ctx.keepChatAfterMerge?.(id); const next = shellBang(text) + event.target.value; if (!stash && text.trim().length >= 20 && !event.target.value.trim()) setPicked('keystash'); setText(next); setCaret(event.target.selectionStart + shellBang(next).length); }} onSelect={event => setCaret(event.currentTarget.selectionStart + shellBang(text).length)}
           onPaste={event => { const files = clipboardFiles(event.clipboardData); if (files.some(file => file.type.startsWith('image/'))) { event.preventDefault(); void attach(files); } pasteRefs.onPaste(event); }}

@@ -1,6 +1,6 @@
 // The board of the orchestration mode (docs/ORCHESTRATOR.md): every piece of work as a topic card, a task in full beside them (opened from its topic),
 // the conversation stream over the board (the last exchange, kept until seen, then 5s and a 3s fade), the status bar, a runner's conversation read in a
-// drawer, and taking a runner out into a tab of its project ("ADE 모드에서 직접 말하기").
+// drawer, and taking a runner out into a tab of its project ("ADE 모드에서 열기").
 // The shared session has no built-in plugins, so no agent can call task_upsert in it: the tasks and the runners are written into the
 // orchestrator's ledger (and a runner's conversation into its chat's events) and the session's server is restarted to read them.
 // The runners work in a project of the driver's own (a folder made in the session): the session's sample project is other people's, and full.
@@ -180,8 +180,8 @@ try {
   // ---- a runner's conversation ----
   await openTask('로그인 버튼 정렬', '로그인 버튼 정렬'); await waitFor(`document.querySelector('.orch-panel .orch-runner-row')`, 4000);
   await clickIn('.orch-panel .orch-runner-row', RUNNER);
-  check('R1 the runner row of a task\'s detail opens it in a drawer over the screen', await waitFor(`document.querySelector('.orch:not([hidden]) .orch-drawer .chat-pane[data-embed=reader]')`, 8000));
-  check('R2 its conversation is there in full, with nothing to type into', await waitFor(`document.querySelector('.orch-drawer .chat-pane')?.textContent.includes(${JSON.stringify(SAID)})`, 10000) && await c.ev(`return [document.querySelector('.orch-drawer .orch-pane-head strong')?.textContent, getComputedStyle(document.querySelector('.orch-drawer .chat-dock')).display, !!document.querySelector('.orch-drawer .chat-digest')]`), [RUNNER, 'none', false]);
+  check('R1 the runner row of a task\'s detail opens it in a drawer over the screen', await waitFor(`document.querySelector('.orch:not([hidden]) .orch-drawer .chat-pane[data-embed=runner]')`, 8000));
+  check('R2 its conversation is there in full, with its own composer', await waitFor(`document.querySelector('.orch-drawer .chat-pane')?.textContent.includes(${JSON.stringify(SAID)})`, 10000) && await c.ev(`return [document.querySelector('.orch-drawer .orch-pane-head strong')?.textContent, document.querySelector('.orch-drawer textarea:enabled')?.placeholder, !!document.querySelector('.orch-drawer .chat-digest')]`), [RUNNER, RUNNER + '에게 메시지 보내기', false]);
   // The composer under the drawer stays usable: what is at its centre is the composer, not the drawer or its backdrop (a click there used to close the drawer).
   check('R2b the orchestrator\'s composer is not covered by the drawer or its backdrop', await c.ev(`const dock = document.querySelector('.orch:not([hidden]) .orch-chat:not([hidden]) .chat-dock'); if (!dock) return 'no dock'; const r = dock.getBoundingClientRect(); const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height - 12); return !!hit && dock.contains(hit);`));
   check('R2c the drawer and its backdrop stop above the composer', await c.ev(`const dock = document.querySelector('.orch:not([hidden]) .orch-chat:not([hidden]) .chat-dock').getBoundingClientRect(), drawer = document.querySelector('.orch-drawer').getBoundingClientRect(), back = document.querySelector('.orch-drawer-backdrop').getBoundingClientRect(); return drawer.bottom <= dock.top + 1 && back.bottom <= dock.top + 1 ? true : [drawer.bottom, back.bottom, dock.top, dock.height, getComputedStyle(document.querySelector('.orch-body')).getPropertyValue('--orch-dock-h'), document.querySelector('.orch-body').getBoundingClientRect().bottom].join(' ');`));
@@ -199,6 +199,9 @@ try {
   await c.clickSel('.orch:not([hidden]) .orch-chip-talk');
   check('R2e folding and reopening the conversation keeps the draft and the runner', await c.ev(`return [document.querySelector(${JSON.stringify(`${openedChat} textarea`)})?.value, !!document.querySelector('.orch-drawer')]`), [draft, true]);
   await c.clickSel('.orch-history-x');
+  const direct = '로그인 버튼 간격도 확인해 줘';
+  await c.clickSel('.orch-drawer textarea'); await c.type(direct); await sleep(400); await c.clickSel('.orch-drawer .chat-send');
+  check('R2f a direct message stays in the runner chat and preserves the orchestrator draft', await waitFor(`document.querySelector('.orch-drawer .chat-thread')?.textContent.includes(${JSON.stringify(direct)})`) && await c.ev(`return document.querySelector('.orch:not([hidden]) .orch-chat:not([hidden]) textarea')?.value`), draft);
   await c.shot('orchestration-board-runner');
   await c.key('Escape', 'Escape');
   check('R3 Esc closes it', await waitFor(`!document.querySelector('.orch-drawer')`, 3000));
@@ -219,7 +222,7 @@ try {
   await openTask('로그인 버튼 정렬', '로그인 버튼 정렬');
   await waitFor(`document.querySelector('.orch-panel .orch-runner-row')`, 4000);
   await clickIn('.orch-panel .orch-runner-row', RUNNER); await waitFor(`document.querySelector('.orch:not([hidden]) .orch-drawer .chat-pane')`, 8000);
-  await clickIn('.orch-drawer button', 'ADE 모드에서 직접 말하기'); tabOpened = true;
+  await c.clickSel('.orch-drawer button[aria-label="ADE 모드에서 열기"]'); tabOpened = true;
   check('R6 taken out: the ADE screen, the runner\'s project, its chat in a tab', await waitFor(`document.querySelector('.mode-switch [role=tab]')?.getAttribute('aria-selected') === 'true' && [...document.querySelectorAll('.folder-tab.active')].some(e => e.textContent.includes(${JSON.stringify(RUNNER)})) && [...document.querySelectorAll('.chat-pane:not([data-embed])')].some(e => e.getClientRects().length && e.textContent.includes(${JSON.stringify(SAID)}))`, 12000));
   if (!results.at(-1)) console.log('R6 state', JSON.stringify(await c.ev(`return [!!document.querySelector('.orch-drawer'), [...document.querySelectorAll('[role=alert],[role=status],.toast')].map(e => e.textContent.slice(0, 160)), document.querySelector('.mode-switch [role=tab][aria-selected=true]')?.textContent, [...document.querySelectorAll('.folder-tab')].map(e => e.className + ':' + e.textContent.slice(0, 30)), [...document.querySelectorAll('.chat-pane:not([data-embed])')].map(e => e.getClientRects().length + ':' + e.textContent.slice(0, 60))]`)));
   await c.shot('orchestration-board-ade');
