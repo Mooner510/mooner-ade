@@ -7,7 +7,7 @@ import { Modal } from './views';
 import { copyText } from './toast';
 import { CodeBlock } from './Markdown';
 import type { Item } from './chat-model';
-import { defaultCommitMessage, setupWords, worktreeBadge, worktreeHelpPrompt, worktreeOf, type WorktreeInfo, type WorktreeMark } from './chat-worktree.ts';
+import { defaultCommitMessage, portRange, setupWords, worktreeBadge, worktreeHelpPrompt, worktreeOf, type WorktreeInfo, type WorktreeMark } from './chat-worktree.ts';
 import './chat-worktree.css';
 
 type Call = <T = any>(action: string, input?: object) => Promise<T>;
@@ -212,6 +212,7 @@ function WorktreePanel({ info, view, title, busy, working, actionError, ready, r
     <dt>경로</dt><dd className="wt-path"><code title={info.path}>{info.path}</code><button type="button" className="wt-icon" aria-label="경로 복사" title="경로 복사" onClick={() => copyText(info.path)}><Icon name="copy" size={13} /></button></dd>
     <dt>원본</dt><dd className="wt-path"><code title={info.origin}>{info.origin}</code>{status?.originBranch && <span className="wt-tag">{status.originBranch}</span>}</dd>
     <dt>상태</dt><dd>{status?.exists === false ? '폴더가 없습니다' : badge.title.split('\n')[1]}</dd>
+    {info.ports && <><dt>포트</dt><dd><code>{portRange(info.ports)}</code><span className="wt-hint">ADE_PORT</span></dd></>}
     {info.setup && <><dt>준비 명령</dt><dd data-tone={setupWords(info.setup).failed ? 'warn' : undefined}>{setupWords(info.setup).text}{info.setup.error && <span className="wt-hint">{info.setup.error}</span>}</dd></>}
     {view === 'panel' && <><dt>새 채팅</dt><dd><WorktreeDefaultChoice call={call} /></dd></>}
   </dl>;

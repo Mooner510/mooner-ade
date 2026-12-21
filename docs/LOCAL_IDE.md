@@ -172,7 +172,7 @@ Codex는 다른 터미널과 기록이 섞이지 않도록 이 실행에만 `--n
 
 공유 경로가 기본입니다. 멀티 저장소 프로젝트에서 저장소별로 worktree를 명시적으로 켤 때만 생성합니다. 원본 통합은 fast-forward만 지원하고, dirty 상태의 제거와 대상 경로의 변경을 거절합니다. 통합 전에 터미널에서 변경을 커밋하세요. 브랜치는 자동 삭제하지 않습니다.
 
-채팅 worktree([채팅 기능 §20](../CHAT_MODE_FEATURES.md#20-작업-폴더-워크트리-추가-폴더))는 프로젝트마다 새 채팅의 기본값(항상, 매번 고름, 쓰지 않음)을 이 PC의 프로젝트 데이터 폴더 `worktree-settings.json`에 둡니다. 저장소 맨 위의 `.worktreeinclude`(`.gitignore` 형식)에 맞고 git이 무시하는 파일은 worktree를 만들 때 원본에서 복사합니다. 링크는 따라가지 않고 저장소 밖 경로는 거절하며, 파일 2,000개와 200 MiB를 넘는 것은 건너뜁니다. 원본의 `.ade/worktree.json`의 `setup` 명령은 내용의 해시가 처음이거나 바뀌었을 때 채팅 카드로 승인을 받은 뒤 새 worktree에서 실행합니다(10분, 출력 8 MiB 상한, 승인 기록은 같은 `worktree-settings.json`). 첫 메시지는 준비가 끝난 뒤에 에이전트에게 갑니다. `archive` 필드는 검사만 하고 실행하지 않으며, 오케스트레이션 러너에는 준비 명령을 붙이지 않습니다.
+채팅 worktree([채팅 기능 §20](../CHAT_MODE_FEATURES.md#20-작업-폴더-워크트리-추가-폴더))는 프로젝트마다 새 채팅의 기본값(항상, 매번 고름, 쓰지 않음)을 이 PC의 프로젝트 데이터 폴더 `worktree-settings.json`에 둡니다. 저장소 맨 위의 `.worktreeinclude`(`.gitignore` 형식)에 맞고 git이 무시하는 파일은 worktree를 만들 때 원본에서 복사합니다. 링크는 따라가지 않고 저장소 밖 경로는 거절하며, 파일 2,000개와 200 MiB를 넘는 것은 건너뜁니다. 원본의 `.ade/worktree.json`의 `setup` 명령은 내용의 해시가 처음이거나 바뀌었을 때 채팅 카드로 승인을 받은 뒤 새 worktree에서 실행합니다(10분, 출력 8 MiB 상한, 승인 기록은 같은 `worktree-settings.json`). 첫 메시지는 준비가 끝난 뒤에 에이전트에게 갑니다. `archive` 필드는 검사만 하고 실행하지 않으며, 오케스트레이션 러너에는 준비 명령을 붙이지 않습니다. 채팅 worktree마다 21000~29999 가운데 연속한 포트 10개를 배정하고(앱 전체 기록 `worktree-ports.json`, 해제하면 반납), 그 worktree의 에이전트, 준비 명령, 터미널에 `ADE_PORT`와 `ADE_PORT_COUNT`로 넘깁니다. ADE가 포트를 열지는 않습니다.
 
 로컬 서버가 실행한 Git은 저장소의 fsmonitor와 hooks를 끕니다. 터미널에서 직접 실행하는 Git과 에이전트 CLI의 Git은 사용자의 환경을 따릅니다. 프로젝트 루트 경로 검사는 터미널과 에이전트를 격리하지 않습니다. [보안 제한](SECURITY_REVIEW.md)을 참고하세요.
 

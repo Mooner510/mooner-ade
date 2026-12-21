@@ -240,3 +240,68 @@ test('stopping while the setup asks skips it, and the message still goes to the 
   assert.equal((await chat.refreshWorktree()).setup.status, 'skipped');
   assert.ok(chat.state().sessionId);
 });
+
+// ---- ports ----
+import { createPortRegistry, portFree, worktreePorts } from '../apps/local-server/src/worktree-ports.js';
+import { detectWorktree, ensureWorktreePorts, removeWorktree, worktreePortEnv, worktreeRoot } from '../apps/local-server/src/chat-worktree.js';
+
+test('port blocks: consecutive blocks, none twice, a busy first port skipped, given back on release, a vanished folder reclaimed', async t => {
+  const { root } = await repo(t);
+  const busy = new Set([47020]), gone = new Set();
+  const registry = createPortRegistry({ file: path.join(root, 'ports.json'), start: 47000, end: 47039, size: 10, isFree: async port => !busy.has(port), exists: async folder => !gone.has(folder) });
+  const a = path.join(root, 'a'), b = path.join(root, 'b'), c = path.join(root, 'c'), d = path.join(root, 'd');
+  assert.deepEqual(await registry.allocate(a), { port: 47000, count: 10 });
+  assert.deepEqual(await registry.allocate(a), { port: 47000, count: 10 }, 'the same owner keeps its block');
+  const [second, third] = await Promise.all([registry.allocate(b), registry.allocate(c)]);
+  assert.deepEqual([second.port, third.port], [47010, 47030], 'concurrent asks get different blocks; the busy 47020 is skipped');
+  assert.equal(await registry.allocate(d), null, 'the range is full');
+  assert.equal(await registry.release(b), true);
+  assert.deepEqual(await registry.allocate(d), { port: 47010, count: 10 });
+  gone.add(path.resolve(c));
+  busy.delete(47020);
+  assert.deepEqual(await registry.allocate(path.join(root, 'e')), { port: 47020, count: 10 });
+  assert.deepEqual(await registry.allocate(path.join(root, 'f')), { port: 47030, count: 10 }, 'the vanished folder\'s block came back');
+  assert.equal(await createPortRegistry().allocate(a), null, 'not set up: nothing is handed out');
+  // Handed out through a linked path (a data folder under a link), given back by the real one git reports after the folder is gone.
+  const linked = createPortRegistry({ file: path.join(root, 'linked.json'), start: 47200, end: 47219, size: 10, isFree: async () => true });
+  await mkdir(path.join(root, 'real', 'wt'), { recursive: true }); await symlink(path.join(root, 'real'), path.join(root, 'alias'));
+  assert.equal((await linked.allocate(path.join(root, 'alias', 'wt'))).port, 47200);
+  await rm(path.join(root, 'real', 'wt'), { recursive: true });
+  assert.equal(await linked.release(path.join(root, 'real', 'wt')), true);
+  assert.equal(typeof await portFree(0), 'boolean');
+});
+
+test('a chat worktree gets its block in the sidecar, keeps it, passes it to its agent and terminals, and gives it back when removed', { timeout: 60_000 }, async t => {
+  const { root, origin, data } = await repo(t);
+  worktreePorts.configure({ file: path.join(root, 'app-ports.json'), start: 47100, end: 47199, size: 10, isFree: async () => true });
+  const made = await createChatWorktree({ directory: data, id: 'pt000001', cwd: origin });
+  assert.deepEqual(made.ports, { port: 47100, count: 10 });
+  assert.deepEqual((await detectWorktree(made.path)).ports, made.ports);
+  assert.deepEqual(await worktreePortEnv(path.join(made.path, 'sub'), worktreeRoot(data)), { ADE_PORT: '47100', ADE_PORT_COUNT: '10' });
+  assert.deepEqual(await worktreePortEnv(origin, worktreeRoot(data)), {}, 'the project itself has no block');
+  const other = await createChatWorktree({ directory: data, id: 'pt000002', cwd: origin });
+  assert.equal(other.ports.port, 47110);
+  await removeWorktree({ ...made, origin }, { deleteBranch: true });
+  const third = await createChatWorktree({ directory: data, id: 'pt000003', cwd: origin });
+  assert.equal(third.ports.port, 47100, 'released with the worktree');
+
+  // A worktree made before ports existed gets one the first time it is used.
+  const sidecar = `${other.path}.ade.json`, saved = JSON.parse(await readFile(sidecar, 'utf8'));
+  delete saved.ports; await writeFile(sidecar, JSON.stringify(saved));
+  await worktreePorts.release(other.path);
+  assert.deepEqual(await ensureWorktreePorts(other.path), { port: 47110, count: 10 });
+  assert.equal(JSON.parse(await readFile(sidecar, 'utf8')).ports.port, 47110);
+
+  // The agent of a chat started in a worktree, and the setup command, see them.
+  await mkdir(path.join(origin, '.ade'));
+  await writeFile(path.join(origin, '.ade', 'worktree.json'), JSON.stringify({ setup: 'printf "%s:%s" "$ADE_PORT" "$ADE_PORT_COUNT" > ports.txt' }));
+  await approveSetup(data, setupHash(['printf "%s:%s" "$ADE_PORT" "$ADE_PORT_COUNT" > ports.txt']));
+  const { chat } = await setupChat(t, origin, data, 'pt000004-aaaa-bbbb-cccc-dddddddddd04');
+  await chat.send('whereami'); await until(() => chat.state().status === 'idle');
+  const info = await chat.refreshWorktree();
+  assert.equal(info.ports.port, 47120);
+  assert.equal(await readFile(path.join(info.path, 'ports.txt'), 'utf8'), '47120:10');
+  const { fromReplay } = await import('../apps/web/src/chat-model.ts');
+  const said = JSON.stringify(fromReplay(chat.replay()).items.filter(item => item.kind === 'assistant').at(-1));
+  assert.match(said, /port=47120:10/);
+});

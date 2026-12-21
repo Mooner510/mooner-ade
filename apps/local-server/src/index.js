@@ -96,7 +96,8 @@ import { formatMessage as busMessage } from '../../desktop/builtin-plugins/agent
 import { finishLine, sharedGitState } from './orchestrator.js';
 import { headOf as taskHead, taskMark } from './orchestration/changes.js';
 import { builtinWorkspaceRequest, chatWorktreeRoute, peerWorktree, tidyChatWorktree } from './chat-worktree-routes.js';
-import { isRepository } from './chat-worktree.js';
+import { isRepository, worktreePortEnv, worktreeRoot } from './chat-worktree.js';
+import { worktreePorts } from './worktree-ports.js';
 import { worktreeDefault } from './worktree-setup.js';
 import { pluginPrompt, withPluginCommands } from './slash-commands.js';
 import { createChatTextStore } from './chat-text.js';
@@ -129,6 +130,8 @@ import { deviceUUID, feedbackIdentity } from './feedback-identity.js';
 
 const dataRoot = process.env.ADE_DATA_DIR || path.join(process.platform === 'win32' ? process.env.LOCALAPPDATA || os.homedir() : path.join(os.homedir(), 'Library', 'Application Support'), 'mooner-ade');
 const chatText = createChatTextStore(dataRoot);
+// Chat worktrees' ports (worktree-ports.js): one registry for every project of this data folder.
+worktreePorts.configure({ file: path.join(dataRoot, 'worktree-ports.json') });
 const pruneChatText = () => chatText.prune().catch(error => console.warn(`채팅 임시 파일 정리 실패: ${error.message}`));
 const chatTextTimer = setInterval(pruneChatText, 60_000).unref();
 void pruneChatText();
@@ -2214,7 +2217,9 @@ async function route(action, input, project, plugin = null) {
         }
         // xterm handles ConEmu's OSC 9;4 progress; an inherited Windows Terminal identity suppresses Claude's reports.
         // node-pty sets TERM only off Windows; without it (and WT_SESSION) CLIs fall back to ASCII glyphs, e.g. Claude's `>` prompt instead of `❯`.
-        const native = await runtime.terminal.open({ shell, cwd, args: sessionShell.args, env: { ConEmuANSI: 'ON', WT_SESSION: '', TERM: 'xterm-256color', COLORTERM: 'truecolor', TERM_PROGRAM: 'MoonerADE', ...pluginEnv(), ADE_PANE_ID: id, ADE_PROJECT_ID: project.id, // which pane and project a CLI agent runs in: a plugin's notice names them so its click opens this pane
+        // A terminal opened in one of the project's chat worktrees gets that worktree's ports (chat-worktree.js worktreePortEnv), like its agent.
+        const ports = await worktreePortEnv(cwd, worktreeRoot(project.directory)).catch(() => ({}));
+        const native = await runtime.terminal.open({ shell, cwd, args: sessionShell.args, env: { ConEmuANSI: 'ON', ...ports, WT_SESSION: '', TERM: 'xterm-256color', COLORTERM: 'truecolor', TERM_PROGRAM: 'MoonerADE', ...pluginEnv(), ADE_PANE_ID: id, ADE_PROJECT_ID: project.id, // which pane and project a CLI agent runs in: a plugin's notice names them so its click opens this pane
            ...(typeof input.configDir === 'string' && path.isAbsolute(input.configDir) && input.configDir.length <= 1024 && !input.configDir.includes('\0') && { [input.agent === 'codex' ? 'CODEX_HOME' : input.agent === 'grok' ? 'GROK_HOME' : 'CLAUDE_CONFIG_DIR']: input.configDir }), ...accountEnv, ...sessionShell.env }, meta: { projectId: project.id, id, cwd, startedAt: Date.now() } });
         registerTerminal(project, id, native, cwd);
         if (claudeTerminalHold) { native.onExit(holdClaudeHome(claudeTerminalHold.home, claudeTerminalHold.source)); claudeTerminalHold.reserved(); }

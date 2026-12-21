@@ -11,7 +11,10 @@ export type WorktreeInfo = {
   path: string; cwd: string; branch: string; origin: string; originCwd?: string; base?: string; baseBranch?: string; createdAt?: number | null;
   chatId?: string; kind: 'ade' | 'claude' | 'other'; inside: boolean; managed: boolean; status: WorktreeStatus | null;
   setup?: WorktreeSetupResult; // how the repository's setup command went when the worktree was made (.ade/worktree.json)
+  ports?: { port: number; count: number }; // its block of TCP ports (ADE_PORT, ADE_PORT_COUNT), server worktree-ports.js
 };
+// "21000-21009": the worktree's ports as the panel shows them.
+export const portRange = (ports?: WorktreeInfo['ports']) => ports && ports.count > 0 ? ports.count === 1 ? String(ports.port) : `${ports.port}-${ports.port + ports.count - 1}` : '';
 export type WorktreeSetupResult = { status: string; exitCode?: number; error?: string; at?: number };
 // The setup's result in a few words, for the panel; '' when it went fine. `failed` marks the ones the badge shows.
 export function setupWords(setup?: WorktreeSetupResult) {

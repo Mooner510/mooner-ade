@@ -40,7 +40,7 @@ import { evaluateLimit, limitOptions, limitView, normalizeLimit, POLL_MS } from 
 import { interactiveHint, pendingShellRuns, runShell, SHELL_MAX_COMMAND, SHELL_TIMEOUT_MS, shellContext, wantsTerminal } from './chat-shell.js';
 import { createTurnSnapshots, isTurnShell, turnFileActivity } from './chat-snapshots.js';
 import { noteBusy, soloTurn } from './usage-turns.js';
-import { createChatWorktree, detectWorktree, moveClaudeSession, moveNote, readOwnWorktree, samePath, updateSidecar, worktreeStatus, writeOwnWorktree } from './chat-worktree.js';
+import { createChatWorktree, detectWorktree, moveClaudeSession, moveNote, readOwnWorktree, samePath, updateSidecar, worktreePortEnv, worktreeRoot, worktreeStatus, writeOwnWorktree } from './chat-worktree.js';
 import { approveSetup, readSetupConfig, SETUP_FILE, SETUP_LIMITS, setupApproval } from './worktree-setup.js';
 // The mooner server's handoff_wait tool, whatever the MCP server is named in the chat (chat-model.ts isHandoffWait).
 const HANDOFF_WAIT = /^(?:mcp__)?[^\s]+__handoff_wait$/;
@@ -748,7 +748,9 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
     const runId = randomUUID(), controller = new AbortController(), where = folder || state.cwd || cwd;
     const picked = typeof shell === 'function' ? shell() : shell ?? { id: 'sh', label: 'sh', path: process.platform === 'win32' ? 'powershell.exe' : '/bin/sh' };
     const accountEnv = meta.configDir ? { [agent === 'codex' ? 'CODEX_HOME' : agent === 'grok' ? 'GROK_HOME' : 'CLAUDE_CONFIG_DIR']: meta.configDir } : {};
-    const launchEnv = withUtf8Ctype({ ...process.env, ...(typeof shellEnv === 'function' ? shellEnv() : shellEnv ?? {}), ...accountEnv, ...extraEnv });
+    // A `!` command in the chat's worktree sees its ports too (as its agent and terminals do).
+    const ports = state.worktreeInfo?.inside && state.worktreeInfo.ports ? { ADE_PORT: String(state.worktreeInfo.ports.port), ADE_PORT_COUNT: String(state.worktreeInfo.ports.count) } : {};
+    const launchEnv = withUtf8Ctype({ ...process.env, ...(typeof shellEnv === 'function' ? shellEnv() : shellEnv ?? {}), ...accountEnv, ...ports, ...extraEnv });
     emit({ kind: 'shell', phase: 'start', id: runId, command: text, cwd: where, shell: picked.label ?? picked.id, ...(setup && { setup: true }) });
     // Live output goes out in batches (a chatty command would otherwise send an event per chunk).
     let batch = { stdout: '', stderr: '' }, flushTimer = null;
@@ -1374,9 +1376,11 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
       const compactNow = compactFor(model, layers);
       if (JSON.stringify(state.autoCompact) !== JSON.stringify(compactNow)) { state.autoCompact = compactNow; publish(); }
     }
+    // A chat in one of its project's worktrees runs with that worktree's ports (a worktree from before ports existed gets its block now).
+    const portEnv = await worktreePortEnv(meta.worktreePath ?? cwd, worktreeRoot(directory)).catch(() => ({}));
     // shell:false and argv only: the message text never reaches a shell.
     const run = () => {
-      const launchEnv = withLoopbackNoProxy(withUtf8Ctype({ ...process.env, ...envNow(), NO_COLOR: '1', ADE_MEDIA_DIR: mediaDir }));
+      const launchEnv = withLoopbackNoProxy(withUtf8Ctype({ ...process.env, ...envNow(), NO_COLOR: '1', ADE_MEDIA_DIR: mediaDir, ...portEnv }));
       if (liveCost) liveCost.attach(claudeListPrices(launchEnv, claudeEnv));
       state.apiKey = usesApiKey(launchEnv);
       if (agent === 'codex') { meta.configDir ??= launchEnv.CODEX_HOME || path.join(os.homedir(), '.codex'); launchEnv.CODEX_HOME = accountHome || meta.configDir; }

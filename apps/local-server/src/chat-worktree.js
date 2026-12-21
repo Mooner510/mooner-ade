@@ -6,6 +6,7 @@ import { constants as fsConstants, promises as fs } from 'node:fs';
 import path from 'node:path';
 import { LocalProcesses } from './runtime.js';
 import { fault } from './files.js';
+import { worktreePorts } from './worktree-ports.js';
 
 const processes = new LocalProcesses();
 const MAX_FILES = 200, MAX_COMMITS = 50;
@@ -37,6 +38,26 @@ export async function readSidecar(worktreePath) {
   try { const data = JSON.parse(await fs.readFile(sidecarOf(worktreePath), 'utf8')); return data && typeof data === 'object' ? data : null; } catch { return null; }
 }
 const writeSidecar = (worktreePath, data) => fs.writeFile(sidecarOf(worktreePath), JSON.stringify(data, null, 2), { mode: 0o600 });
+const validPorts = value => Number.isInteger(value?.port) && Number.isInteger(value?.count) && value.port > 0 && value.count > 0;
+// The worktree's block of ports (worktree-ports.js), handed out now for one made before ports existed (or whose block could not be had then).
+// null for a worktree ADE did not make (no sidecar) or when none is free.
+export async function ensureWorktreePorts(worktreePath, registry = worktreePorts) {
+  const data = await readSidecar(worktreePath);
+  if (!data) return null;
+  if (validPorts(data.ports)) return data.ports;
+  const block = await registry.allocate(path.resolve(worktreePath)).catch(() => null);
+  if (block) await updateSidecar(worktreePath, { ports: block });
+  return block;
+}
+// The variables a process started in `folder` gets when that folder is (inside) one of the project's chat worktrees (`<root>/chat-*`): the agent, a terminal.
+export async function worktreePortEnv(folder, root, registry = worktreePorts) {
+  if (typeof folder !== 'string' || !folder || !root) return {};
+  const rel = path.relative(path.resolve(root), path.resolve(folder));
+  const top = rel.split(/[\\/]/)[0];
+  if (!rel || rel.startsWith('..') || path.isAbsolute(rel) || !/^chat-/.test(top)) return {};
+  const block = await ensureWorktreePorts(path.join(root, top), registry).catch(() => null);
+  return block ? { ADE_PORT: String(block.port), ADE_PORT_COUNT: String(block.count) } : {};
+}
 // Adds to the sidecar of a worktree ADE made (the setup's result, its ports); one with no sidecar is not ADE's and is left alone.
 export async function updateSidecar(worktreePath, patch) {
   const data = await readSidecar(worktreePath);
@@ -72,7 +93,7 @@ export async function detectWorktree(cwd) {
   if (!origin && claude) origin = path.resolve(top, '..', '..', '..');
   if (!origin) origin = path.resolve((await worktreeList(top).catch(() => []))[0]?.worktree ?? path.dirname(common));
   return { path: top, cwd: path.resolve(cwd), branch, origin, base: extra?.base ?? '', baseBranch: extra?.baseBranch ?? '', createdAt: extra?.createdAt ?? null, chatId: extra?.chatId ?? '', kind: extra ? 'ade' : claude ? 'claude' : 'other',
-    ...(extra?.setup && typeof extra.setup === 'object' && { setup: extra.setup }) };
+    ...(extra?.setup && typeof extra.setup === 'object' && { setup: extra.setup }), ...(validPorts(extra?.ports) && { ports: extra.ports }) };
 }
 
 // Where a new worktree starts. Without `want` (an ordinary chat): the commit the folder is on now. 'default': the repository's default branch, freshly
@@ -155,7 +176,7 @@ export async function copyIncluded(origin, worktree, { maxFiles = COPY_LIMITS.fi
 
 // A new worktree for a chat, branched from the commit the chat's folder is on now (or from `base`, see worktreeBase). `cwd` may be a subfolder of the
 // repository: the chat then runs in the same subfolder of the worktree.
-export async function createChatWorktree({ directory, id, cwd, base: want }) {
+export async function createChatWorktree({ directory, id, cwd, base: want, ports = worktreePorts }) {
   const top = await value(cwd, ['rev-parse', '--show-toplevel']);
   if (!top) throw fault('NOT_A_REPOSITORY', '이 폴더는 Git 저장소가 아니라 worktree를 만들 수 없습니다.', 409);
   const origin = path.resolve(top), rel = path.relative(origin, path.resolve(cwd));
@@ -169,10 +190,12 @@ export async function createChatWorktree({ directory, id, cwd, base: want }) {
   await fs.mkdir(worktreeRoot(directory), { recursive: true });
   await git(origin, ['worktree', 'add', '-b', branch, '--', folder, base]);
   const createdAt = Date.now();
-  await writeSidecar(folder, { chatId: id, origin, base, baseBranch, branch, createdAt });
+  // Its block of ports, kept with it and given back when it is removed (removeWorktree). None free: the worktree is made all the same.
+  const block = await ports.allocate(folder).catch(() => null);
+  await writeSidecar(folder, { chatId: id, origin, base, baseBranch, branch, createdAt, ...(block && { ports: block }) });
   // A failed copy never costs the worktree: what happened is reported with it.
   const copy = await copyIncluded(origin, folder).catch(error => ({ copied: 0, bytes: 0, kept: 0, skipped: [], error: error.message }));
-  return { path: folder, cwd: rel && !rel.startsWith('..') ? path.join(folder, rel) : folder, branch, origin, originCwd: path.resolve(cwd), base, baseBranch, createdAt, chatId: id, kind: 'ade', ...(copy && { copy }) };
+  return { path: folder, cwd: rel && !rel.startsWith('..') ? path.join(folder, rel) : folder, branch, origin, originCwd: path.resolve(cwd), base, baseBranch, createdAt, chatId: id, kind: 'ade', ...(block && { ports: block }), ...(copy && { copy }) };
 }
 
 // Porcelain v1 -z: "XY path" records; a rename carries its old path in the next record.
@@ -317,7 +340,7 @@ async function unlinkLinks(top) {
 
 // Gives the worktree up. Without `discard` git refuses a worktree with uncommitted changes and a branch that is not merged yet (`-d`), so
 // nothing is lost by accident; `discard` (asked for with a confirmation) forces both.
-export async function removeWorktree(info, { deleteBranch = false, discard = false } = {}) {
+export async function removeWorktree(info, { deleteBranch = false, discard = false, ports = worktreePorts } = {}) {
   const listed = (await worktreeList(info.origin).catch(() => [])).some(tree => samePath(tree.worktree, info.path));
   const exists = await fs.stat(info.path).then(() => true, () => false);
   if (listed && exists) {
@@ -326,6 +349,7 @@ export async function removeWorktree(info, { deleteBranch = false, discard = fal
     await git(info.origin, ['worktree', 'remove', ...(discard ? ['--force'] : []), '--', info.path]);
   } else await git(info.origin, ['worktree', 'prune'], { ok: [0, 128] });
   await fs.rm(sidecarOf(info.path), { force: true });
+  await ports.release(info.path).catch(() => {});
   let branchDeleted = false, branchKept = '';
   if (deleteBranch && info.branch && /^[\w./-]+$/.test(info.branch) && !info.branch.startsWith('-')) {
     const removed = await git(info.origin, ['branch', discard ? '-D' : '-d', '--', info.branch], { ok: [0, 1] });

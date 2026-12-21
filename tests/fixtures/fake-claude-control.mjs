@@ -71,7 +71,7 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
     result();
     return;
   }
-  if (text.endsWith('whereami')) { send({ type: 'assistant', message: { id: `m${Date.now()}`, content: [{ type: 'text', text: `cwd=${process.cwd()}|note=${text.startsWith('[ADE]')}` }] } }); result(); return; }
+  if (text.endsWith('whereami')) { send({ type: 'assistant', message: { id: `m${Date.now()}`, content: [{ type: 'text', text: `cwd=${process.cwd()}|note=${text.startsWith('[ADE]')}|port=${process.env.ADE_PORT ?? ''}:${process.env.ADE_PORT_COUNT ?? ''}` }] } }); result(); return; }
   if (text === 'slow') { running = true; return; }
   if (text === 'bgnotice') { // a background subagent whose end only shows up as the task-notification user row (no task_notification event)
     send({ type: 'system', subtype: 'task_started', tool_use_id: 'toolu_bn', task_id: 'task-bn', description: 'short', subagent_type: 'general-purpose', is_backgrounded: true, session_id: sessionId });
