@@ -81,6 +81,8 @@ export type PluginInfo = {
   error: string | null; terminal: boolean; mcp: string | null; mcpChatOnly?: boolean; workspace?: boolean; view: PluginView | null; badge?: PluginBadge | null;
   // A plugin that ships with the app: no approval, no "plugins on" switch, only its own on/off (`builtinEnabled`).
   builtin?: boolean; builtinEnabled?: boolean;
+  // A development folder (added once with addDev): runs from `devDir` and starts again by itself after every edit.
+  dev?: boolean; devDir?: string;
   // A built-in's downloaded copy: `running` the version started from one, `waiting` a newer one that starts after the next restart, `from` the version inside the app.
   builtinUpdate?: { running: string | null; waiting: string | null; from: string | null };
   header?: boolean;
@@ -100,7 +102,7 @@ export type PluginsBridge = {
   revoke(id: string, options?: { forget?: boolean }): Promise<PluginsState>; restart(id: string): Promise<PluginsState>; revertBuiltin?(id: string): Promise<PluginsState>;
   action(id: string, action: string, values: Record<string, string>, item?: string): Promise<PluginsState>; openFolder(): Promise<PluginsState>;
   setMcp(id: string, change: { tool?: string; enabled: boolean }): Promise<PluginsState>; refreshTools(id: string): Promise<PluginsState>;
-  pickZip(): Promise<PluginsState>; installZip(file: string): Promise<PluginsState>; onOpen?(listener: () => void): () => void; onOpenChat?(listener: (notice: PluginChatNotice) => void): () => void; onNotice?(listener: (notice: PluginChatNotice) => void): () => void;
+  pickZip(): Promise<PluginsState>; installZip(file: string): Promise<PluginsState>; addDev?(): Promise<PluginsState>; reloadDev?(id: string): Promise<PluginsState>; onOpen?(listener: () => void): () => void; onOpenChat?(listener: (notice: PluginChatNotice) => void): () => void; onNotice?(listener: (notice: PluginChatNotice) => void): () => void;
   checkUpdates?(): Promise<PluginsState>; installUpdate?(id: string, expected?: PluginSelection): Promise<PluginsState>; setUpdateMode?(mode: UpdateMode): Promise<PluginsState>;
   connectGithub?(token: string): Promise<PluginsState>; disconnectGithub?(): Promise<PluginsState>; signInGithub?(): Promise<PluginsState>; cancelSignIn?(): Promise<PluginsState>;
   probeGithub?(): Promise<PluginsState>; openTokenPage?(): Promise<PluginsState>;
@@ -268,7 +270,7 @@ const needsUser = (plugin: PluginInfo) => needsAction(plugin) || Boolean(plugin.
 // One list from what MoonerADE knows (approved, running) and what the plugin declared (plugin.json `setup`) and reports
 // (view.setup). `pending`: the plugin is not running, so how far its own steps got is not known yet.
 type GuideStatus = SetupStatus | 'pending';
-type AdeStep = 'approve' | 'enable' | 'start' | 'restart' | 'builtin' | 'apply' | 'revert';
+type AdeStep = 'approve' | 'enable' | 'start' | 'restart' | 'builtin' | 'apply' | 'revert' | 'reload';
 // `background`: a restart of a plugin that was running; shown with its spinner but never made the step to do now.
 type GuideStep = { id: string; label: string; detail: string; status: GuideStatus; optional: boolean; view?: ViewStep; ade?: AdeStep; background?: boolean };
 // `stale`: the view the plugin showed before it started again. While it starts (and until its first view arrives) its own steps
@@ -278,6 +280,8 @@ export function guideSteps(plugin: PluginInfo, stale: PluginView | null = null):
   if (plugin.builtin) {
     const on = plugin.builtinEnabled !== false;
     steps.push({ id: 'ade-on', label: '켜기', detail: on ? '켜져 있습니다. 내장 플러그인이라 승인은 필요 없습니다.' : '꺼져 있습니다. 켜면 바로 실행됩니다.', status: on ? 'done' : 'todo', optional: false, ...(!on && { ade: 'builtin' as const }) });
+  } else if (plugin.dev) {
+    steps.push({ id: 'ade-approve', label: 'MoonerADE에서 승인', optional: false, status: 'done', detail: '개발 폴더로 추가했습니다. 파일을 고치면 확인 없이 바로 다시 실행됩니다.' });
   } else {
     const approved = !['new', 'changed'].includes(state);
     steps.push({
@@ -537,6 +541,7 @@ export function PluginSettings({ query = '' }: { query?: string }) {
           })}>모두 업데이트{installed.some(hasUpdate) ? ` (${installed.filter(hasUpdate).length})` : ''}</BusyButton>}
           {bridge.checkUpdates && installed.some(plugin => plugin.update?.source) && <BusyButton busy={working} running={busy === 'global:updates'} icon="update" onClick={() => run('global:updates', () => bridge.checkUpdates!())}>업데이트 확인</BusyButton>}
           <IconButton icon="refresh" label="폴더 다시 읽기" disabled={working} onClick={() => run('global:rescan', bridge.rescan)} />
+          {bridge.addDev && <IconButton icon="code" label="개발 폴더 추가" disabled={working} onClick={() => run('global:dev', async () => { if (!state!.enabled) { const next = await bridge.setEnabled(true); if (!next.enabled) return next; } return bridge.addDev!(); })} />}
           <IconButton icon="folder" label="플러그인 폴더 열기" disabled={working} onClick={() => run('global:folder', bridge.openFolder)} />
         </>}
         {bridge.setUpdateMode && <UpdatePolicyMenu mode={state.updateMode} busy={working} onChange={mode => run('global:update-mode', () => bridge.setUpdateMode!(mode))} />}
@@ -607,6 +612,7 @@ function PluginRow({ plugin, busy, updated, onOpen, onUpdate, onSwitch }: { plug
       <span className="plugin-row-name"><strong>{plugin.name}</strong>{plugin.version && <span className="plugin-version">v{plugin.version}</span>}
         {plugin.apiVersion != null && <span className="plugin-tag">API v{plugin.apiVersion}</span>}
         {plugin.apiStatus === 'deprecated' && <span className="plugin-tag" data-tone="warn">{apiStatusLabel(plugin.apiStatus)}</span>}
+        {plugin.dev && <span className="plugin-tag" data-tone="info">개발 중</span>}
         {left > 0 && <span className="plugin-tag" data-tone="warn">설정 {left}단계 남음</span>}
         {hasUpdate(plugin) && !canUpdate && <span className="plugin-tag" data-tone="info">업데이트 v{plugin.update!.latest}</span>}
         {hasUpdate(plugin) && !canUpdate && <i className="plugin-new-dot" title="업데이트 있음" aria-label="업데이트 있음" />}</span>
@@ -653,6 +659,7 @@ function PluginDetail({ plugin, marketNotes, enabled, busy, notice, run, bridge,
     if (step === 'enable') return button('enable', '플러그인 사용 켜기', () => bridge.setEnabled(true), { primary: true, icon: 'check' });
     if (step === 'builtin') return button('builtin', '켜기', () => bridge.setBuiltin(id, true), { primary: true, icon: 'check' });
     if (step === 'apply') return button('apply', '지금 적용', () => bridge.restart(id), { icon: 'refresh' });
+    if (step === 'reload') return bridge.reloadDev ? button('reload', '다시 불러오기', () => bridge.reloadDev!(id), { icon: 'refresh' }) : null;
     if (step === 'revert') return bridge.revertBuiltin ? button('revert', '앱 안 버전으로 되돌리기', () => bridge.revertBuiltin!(id), { icon: 'refresh' }) : null;
     return button('restart', step === 'start' ? '시작' : '다시 시작', () => bridge.restart(id), { icon: 'refresh' });
   };
@@ -705,7 +712,7 @@ function PluginDetail({ plugin, marketNotes, enabled, busy, notice, run, bridge,
       <div className="plugin-title">
         <div>
           <strong>{plugin.name}</strong>{plugin.version && <span className="plugin-version">v{plugin.version}</span>}
-          <span className="plugin-tag" data-tone={plugin.builtin ? 'info' : undefined}>{plugin.builtin ? '내장' : '설치함'}</span>
+          <span className="plugin-tag" data-tone={plugin.builtin || plugin.dev ? 'info' : undefined}>{plugin.builtin ? '내장' : plugin.dev ? '개발 중' : '설치함'}</span>
           <StatePill state={plugin.state} label={plugin.state === 'incompatible' ? apiStatusLabel(plugin.apiStatus) : undefined} />
         </div>
         {plugin.description && <p>{plugin.description}</p>}
@@ -718,6 +725,9 @@ function PluginDetail({ plugin, marketNotes, enabled, busy, notice, run, bridge,
     {plugin.builtin && plugin.builtinUpdate && (plugin.builtinUpdate.waiting || plugin.builtinUpdate.from) && <section className="plugin-builtin-update" aria-label="내장 업데이트">
       {plugin.builtinUpdate.from && <div className="plugin-builtin-update-row"><span>앱에 들어 있는 v{plugin.builtinUpdate.from}보다 새로운 v{plugin.version}으로 실행 중입니다.</span>{adeButton('revert')}</div>}
       {plugin.builtinUpdate.waiting && <div className="plugin-builtin-update-row"><span>새 버전 v{plugin.builtinUpdate.waiting}을 받았습니다. 다음 앱 시작 때 적용됩니다.</span>{adeButton('apply')}</div>}
+    </section>}
+    {plugin.dev && plugin.devDir && <section className="plugin-builtin-update" aria-label="개발 폴더">
+      <div className="plugin-builtin-update-row"><span>개발 폴더 <span className="mono">{plugin.devDir}</span>에서 실행합니다. 끄면 개발 폴더 목록에서 빠집니다.</span>{adeButton('reload')}</div>
     </section>}
     {view?.status && <StatusLine status={view.status} />}
 
@@ -1067,7 +1077,7 @@ function PluginFacts({ plugin }: { plugin: PluginInfo }) {
     { label: 'id', value: plugin.id ?? '—' },
     { label: '버전', value: plugin.version ?? '—' },
     ...(plugin.apiVersion != null ? [{ label: '플러그인 API', value: `v${plugin.apiVersion}` }] : []),
-    { label: '폴더', value: plugin.builtin ? 'MoonerADE에 포함됨' : plugin.folder },
+    { label: '폴더', value: plugin.builtin ? 'MoonerADE에 포함됨' : plugin.devDir ?? plugin.folder },
     ...(plugin.hash ? [{ label: 'SHA-256', value: plugin.hash, copy: true }] : [])
   ];
   return <dl className="plugin-info">{rows.map(row => <div key={row.label}>
