@@ -14,6 +14,7 @@ import { toolMedia } from './tool-media';
 import { Icon, type IconName, IconButton, SettingGlyph, SplitButton } from './Icon';
 import { QuestionCard, QuestionList, usePlayedEntrance } from './QuestionCard';
 import { HandoffWaitCard } from './HandoffWaitCard';
+import { ImageGenCard } from './ImageGenCard';
 import { ChatStatusLine, type OrchStatusParts } from './ChatStatus';
 import { hudSaid, lastSaid, type OrchLast } from './chat-last';
 import { tokenWeight, useUsageShare } from './use-usage-share';
@@ -40,7 +41,7 @@ import { ShellCard } from './ShellCard';
 import { isShellDraft, parseShellInput, shellBang, shownDraft } from './chat-shell';
 import { FileIcon } from './FileIcon';
 import { caretEdges } from './caret-lines';
-import { modeIcons as MODE_ICONS, type BlockedAction, agentsOf, keepAgents, isAgentTool, planSections, type AgentStatus, type SubAgent, autoDenial, chatKey, processGroups, toolRuns, isStub, prependPage, type ProcessGroup, type ToolRun, ro, withSettingChange, hasStarted, pickGreeting, comboOf, showCombo, compact, contextEnds, contextGauge, contextPendingText, contextPercent, contextReported, contextWindow, acpSettingName, effortLabel, effortLevel, effortStyle, efforts, emptyView, enqueueSendNow, fromReplay, acpModelGroups, displayCost, displayModel, isChatSlashCommand, isAcpEffort, isAcpMax, isAcpSwitch, lastIndexWhere, maxOffValue, maxOnValue, maxSelected, modelProvider, modelAppearance, modelQuickDefaults, modelQuickRows, modelRows, modelValue, parseChatSlashCommand, permissionLabel, permissionModeColor, reduce, shortModel, dollars, duration, briefDuration,toolLabel, toolSummary, toolInputFields, awaitingTools, webSearchResult, lineChanges, relativePath, mcpTool, artifactsOf, turnAllowsMessageActions, turnDoneParts, turnTokenRows, type TurnDone, type Tokens, type Approval, type AssistantItem, type ToolResultValue, type Block, type CatalogModel, type ChatState, type ChatView, type Item, type SettingsChange, type Tone, type UsageSnap, planFile, planVerdict, approvalAgents, isHandoffWait, shownModes, planApprovals, baseCatalog, type PlanHandoff } from './chat-model';
+import { modeIcons as MODE_ICONS, type BlockedAction, agentsOf, keepAgents, isAgentTool, planSections, type AgentStatus, type SubAgent, autoDenial, chatKey, processGroups, toolRuns, isStub, prependPage, type ProcessGroup, type ToolRun, ro, withSettingChange, hasStarted, pickGreeting, comboOf, showCombo, compact, contextEnds, contextGauge, contextPendingText, contextPercent, contextReported, contextWindow, acpSettingName, effortLabel, effortLevel, effortStyle, efforts, emptyView, enqueueSendNow, fromReplay, acpModelGroups, displayCost, displayModel, isChatSlashCommand, isAcpEffort, isAcpMax, isAcpSwitch, lastIndexWhere, maxOffValue, maxOnValue, maxSelected, modelProvider, modelAppearance, modelQuickDefaults, modelQuickRows, modelRows, modelValue, parseChatSlashCommand, permissionLabel, permissionModeColor, reduce, shortModel, dollars, duration, briefDuration,toolLabel, toolSummary, toolInputFields, awaitingTools, webSearchResult, lineChanges, relativePath, mcpTool, artifactsOf, turnAllowsMessageActions, turnDoneParts, turnTokenRows, type TurnDone, type Tokens, type Approval, type AssistantItem, type ToolResultValue, type Block, type CatalogModel, type ChatState, type ChatView, type Item, type SettingsChange, type Tone, type UsageSnap, planFile, planVerdict, approvalAgents, isHandoffWait, isImageMaker, shownModes, planApprovals, baseCatalog, type PlanHandoff } from './chat-model';
 import { dropOptimistic, mergeOptimistic, optimisticKeys, optimisticPatch, optimisticSettled, withOptimistic, type Optimistic } from './chat-optimistic';
 import { copyText, toastAttached } from './toast';
 import { MAX_CHAT_IMAGES, REMOTE_IMAGE_BYTES, prepareChatImage, chatThumbnail } from './image-fit';
@@ -431,9 +432,11 @@ function ToolDetail({ block, result, settings, refused }: { block: Extract<Block
   if (wanted && !out.data) return <div className="chat-tool-body"><LazyMore rest={0} state={out.state} onMore={out.more} onRetry={out.retry} /></div>;
   const input = (out.data?.input ?? block.input ?? {}) as Record<string, any>;
   const shown = result?.lazy && !paged && !quiet && typeof out.data?.content === 'string' ? { content: out.data.content, isError: result.isError } : result;
-  return <ToolBody block={block} input={input} result={shown} settings={settings} refused={refused} lazyText={paged ? out : null} />;
+  // 그림을 만든 도구는 카드 아래(ImageGenCard)에 그림을 이미 보여 준다. 기록이 커서 나중에 받는 옛 결과만 여기서 보여 준다
+  const mediaElsewhere = isImageMaker(block.name) && !result?.lazy;
+  return <ToolBody block={block} input={input} result={shown} settings={settings} refused={refused} lazyText={paged ? out : null} mediaElsewhere={mediaElsewhere} />;
 }
-function ToolBody({ block, input, result, settings, refused, lazyText }: { block: Extract<Block, { type: 'tool_use' }>; input: Record<string, any>; result?: ToolResultValue; settings: Settings; refused: boolean; lazyText: LazyOutput | null }) {
+function ToolBody({ block, input, result, settings, refused, lazyText, mediaElsewhere = false }: { block: Extract<Block, { type: 'tool_use' }>; input: Record<string, any>; result?: ToolResultValue; settings: Settings; refused: boolean; lazyText: LazyOutput | null; mediaElsewhere?: boolean }) {
   const cwd = useContext(CwdContext);
   const edit = block.name === 'Edit' ? [{ from: String(input.old_string ?? ''), to: String(input.new_string ?? '') }] : block.name === 'MultiEdit' && Array.isArray(input.edits) ? input.edits.map((item: any) => ({ from: String(item.old_string ?? ''), to: String(item.new_string ?? '') })) : null;
   const write = block.name === 'Write' ? String(input.content ?? '') : null;
@@ -453,6 +456,7 @@ function ToolBody({ block, input, result, settings, refused, lazyText }: { block
       {patches.map((patch: any, index: number) => typeof patch.diff === 'string' ? <div className="chat-diff" key={index}><CodeBlock code={`${patch.path}\n${patch.diff}`} lang="diff" /></div> : <ChatDiff key={index} named from={patch.oldText ?? ''} to={patch.newText ?? ''} path={patch.path ?? 'edit'} settings={settings} />)}
       {plan ? null : refused && result ? (result.content.trim() === DENIED_DEFAULT ? null : <ToolResult label="거부하며 보낸 지시" isError={false} text={/the user said:\n([\s\S]*)$/.exec(result.content)?.[1].trim() ?? result.content} prose />)
       : denial && result ? <div className="chat-tool-result blocked"><small>자동 모드가 차단함{denial.reason && `, ${denial.reason}`}</small><p>분류기가 이 작업을 위험하다고 판단해 실행하지 않았습니다. 허용하려면 입력창 위의 승인 카드를 쓰거나 직접 다시 요청하세요.</p><details><summary>원문</summary><pre>{clip(result.content)}</pre></details></div>
+      : mediaElsewhere && result && !result.isError ? null
       : made ? <>
         <ToolMediaView media={made.media} />
         {!made.payload && <ToolResult label="결과" isError={false} text={result!.content} />}
@@ -512,7 +516,7 @@ function BlockView({ block, result, settings, running, plainThinking, enter, mes
   </details>;
   if (block.type === 'text' || (plainThinking && block.type === 'thinking')) return <RevealText text={block.text} live={live && Boolean(enter)} markdown smooth={settings.chatSmoothStream} assistantReply={block.type === 'text'} />;
   if (block.type === 'thinking') return <details className="chat-thinking" open={settings.chatThinkingOpen === 'always' ? true : settings.chatThinkingOpen === 'never' ? false : live}><summary>생각</summary><p><RevealText text={block.text} live={live && Boolean(enter)} markdown={false} smooth={settings.chatSmoothStream} /></p></details>;
-  if (block.type === 'tool_use') { const card = <ToolCard block={block} result={result} settings={settings} running={running} />; return isAgentTool(block.name) ? <AgentCard id={block.id} fallback={card} /> : isHandoffWait(block.name) ? <HandoffWaitCard input={block.input ?? {}} result={result} running={running} fallback={card} /> : card; }
+  if (block.type === 'tool_use') { const card = <ToolCard block={block} result={result} settings={settings} running={running} />; return isAgentTool(block.name) ? <AgentCard id={block.id} fallback={card} /> : isHandoffWait(block.name) ? <HandoffWaitCard input={block.input ?? {}} result={result} running={running} fallback={card} /> : isImageMaker(block.name) ? <ImageGenCard result={result} running={running} header={card} /> : card; }
   return null;
 }
 
@@ -2466,7 +2470,7 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
         const block = item.blocks[lastIndexWhere(item.blocks, shownBlock)];
         if (!block) continue;
         if (block.type === 'tool_use' && isAgentTool(block.name) && runningAgents) return runningLabel;
-        if (block.type === 'tool_use') return view.results[block.id] ? (runningAgents ? runningLabel : '') : `${block.name} ${block.partial ? '준비 중' : '실행 중'}…`;
+        if (block.type === 'tool_use') return view.results[block.id] ? (runningAgents ? runningLabel : '') : `${isImageMaker(block.name) ? toolLabel(block.name) : block.name} ${block.partial ? '준비 중' : '실행 중'}…`;
         if (block.type === 'text' && !block.partial && runningAgents) return runningLabel;
         if (block.type === 'thinking') return '';
         return block.partial ? '응답을 작성하는 중…' : '';

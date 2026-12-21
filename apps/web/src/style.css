@@ -4262,3 +4262,14 @@ dialog.usage-review > header .spacer { flex: 1; }
 
 /* A few controls side by side in one settings row (the scheduler quiet hours). */
 .settings-inline { display: inline-flex; align-items: center; gap: 6px; }
+
+/* 그림을 만드는 도구의 카드(ImageGenCard.tsx): 자리(frame)는 끝난 그림의 크기로 미리 잡고, 바뀔 때는 부드럽게 늘고 준다 */
+.image-gen { display: grid; gap: 6px; min-width: 0; }
+.image-gen-stage { min-width: 0; }
+.image-gen-frame { position: relative; max-width: 100%; border-radius: 8px; overflow: hidden; background: var(--bg); }
+.image-gen-frame[data-smooth] { transition: width .55s cubic-bezier(.22, 1, .36, 1), height .55s cubic-bezier(.22, 1, .36, 1); }
+.image-gen-frame[data-auto] { overflow: visible; background: none; }
+.image-gen-frame:not([data-auto]) :is(.chat-tool-media, .md-media, .md-media > button) { width: 100%; height: 100%; }
+.image-gen-frame:not([data-auto]) .md-media > button > img { width: 100%; height: 100%; max-height: none; object-fit: cover; border-radius: 0; }
+.image-gen-canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; pointer-events: none; }
+@media (prefers-reduced-motion: reduce) { .image-gen-frame[data-smooth] { transition: none; } }

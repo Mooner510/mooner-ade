@@ -2,6 +2,7 @@
 // Pure functions only, so tests/chat-model.test.mjs can load this file through Node's type stripping.
 import { applyFileRewind, attachTurnChanges, type FileRewindData, type TurnChanges } from './turn-changes.ts';
 import { worktreeLine } from './chat-worktree.ts';
+import { toolMediaKind } from './tool-media.ts';
 import type { ChatAgent } from './api';
 
 /** An orchestrator's figures with all its runners (local-server orchestration/group.js): cost and tokens over every model, and per model. */
@@ -158,7 +159,7 @@ export function processGroups(blocks: { block: Block; sub: boolean; plan?: boole
   const isStep = (entry: { block: Block; sub: boolean }) => entry.block.type !== 'text' || entry.sub; // a sub-agent's text is process by nature
   // An Agent call is a card of its own (its subagent is tracked apart), so it never folds away under "과정". In Plan mode it is part of the exploration the plan
   // is built on, so it stays inside the "계획" box: the box runs from the first plan remark through the subagents' exploration up to the approval request.
-  const plain = blocks.map((entry, at) => at >= cut || (entry.block.type === 'text' && !entry.sub && !isPlanBlock(entry) && isResultText(entry.block.text)) || (entry.block.type === 'tool_use' && ((isAgentTool(entry.block.name) && !isPlanBlock(entry)) || isMessageTool(entry.block.name, entry.block.input) || isHandoffWait(entry.block.name))));
+  const plain = blocks.map((entry, at) => at >= cut || (entry.block.type === 'text' && !entry.sub && !isPlanBlock(entry) && isResultText(entry.block.text)) || (entry.block.type === 'tool_use' && ((isAgentTool(entry.block.name) && !isPlanBlock(entry)) || isMessageTool(entry.block.name, entry.block.input) || isHandoffWait(entry.block.name) || isImageMaker(entry.block.name))));
   const groups: ProcessGroup[] = [];
   for (let at = 0; at < blocks.length;) {
     if (plain[at]) { at += 1; continue; }
@@ -176,7 +177,7 @@ export function processGroups(blocks: { block: Block; sub: boolean; plan?: boole
 export type ToolRun = { start: number; end: number; tools: number };
 // A thought drawn as plain text (`plainThinking`) has content of its own, so like a text it ends the run instead of hiding inside the bundle.
 export function toolRuns(blocks: { block: Block; sub: boolean }[], groups: ProcessGroup[], min = 3, plainThinking = false): ToolRun[] {
-  const runs: ToolRun[] = [], breaks = (block: Block) => block.type === 'text' || (block.type === 'tool_use' && (isAgentTool(block.name) || isHandoffWait(block.name))) || (plainThinking && block.type === 'thinking');
+  const runs: ToolRun[] = [], breaks = (block: Block) => block.type === 'text' || (block.type === 'tool_use' && (isAgentTool(block.name) || isHandoffWait(block.name) || isImageMaker(block.name))) || (plainThinking && block.type === 'thinking');
   for (const group of groups) {
     for (let at = group.start; at < group.end;) {
       if (breaks(blocks[at].block)) { at += 1; continue; }
@@ -1038,13 +1039,15 @@ export const displayCost = (confirmed: number, live = 0) => `${live > 0 ? '≈' 
 // The server handoff wait (mooner server): the agent has left a script for the user to run with sudo and waits for the run. That is a request to the
 // user, so it is drawn as a card of its own (HandoffWaitCard) with the line to run, never folded away under "과정" or into a bundle.
 // Claude and Codex name it `mcp__<server>__handoff_wait`; an ACP agent drops the prefix (`<server>__handoff_wait`) and wraps the arguments in `tool_input`.
+// A picture a tool made is what the user asked for, so its card stays in the reply instead of folding away under "과정".
+export const isImageMaker = (name: string) => toolMediaKind(name) === 'image';
 export const isHandoffWait = (name: string) => /^(?:mcp__)?[^\s]+__handoff_wait$/.test(name);
 // The tool's own arguments: an ACP agent puts them under `tool_input`, the others pass them as the input.
 export const handoffArgs = (input: Record<string, unknown>): Record<string, unknown> => input.tool_input && typeof input.tool_input === 'object' ? input.tool_input as Record<string, unknown> : input;
 // The line the user runs: the script lives at /home/ai/handoff/<name>.sh (names are lowercase letters, digits and "-"); anything else is not shown as a command.
 export const handoffRunLine = (name: unknown) => typeof name === 'string' && /^[a-z0-9][a-z0-9-]{1,48}$/.test(name) ? `sudo bash /home/ai/handoff/${name}.sh` : null;
 const isMessageTool = (name: string, input: any) => (name === 'SendMessage' || name === 'mcp__agent_bus__send_message') && typeof input?.message === 'string' && (typeof input.to === 'string' || Array.isArray(input.to));
-export const toolLabel = (name: string) => name === 'SendMessage' || name === 'mcp__agent_bus__send_message' ? '메시지 전송' : name === 'SubagentHandback' ? '보고' : mcpTool(name) ? `${mcpTool(name)!.server}: ${mcpTool(name)!.tool}` : name;
+export const toolLabel = (name: string) => name === 'imageGeneration' ? '이미지 생성' : name === 'SendMessage' || name === 'mcp__agent_bus__send_message' ? '메시지 전송' : name === 'SubagentHandback' ? '보고' : mcpTool(name) ? `${mcpTool(name)!.server}: ${mcpTool(name)!.tool}` : name;
 
 // An MCP tool is called `mcp__<server>__<tool>` (an ACP agent drops the prefix: `<server>__<tool>`): shown as the server ("Claude Docs") and the tool
 // ("sched list"), not the raw id. A name with a space is a plain title ("Read File"), never an MCP id.
@@ -1290,6 +1293,7 @@ export function toolSummary(name: string, input: any, root = ''): string {
   const line = (value: string) => value.replace(/\s+/g, ' ').trim().slice(0, 140);
   switch (name) {
     case 'Bash': case 'PowerShell': case 'Monitor': return line(text(input?.description) || text(input?.command));
+    case 'imageGeneration': return line(text(input?.prompt));
     case 'Read': case 'Write': case 'Edit': case 'MultiEdit': return line(relativePath(text(input?.file_path) || text(input?.notebook_path), root));
     case 'Glob': case 'Grep': return line(text(input?.pattern));
     case 'WebFetch': return line(text(input?.url));
