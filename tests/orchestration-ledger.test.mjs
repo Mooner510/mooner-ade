@@ -295,16 +295,18 @@ test('the ledger is what an orchestrator reads back, and what the board draws', 
   assert.deepEqual((await r.ledger.board(r.entry.id)).runners.map(item => [item.state, item.status, item.approvals]), [['parked', 'closed', undefined]]);
 });
 
-test('the board is drawn from the ledger, and a runner is read in the real chat pane', async () => {
+test('the board is drawn from the ledger, and runner messages use the real chat pane', async () => {
   const read = file => fs.readFile(new URL(file, import.meta.url), 'utf8');
   const view = await read('../apps/web/src/orchestration/OrchestrationView.tsx'), drawer = await read('../apps/web/src/orchestration/RunnerDrawer.tsx'), main = await read('../apps/web/src/main.tsx');
   const pane = await read('../apps/web/src/ChatPane.tsx'), css = await read('../apps/web/src/orchestration/orchestration.css'), store = await read('../apps/web/src/orchestration/store.ts');
   assert.match(store, /api<Board>\('orch\/board'/, 'one request gives the board; the window does not put it together from chats');
   assert.match(view, /data-board=\{hasBoard \|\| undefined\}/, 'an orchestrator with no task and no runner is its conversation only');
-  assert.match(drawer, /embed="reader"/, 'a runner is read in the chat pane itself, not a copy of it');
+  assert.match(drawer, /writable = runner.state !== 'archived' && !runner.detached && can\('chat\/send'\)/);
+  assert.match(drawer, /<ChatPane embed=\{writable \? 'runner' : 'reader'\}[^\n]*id: runner.chatId/);
+  assert.match(drawer, /useChatCtx\(\{ hub, projectId: runner.projectId, root: runner.root/);
   assert.match(drawer, /'orch\/runner\/view'[\s\S]*'orch\/runner\/rest'/, 'the server opens the runner\'s project for the reader and is told when it is done');
-  assert.match(pane, /embed\?: 'orchestrator' \| 'reader'/);
-  assert.match(css, /\.chat-pane\[data-embed=reader\] \.chat-dock \{ display: none; \}/, 'nothing to type into: talking to a runner is taking it out into a tab');
+  assert.match(pane, /embed\?: 'orchestrator' \| 'runner' \| 'reader'/);
+  assert.match(css, /\.chat-pane\[data-embed=reader\] \.chat-dock \{ display: none; \}/, 'only the read-only drawer hides the composer');
   // A project's messages go to every screen that shows it (its workspace and a runner's drawer): the first asks the server, the last lets go.
   assert.match(main, /subscribe\(projectId, handler, cursors\) \{/);
   assert.match(main, /for \(const handlers of told\)[^\n]*for \(const handler of \[\.\.\.handlers\.keys\(\)\]\) handler\(message\);/);

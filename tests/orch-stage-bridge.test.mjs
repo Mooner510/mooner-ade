@@ -90,3 +90,19 @@ test('only the bridge messages come back from the frame', () => {
     { ade: 1, stage: 1, type: 'focus', kind: 'runner', id: 7 }, { ade: 1, stage: 1, type: 'focus', kind: 'runner', id: 'x'.repeat(200) }, { ade: 1, stage: 1, type: 'ready' }])
     assert.equal(parseStageMessage(bad), null, JSON.stringify(bad));
 });
+
+test('a burst of results cannot displace an older decision, open work or a runner past the twelfth seat', () => {
+  const now = 100_000_000;
+  const runners = Array.from({ length: 16 }, (_, i) => runner('r' + i, i, 'a' + i));
+  const shown = board({ runners, asks: [{ id: 'a', state: 'open', taskId: 'old', at: 2 }],
+    tasks: [task('old', 'waiting', []), task('expired', 'done', []), ...runners.map((r, i) => task('a' + i, 'active', [r.id])),
+      ...Array.from({ length: 120 }, (_, i) => task('d' + i, 'done', [], { closedAt: now - i }))] });
+  const { topics, turns } = view(shown);
+  const out = stageBoard(orch, shown, topics, turns, 16, now);
+  assert.equal(out.runners.length, 16);
+  assert.equal(out.tasks.length, 137);
+  assert.equal(out.tasks[0].id, 'd0');
+  assert.equal(out.tasks.find(t => t.id === 'old')?.state, 'need');
+  assert.equal(out.tasks.find(t => t.id === 'a15')?.runner, 'r15');
+  assert.equal(out.tasks.some(t => t.id === 'expired'), false);
+});

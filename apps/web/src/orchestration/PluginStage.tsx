@@ -4,7 +4,7 @@
 // focus or open something, which open the same drawers the canvas opens. Answering and approving stay in those drawers, drawn by ADE.
 // The orchestrator's answer (hud.ts) is the stage's to draw here, as the orchestrator's speech; its fading follows the same rules, decided on this side.
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { modelFamilies } from '../chat-model';
+import { effortStyle, modelFamilies } from '../chat-model';
 import { call } from '../transport';
 import { fontsNow, themeNow } from '../UiFrame';
 import { hudSeen, hudView, type HudExchange } from './hud';
@@ -20,6 +20,7 @@ type Files = { id: string; entry: string; version: string; files: { path: string
 function stageTheme() {
   const css = getComputedStyle(document.documentElement), extra: Record<string, string> = {};
   for (const family of modelFamilies) extra[`--model-${family}`] = css.getPropertyValue(`--model-${family}`).trim();
+  for (const [level, style] of Object.entries(effortStyle)) extra[`--effort-${level}`] = style.color;
   for (const agent of ['claude', 'codex', 'grok']) { const value = css.getPropertyValue(`--brand-${agent}`).trim(); if (value) extra[`--brand-${agent}`] = value; }
   return { ...themeNow(), ...extra };
 }
