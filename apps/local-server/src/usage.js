@@ -451,6 +451,8 @@ export function createUsage({ version = '0.0.0', fetch: fetchImpl = globalThis.f
   ];
   const observed = new Map();
   return {
+    // Who is signed in in the CLI's folder changed: what was read there is of the login before.
+    forget(provider) { if (provider === 'claude') claudeLogins.clear(); for (const key of cache.keys()) if (key.startsWith(`${provider}\0`) && !key.startsWith(`${provider}\0account:`)) cache.delete(key); },
     observe(provider, accountId, report, dir = '') {
       const next = provider === 'claude' ? { windows: parseClaudeUnifiedWindows(report) } : provider === 'codex' ? codexStreamUsage(report) : null;
       if (!next?.windows.length && !next?.codexCredits) return false;

@@ -19,7 +19,7 @@ const idToken = claims => `x.${Buffer.from(JSON.stringify(claims)).toString('bas
 const sealer = { seal: async text => Buffer.from(text).toString('base64'), open: async value => Buffer.from(value, 'base64').toString('utf8') };
 
 // A home folder with the CLIs' own folders in it, and ADE's data beside them. What the CLI does when someone signs in, switches or signs out is written by hand.
-async function rig(t, { env = {}, saved = null, app = true } = {}) {
+async function rig(t, { env = {}, saved = null, app = true, platform = 'linux', busy, mayWrite } = {}) {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'ade-login-folders-')), home = path.join(root, 'home'), data = path.join(root, 'data');
   t.after(() => fs.rm(root, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 }));
   await fs.mkdir(home, { recursive: true }); await fs.mkdir(data, { recursive: true });
@@ -29,7 +29,7 @@ async function rig(t, { env = {}, saved = null, app = true } = {}) {
   const start = async () => {
     const accounts = createAgentAccounts({ file, plant: plantLogin, sealer: app ? sealer : null });
     await accounts.load();
-    const sync = createLoginSync({ accounts, env: () => env, home, confirmMs: 5, platform: 'linux', onChange: agent => changes.push(agent) });
+    const sync = createLoginSync({ accounts, env: () => env, home, confirmMs: 5, platform, ...(busy && { busy }), ...(mayWrite && { mayWrite }), onChange: agent => changes.push(agent) });
     await sync.checkAll();
     return { accounts, sync };
   };
@@ -85,7 +85,7 @@ test('a login that is already an account is recognised, by either route', async 
   await r.claude.signIn('b');
   await sync.checkAll();
   assert.deepEqual(listOf(accounts).map(item => item.label), ['a@example.com', 'b@example.com']);
-  assert.equal(accounts.defaultId('claude'), 'l_settings', 'a sign-in does not change where new chats start');
+  assert.equal(accounts.defaultId('claude'), listOf(accounts)[1].id, 'who the CLI is signed in as and where new chats start is one choice');
   await assert.rejects(accounts.addClaudeLogin({ id: 'l_two', home: path.join(r.data, 'x'), identity: { accountKey: 'claude:u-b/o-b' } }), { code: 'ACCOUNT_EXISTS' });
 });
 
@@ -110,7 +110,7 @@ test('the CLI signs in as somebody else: both stay usable accounts, and only one
   assert.equal((await r.holders('rt-b')).length, 2, 'one for Claude, one for Codex');
   assert.equal((await r.holders('rt-a')).length, 1, 'the Codex login of A, in its own folder');
   assert.equal(accounts.launch('codex', ca.id).codexHome, path.join(r.data, 'codex-homes', ca.id));
-  assert.equal(accounts.defaultId('claude'), a.id, 'new chats still start on A');
+  assert.equal(accounts.defaultId('claude'), second.id, 'new chats start on B too');
   // And back: A is the account it was, not a third one.
   await r.claude.signIn('a', 'rt-a-new');
   await sync.checkAll();
@@ -276,4 +276,158 @@ test('a conversation goes on in the folder its account moved to; the longer reco
   assert.equal(await carrySession({ from, to, sessionId: id }), null);
   assert.equal(await fs.readFile(path.join(to, name), 'utf8'), 'a\nb\nc\n');
   assert.equal(await exists(path.join(from, name)), true);
+});
+
+// An account signed in from Settings: its login is in a folder of ADE's.
+async function added(r, accounts, name, { id = `l_${name}`, agent = 'claude' } = {}) {
+  const home = path.join(r.data, `${agent}-homes`, id);
+  if (agent === 'codex') {
+    await write(path.join(home, 'auth.json'), { tokens: { access_token: `at-${name}`, refresh_token: `rt-${name}`, account_id: name, id_token: idToken({ email: `${name}@example.com` }) } });
+    return accounts.addCodexLogin({ id, home, identity: { accountKey: `codex:${name}`, email: `${name}@example.com` } });
+  }
+  await write(path.join(home, '.credentials.json'), { claudeAiOauth: { accessToken: `at-${name}`, refreshToken: `rt-${name}`, expiresAt: 5 } });
+  await write(path.join(home, '.claude.json'), { oauthAccount: claudeWho(name) });
+  return accounts.addClaudeLogin({ id, home, identity: { accountKey: `claude:u-${name}/o-${name}`, email: `${name}@example.com` } });
+}
+const cliLogin = async r => ({ token: (await json(path.join(r.claude.folder, '.credentials.json'))).claudeAiOauth.refreshToken, email: (await json(path.join(r.home, '.claude.json'))).oauthAccount.emailAddress });
+
+test('the account chosen for new chats is who the CLI is signed in as: the logins change places and nothing else changes', async t => {
+  const r = await rig(t);
+  await r.claude.signIn('a');
+  const { accounts, sync } = await r.start(), [a] = listOf(accounts);
+  await added(r, accounts, 'b');
+  assert.equal(accounts.defaultId('claude'), a.id);
+  // What else is in the CLI's files: its projects, an MCP server's sign-in, and what the server handed A's organization.
+  await write(path.join(r.home, '.claude.json'), { projects: { x: 1 }, mcpServers: { m: {} }, oauthAccount: claudeWho('a') });
+  await write(path.join(r.claude.folder, '.credentials.json'), { claudeAiOauth: { accessToken: 'at-a', refreshToken: 'rt-a' }, mcpOAuth: { m: 'main' } });
+  await write(path.join(r.claude.folder, 'remote-settings.json'), { of: 'a' });
+  const bHome = path.join(r.data, 'claude-homes', 'l_b'), aHome = path.join(r.data, 'claude-homes', a.id);
+  await write(path.join(bHome, '.credentials.json'), { claudeAiOauth: { accessToken: 'at-b', refreshToken: 'rt-b' }, mcpOAuth: { m: 'b', n: 'b' } });
+
+  await accounts.setDefault('claude', 'l_b');
+  await sync.check('claude');
+  assert.deepEqual(await cliLogin(r), { token: 'rt-b', email: 'b@example.com' });
+  const state = await json(path.join(r.home, '.claude.json'));
+  assert.deepEqual([state.projects, state.mcpServers], [{ x: 1 }, { m: {} }]);
+  assert.deepEqual((await json(path.join(r.claude.folder, '.credentials.json'))).mcpOAuth, { m: 'main', n: 'b' }, 'the servers signed in to stay so');
+  assert.deepEqual([await r.holders('rt-a'), await r.holders('rt-b')], [[path.join('data', 'claude-homes', a.id, '.credentials.json')], [path.join('home', '.claude', '.credentials.json')]], 'each login can be renewed in one folder only');
+  assert.deepEqual([await exists(path.join(r.claude.folder, 'remote-settings.json')), (await json(path.join(aHome, 'remote-settings.json'))).of], [false, 'a'], 'an organization\'s settings never meet another account');
+  assert.deepEqual([accounts.launch('claude', 'l_b').folder, accounts.launch('claude', a.id).claudeHome], [r.claude.folder, aHome]);
+  assert.deepEqual(sync.terminal('claude'), { id: 'l_b' });
+  assert.deepEqual((await fs.readdir(r.claude.folder)).filter(name => name.includes('lock')), []);
+
+  // B is renewed by the CLI: a chat that was answering in B's old folder keeps an access token that works, never one that renews.
+  await r.claude.signIn('b', 'rt-b2'); await sync.check('claude');
+  assert.equal((await json(path.join(bHome, '.credentials.json'))).claudeAiOauth.refreshToken, '');
+  assert.equal((await r.holders('rt-b2')).length, 1);
+  // And back, also after a restart.
+  await accounts.setDefault('claude', a.id);
+  const again = await r.start();
+  assert.deepEqual(await cliLogin(r), { token: 'rt-a', email: 'a@example.com' });
+  assert.deepEqual([(await r.holders('rt-a')).length, await r.holders('rt-b2')], [1, [path.join('data', 'claude-homes', 'l_b', '.credentials.json')]]);
+  assert.deepEqual(listOf(again.accounts).map(item => [item.id, Boolean(item.signedOut), Boolean(item.inPlace)]), [[a.id, false, true], ['l_b', false, false]]);
+});
+
+test('Codex too, and a CLI nobody had signed in to', async t => {
+  const r = await rig(t);
+  const { accounts, sync } = await r.start();
+  await added(r, accounts, 'a', { agent: 'codex', id: 'c_a' }); await added(r, accounts, 'b', { agent: 'codex', id: 'c_b' }); await added(r, accounts, 'a');
+  await sync.checkAll();
+  assert.equal((await json(path.join(r.codex.folder, 'auth.json'))).tokens.refresh_token, 'rt-a', 'the first account is the terminal\'s as well');
+  assert.deepEqual(await cliLogin(r), { token: 'rt-a', email: 'a@example.com' });
+  assert.equal((await json(path.join(r.home, '.claude.json'))).hasCompletedOnboarding, true, 'the CLI does not open with its sign-in screen');
+  await accounts.setDefault('codex', 'c_b'); await sync.check('codex');
+  assert.equal((await json(path.join(r.codex.folder, 'auth.json'))).tokens.refresh_token, 'rt-b');
+  assert.equal((await json(path.join(r.data, 'codex-homes', 'c_a', 'auth.json'))).tokens.refresh_token, 'rt-a');
+  assert.deepEqual([(await r.holders('rt-b')).length, sync.terminal('codex')], [1, { id: 'c_b' }]);
+});
+
+test('signing in or out with the CLI is a choice too: the last one stands', async t => {
+  const r = await rig(t);
+  await r.claude.signIn('a');
+  const { accounts, sync } = await r.start(), [a] = listOf(accounts);
+  await added(r, accounts, 'b');
+  // Signed in as an account that had a folder of its own: that one is the default, and the new login is the only one.
+  await r.claude.signIn('b', 'rt-b-new'); await sync.check('claude');
+  assert.deepEqual([accounts.defaultId('claude'), sync.terminal('claude'), accounts.launch('claude', 'l_b').folder], ['l_b', { id: 'l_b' }, r.claude.folder]);
+  assert.deepEqual([(await r.holders('rt-b')).length, (await r.holders('rt-b-new')).length, (await r.holders('rt-a')).length], [0, 1, 1]);
+  // Signed out there: ADE does not sign it in again by itself, only when an account is chosen.
+  await r.claude.signOut(); await sync.check('claude'); await sync.check('claude');
+  assert.equal(accounts.defaultId('claude'), a.id);
+  assert.deepEqual([sync.terminal('claude'), await exists(path.join(r.claude.folder, '.credentials.json'))], [{ id: null }, false]);
+  await accounts.setDefault('claude', a.id); await sync.check('claude');
+  assert.deepEqual(await cliLogin(r), { token: 'rt-a', email: 'a@example.com' });
+});
+
+test('a chat that is answering on the terminal\'s account is waited for; a token renewed at that moment is the one that moves', async t => {
+  let working = 1;
+  const asked = [], r = await rig(t, { busy: async (agent, id) => { asked.push(id); return working; } });
+  await r.claude.signIn('a');
+  const { accounts, sync } = await r.start(), [a] = listOf(accounts);
+  await added(r, accounts, 'b');
+  await accounts.setDefault('claude', 'l_b'); await sync.check('claude');
+  assert.deepEqual([(await cliLogin(r)).token, sync.terminal('claude').code, asked], ['rt-a', 'busy', [a.id]]);
+  assert.match(sync.terminal('claude').note, /채팅 1개/);
+  // The CLI is renewing A (it holds its lock) while ADE wants to move it.
+  working = 0;
+  const lock = path.join(r.claude.folder, '.oauth_refresh.lock');
+  await fs.mkdir(lock);
+  const moving = sync.check('claude');
+  await new Promise(resolve => setTimeout(resolve, 200));
+  assert.equal((await cliLogin(r)).token, 'rt-a');
+  await r.claude.signIn('a', 'rt-a2'); await fs.rmdir(lock);
+  await moving;
+  assert.equal((await cliLogin(r)).token, 'rt-b');
+  assert.deepEqual([(await r.holders('rt-a2')).length, (await r.holders('rt-a')).length], [1, 0]);
+});
+
+test('a running CLI that saves its state with the name it knew does not change who is signed in', async t => {
+  const r = await rig(t);
+  await r.claude.signIn('a');
+  const { accounts, sync } = await r.start();
+  await added(r, accounts, 'b');
+  await accounts.setDefault('claude', 'l_b'); await sync.check('claude');
+  await write(path.join(r.home, '.claude.json'), { late: 1, oauthAccount: claudeWho('a') });
+  await sync.check('claude');
+  assert.deepEqual([accounts.defaultId('claude'), await cliLogin(r), (await json(path.join(r.home, '.claude.json'))).late], ['l_b', { token: 'rt-b', email: 'b@example.com' }, 1]);
+  assert.equal(listOf(accounts).length, 2);
+});
+
+test('what a terminal cannot be signed in as leaves its login alone and says why', async t => {
+  const r = await rig(t);
+  await r.claude.signIn('a'); await r.codex.signIn('a');
+  const { accounts, sync } = await r.start();
+  const key = await accounts.addKey('claude', { key: 'sk-ant-api03-test' });
+  await accounts.setDefault('claude', key.id); await sync.check('claude');
+  assert.deepEqual([sync.terminal('claude').code, (await cliLogin(r)).token], ['key', 'rt-a']);
+  await added(r, accounts, 'b', { agent: 'codex', id: 'c_b' });
+  await write(path.join(r.codex.folder, 'config.toml'), 'cli_auth_credentials_store = "keyring"');
+  await accounts.setDefault('codex', 'c_b'); await sync.check('codex');
+  assert.deepEqual([sync.terminal('codex').code, (await json(path.join(r.codex.folder, 'auth.json'))).tokens.refresh_token], ['keyring', 'rt-a']);
+
+  const env = await rig(t, { env: { ANTHROPIC_API_KEY: 'sk-ant-api03-env' } }), one = await env.start();
+  await added(env, one.accounts, 'b'); await one.accounts.setDefault('claude', 'l_b'); await one.sync.check('claude');
+  assert.equal(one.sync.terminal('claude').code, 'env');
+  const test_ = await rig(t, { mayWrite: () => false }), two = await test_.start();
+  await added(test_, two.accounts, 'b'); await two.sync.check('claude');
+  assert.deepEqual([two.sync.terminal('claude').code, await exists(path.join(test_.claude.folder, '.credentials.json'))], ['off', false]);
+  const lost = await r.start(); // the login of the chosen account is gone from its folder
+  await added(r, lost.accounts, 'c'); await fs.rm(path.join(r.data, 'claude-homes', 'l_c', '.credentials.json'));
+  await lost.accounts.setDefault('claude', 'l_c'); await lost.sync.check('claude');
+  assert.deepEqual([lost.sync.terminal('claude').code, (await cliLogin(r)).token], ['signed-out', 'rt-a']);
+});
+
+test('accounts saved before the two went together: the chosen account becomes the terminal\'s at the first start', async t => {
+  const r = await rig(t);
+  await r.claude.signIn('a');
+  const { accounts } = await r.start(), [a] = listOf(accounts);
+  await added(r, accounts, 'b');
+  const saved = await json(r.file);
+  await write(r.file, { ...saved, version: 3, agents: { ...saved.agents, claude: { ...saved.agents.claude, defaultId: 'l_b', want: undefined } } });
+  const next = await r.start();
+  assert.deepEqual([(await cliLogin(r)).token, next.sync.terminal('claude'), listOf(next.accounts).find(item => item.id === a.id).signedOut], ['rt-b', { id: 'l_b' }, undefined]);
+  // Settled: a sign-out there is not undone by the next start.
+  await r.claude.signOut(); await next.sync.check('claude');
+  const last = await r.start();
+  assert.equal(last.sync.terminal('claude').id, null);
 });

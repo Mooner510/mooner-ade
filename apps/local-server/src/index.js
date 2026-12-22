@@ -334,12 +334,29 @@ const feedbackProgress = process.env.ADE_FEEDBACK_STATUS === '0' ? null : create
 });
 const withProgress = item => item.track ? { ...item, progress: viewOf(item.track, appVersion) } : item;
 // Settings > AI 툴's accounts (subscription and ChatGPT logins, API keys, subscription tokens). Each chat keeps its own; see agent-accounts.js.
-const agentKeys = createAgentAccounts({ file: path.join(dataRoot, 'agent-accounts.json'), legacyFile: path.join(dataRoot, 'agent-keys.json'), sealer: appSealer(), homeFor: (agent, id) => path.join(dataRoot, `${agent}-homes`, id), plant: plantLogin });
+const agentSealer = appSealer();
+const agentKeys = createAgentAccounts({ file: path.join(dataRoot, 'agent-accounts.json'), legacyFile: path.join(dataRoot, 'agent-keys.json'), sealer: agentSealer, homeFor: (agent, id) => path.join(dataRoot, `${agent}-homes`, id), plant: plantLogin });
 await agentKeys.load();
 // Signing in with the CLI itself is adding an account: what is signed in in its folder is in the list from the start, and followed from then on (login-folders.js).
 let accountsFollowed = false; // the pages and chats are there to be told (set once the server is up to it, below)
 const accountEnvironment = () => ({ ...process.env, ...(accountsFollowed ? pluginEnv() : {}) }); // the plugins are not known yet while the server starts
-const loginSync = createLoginSync({ accounts: agentKeys, env: accountEnvironment, onChange: () => { if (accountsFollowed) accountsChanged(); } });
+// Choosing an account signs the CLI in as it: its login takes the CLI's folder. The chats that run there on the account it had stop first (an idle CLI starts
+// again with its next message); one that is answering is waited for. A server without the app (tests, beside the installed app) leaves the user's own folder alone.
+const loginSync = createLoginSync({ accounts: agentKeys, env: accountEnvironment, onChange: agent => { if (!accountsFollowed) return; usage.forget(agent); accountsChanged(); },
+  ready: () => accountsFollowed, mayWrite: at => Boolean(agentSealer) || at.viaVariable,
+  busy: async (agent, id) => {
+    const on = [...projects.values()].flatMap(project => [...project.chats.values()]).filter(chat => chat.agent === agent && chat.accountId?.() === id), working = on.filter(chat => chat.accountBusy());
+    if (working.length) return working.length;
+    // A chat the last server left running, whose project is not open yet: nothing says whether it is answering.
+    const open = new Set(on.map(chat => chat.id));
+    for (const { meta } of chatProcHost ? await ptyHost.listProcs().catch(() => []) : []) {
+      if (meta?.agent !== agent || typeof meta.chatId !== 'string' || typeof meta.projectId !== 'string' || projects.get(meta.projectId)?.chats.has(meta.chatId)) continue;
+      const saved = /^[\w-]{1,128}$/.test(meta.projectId) ? await readJson(path.join(chatFolder(path.join(dataRoot, meta.projectId), meta.chatId), 'meta.json'), null).catch(() => null) : null;
+      if (!open.has(meta.chatId) && saved?.account === id) open.add(meta.chatId);
+    }
+    if (open.size > on.length) return open.size - on.length;
+    return (await Promise.all(on.map(chat => chat.releaseAccount()))).filter(released => !released).length;
+  } });
 // Subscription logins added before organizations were told apart know their person only: read the organization from the account's own folder (no network),
 // so the same e-mail in another organization is not mistaken for them and their usage can be split.
 for (const account of agentKeys.status().agents.claude.accounts) {
@@ -1553,14 +1570,20 @@ function accountUse() {
   for (const project of projects.values()) for (const chat of project.chats.values()) { const id = chat.accountId?.(); if (id && use[chat.agent]) use[chat.agent][id] = (use[chat.agent][id] ?? 0) + 1; }
   return use;
 }
+// What the settings page shows. `terminal` (per agent): the account the CLI in a terminal is signed in as, and why that is not the chosen one while it is not.
+function accountStatus() {
+  const status = agentKeys.status();
+  for (const [agent, entry] of Object.entries(status.agents)) entry.terminal = loginSync.terminal(agent);
+  return { ...status, cacheTtl: agentSettings.values('claude').cacheTtl };
+}
 const setCacheTtl = ttl => agentSettings.set('claude', { cacheTtl: typeof ttl === 'string' ? ttl : '' });
 async function agentAccountAction(action, input = {}) {
   const agent = input.agent;
-  if (action === 'agent-accounts/status') { await agentKeys.unlock(); await loginSync.checkAll(); return { ...agentKeys.status(), cacheTtl: agentSettings.values('claude').cacheTtl, use: accountUse() }; }
-  if (action === 'agent-accounts/cache-ttl') { await setCacheTtl(input.cacheTtl); return { ...agentKeys.status(), cacheTtl: agentSettings.values('claude').cacheTtl }; }
+  if (action === 'agent-accounts/status') { await agentKeys.unlock(); await loginSync.checkAll(); return { ...accountStatus(), use: accountUse() }; }
+  if (action === 'agent-accounts/cache-ttl') { await setCacheTtl(input.cacheTtl); return accountStatus(); }
   if (action === 'agent-accounts/add-key') { const added = await agentKeys.addKey(agent, { key: input.key, label: input.label }); if (input.makeDefault === true) await agentKeys.setDefault(agent, added.id); accountsChanged(); return added; }
   if (action === 'agent-accounts/update') { const updated = await agentKeys.update(agent, input.id, { label: input.label }); accountsChanged(); return updated; }
-  if (action === 'agent-accounts/default') { await agentKeys.setDefault(agent, input.id); accountsChanged(); return agentKeys.status(); }
+  if (action === 'agent-accounts/default') { await agentKeys.setDefault(agent, input.id); await loginSync.check(agent); accountsChanged(); return accountStatus(); }
   if (action === 'agent-accounts/remove') {
     const using = accountUse()[agent]?.[input.id] ?? 0;
     if (using && input.force !== true) throw fault('ACCOUNT_IN_USE', `열린 채팅 ${using}개가 이 계정을 쓰고 있습니다.`, 409);
@@ -1568,6 +1591,8 @@ async function agentAccountAction(action, input = {}) {
     if (removed.kind === 'codex-login' && removed.home?.startsWith(path.join(dataRoot, 'codex-homes') + path.sep)) await fs.rm(removed.home, { recursive: true, force: true }).catch(() => {});
     // The links go (never what they point to), then the sign-in is ended so its tokens are not left behind in the keychain.
     if (removed.kind === 'claude-login' && removed.home?.startsWith(path.join(dataRoot, 'claude-homes') + path.sep)) await accountLogins.removeClaudeLogin(removed.home).catch(() => {});
+    // The folder of its own it had before its login moved into the CLI's: only the folder goes, the CLI stays signed in.
+    if (removed.inPlace && ['claude', 'codex'].includes(agent)) await (agent === 'claude' ? removeClaudeHome : home => fs.rm(home, { recursive: true, force: true }))(agentKeys.homeFor(agent, removed.id)).catch(() => {});
     accountsChanged(); return { ok: true };
   }
   if (action === 'agent-accounts/discover') {

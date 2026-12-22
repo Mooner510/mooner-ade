@@ -982,6 +982,38 @@ test('signing in with the CLI itself shows up as an account while the server run
   assert.match(await readFile(join(cli, '.credentials.json'), 'utf8'), /rt-b/);
 });
 
+test('choosing an account signs the CLI in as it, and the login that was there keeps its place among the accounts', { skip: process.platform === 'darwin' && 'Claude keeps its login in the keychain there' }, async t => {
+  const cli = await mkdtemp(join(tmpdir(), 'ade-cli-')); t.after(() => rm(cli, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 }));
+  const login = async (dir, name) => {
+    await mkdir(dir, { recursive: true });
+    await writeFile(join(dir, '.credentials.json'), JSON.stringify({ claudeAiOauth: { accessToken: `at-${name}`, refreshToken: `rt-${name}` } }));
+    await writeFile(join(dir, '.claude.json'), JSON.stringify({ oauthAccount: { accountUuid: `u-${name}`, organizationUuid: 'o', emailAddress: `${name}@example.com` } }));
+  };
+  await login(cli, 'a');
+  const { api, data } = await boot(t, { CLAUDE_CONFIG_DIR: cli, ANTHROPIC_API_KEY: '', ANTHROPIC_AUTH_TOKEN: '', CLAUDE_CODE_OAUTH_TOKEN: '' }, { seed: async folder => {
+    await login(join(folder, 'claude-homes', 'l_b'), 'b');
+    await writeFile(join(folder, 'agent-accounts.json'), JSON.stringify({ version: 4, cacheTtl: 'auto', agents: { claude: { defaultId: null, accounts: [{ id: 'l_b', kind: 'claude-login', label: 'b@example.com', home: join(folder, 'claude-homes', 'l_b'), identity: { email: 'b@example.com', accountKey: 'u-b:o' } }] } }, plain: {} }));
+  } });
+  const refresh = async dir => JSON.parse(await readFile(join(dir, '.credentials.json'), 'utf8')).claudeAiOauth.refreshToken || null;
+  const before = (await api('agent-accounts/status')).agents.claude, a = before.accounts.find(account => account.label === 'a@example.com');
+  assert.equal(before.terminal.id, a.id);
+  const chosen = (await api('agent-accounts/default', { agent: 'claude', id: 'l_b' })).agents.claude;
+  assert.deepEqual([chosen.defaultId, chosen.terminal.id, chosen.terminal.note ?? null], ['l_b', 'l_b', null]);
+  assert.equal(await refresh(cli), 'rt-b');
+  assert.equal(JSON.parse(await readFile(join(cli, '.claude.json'), 'utf8')).oauthAccount.emailAddress, 'b@example.com');
+  assert.equal(await refresh(join(data, 'claude-homes', a.id)), 'rt-a');
+  assert.equal(await refresh(join(data, 'claude-homes', 'l_b')), null, 'one place renews a login');
+  // An API key is for chats only: the CLI keeps its login, and the page is told why.
+  const key = await api('agent-accounts/add-key', { agent: 'claude', key: 'sk-ant-test-aaaaaaaaaaaaaaaaaaaa' });
+  const keyed = (await api('agent-accounts/default', { agent: 'claude', id: key.id })).agents.claude;
+  assert.deepEqual([keyed.defaultId, keyed.terminal.id, keyed.terminal.code], [key.id, 'l_b', 'key']);
+  // And back.
+  const back = (await api('agent-accounts/default', { agent: 'claude', id: a.id })).agents.claude;
+  assert.equal(back.terminal.id, a.id);
+  assert.deepEqual([await refresh(cli), await refresh(join(data, 'claude-homes', 'l_b'))], ['rt-a', 'rt-b']);
+  assert.equal(JSON.stringify(back).includes('rt-'), false);
+});
+
 test('the first start after the update: the default and the saved jobs that named the CLI login name its account', { skip: process.platform === 'darwin' && 'Claude keeps its login in the keychain there' }, async t => {
   const cli = await mkdtemp(join(tmpdir(), 'ade-cli-')); t.after(() => rm(cli, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 }));
   await writeFile(join(cli, '.credentials.json'), JSON.stringify({ claudeAiOauth: { accessToken: 'at', refreshToken: 'rt' } }));
