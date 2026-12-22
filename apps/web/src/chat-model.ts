@@ -332,10 +332,19 @@ function stampDone(view: ChatView, event: any): ChatView {
   return { ...view, items };
 }
 
+/** How long ago, as the turn's end time shows it: under a minute `방금`, under an hour `n분 전`, under a day `n시간 전`, else `n일 전`. */
+export function agoText(elapsedMs: number): string {
+  const minutes = Math.floor(Math.max(0, elapsedMs) / 60_000);
+  if (minutes < 1) return '방금';
+  if (minutes < 60) return `${minutes}분 전`;
+  if (minutes < 1440) return `${Math.floor(minutes / 60)}시간 전`;
+  return `${Math.floor(minutes / 1440)}일 전`;
+}
+
 /** Shown right after the info icon at all times, one piece each: how long the turn took, then when it ended (the date only when it was not today). */
 export function turnDoneParts(done: TurnDone, now = Date.now()): string[] {
   const at = new Date(done.at), hour = at.getHours(), minute = at.getMinutes(), today = at.toDateString() === new Date(now).toDateString();
-  const time = `${today ? '' : `${at.getMonth() + 1}월 ${at.getDate()}일 `}${hour < 12 ? '오전' : '오후'} ${hour % 12 || 12}시${minute ? ` ${minute}분` : ''}`;
+  const time = `${today ? '' : `${at.getMonth() + 1}월 ${at.getDate()}일 `}${hour < 12 ? '오전' : '오후'} ${hour % 12 || 12}시${minute ? ` ${minute}분` : ''} (${agoText(now - done.at)})`;
   return done.ms != null ? [`${duration(done.ms)} 소요`, time] : [time];
 }
 

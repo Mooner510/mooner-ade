@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { agentsOf, planSections, autoDenial, emptyPick, isResultText, pickOption, pickOther, processGroups, toolRuns, isHandoffWait, isImageMaker, handoffArgs, handoffRunLine, questionAnswers, questionsAnswered, toolSummary, toolLabel, artifactsOf, classifyArtifactUrl, awaitingTools, approvalAgents, keepAgents, enqueueSendNow } from '../apps/web/src/chat-model.ts';
-import { contextEnds, contextWindow, contextGauge, contextPercent, contextReported, acpSettingName, effortLabel, effortLevel, emptyView, fillFormat, fromReplay, acpModelGroups, isChatSlashCommand, isAcpEffort, isAcpSwitch, modelDisplayName, modelAppearance, modelProvider, modelColor, modelQuickDefaults, modelQuickRows, modelRows, cvpActive, modelValue, parseChatSlashCommand, parseContextSetting, partialToolInput, permissionLabel, permissionModeColor, reduce, ro, settingsLine, shortModel, withSettingChange, hasStarted, turnAllowsMessageActions, turnDoneParts, turnTokenRows } from '../apps/web/src/chat-model.ts';
+import { contextEnds, contextWindow, contextGauge, contextPercent, contextReported, acpSettingName, effortLabel, effortLevel, emptyView, fillFormat, fromReplay, acpModelGroups, isChatSlashCommand, isAcpEffort, isAcpSwitch, modelDisplayName, modelAppearance, modelProvider, modelColor, modelQuickDefaults, modelQuickRows, modelRows, cvpActive, modelValue, parseChatSlashCommand, parseContextSetting, partialToolInput, permissionLabel, permissionModeColor, reduce, ro, settingsLine, shortModel, withSettingChange, hasStarted, turnAllowsMessageActions, turnDoneParts, turnTokenRows, agoText } from '../apps/web/src/chat-model.ts';
 
 const tool = id => ({ type: 'tool_use', id, name: 'Bash', input: {} }), say = text => ({ type: 'text', text });
 const flow = (...entries) => entries.map(entry => typeof entry === 'string' ? { block: say(entry), sub: false } : entry);
@@ -927,9 +927,10 @@ test('a finished turn keeps its end time, duration and tokens on the last answer
   const done = view.items.find(item => item.kind === 'assistant')?.done;
   assert.deepEqual(done?.ms, 65_000);
   const noon = new Date(2026, 10, 15, 11, 40).getTime(), pm = new Date(2026, 10, 15, 15, 0).getTime(), mid = new Date(2026, 10, 15, 0, 5).getTime();
-  assert.deepEqual(turnDoneParts({ at: noon, ms: 65_000 }, noon), ['1분 5초 소요', '오전 11시 40분']);
-  assert.deepEqual(turnDoneParts({ at: pm, ms: null }, pm), ['오후 3시']);
-  assert.deepEqual(turnDoneParts({ at: mid, ms: 0 }, mid + 3 * 86_400_000), ['0초 소요', '11월 15일 오전 12시 5분']);
+  assert.deepEqual(turnDoneParts({ at: noon, ms: 65_000 }, noon), ['1분 5초 소요', '오전 11시 40분 (방금)']);
+  assert.deepEqual(turnDoneParts({ at: pm, ms: null }, pm), ['오후 3시 (방금)']);
+  assert.deepEqual(turnDoneParts({ at: mid, ms: 0 }, mid + 3 * 86_400_000), ['0초 소요', '11월 15일 오전 12시 5분 (3일 전)']);
+  assert.deepEqual([0, 59_999, 60_000, 3_599_999, 3_600_000, 86_399_999, 86_400_000, 3 * 86_400_000].map(agoText), ['방금', '방금', '1분 전', '59분 전', '1시간 전', '23시간 전', '1일 전', '3일 전']);
   assert.deepEqual(turnTokenRows(done), [
     { icon: 'token', label: '토큰', up: { label: '입력', value: '10' }, down: { label: '출력', value: '2k' } },
     { icon: 'database', label: '캐시', up: { label: '쓰기', value: '30' }, down: { label: '읽기', value: '500' } }]);
