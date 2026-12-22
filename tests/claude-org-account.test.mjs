@@ -57,7 +57,7 @@ test('the same e-mail in two organizations registers twice; the same organizatio
     // The organization is kept across a restart and shown to the screen.
     const again = createAgentAccounts({ file: path.join(dir, 'agent-accounts.json') });
     await again.load();
-    assert.deepEqual(again.status().agents.claude.accounts.map(account => account.identity?.org), [undefined, 'me@corp.com 개인', 'Acme']);
+    assert.deepEqual(again.status().agents.claude.accounts.map(account => account.identity?.org), ['me@corp.com 개인', 'Acme']);
   } finally { await removeDir(dir); }
 });
 

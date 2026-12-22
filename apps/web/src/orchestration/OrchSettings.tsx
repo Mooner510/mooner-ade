@@ -110,7 +110,7 @@ function useAccounts() {
   return AGENTS.flatMap(agent => (agents?.[agent]?.accounts ?? []).filter(account => ACCOUNT_ID.test(account.id)).map(account => ({ agent, account, key: `${agent}:${account.id}` })));
 }
 const accountHint = (agent: typeof AGENTS[number], account: AgentAccount) => [agentNames[agent], accountDetail(account)].filter(Boolean).join(', ');
-// An account's name with its agent in front: three "CLI 로그인" rows say nothing until each says whose it is.
+// An account's name with its agent in front: one e-mail can be signed in in several agents.
 const accountTitle = (agent: typeof AGENTS[number], account: AgentAccount) => `${agentNames[agent]}: ${account.label}`;
 
 // Extra usage beyond a plan, and an API key: spent only on the accounts switched on here. An account with nothing to say is not written at all.

@@ -17,7 +17,7 @@ test('the chat status line names the chat\'s account, shows its usage and lists 
     import { defaultSettings } from './Editor';
     import { emptyState } from './chat-model';
     const settings = { ...defaultSettings, chatStatusItems: ['tokens'] };
-    const cli = { id: 'cli', kind: 'cli', label: 'CLI 로그인', hint: '' }, key = { id: 'k_1', kind: 'key', label: '회사 키', hint: '••••••••abcd' };
+    const cli = { id: 'l_1', kind: 'claude-login', label: 'me@example.com', hint: 'me@example.com' }, key = { id: 'k_1', kind: 'key', label: '회사 키', hint: '••••••••abcd' };
     const render = (state, share = null) => renderToStaticMarkup(<ChatStatusLine settings={settings} context={{ state, share }} onSettings={() => {}} onAccount={() => {}} />);
     export const plan = render({ ...emptyState(), agent: 'claude', auth: 'login', account: cli });
     export const measured = render({ ...emptyState(), agent: 'claude', auth: 'login', account: cli }, '12.3%p');
@@ -33,7 +33,7 @@ test('the chat status line names the chat\'s account, shows its usage and lists 
   assert.deepEqual(basis, ['API Usage', 'Plan Usage', '12%p']); // the measured share replaces the words
   assert.match(plan, /<button[^>]*usage-basis plan[^>]*popoverTarget/); assert.doesNotMatch(plan, /Plan Usage/); // the account's name is enough: no "Plan Usage" beside it, and the button stays although the item is switched off in the settings
   // The button names the account this chat runs on.
-  assert.match(plan, /<span class="usage-account">CLI 로그인<\/span>/); assert.match(api, /<span class="usage-account">회사 키<\/span>/);
+  assert.match(plan, /<span class="usage-account">me@example\.com<\/span>/); assert.match(api, /<span class="usage-account">회사 키<\/span>/);
   assert.match(measured, />12\.3%p</); assert.doesNotMatch(measured, /chat-stat-swap">Plan Usage/);
   assert.match(api, /usage-basis api/); assert.match(api, /<b class="usage-money"[^>]*>\$0\.4231</); assert.doesNotMatch(api, /API Usage <b/); // the key's name says it bills the API
   assert.equal(api.match(/\$0\.4231/g)?.length, 1);

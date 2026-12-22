@@ -202,6 +202,30 @@ export async function restoreSession({ source, sessionId, others }) {
   return null;
 }
 
+// A conversation goes on in another history folder (the account it moved to lives in one of its own): its transcript is copied there. The longer one wins (a transcript
+// is only ever added to), so coming back later brings what was said meanwhile. `agent` 'codex': the rollout file of the thread. Returns the file made, or null.
+export async function carrySession({ agent = 'claude', from, to, sessionId }) {
+  if (!/^[a-f0-9-]{36}$/i.test(String(sessionId)) || sameFolder(from, to)) return null;
+  const root = agent === 'codex' ? 'sessions' : 'projects', wanted = name => agent === 'codex' ? name.endsWith(`-${sessionId}.jsonl`) : name === `${sessionId}.jsonl`;
+  const find = async dir => {
+    for (const entry of await fs.readdir(dir, { withFileTypes: true }).catch(() => [])) {
+      const file = path.join(dir, entry.name);
+      if (entry.isFile() ? wanted(entry.name) : false) return file;
+      if (entry.isDirectory() && dir.split(path.sep).length - path.join(from, root).split(path.sep).length < (agent === 'codex' ? 3 : 1)) { const inside = await find(file); if (inside) return inside; }
+    }
+    return null;
+  };
+  const file = await find(path.join(from, root));
+  if (!file) return null;
+  const target = path.join(to, path.relative(from, file)), [mine, theirs] = await Promise.all([fs.stat(file), fs.stat(target).catch(() => null)]);
+  if (theirs && theirs.size >= mine.size) return null;
+  await fs.mkdir(path.dirname(target), { recursive: true });
+  await fs.copyFile(file, target);
+  const extra = file.slice(0, -'.jsonl'.length);
+  if (agent === 'claude' && await lstat(extra)) await fs.cp(extra, target.slice(0, -'.jsonl'.length), { recursive: true }).catch(() => {});
+  return target;
+}
+
 // The running CLIs that use an account folder, each with the history folder it was started for. `claudeHomeFor` relinks a folder only while none of them
 // reads sessions through the links for another history folder. Chats register their process, terminals their pty.
 // `hold(home, source, alive, stopIdle)` returns the release. `stopIdle()` (chats): stops the CLI when nothing runs in it (it starts again with --resume at the

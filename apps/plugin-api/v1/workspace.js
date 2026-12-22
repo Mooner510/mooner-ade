@@ -72,7 +72,7 @@ function chatState(value) {
   if (out.capabilities) out.capabilities = pick(out.capabilities, 'configOptions images steer cancelSteer branch rewind worktree addDirs terminal terminalToChat cost tokens context permissionModes planFlow sandboxes runEverything efforts catalog limitations');
   if (out.tokens) out.tokens = pick(out.tokens, 'input output cacheRead cacheCreate');
   if (out.mcpServers) out.mcpServers = map(out.mcpServers, item => pick(item, 'name disabledTools autoApprove'));
-  if (out.account) out.account = pick(out.account, 'id kind label hint');
+  if (out.account) out.account = pick(out.account, 'id kind label hint signedOut');
   if (out.group) {
     out.group = pick(out.group, 'costUsd ownCostUsd runnersCostUsd tokens runners models');
     if (out.group.tokens) out.group.tokens = pick(out.group.tokens, 'input output cacheRead cacheCreate');
@@ -355,7 +355,7 @@ export function result(action, value) {
     const out = pick(value, 'storage locked cacheTtl agents use');
     if (out?.agents) out.agents = record(out.agents, item => {
       const agent = pick(item, 'defaultId accounts');
-      if (agent?.accounts) agent.accounts = map(agent.accounts, account => { const shown = pick(account, 'id kind label hint identity locked'); if (shown?.identity) shown.identity = pick(shown.identity, 'email plan'); return shown; });
+      if (agent?.accounts) agent.accounts = map(agent.accounts, account => { const shown = pick(account, 'id kind label hint identity locked signedOut unusable'); if (shown?.identity) shown.identity = pick(shown.identity, 'email plan'); return shown; });
       return agent;
     });
     return out;

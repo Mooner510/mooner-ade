@@ -4,11 +4,10 @@ import { usageAccountView } from '../apps/web/src/usage-account.ts';
 import { accountUse, chipAccounts, chipWindows } from '../apps/web/src/orchestration/status-model.ts';
 import { foldOrder } from '../apps/web/src/status-fit.ts';
 
-test('only a registered account is named on the usage chip; the CLI login (and a terminal, which has no chat account) is what a bare chip means', () => {
+test('a registered account is named on the usage chip; without one the chip stays bare', () => {
   assert.equal(usageAccountView(undefined).chip, '');
-  assert.equal(usageAccountView(undefined).name, 'CLI 로그인');
-  assert.equal(usageAccountView({ kind: 'cli', label: 'CLI 로그인', hint: '' }).chip, '');
-  assert.equal(usageAccountView({ kind: 'missing', label: '지운 계정', hint: '' }).chip, '', 'a removed account reads the CLI login, so it is not named');
+  assert.equal(usageAccountView(undefined).name, '이 PC의 설정');
+  assert.equal(usageAccountView({ kind: 'missing', label: '지운 계정', hint: '' }).chip, '', 'a removed account has no usage of its own, so it is not named');
   const work = usageAccountView({ kind: 'claude-login', label: '회사', hint: 'me@corp.com' });
   assert.deepEqual(work, { name: '회사', chip: '회사', kind: '구독', hint: 'me@corp.com' });
   assert.equal(usageAccountView({ kind: 'key', label: '', hint: '••••1234' }).name, 'API 키');

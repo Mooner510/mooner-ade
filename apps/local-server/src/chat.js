@@ -124,7 +124,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
   const codexDirOf = () => agent === 'codex' ? meta.configDir || { ...process.env, ...envNow() }.CODEX_HOME || path.join(os.homedir(), '.codex') : null;
   // A Codex ChatGPT account runs in its own CODEX_HOME (codex-home.js), a Claude subscription login in its own CLAUDE_CONFIG_DIR (claude-home.js); the
   // history entries of both point at this chat's folder (meta.configDir, where every read looks). Set by readyAccount().
-  let accountHome = null, reservedHome = null;
+  let accountHome = null, reservedHome = null, inPlace = false;
   // The chat runs on its own account or not at all: a removed account or a locked keychain stops here instead of falling back to another login.
   async function readyAccount() {
     if (!accounts) return;
@@ -137,7 +137,10 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
     }
     if (closed) throw fault('NOT_FOUND', '닫힌 채팅입니다.', 404);
     if (ready.loginNeeded) throw fault('ACCOUNT_LOGIN_NEEDED', `이 계정은 다른 기록 폴더의 채팅이나 터미널이 지금 쓰는 중이라, 이 채팅의 기록 폴더(${ready.loginNeeded.source})에서는 따로 로그인해야 합니다. 그 채팅의 응답이 끝나고 잠시 지난 뒤(또는 닫은 뒤) 다시 보내면 로그인 없이 계정이 옮겨 옵니다. 바로 쓰려면 터미널에서 한 번 로그인하세요: CLAUDE_CONFIG_DIR='${ready.loginNeeded.home}' claude auth login`);
-    if (ready.missing) throw fault('ACCOUNT_MISSING', ready.missing === 'locked' ? '키체인이 잠겨 있어 이 채팅의 계정을 읽지 못했습니다. 잠금을 푼 뒤 다시 보내세요.' : '이 채팅의 계정이 삭제되었습니다. 상태바에서 계정을 고른 뒤 다시 보내세요.', 409);
+    if (ready.missing) throw fault('ACCOUNT_MISSING', ready.missing === 'locked' ? '키체인이 잠겨 있어 이 채팅의 계정을 읽지 못했습니다. 잠금을 푼 뒤 다시 보내세요.' : ready.missing === 'signed-out' ? '이 채팅의 계정이 로그아웃되어 있습니다. 설정 → AI 툴에서 다시 로그인하거나 상태바에서 다른 계정을 고른 뒤 다시 보내세요.' : '이 채팅의 계정이 삭제되었습니다. 상태바에서 계정을 고른 뒤 다시 보내세요.', 409);
+    // An account kept in the CLI's own folder: the chat's history is in that folder too (its transcript was brought along), and a default folder is not named.
+    if (ready.folder && agent !== 'grok') { const next = ready.named ? ready.folder : undefined; if (meta.configDir !== next) { meta.configDir = next; await saveMeta(); } }
+    inPlace = Boolean(ready.folder);
     accountHome = ready.codexHome ?? ready.claudeHome ?? null;
     reservedHome?.(); reservedHome = ready.reserved ?? null; // the account's reservation of its folder, until this chat's process holds it (attach)
   }
@@ -208,7 +211,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
   const state = { agent, capabilities: chatCapabilities(agent), status: 'idle', model: meta.model ?? null, effort: meta.effort ?? null, worktree: meta.worktree === true, addDirs: meta.addDirs, permissionMode: meta.permissionMode ?? 'default', sandbox: meta.sandbox ?? null, network: meta.network === true, runEverything: meta.runEverything === true, autoPlan: meta.autoPlan === true, planHandoff: cleanPlanHandoff(meta.planHandoff), chrome: agent === 'claude' && meta.chrome === true, sessionId: meta.sessionId ?? null, costUsd: claudeUsage ? Math.max(meta.costBase, claudeUsage.segmentCost()) : null, turns: 0, durationMs: 0,
     contextTokens: 0, contextWindow: null, autoCompact: null, tokens: zero(), slashCommands: [], commandInfo: [], tools: [], pending: 0, error: null, startedAt: Date.now(),
     segmentTitles: { custom: '', ai: '', agent: '' }, chatTitle: '', turnStartedAt: null, liveTasks: [], ...(meta.role && { role: meta.role, orch: meta.orch, ...(meta.adopted && { adopted: true }) }) }; // liveTasks: subagents (Agent call ids) running in the current child
-  // apiKey: this chat's CLI runs on an API key (Settings > AI 툴, or the user's own environment), not the CLI login. The UI then shows "API Usage"
+  // apiKey: this chat's CLI runs on an API key (Settings > AI 툴, or the user's own environment), not a login. The UI then shows "API Usage"
   // instead of a share of the plan's limits. Read from what the child is launched with, so it follows the setting from the next start on.
   state.cwd = meta.worktreePath ?? cwd; // the folder the CLI runs in: the UI shows file paths under it as relative paths
   state.worktreeInfo = null; // the git worktree this chat works in or keeps, with its status (refreshWorktree, chat-worktree.js)
@@ -216,16 +219,24 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
   const usesApiKey = launch => Boolean(agent === 'claude' ? launch.ANTHROPIC_API_KEY : agent === 'codex' ? launch[CODEX_KEY_ENV] : agent === 'grok' ? launch.XAI_API_KEY : undefined);
   // A chat made before the choice existed keeps what it runs on now: a later change of the setting for new chats must not move it.
   if (meta.auth !== 'login' && meta.auth !== 'key') meta.auth = usesApiKey({ ...process.env, ...(typeof env === 'function' ? env(undefined) : env) }) ? 'key' : 'login';
-  // A chat from before accounts existed is pinned to what it ran on then (its one key, else the CLI login), never to today's setting for new chats.
-  if (accounts && typeof meta.account !== 'string') meta.account = accounts.legacyId(meta.auth);
+  // A chat from before accounts existed is pinned to what it ran on then (its one key, else the login of the CLI), never to today's setting for new chats.
+  if (accounts && typeof meta.account !== 'string') meta.account = accounts.settle && meta.auth === 'login' ? 'cli' : accounts.legacyId(meta.auth);
+  // One saved with the CLI's login runs on the account that login is now. What its last turn ran on is that account too only when it is that very login: else the
+  // composer asks before the first message on the other one.
+  if (accounts?.settle) {
+    meta.account = await accounts.settle(meta.account, { configDir: meta.configDir });
+    if (meta.lastAccount) meta.lastAccount = await accounts.settle(meta.lastAccount, { configDir: meta.configDir, sure: true });
+  }
   if (accounts) meta.auth = accounts.authOf(meta.account);
   // What the screen shows for the account (its name, kind, e-mail or the key's last four); a removed account says so and is never swapped silently.
   const accountView = () => {
     if (!accounts) return null;
     const found = accounts.get(meta.account);
-    return found ? { id: found.id, kind: found.kind, label: found.label, hint: found.hint || '', ...(found.identity?.org && { org: found.identity.org }) } : { id: meta.account, kind: 'missing', label: '삭제된 계정', hint: '' };
+    if (!found && accounts.unnamed?.(meta.account)) return null; // nothing registered: the CLI runs as it is set up, and there is no account to name
+    if (found) meta.account = found.id;
+    return found ? { id: found.id, kind: found.kind, label: found.label, hint: found.hint || '', ...(found.identity?.org && { org: found.identity.org }), ...(found.signedOut && { signedOut: true }) } : { id: meta.account, kind: 'missing', label: '삭제된 계정', hint: '' };
   };
-  const lastAccountLabel = () => meta.lastAccount ? accounts?.get(meta.lastAccount)?.label ?? '삭제된 계정' : null;
+  const lastAccountLabel = () => meta.lastAccount ? (meta.lastAccount === 'cli' ? '이전 계정' : accounts?.get(meta.lastAccount)?.label ?? '삭제된 계정') : null;
   state.account = accountView(); state.lastAccount = meta.lastAccount ?? null; state.lastAccountLabel = lastAccountLabel();
   state.apiKey = usesApiKey({ ...process.env, ...envNow() });
   // The key this chat runs on right now (the setting, or the user's own environment) and what that key has cost across ALL chats (api-spend.js): the API Usage
@@ -1268,7 +1279,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
     // A runner's write guard: the folders its orchestrator may use, and always the chat's own (its folder or worktree, the folders it was given).
     guardRoots: Array.isArray(meta.writeGuard) && meta.writeGuard.length ? [...meta.writeGuard, meta.worktreePath ?? cwd, ...(meta.addDirs ?? [])] : undefined });
   async function launchKeyOf(extra) {
-    const stamp = launchStamp ? String(launchStamp(meta.role) ?? '') : '';
+    const stamp = `${launchStamp ? String(launchStamp(meta.role) ?? '') : ''}${accounts?.folderOf?.(meta.account) ?? ''}`;
     let parts;
     if (agent === 'claude') {
       const mcp = extra?.mcpFile ? await fs.readFile(extra.mcpFile, 'utf8').catch(() => '') : '';
@@ -1295,7 +1306,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
     await readyAccount();
     if (!acp && !state.sessionId && !meta.sessionId) { meta.mediaBlocks = true; meta.colorChips = true; if (agent === 'claude') meta.leanContext = true; }
     // A new Claude chat runs on the account the project's allowed .envrc names (what its terminals use) and keeps it; an old chat keeps the folder its history is in.
-    if (agent === 'claude' && account && !meta.configDir && !meta.sessionId) { const dir = await account().catch(() => ''); if (dir) { meta.configDir = dir; await saveMeta(); } }
+    if (agent === 'claude' && account && !inPlace && !meta.configDir && !meta.sessionId) { const dir = await account().catch(() => ''); if (dir) { meta.configDir = dir; await saveMeta(); } }
     // "Start in a worktree" picked before the first message: ADE makes it for every agent (Claude too, instead of its own --worktree, whose folder
     // ADE would not know), so the folder, branch and origin are known. The request is used up: the next start must not ask the CLI for another.
     if (meta.worktree && !meta.worktreePath && !meta.sessionId) { meta.worktree = state.worktree = false; await enterWorktreeNow({ starting: true }); }
@@ -2057,10 +2068,10 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
     async warm() { live(); if (acp && !closed && !child && !turnOpen) await start(); },
     async set({ model, effort, worktree, addDirs, permissionMode, configOption, sandbox, network, runEverything, auth, account }) {
       live();
-      // The older 'login' | 'key' choice names an account: the CLI login, or the key Settings starts new chats on (else the first key).
+      // The older 'login' | 'key' choice names an account: a login, or the key Settings starts new chats on (else the first key).
       if (accounts && auth !== undefined && account === undefined) {
         if (auth !== 'login' && auth !== 'key') throw fault('INVALID_INPUT', '잘못된 로그인 방식입니다.');
-        account = auth === 'login' ? 'cli' : accounts.keyId();
+        account = auth === 'login' ? accounts.loginId?.() ?? 'cli' : accounts.keyId();
         if (!account) throw fault('API_KEY_MISSING', 'API 키가 등록되어 있지 않습니다. 설정 → AI 툴에서 등록하세요.', 409);
         auth = undefined;
       }
@@ -2068,7 +2079,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
       // same session on the new account. Nothing is asked here: the composer asks before a message that would change the account a chat has already used.
       if (account !== undefined) {
         if (!accounts) throw fault('CHAT_UNSUPPORTED', '계정을 바꿀 수 없습니다.', 409);
-        if (typeof account !== 'string' || !accounts.get(account)) throw fault('NOT_FOUND', '계정을 찾지 못했습니다.', 404);
+        if (typeof account !== 'string' || !(accounts.get(account) || accounts.unnamed?.(account))) throw fault('NOT_FOUND', '계정을 찾지 못했습니다.', 404);
         if ([model, effort, worktree, addDirs, permissionMode, configOption, sandbox, network, runEverything].some(value => value !== undefined)) throw fault('INVALID_INPUT', '계정은 다른 설정과 함께 바꿀 수 없습니다.');
         if (configuring || !quiet()) throw fault('CHAT_BUSY', '응답과 백그라운드 작업이 끝난 뒤 계정을 바꿀 수 있습니다.', 409);
         if (account !== meta.account && agent === 'claude') accountSwitched = true;
