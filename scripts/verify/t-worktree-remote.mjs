@@ -3,7 +3,7 @@
 // mooner-ade-plugins; the events come straight from the server's socket, so the workspace contract's field filter is checked by tests/remote-contract-gaps.test.mjs instead). It puts `.ade/worktree.json` and `.worktreeinclude`
 // into the session's repo, then checks with control: the project's choice is read and set, a first message starts in a worktree, the setup question shows
 // as the thread's approval card and is answered over chat/approve, the setup runs, the panel shows its ports,
-// result and the three-way choice; with view: the choice is shown but cannot be changed. It puts the repo and the choice back as it found them.
+// result and the three-way choice; and a viewer's request cannot change the choice. It puts the repo and the choice back as it found them.
 // Usage: VERIFY_OUT=<session> node scripts/verify/t-worktree-remote.mjs [--plugins <mooner-ade-plugins>]
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
