@@ -115,6 +115,9 @@ test('accounts: a subscription account is named by its e-mail; without one the n
     assert.equal(login.label, 'gpt@example.com');
     const noMail = await accounts.addCodexLogin({ id: 'c_two', home: path.join(dir, 'home2'), identity: { accountKey: 'codex:2' } });
     assert.equal(noMail.label, 'ChatGPT 계정 2');
+    // The same e-mail in another workspace (feedback #56): the plan tells the two apart.
+    const team = await accounts.addCodexLogin({ id: 'c_three', home: path.join(dir, 'home3'), identity: { accountKey: 'codex:3', email: 'gpt@example.com', plan: 'team' } });
+    assert.equal(team.label, 'gpt@example.com (team)');
   } finally { await removeDir(dir); }
 });
 
