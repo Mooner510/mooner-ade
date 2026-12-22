@@ -69,7 +69,7 @@ export type Artifact = { path: string; name: string; size: number; kind: 'image'
 // A file linked to an issue (server issues.js attach, a run's files, a DB's folder rule): who linked it and from where.
 export type IssueFile = Artifact & { at?: number; by?: string; from?: { workflowId?: string; runId?: string; rule?: boolean } };
 // Where the server finds a kept file: a run's ({ id, runId }) or an issue's ({ db, issue }).
-export type FileSource = { id: string; runId: string } | { db: string; issue: string };
+export type FileSource = { id: string; runId: string } | { db: string; issue: string } | { projectId: string; chat: string; messages: string[]; paths?: string[] };
 export type Preview = (
   | { type: 'image'; name: string; mime: string; data: string } | { type: 'markdown' | 'text'; name: string; text: string } | { type: 'page'; name: string; html: string }
   | { type: 'zip'; name: string; entries: { name: string; size: number }[]; total: number; page: string | null } | { type: 'dir'; name: string; entries: { name: string; size: number; at?: number }[]; total: number; page: string | null } | { type: 'none'; name: string; size?: number; reason?: string } ) & { snapshot?: 'same' | 'changed' | 'gone' };

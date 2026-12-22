@@ -38,10 +38,12 @@ export function createSchedRoutes({ store, executor, engine = null, site = null,
   const triggerOf = plugin => plugin === AGENT ? 'agent' : plugin === REMOTE ? 'remote' : plugin ? 'plugin' : 'button';
   const id = (value, name = '워크플로') => text(value, `${name} ID`, 64);
   const viewOf = input => ({ view: input.view ?? 'digest', lines: input.lines, grep: typeof input.grep === 'string' ? input.grep.slice(0, 200) : '', context: input.context, chars: input.chars });
-  // A kept file: of a run ({ id, runId, index }) or of an issue ({ db, issue, index }); the issue's own copy of the list is the one the window drew.
+  // A kept file: of a run ({ id, runId, index }), of an issue ({ db, issue, index }; the issue's own copy of the list is the one the window drew), or one a
+  // chat's answer named ({ projectId, chat, messages, paths, index }: asked for by its path, as the list is read from the chat's record each time).
   const artifactOf = async input => {
     let file = null;
-    if (typeof input.db === 'string' && issues) file = (await issues.issue(id(input.db, '이슈 DB'), id(input.issue, '이슈'))).artifacts?.[Number(input.index)] ?? null;
+    if (typeof input.chat === 'string') file = (await host.chatArtifacts?.(input))?.artifacts.find(item => item.path === input.paths?.[Number(input.index)]) ?? null;
+    else if (typeof input.db === 'string' && issues) file = (await issues.issue(id(input.db, '이슈 DB'), id(input.issue, '이슈'))).artifacts?.[Number(input.index)] ?? null;
     else file = (await store.run(id(input.id), id(input.runId, '실행')))?.artifacts?.[Number(input.index)] ?? null;
     if (!file) throw fault('NOT_FOUND', '산출물을 찾을 수 없습니다.', 404);
     return file;
@@ -49,7 +51,7 @@ export function createSchedRoutes({ store, executor, engine = null, site = null,
   // The run's own copy of one of its files (artifacts.js copyOf). Only for a file of a run, whose ids are shaped like the store's, never for a file of an issue
   // (its list is the issue's own and names no run). Null when there is none. The copy is shown only when the original is no longer what the run made.
   const RUN_ID = /^[A-Za-z0-9-]{8,64}$/;
-  const runCopy = async (input, file) => typeof input.db === 'string' || !RUN_ID.test(String(input.id)) || !RUN_ID.test(String(input.runId)) ? null : copyOf(file, store.snapshotDir(input.id, input.runId));
+  const runCopy = async (input, file) => typeof input.db === 'string' || typeof input.chat === 'string' || !RUN_ID.test(String(input.id)) || !RUN_ID.test(String(input.runId)) ? null : copyOf(file, store.snapshotDir(input.id, input.runId));
   const need = async workflowId => { const found = await store.get(workflowId); if (!found) throw fault('NOT_FOUND', '워크플로를 찾을 수 없습니다.', 404); return found; };
   const dbs = async () => issues ? new Set((await issues.dbIds())) : null;
   // Waits up to `wait` seconds for a run to end. Ended: how, and a digest of what it printed. Still running: that, its last line, and to wait again.
@@ -270,8 +272,11 @@ export function createSchedRoutes({ store, executor, engine = null, site = null,
 
       // What an `ade` node can call in that project's window (the editor's lists), with each tool's arguments.
       case 'sched/tools': return { servers: await host.tools?.({ root: typeof input.root === 'string' ? input.root : '' }) ?? [] };
+      // The files a chat's answers named: the window's (and the user's own remote device's) only.
+      case 'sched/artifact/chat': personOnly(plugin); return await host.chatArtifacts?.(input) ?? { artifacts: [], found: [] };
       // One kept file of a run (artifacts.js) as the window draws it; `entry`: a file inside a zip.
       case 'sched/artifact': {
+        if (typeof input.chat === 'string') personOnly(plugin);
         const file = await artifactOf(input), entry = typeof input.entry === 'string' && input.entry ? input.entry : undefined;
         // A file a run made is shown as it was when the run ended (its copy, and it says so) once the original was written over or is gone; while the
         // original is still it, the original is shown (a page keeps the files beside it).

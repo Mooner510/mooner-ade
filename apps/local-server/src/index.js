@@ -88,6 +88,7 @@ import { createChatKeys } from './orchestration/keys.js';
 import { createSchedulerStore, RETENTION } from './scheduler/store.js';
 import { createExecutor } from './scheduler/executor.js';
 import { createSchedRoutes } from './scheduler/routes.js';
+import { chatArtifacts } from './scheduler/artifacts.js';
 import { createIssues } from './scheduler/issues.js';
 import { createDrafts } from './scheduler/drafts.js';
 import { createSiteServer } from './scheduler/site.js';
@@ -1243,7 +1244,7 @@ const schedChatReading = {
     return {};
   }
 };
-const schedRoute = createSchedRoutes({ store: schedStore, executor: schedExecutor, engine: schedEngine, site: schedSites, issues: schedIssues, host: { changed: schedChanged, tools: schedTools, ...schedChatReading } });
+const schedRoute = createSchedRoutes({ store: schedStore, executor: schedExecutor, engine: schedEngine, site: schedSites, issues: schedIssues, host: { changed: schedChanged, tools: schedTools, chatArtifacts: chatArtifactsOf, ...schedChatReading } });
 // A runner that works without any output is reported to its orchestrator (runners.js tick), and the spending rules are looked at again (limits.js tick:
 // only for orchestrators with live runners or a stop). The queue keeps its own timer.
 // None of them while Orchestrator V1 is off (setOrchOn).
@@ -2859,6 +2860,14 @@ function trusted(request, requireOrigin = true) {
 function authenticated(request) {
   const match = /(?:^|;\s*)ade_session=([a-f0-9]{64})(?:;|$)/.exec(request.headers.cookie || '');
   return match && sessions.has(match[1]);
+}
+
+// The files named on the ADE_ARTIFACT lines of these answers of a chat (scheduler/artifacts.js), read from the folder the chat works in.
+async function chatArtifactsOf(input) {
+  const chat = projects.get(input.projectId)?.chats.get(String(input.chat));
+  if (!chat) throw fault('NOT_FOUND', '채팅을 찾을 수 없습니다.', 404);
+  const ids = Array.isArray(input.messages) ? input.messages.filter(item => typeof item === 'string').slice(0, 200) : [];
+  return chatArtifacts(chat.messages(ids), { home: os.homedir(), cwd: chat.state().cwd || chat.cwd });
 }
 
 // The picture or video a chat names, opened for reading. The HTTP route and the remote `chat/media` action share it, so both refuse the same things.

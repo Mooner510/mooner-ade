@@ -101,6 +101,7 @@
 - **AI 결과**(`result`, `sched_issue_result`): `{ at, by, runId?, summary, todo[], done[], actions[], blanks[] }`. 이슈 상세의 추천 다음 동작에 표시됩니다. `summary`는 결론 한 문장, `todo`는 사람이 할 일, `done`은 AI가 한 일입니다. `actions`는 상황별 버튼입니다: `open {url}`(Outlook 초안, Figma, Jira), `draft {draft}`(그 초안 탭), `ask {text}`(같은 대화에 이어 보냄), `status {to}`, `run {workflow, note?}`. 새 결과는 앞 결과를 바꾸고, 기록에는 "AI 결과" 한 줄만 남습니다. 같은 대화의 후속 요청으로 초안이나 상태가 바뀌면 AI가 다시 남깁니다.
 - **빈칸**(`blanks[{ id, question, options?, suggest?, why? }]`): 사람만 정할 수 있는 것만 둡니다. 초안 본문의 `{{빈칸:id}}` 자리에 들어가고, 답 하나가 그 이슈의 모든 초안을 한 번에 채웁니다(`sched/draft/fill`, AI를 다시 부르지 않음). 제안값이 있으면 "제안대로 모두 채우기"로 끝나고, 문장째 바꿔야 하면 "AI가 이 답으로 고치기"로 같은 대화에 보냅니다. AI가 스스로 찾을 수 있는 것은 빈칸 대신 찾아 채우게 지시합니다(`RESULT_GUIDE`). `[확인 필요: ...]` 같은 옛 표시는 "채울 곳"으로 셉니다.
 - **파일**(`artifacts[]`): 복사하지 않고 있는 자리를 잇습니다. 그 이슈로 돈 실행의 산출물과 DB `folders` 규칙에 맞는 폴더는 이슈를 열 때 이어집니다(`linkKnown`). 사람은 파일이나 폴더를 끌어 놓고(`sched/issue/attach`, 데스크톱만), AI는 `sched_issue_attach`로 잇습니다. 이슈 글에 나온 로컬 경로 가운데 실제로 있는 것은 "글에 나온 경로"로 보이고 눌러서 잇습니다. 폴더는 펼쳐 안의 파일을 미리 보고 Finder에서 엽니다(`sched/artifact/reveal`). 홈 밖과 숨김 폴더는 기존 산출물 규칙대로 막습니다.
+- **일반 채팅의 산출물**: 턴이 끝난 답(코드 블록 밖)의 `ADE_ARTIFACT: <경로>` 줄 가운데 실제 파일을 가리키는 줄은 본문에서 빠지고, 답 아래 "산출물" 목록이 됩니다(`sched/artifact/chat`, 창과 사용자의 원격 기기만). 경로는 창이 보낸 값이 아니라 채팅 기록에서 읽고, 상대 경로는 그 채팅의 작업 폴더에서 찾습니다. 파일이 없거나 허용되지 않는 줄은 글자 그대로 남습니다. 이슈에는 붙지 않습니다(`sched_issue_attach`).
 - **사람이 옮긴 상태**는 `moves[]`에 남습니다. 그 DB를 쓰는 워크플로의 AI 노드 지시 끝에 서버가 확인 안 한 이동 목록과 할 일을 붙입니다(`promptExtra`). AI는 이동이 타당하면 확인(`sched_issue_ack`)하고, 아니면 다시 조사하고, 그래도 모르면 묻습니다(`sched_issue_ask`). 확인 안 한 이동이 있는 이슈의 상태는 AI가 바꿀 수 없습니다.
 - **대화에서 사용자가 확인한 상태**는 `sched_issue_save`의 `issue`에 `status`와 `statusConfirmation: { reason, chatId, confirmedAt? }`를 함께 넘겨 기록합니다. 기존 이슈가 이미 그 상태여도 기록할 수 있습니다. 확인 사유와 출처는 상태 이력에 남고, `sched_issue_get`의 `userConfirmations`에서 현재 보호 여부를 확인합니다. `sched_home`은 현재 보호된 최근 이슈를 최대 30건 반환합니다.
 - 보호된 상태를 AI가 바꾸려면 새 근거를 확인한 뒤 `sched_issue_ask`에 `statusChange: { to, evidence }`를 넘깁니다. 질문은 카드와 받은 함에 뜨고, 사용자가 **상태 변경**을 고르면 그때 상태가 바뀝니다.
@@ -149,7 +150,7 @@
 | 스케줄 | `sched/schedules`, `sched/schedule/upsert|delete`, `sched/cron/preview` |
 | 버튼 | `sched/placements`, `sched/placement/upsert|delete|reorder` |
 | 도구 | `sched/tools`(ADE 조작 노드의 도구 목록) |
-| 산출물 | `sched/artifact`, `sched/artifact/serve|keep|stop|reveal` |
+| 산출물 | `sched/artifact`, `sched/artifact/chat|serve|keep|stop|reveal` |
 | 이슈 DB | `sched/db/templates|list|get|create|update|delete`, `sched/db/view/upsert|delete|reorder` |
 | 이슈 | `sched/issue/find|get|save|move|remove|note|ask|answer|ack|allow-ai|clear-failed|tell|result|attach|detach` |
 | 초안 | `sched/draft/get|save|edit|revert|exec|sent|remove|outlook|fill` |

@@ -43,6 +43,8 @@ import { isShellDraft, parseShellInput, shellBang, shownDraft } from './chat-she
 import { FileIcon } from './FileIcon';
 import { caretEdges } from './caret-lines';
 import { modeIcons as MODE_ICONS, type BlockedAction, agentsOf, keepAgents, isAgentTool, planSections, type AgentStatus, type SubAgent, autoDenial, chatKey, processGroups, toolRuns, isStub, prependPage, type ProcessGroup, type ToolRun, ro, withSettingChange, hasStarted, pickGreeting, comboOf, showCombo, compact, contextEnds, contextGauge, contextPendingText, contextPercent, contextReported, contextWindow, acpSettingName, effortLabel, effortLevel, effortStyle, efforts, emptyView, enqueueSendNow, fromReplay, acpModelGroups, displayCost, displayModel, isChatSlashCommand, isAcpEffort, isAcpMax, isAcpSwitch, lastIndexWhere, maxOffValue, maxOnValue, maxSelected, modelProvider, modelAppearance, modelQuickDefaults, modelQuickRows, modelRows, modelValue, parseChatSlashCommand, permissionLabel, permissionModeColor, reduce, shortModel, dollars, duration, briefDuration,toolLabel, toolSummary, toolInputFields, awaitingTools, webSearchResult, lineChanges, relativePath, mcpTool, artifactsOf, turnAllowsMessageActions, turnDoneParts, turnTokenRows, type TurnDone, type Tokens, type Approval, type AssistantItem, type ToolResultValue, type Block, type CatalogModel, type ChatState, type ChatView, type Item, type SettingsChange, type Tone, type UsageSnap, planFile, planVerdict, approvalAgents, isHandoffWait, isImageMaker, shownModes, planApprovals, baseCatalog, type PlanHandoff } from './chat-model';
+import { ChatArtifacts, useTurnArtifacts } from './ChatArtifacts';
+import { dropMarks, hasMarks } from './chat-artifact-marks';
 import { dropOptimistic, mergeOptimistic, optimisticKeys, optimisticPatch, optimisticSettled, withOptimistic, type Optimistic } from './chat-optimistic';
 import { copyText, toastAttached } from './toast';
 import { MAX_CHAT_IMAGES, REMOTE_IMAGE_BYTES, prepareChatImage, chatThumbnail } from './image-fit';
@@ -509,14 +511,14 @@ const RevealText = memo(function RevealText({ text, live, markdown, smooth, assi
   return streamed ? <LiveMarkdown text={part} live={flowing} assistantReply={assistantReply} /> : <Markdown text={part} assistantReply={assistantReply} />;
 });
 
-function BlockView({ block, result, settings, running, plainThinking, enter, messageId }: { block: Block; result?: ToolResultValue; settings: Settings; running: boolean; plainThinking?: boolean; enter?: boolean; messageId?: string }) {
+function BlockView({ block, result, settings, running, plainThinking, enter, messageId, listed }: { block: Block; result?: ToolResultValue; settings: Settings; running: boolean; plainThinking?: boolean; enter?: boolean; messageId?: string; listed?: ReadonlySet<string> }) {
   const live = Boolean(block.partial);
   // A thought a device that saves data knows only by size: opening it fetches it (an opened process already did).
   if (block.type === 'thinking' && isStub(block)) return <LazyThinking messageId={messageId} />;
   if (block.type === 'text' && block.questions?.length) return <details className="chat-thinking"><summary>질문</summary>
     <QuestionList questions={block.questions.map(({ title, options }) => ({ question: title, options: options?.map(label => ({ label })) }))} />
   </details>;
-  if (block.type === 'text' || (plainThinking && block.type === 'thinking')) return <RevealText text={block.text} live={live && Boolean(enter)} markdown smooth={settings.chatSmoothStream} assistantReply={block.type === 'text'} />;
+  if (block.type === 'text' || (plainThinking && block.type === 'thinking')) return <RevealText text={block.type === 'text' && listed ? dropMarks(block.text, listed) : block.text} live={live && Boolean(enter)} markdown smooth={settings.chatSmoothStream} assistantReply={block.type === 'text'} />;
   if (block.type === 'thinking') return <details className="chat-thinking" open={settings.chatThinkingOpen === 'always' ? true : settings.chatThinkingOpen === 'never' ? false : live}><summary>생각</summary><p><RevealText text={block.text} live={live && Boolean(enter)} markdown={false} smooth={settings.chatSmoothStream} /></p></details>;
   if (block.type === 'tool_use') { const card = <ToolCard block={block} result={result} settings={settings} running={running} />; return isAgentTool(block.name) ? <AgentCard id={block.id} fallback={card} /> : isHandoffWait(block.name) ? <HandoffWaitCard input={block.input ?? {}} result={result} running={running} fallback={card} /> : isImageMaker(block.name) ? <ImageGenCard name={block.name} result={result} running={running} header={card} /> : card; }
   return null;
@@ -850,6 +852,9 @@ const Turn = memo(function Turn({ items, agentIds, settled, working, results, se
     if (own && closedOf(own) && own.start === run.start && own.end === run.end) continue;
     runStart.set(flat[run.start].key, run); for (let i = run.start; i < run.end; i++) inRun.add(flat[i].key);
   }
+  // The files the finished answer named (ADE_ARTIFACT lines) are listed under it; a line that became a file leaves the text.
+  const marked = !settled || bare ? '' : [...new Set(body.flatMap(item => item.kind === 'assistant' && !item.sub && item.blocks.some(block => block.type === 'text' && hasMarks(block.text)) ? [item.id] : []))].join('\n');
+  const named = useTurnArtifacts(marked);
   const [overrides, setOverrides] = useState<Record<string, boolean>>({});
   // A folded "과정" is drawn empty until it is first opened (and stays drawn after): a long chat parsed the Markdown and mounted the cards of every closed process up front.
   const opened = useRef(new Set<string>()).current;
@@ -886,7 +891,7 @@ const Turn = memo(function Turn({ items, agentIds, settled, working, results, se
       continue;
     }
     rows.push(<div key={part.key} className={`chat-row${group ? ' in-process' : ''}${group && part.key === flat[group.end - 1].key ? ' process-last' : ''}${part.item.sub ? ' sub' : ''}`} data-tool={(part.block.type === 'tool_use' && !(isAgentTool(part.block.name) && agentIds.has(part.block.id))) || undefined} data-enter={part.item.fresh || undefined} data-boxed={closed || undefined} data-folded={folded || undefined} inert={folded || undefined}>
-      {!lazy && <div><BlockView block={part.block} result={part.block.type === 'tool_use' ? results[part.block.id] : undefined} settings={settings} running={working && !settled} plainThinking={plainThinking} enter={part.item.fresh} messageId={part.item.id} /></div>}
+      {!lazy && <div><BlockView block={part.block} result={part.block.type === 'tool_use' ? results[part.block.id] : undefined} settings={settings} running={working && !settled} plainThinking={plainThinking} enter={part.item.fresh} messageId={part.item.id} listed={part.item.sub ? undefined : named?.found} /></div>}
     </div>);
     answerEnd = rows.length;
   }
@@ -896,6 +901,7 @@ const Turn = memo(function Turn({ items, agentIds, settled, working, results, se
   return <div className="chat-turn">
     {lead && <Message item={lead} />}
     {changes ? [...rows.slice(0, answerEnd >= 0 ? answerEnd : rows.length), <TurnChangesCard key="turn-changes" changes={changes} enter={items.some(item => item.fresh)} />, ...rows.slice(answerEnd >= 0 ? answerEnd : rows.length)] : rows}
+    {named && <ChatArtifacts value={named} />}
     {artifacts.map(artifact => <ArtifactCard key={`${artifact.toolUseId}:${artifact.problem ?? artifact.url}`} artifact={artifact} />)}
     {allowActions && <div className="chat-msg-actions">{answer.trim() && <IconButton icon="copy" label="응답 복사" size={13} onClick={() => copyText(answer)} />}
       {(finalItem.uuid || !onBranch) && <IconButton icon="branch" disabled={!onBranch} label={onBranch ? '여기서 분기 (새 탭에서 이 지점부터 이어가기)' : '이 CLI는 과거 지점 분기를 지원하지 않습니다'} size={13} onClick={() => onBranch?.(finalItem.uuid!)} />}
