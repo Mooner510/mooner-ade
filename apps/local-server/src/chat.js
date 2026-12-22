@@ -1964,6 +1964,9 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
     // An account was renamed or removed in Settings: only what the screen shows changes. The running process keeps its environment.
     refreshAccount() { if (!accounts) return; const next = accountView(), label = lastAccountLabel(); if (JSON.stringify(next) !== JSON.stringify(state.account) || label !== state.lastAccountLabel) { state.account = next; state.lastAccountLabel = label; publish(); } },
     accountId() { return accounts ? meta.account : null; },
+    // The login this chat's CLI reads is about to move (login-folders.js): whether it is in the middle of something, and stopping it while it is not.
+    accountBusy: () => !quiet() || starting !== null,
+    releaseAccount: async () => !child || child.exitCode !== null || Boolean(child.signalCode) || stopWhenIdle(child)(),
     usageDir,
     replay: (since, { slim = false } = {}) => ({ events: ((list) => slim ? slimEvents(list) : list)(events.filter(event => event.seq > (Number.isSafeInteger(since) ? since : 0))), seq, state: shown(),
       approvals: [...approvals.values()] }),

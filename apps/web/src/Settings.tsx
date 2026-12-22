@@ -450,15 +450,21 @@ function ChatAuthSettings({ agent }: { agent: KeyAgent }) {
   const saveName = (id: string) => { if (!renaming?.label.trim()) return; void act('agent-accounts/update', { id, label: renaming.label }, '이름을 바꿨습니다.'); setRenaming(null); };
   // Signing in with the CLI itself adds an account too: the open page follows it (the server tells every window when the list changes).
   useEffect(() => { const again = () => { void reload(); }; const names = ['ade-accounts-changed', 'ade-agent-settings-changed']; for (const name of names) window.addEventListener(name, again); return () => { for (const name of names) window.removeEventListener(name, again); }; }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  // The chosen account is the terminal's too. While it is not, the page says why; after a sign-out there it stays so until the user asks.
+  const choose = (id: string) => void api<AgentAccounts>('agent-accounts/default', { agent, id }).then(next => { setMessage(next.agents[agent as 'claude'].terminal?.id === id ? '새 채팅과 터미널이 이 계정을 씁니다.' : '새 채팅부터 이 계정으로 시작합니다.'); void reload(); }, fail);
+  const terminalAt = entry?.accounts.find(account => account.id === entry.terminal?.id);
+  const terminalNote = !entry?.terminal || entry.terminal.id === entry.defaultId || entry.accounts.find(account => account.id === entry.defaultId)?.kind === 'env' ? '' : entry.terminal.note ?? (terminalAt ? `터미널은 지금 ${terminalAt.label} 계정을 씁니다.` : '터미널의 CLI는 로그아웃되어 있습니다.');
   const accountsList = entry?.accounts ?? [], editable = !isRemote || can('agent-accounts/default');
   return <>
-    <h4 className="setting-group">채팅 계정</h4>
-    <Row title="새 채팅 시작 계정" hint="새로 만드는 채팅이 이 계정으로 시작합니다. 열려 있는 채팅은 바뀌지 않고, 채팅마다 상태바에서 따로 바꿀 수 있습니다.">
+    <h4 className="setting-group">계정</h4>
+    <Row title="기본 계정" hint={`새 채팅과 터미널의 ${agentNames[agent]}가 이 계정을 씁니다. 터미널에서 다른 계정으로 로그인하면 여기도 그 계정으로 바뀝니다. 열려 있는 채팅은 쓰던 계정을 유지하고, 채팅마다 상태바에서 따로 바꿀 수 있습니다.`}>
       {entry && !editable && <span>{accountsList.find(account => account.id === entry.defaultId)?.label ?? ''}</span>}
-      {entry && editable && accountsList.length > 0 && <Dropdown label={`${agentNames[agent]} 새 채팅 시작 계정`} value={entry.defaultId ?? ''}
+      {entry && editable && accountsList.length > 0 && <Dropdown label={`${agentNames[agent]} 기본 계정`} value={entry.defaultId ?? ''}
         options={[...(entry.defaultId ? [] : [{ value: '', label: '계정을 고르세요', hint: '지금은 이 PC에 설정된 대로 시작합니다' }]), ...accountsList.map(account => ({ value: account.id, label: account.label, hint: accountDetail(account) }))]}
-        onChange={value => value && void act('agent-accounts/default', { id: value }, '새 채팅부터 이 계정으로 시작합니다.')} />}
+        onChange={value => value && choose(value)} />}
     </Row>
+    {entry && accountsList.length > 0 && terminalNote && <p className="setting-note account-terminal" role="status"><span>{terminalNote}</span>
+      {!entry.terminal?.note && editable && entry.defaultId && <button type="button" className="set-btn" onClick={() => choose(entry.defaultId!)}>터미널에도 적용</button>}</p>}
     {entry && !accountsList.length && <p className="account-empty">등록된 계정이 없습니다. 여기서 추가하거나 터미널의 CLI에서 로그인하면 자동으로 추가됩니다.</p>}
     <div className="account-list" role="list" aria-label={`${agentNames[agent]} 계정`}>
       {accountsList.map(account => <div key={account.id} role="listitem" className="account-item">
@@ -472,7 +478,8 @@ function ChatAuthSettings({ agent }: { agent: KeyAgent }) {
             </span>
           : <span className="account-text"><strong>{account.label}</strong><small>{account.locked ? '키체인 잠김' : accountDetail(account) || ' '}</small></span>}
         {account.signedOut && !isRemote && account.kind !== 'env' && source.login && <button type="button" className="set-btn" disabled={login?.state === 'waiting'} onClick={() => startLogin(account.identity?.email)}>다시 로그인</button>}
-        {entry?.defaultId === account.id && <span className="account-badge">새 채팅</span>}
+        {entry?.defaultId === account.id && <span className="account-badge">기본</span>}
+        {entry?.terminal?.id === account.id && entry.defaultId !== account.id && <span className="account-badge muted">터미널</span>}
         {(use[account.id] ?? 0) > 0 && <span className="account-badge muted">채팅 {use[account.id]}</span>}
         {!isRemote && <>
           {account.kind !== 'key' && !account.signedOut && <IconButton icon="refresh" label="계정 정보 다시 읽기" onClick={() => void act('agent-accounts/refresh', { id: account.id }, '계정 정보를 다시 읽었습니다.')} />}

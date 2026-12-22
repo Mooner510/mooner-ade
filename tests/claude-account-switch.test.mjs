@@ -125,3 +125,20 @@ test('chats that start at the same moment never leave the account folder linked 
     assert.equal(await fs.readlink(path.join(home, 'projects')), winner.link, 'the running CLI keeps its own history folder');
   } finally { await one.close().catch(() => {}); await two.close().catch(() => {}); await removeDir(root); }
 });
+
+test('a chat that answers keeps its account; once it is idle it lets go of it and starts again at the next message', async () => {
+  const { root, a, open, lines } = await setup();
+  await fs.mkdir(path.join(root, 'one'), { recursive: true });
+  const one = await open('one', a);
+  try {
+    await one.send('slow please'); await until(async () => (await lines()).length === 1, 'the chat did not start');
+    assert.equal(one.accountBusy(), true);
+    assert.equal(await one.releaseAccount(), false, 'an answer is never cut off');
+    await until(done(one, 1));
+    assert.equal(one.accountBusy(), false);
+    assert.equal(await one.releaseAccount(), true);
+    await one.send('again'); await until(done(one, 2));
+    const seen = await lines();
+    assert.notEqual(seen[0].pid, seen[1].pid, 'a new CLI, on the login that is there now');
+  } finally { await one.close().catch(() => {}); await removeDir(root); }
+});

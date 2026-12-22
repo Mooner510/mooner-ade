@@ -974,6 +974,7 @@ body:has(dialog.settings-modal.bar-live) .app > .statusbar { color: var(--fg); b
 .account-text strong, .account-text small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .account-text small { color: var(--muted); }
 .account-badge { padding: 1px 6px; font-size: 11px; border-radius: 4px; color: var(--accent); background: color-mix(in srgb, var(--accent) 14%, transparent); white-space: nowrap; }
+.account-terminal { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .account-badge.muted { color: var(--muted); background: var(--hover); }
 .account-badge.done { display: inline-flex; align-items: center; gap: 2px; color: var(--add); background: color-mix(in srgb, var(--add) 14%, transparent); }
 .account-badge .icon { font-size: 13px; }
