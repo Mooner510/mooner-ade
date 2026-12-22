@@ -151,7 +151,7 @@ const nextMode = (mode: string, modes: string[]) => { const next = ({ default: '
 const MORE_MODELS = '__more__';
 // The quick menu: one top model per provider (all Cursor-provider models stay), user-pinned models, the current one if missing, then "more models".
 function modelOptions(model: string | null, catalog = baseCatalog(), aliases: Record<string, string> = {}, agent: ChatAgent = 'claude', pins: string[] = []) {
-  const all = modelRows(catalog, aliases), quick = modelQuickRows(all, agent, pins), current = modelValue(model, aliases), known = all.find(row => row.value === current);
+  const all = modelRows(catalog, aliases), quick = modelQuickRows(all, agent, pins.map(pin => modelValue(pin, aliases))), current = modelValue(model, aliases), known = all.find(row => row.value === current);
   return [...quick.map(row => ({ value: row.value, label: row.label, ...modelAppearance(`${row.family} ${row.id} ${row.label}`, agent), ...(row.cvp && { tag: 'CVP' }) })),
     ...(current && !quick.some(row => row.value === current) ? [{ value: current, label: known?.label ?? shortModel(model), ...modelAppearance(`${known?.family ?? ''} ${model}`, agent) }] : []),
     { value: MORE_MODELS, label: '더 많은 모델…', icon: 'apps', divider: true }];
@@ -214,10 +214,11 @@ function ModelsModal({ current, agent, fallback, aliases, settings, onSettingsCh
   useEffect(() => { void cachedCall('chat/model-catalog', { projectId, agent, ...(agent === 'codex' ? { refresh: true } : {}), ...(id ? { id } : {}) }, { agent, ...(id ? { id } : {}) }).then((result: any) => setCatalog(previous => result?.catalog === undefined ? [] : previous === result.catalog ? previous : result.catalog), () => setCatalog(previous => previous ?? [])); }, [projectId, agent, id]);
   const rows = useMemo(() => modelRows(catalog?.length ? catalog : fallback, aliases), [catalog, fallback, aliases]);
   const defaultQuick = useMemo(() => new Set(modelQuickDefaults(rows, agent).map(row => row.value)), [rows, agent]);
+  // A pin saved before rows carried full ids is an alias (`opus`): it is read, and rewritten on the next toggle, as the id it resolves to.
   const pins = settings.chatModelPins[agent] ?? [];
-  const pinned = useMemo(() => new Set(pins), [pins]);
+  const pinned = useMemo(() => new Set(pins.map(pin => modelValue(pin, aliases))), [pins, aliases]);
   const togglePin = (value: string, on: boolean) => {
-    const list = settings.chatModelPins[agent] ?? [];
+    const list = (settings.chatModelPins[agent] ?? []).map(pin => modelValue(pin, aliases));
     const next = on ? [...list, value] : list.filter(item => item !== value);
     onSettingsChange({ ...settings, chatModelPins: { ...settings.chatModelPins, [agent]: [...new Set(next)] } });
   };
