@@ -1,5 +1,10 @@
 import { AppKeysContext, appKey, appKeysOf, keyBelongsToField, keyPlace, matches, showAppKey } from './shortcuts';
-import { QuickInput, type QuickRequest } from './QuickInput';
+import { QuickInput, fuzzy, type QuickItem, type QuickRequest, type QuickSource } from './QuickInput';
+import { agentOrder, dispatchProjects, noteDispatchAgent, onTaskNews, orphanRoots, pickDetail, queueBackgroundChat, queuedTasks, readDispatchAgent, setQueuedTasks, tellTaskNews, type AgentPick, type QueuedTask } from './task-dispatch';
+import { TaskRow, useQueuedTasks } from './TaskRows';
+import { modelChoices, type AgentModels } from './ModelSelect';
+import { displayModel, effortLabel } from './chat-model';
+import { useHiddenAgents } from './installed-agents';
 import { installTooltips } from './tooltip';
 import { startFocusReturn } from './focus-return';
 import { dragStartsOnButton, notePress } from './drag-guard';
@@ -176,6 +181,8 @@ function useHub(enabled: boolean, onSettings: (changed: Partial<Settings>) => vo
       if (message.type === 'app/update') { if (isRemote) setRemoteUpdate(message.state); return; }
       // A console tab's events on a remote device (the remote-access plugin sends them while a tab is open; the PC's window has its bridge).
       if (message.type === 'plugin/console') { if (isRemote) remoteConsoleEvent(message.event); return; }
+      // …and 새 작업 보내기 (task-dispatch.ts): a task became a chat (its tab is added without moving there), or its send failed after it started.
+      if (message.type === 'task/changed') { tellTaskNews(message); return; }
       if (message.type === 'usage/changed') {
         if ((message.provider === 'claude' || message.provider === 'codex' || message.provider === 'grok') && typeof message.account === 'string') refreshUsageMeters(message.provider, message.account);
         return;
@@ -418,6 +425,7 @@ function Shell() {
   const [requestedChat, setRequestedChat] = useState<{ root: string; id: string; agent: ChatAgent; cwd: string }>();
   const clearChatRequest = useCallback((request: { id: string }) => setRequestedChat(previous => previous?.id === request.id ? undefined : previous), []);
   const [recent, setRecent] = useState<Recent[]>([]), [picker, setPicker] = useState(false);
+  const recentRef = useRef(recent); recentRef.current = recent;
   // splash: the launch animation, on every start once onboarded and when the tour ends.
   const [splash, setSplash] = useState(false);
   const [settings, setSettings] = useState<Settings>(defaultSettings), [settingsOpen, setSettingsOpen] = useState<false | 'default' | 'plugins' | ChatAgent>(false), [changelogOpen, setChangelogOpen] = useState(false), [usageOpen, setUsageOpen] = useState(false), [remotePcOpen, setRemotePcOpen] = useState(false), [changelogUnread, setChangelogUnread] = useState(hasUnreadChangelog), [animTip, setAnimTip] = useState(false);
@@ -750,9 +758,14 @@ function Shell() {
   const openFileFromOrch = useCallback(async (folder: string, path: string, location: FileLocation) => { await openExternalFile(folder, path, location); setMode('ade'); }, [openExternalFile]);
   const closeProject = useCallback(async (root: string, forceAsk = false) => {
     const handle = handles.current.get(root); if (!handle) return;
+    // Tasks waiting to start in it would have no row left to show them: closing cancels them, after asking.
+    const waiting = queuedTasks().filter(task => task.root === root);
+    if (waiting.length && await quick({ kind: 'pick', title: `시작하지 않은 작업 ${waiting.length}개가 있습니다. 작업을 취소하고 프로젝트를 닫을까요?`, items: [{ id: 'yes', label: '확인' }, { id: 'no', label: '취소' }] }) !== 'yes') return;
     let closed = false;
     try { closed = await handle.requestClose(forceAsk); } catch (cause) { report(cause); }
     if (!closed) return;
+    triedRoots.current.add(root); // not opened again by the list that still holds them until the cancels land
+    for (const task of waiting) void api('task/cancel', { id: task.id }).catch(() => {});
     const list = entriesRef.current, index = list.findIndex(entry => entry.root === root), rest = list.filter(entry => entry.root !== root);
     commit(rest); setStatus(all => { const { [root]: _gone, ...others } = all; return others; });
     // Closing a project you are not looking at leaves you where you were. Closing the one on screen moves to its neighbour.
@@ -761,16 +774,115 @@ function Shell() {
     setActiveRoot(watching !== root && rest.some(entry => entry.root === watching) ? watching : fallback);
     void api<Recent[]>('recent').then(setRecent).catch(() => {});
   }, [report]);
-  const actions = useRef({ select: (_index: number) => {}, cycle: (_step: number) => {}, close: () => {}, add: () => {}, toggle: () => {}, settings: () => {}, tutorial: () => {} });
+  // ---- 새 작업 보내기 (task-dispatch.ts, docs/CHAT_MODE_FEATURES.md §3): project → AI 에이전트 → request, sent without leaving the screen in front ----
+  // The server opens the project (it joins the sidebar here without being selected), opens a chat in it and sends the text; `task/changed` adds the tab.
+  const hiddenAgents = useHiddenAgents(settings.agentsOff);
+  const hiddenRef = useRef(hiddenAgents); hiddenRef.current = hiddenAgents;
+  const quick = (request: { kind: 'pick'; title: string; items: QuickItem[]; source?: QuickSource } | { kind: 'input'; title: string; initial?: string }) =>
+    new Promise<string | null>(resolve => setWelcomeQuick(previous => { previous?.request.resolve(null); return { key: (previous?.key ?? 0) + 1, request: { ...request, resolve } }; }));
+  async function sendTask() {
+    const recentNow = await api<Recent[]>('recent').then(list => { setRecent(list); return list; }, () => recentRef.current);
+    const projects = dispatchProjects(entriesRef.current.map(entry => ({ root: entry.root, id: entry.id, name: statusRef.current[entry.root]?.name })), recentNow);
+    if (!projects.length) throw new Error('먼저 프로젝트를 하나 여세요.');
+    const root = await quick({ kind: 'pick', title: '새 작업 보내기', items: projects.map(item => ({ id: item.root, label: item.name, icon: 'folder', detail: item.root })) });
+    const project = projects.find(item => item.root === root);
+    if (!project) return;
+    // Also says, before anything is typed, that the folder is gone.
+    const { picks } = await api<{ picks: Record<string, AgentPick> }>('task/picks', { root: project.root });
+    const agents = agentOrder((['claude', 'codex', 'grok'] as const).filter(agent => !hiddenRef.current.includes(agent)), readDispatchAgent());
+    if (!agents.length) throw new Error('쓸 수 있는 AI 에이전트가 없습니다. 설정에서 켜세요.');
+    // Another model than the last pick: the agents' model lists, asked of a project open here (the target if it is open).
+    const listFrom = entriesRef.current.find(entry => entry.root === project.root)?.id ?? entriesRef.current.find(entry => entry.id)?.id;
+    const chosen = await quick({ kind: 'pick', title: 'AI 에이전트', items: [
+      // A line under the agents sets "모델 고르기…" apart (`divider` draws it below its row).
+      ...agents.map((agent, index): QuickItem => ({ id: agent, label: agentNames[agent], icon: agent, detail: pickDetail(picks[agent], value => displayModel(value, agent), effortLabel), ...(listFrom && index === agents.length - 1 && { divider: true }) })),
+      ...(listFrom ? [{ id: 'models', label: '모델 고르기…', icon: 'tune' as const }] : [])
+    ] });
+    if (!chosen) return;
+    let agent = agents.find(item => item === chosen), model: string | undefined;
+    if (chosen === 'models' && listFrom) {
+      // The list opens at once and each agent's models join it as that agent answers (one that is not installed can take half a minute to fail).
+      let items: QuickItem[] = [], pending = agents.length; const lists: (AgentModels | null)[] = agents.map(() => null), heard = new Set<() => void>();
+      agents.forEach((item, index) => void api<AgentModels>('chat/models', { projectId: listFrom, agent: item }).catch(() => null).then(list => {
+        lists[index] = list; pending -= 1;
+        const groups = agents.map((name, at) => modelChoices(name, lists[at]).map((option): QuickItem => ({ id: `${name}\t${option.value}`, label: option.label, icon: name, detail: agentNames[name] }))).filter(group => group.length);
+        items = groups.flatMap((group, at) => group.map((entry, row) => row === group.length - 1 && at < groups.length - 1 ? { ...entry, divider: true } : entry));
+        for (const listener of heard) listener();
+      }));
+      const value = await quick({ kind: 'pick', title: '모델', items: [], source: {
+        filter: typed => { const query = typed.trim(); return !query ? items : items.map(item => ({ item, score: fuzzy(query, item.label) })).filter(entry => entry.score >= 0).sort((x, y) => y.score - x.score).map(entry => entry.item); },
+        subscribe: listener => { heard.add(listener); listener(); return () => { heard.delete(listener); }; },
+        empty: typed => pending ? '모델을 불러오는 중…' : typed.trim() ? '일치하는 항목이 없습니다.' : '사용할 수 있는 모델이 없습니다.' } });
+      if (!value) return;
+      const [name, id] = value.split('\t');
+      agent = agents.find(item => item === name); model = id;
+    }
+    if (!agent) return;
+    // The text is never lost to a failure: the box comes back with it and the reason.
+    let text = '', title = `${project.name}에 보낼 작업`;
+    for (;;) {
+      const typed = await quick({ kind: 'input', title, initial: text });
+      if (!typed) return;
+      text = typed;
+      try {
+        const opened = await api<{ id: string; root: string }>('project/open', { path: project.root });
+        if (!entriesRef.current.some(entry => entry.id === opened.id || entry.root === opened.root)) commit([...entriesRef.current, { root: opened.root, id: opened.id }]);
+        void api<Recent[]>('recent').then(setRecent).catch(() => {});
+        const sent = await api<{ state: 'started' | 'waiting' | 'failed'; reason?: string }>('task/send', { root: opened.root, agent, ...(model && { model }), text });
+        noteDispatchAgent(agent);
+        // Not started: the row under the project keeps the text and the reason, to start again or cancel.
+        if (sent.state === 'failed') report(new Error(`${project.name}: ${sent.reason ?? '시작하지 못했습니다.'}`));
+        return;
+      } catch (cause) { title = `보내지 못했습니다\n${errorText(cause)}`; }
+    }
+  }
+  // The chat a task started: its project joins the sidebar if it is not there (without being selected) and its workspace adds the tab in the background.
+  useEffect(() => onTaskNews(news => {
+    if (news.tasks) setQueuedTasks(news.tasks);
+    const found = news.started ?? news.error;
+    if (!found) return;
+    const known = entriesRef.current.find(entry => entry.id === found.projectId || entry.root === found.root);
+    if (!known) commit([...entriesRef.current, { root: found.root, id: found.projectId }]);
+    queueBackgroundChat(known?.root ?? found.root, { id: found.chatId, agent: found.agent, cwd: found.cwd });
+    if (news.error) report(new Error(`${statusRef.current[known?.root ?? found.root]?.name || basename(found.root)}: ${news.error.message}`));
+  }), [report]);
+  // 시작 전 대기열 (TaskRows.tsx): the list once connected (again), and a project with tasks that is not in the sidebar opened there in the background, once.
+  const tasks = useQueuedTasks(), triedRoots = useRef(new Set<string>());
+  useEffect(() => { if (!isRemote && booted && connection === '연결됨') void api<{ tasks: QueuedTask[] }>('task/list').then(result => setQueuedTasks(result.tasks)).catch(() => {}); }, [booted, connection]);
+  useEffect(() => {
+    if (!booted) return;
+    for (const root of orphanRoots(tasks, entriesRef.current.map(entry => entry.root), triedRoots.current)) {
+      triedRoots.current.add(root);
+      void api<{ id: string; root: string }>('project/open', { path: root }).then(opened => {
+        if (!entriesRef.current.some(entry => entry.id === opened.id || entry.root === opened.root)) commit([...entriesRef.current, { root: opened.root, id: opened.id }]);
+      }, cause => report(new Error(`${basename(root)}: ${errorText(cause)}`)));
+    }
+  }, [tasks, booted, report]);
+  // A waiting row's menu: the same choice list the palette uses, under the whole text (the row shows its first line). A failed task says why instead.
+  const cancelQueued = (task: QueuedTask) => void api('task/cancel', { id: task.id }).catch(report);
+  const openQueued = async (task: QueuedTask) => {
+    const choice = await quick({ kind: 'pick', title: task.state === 'failed' ? `시작하지 못했습니다\n${task.reason ?? ''}` : task.text, items: [
+      { id: 'start', label: '지금 시작', icon: 'play' }, { id: 'edit', label: '내용 고치기…', icon: 'edit' }, { id: 'cancel', label: '취소', icon: 'x' }] });
+    if (choice === 'start') void api<{ state: string; reason?: string }>('task/start', { id: task.id }).then(result => { if (result.state === 'failed') report(new Error(result.reason ?? '시작하지 못했습니다.')); }, report);
+    else if (choice === 'cancel') cancelQueued(task);
+    else if (choice === 'edit') {
+      const value = await quick({ kind: 'input', title: '내용 고치기', initial: task.text });
+      if (value && value !== task.text) await api('task/edit', { id: task.id, text: value }).catch(report);
+    }
+  };
+  const actions = useRef({ select: (_index: number) => {}, cycle: (_step: number) => {}, close: () => {}, add: () => {}, toggle: () => {}, settings: () => {}, tutorial: () => {}, sendTask: () => {} });
   actions.current = {
     select: index => { const entry = entriesRef.current[index === 8 ? entriesRef.current.length - 1 : index]; if (entry) setActiveRoot(entry.root); },
     cycle: step => { const list = entriesRef.current; if (list.length > 1) setActiveRoot(list[(Math.max(0, list.findIndex(entry => entry.root === current)) + step + list.length) % list.length].root); },
     close: () => void closeProject(current), add: () => setPicker(true), toggle: () => setCompact(value => !value), settings: () => setSettingsOpen('default'),
-    tutorial: () => { if (!isRemote) setSettings(previous => ({ ...previous, onboarded: false })); }
+    tutorial: () => { if (!isRemote) setSettings(previous => ({ ...previous, onboarded: false })); },
+    sendTask: () => void sendTask().catch(report)
   };
   // Stable identity, so a project that is not being shown does not re-render when another changes.
   const projectCommands = useMemo<Command[]>(() => [
     { id: 'addProject', label: '프로젝트 열기…', icon: 'folderOpen', run: () => actions.current.add() },
+    // The window's own requests (task/*): a remote window has no way to send them.
+    ...(isRemote ? [] : [{ id: 'sendTask', label: '새 작업 보내기…', icon: 'send' as const, run: () => actions.current.sendTask() }]),
     { id: 'toggleProjects', label: '프로젝트 사이드바 접기/펼치기', icon: 'panelLeft', run: () => actions.current.toggle() },
     { id: 'settings', label: '설정 열기', icon: 'settings', run: () => actions.current.settings() },
     { id: 'closeProject', label: '프로젝트 닫기', icon: 'x', run: () => actions.current.close() },
@@ -932,6 +1044,7 @@ function Shell() {
   };
   const welcomeList: Command[] = [
     { id: 'addProject', label: '프로젝트 열기…', icon: 'folderOpen', run: async () => { const path = await chooseFolder('프로젝트 폴더 선택', ''); if (path) await addProject(path); } },
+    ...(isRemote ? [] : [{ id: 'sendTask', label: '새 작업 보내기…', icon: 'send' as const, run: () => sendTask() }]),
     { id: 'settings', label: '설정 열기', icon: 'settings', run: () => setSettingsOpen('default') },
     { id: 'feedback', label: '피드백 요청', icon: 'feedback', run: () => setWelcomeFeedback(value => !value) },
     { id: 'feedbackCapture', label: '피드백: 화면 캡쳐', icon: 'captureWindow', run: () => { if (!canCapture()) throw new Error('이 브라우저는 화면 캡쳐를 지원하지 않습니다. 이미지를 붙여넣거나 파일로 추가하세요.'); requestCapture('element'); } },
@@ -972,7 +1085,7 @@ function Shell() {
     if (compact || !open) return [head];
     return [head, ...item.tabs.flatMap(tab => tab.panes.length
       ? [{ key: `t:${entry.root}\t${tab.id}`, level: 2, expanded: true, fixed: true }, ...tab.panes.map(pane => ({ key: `q:${entry.root}\t${tab.id}\t${pane.id}`, level: 3 }))]
-      : [{ key: `t:${entry.root}\t${tab.id}`, level: 2 }])];
+      : [{ key: `t:${entry.root}\t${tab.id}`, level: 2 }]), ...tasks.filter(task => task.root === entry.root).map(task => ({ key: `w:${task.id}`, level: 2 }))];
   });
   const rovingKey = treeRows.some(row => row.key === roving) ? roving : treeRows.some(row => row.key === currentRowKey()) ? currentRowKey() : treeRows[0]?.key;
   const treeItem = (key: string, level: number) => ({ 'data-tree-key': key, 'aria-level': level, tabIndex: key === rovingKey ? 0 : -1, onFocus: (event: React.FocusEvent) => { if (event.target === event.currentTarget) setRoving(key); } });
@@ -1173,7 +1286,8 @@ function Shell() {
                 onDrop={event => { event.preventDefault(); event.stopPropagation(); owner()?.movePane(drag.id, drag.pane!, undefined, 'after'); haptic('generic'); endTabDrag(); }}>
                 <Icon name="plus" size={13} />여기에 놓으면 새 탭으로 분리
               </li>}
-              {item.loaded && !item.tabs.length && <li className="folder-empty">탭 없음 — <button onClick={() => owner()?.newTab()}>새 터미널</button></li>}
+              {tasks.filter(task => task.root === entry.root).map(task => <TaskRow key={task.id} task={task} tree={treeItem(`w:${task.id}`, 2)} onOpen={() => void openQueued(task)} onCancel={() => cancelQueued(task)} />)}
+              {item.loaded && !item.tabs.length && !tasks.some(task => task.root === entry.root) && <li className="folder-empty">탭 없음 — <button onClick={() => owner()?.newTab()}>새 터미널</button></li>}
               {drag?.root === entry.root && dropAt && dropAt.mode !== 'merge' && <li className="tab-drop-line" role="presentation" aria-hidden="true" style={{ top: dropAt.y }} />}
             </ul>}
           </section>;

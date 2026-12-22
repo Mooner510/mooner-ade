@@ -35,6 +35,8 @@ export const appKeyDefs: AppKeyDef[] = [
   // No default key: the palette's "채팅 worktree 관리…"; a key can be set in Settings.
   { id: 'chatWorktrees', group: '화면/도구', label: '채팅 worktree 관리', keys: '' },
   { id: 'addProject', group: '프로젝트', label: '프로젝트 열기…', keys: 'mod+alt+o' },
+  // No default key: the palette's "새 작업 보내기…"; a key can be set in Settings.
+  { id: 'sendTask', group: '프로젝트', label: '새 작업 보내기', keys: '' },
   { id: 'toggleProjects', group: '화면/도구', label: '프로젝트 사이드바 접기/펼치기', keys: 'mod+alt+b', mac: 'meta+b' },
   { id: 'settings', group: '화면/도구', label: '설정 열기', keys: 'mod+,' },
   { id: 'closeProject', group: '프로젝트', label: '프로젝트 닫기', keys: 'mod+alt+w' },
