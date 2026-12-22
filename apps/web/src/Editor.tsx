@@ -29,6 +29,8 @@ export type Settings = {
   // worktreeGuide: a new Claude chat is told to move into a git worktree by itself when other chats work in the repository (off: it stays where the user started it).
   // claudeSyncedPlugins: the plugins and skills the claude.ai account keeps synced (engineering@synced, anthropic-skills, ...) load into every Claude chat; off starts the chats without them (claude-lean.js syncedOffSettings).
   worktreeGuide: boolean; artifactAlways: boolean; claudeSyncedPlugins: boolean; usageRefresh: number;
+  // chatConcurrency: tasks sent with 새 작업 보내기 wait while this many chats work across ADE (0 = no cap; server task-queue.js).
+  chatConcurrency: number;
   // Chat composer shortcut overrides (id -> combo, see chat-model chatKeyDefs); a missing id uses its default.
   chatKeys: Record<string, string>; appKeys: Record<string, string>; termKeys: Record<string, boolean>; keymap: 'ade' | 'vscode' | 'intellij';
   // chatTipPending: Chat was never opened and its card was not dismissed (new users too: they may pick CLI and never see Chat).
@@ -197,7 +199,7 @@ export const defaultSettings: Settings = {
   theme: 'dark', chatDarker: false, fontSize: 13, terminalFontSize: 13, wordWrap: true, dimInactivePanes: true,
   terminalFont: '', lineHeight: 1.2, scrollback: 10000, cursorStyle: 'bar', cursorBlink: true, copyOnSelect: false,
   sidebarWidth: 252, statusItems: [...statusItemIds], statusLeft: defaultLeft, statusRight: defaultRight, usageColors: true, usageStyle: 'bar', usageShown: { claude: [...defaultUsageMeters.claude], codex: [...defaultUsageMeters.codex], grok: [...defaultUsageMeters.grok] }, notifyDone: true, notifyApproval: true, notifySound: true, soundDone: 'marimba', soundAttention: 'alert', soundVolume: 60, soundVolumeExtended: false, diffRefresh: 30, wakatime: false, wakatimeAiSync: false, terminalShell: '', claudeSession: true,
-  agentsOff: [], agentsMuted: [], claudeArgs: '', codexArgs: '', grokArgs: '', notifyLooking: false, cacheTimer: true, cacheWarn: 20, cacheColdWarn: true, cacheSendWarn: false, cacheSendWarnMinutes: 10, followUpQueue: true, interactiveUi: true, worktreeGuide: false, artifactAlways: false, claudeSyncedPlugins: true, usageRefresh: 120, chatKeys: {}, appKeys: {}, termKeys: {}, keymap: 'ade', defaultMode: 'chat', chatTipPending: true, tips: true, hintsSeen: [],
+  agentsOff: [], agentsMuted: [], claudeArgs: '', codexArgs: '', grokArgs: '', notifyLooking: false, cacheTimer: true, cacheWarn: 20, cacheColdWarn: true, cacheSendWarn: false, cacheSendWarnMinutes: 10, followUpQueue: true, interactiveUi: true, worktreeGuide: false, artifactAlways: false, claudeSyncedPlugins: true, usageRefresh: 120, chatConcurrency: 4, chatKeys: {}, appKeys: {}, termKeys: {}, keymap: 'ade', defaultMode: 'chat', chatTipPending: true, tips: true, hintsSeen: [],
   tmuxGuide: 'auto', tmuxPrefix: 'b',
   appMode: 'ade', orchestrationLayout: 'board', orchestrationChatWidth: CHAT_WIDTH.fallback, orchestration: defaultOrchestration,
   attentionBadge: true, hapticFeedback: true,

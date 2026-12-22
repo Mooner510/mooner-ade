@@ -4,7 +4,7 @@ import path from 'node:path';
 import { inside, isSessionDir, real } from './session-dirs.mjs';
 import { spawn } from 'node:child_process';
 import { createCipheriv, createDecipheriv, randomBytes, randomUUID } from 'node:crypto';
-import { createDevWatchers, createPluginManager, createPluginStore, createZipExtractor, scanPlugins, validManifest } from '../../apps/desktop/src/plugin-core.js';
+import { createDevWatchers, createPluginManager, createPluginStore, createZipExtractor, orchestratorMade, scanPlugins, validManifest } from '../../apps/desktop/src/plugin-core.js';
 import { createBuiltinUpdates } from '../../apps/desktop/src/builtin-updates.js';
 import { pluginApi } from '../../apps/plugin-api/active.js';
 import { createHubClient } from '../../apps/desktop/src/hub-client.js';
@@ -62,6 +62,8 @@ export function createVerifyPlugins({ dataRoot, verifyOut, appVersion, env = pro
     inspect: parent => scanPlugins(parent, { builtin: true, seen: new Set(), registry: pluginApi }), supported: apiVersion => Boolean(pluginApi.get(apiVersion)), onChange: () => { revision++; } });
   const manager = createPluginManager({
     dir, builtinDir, builtinUpdates, dataRoot: path.join(root, 'plugin-data'), store, ask, nodeBinary: process.execPath, appVersion,
+    // As in the app: Orchestrator V1 starts on only where the session's server ever made an orchestrator.
+    builtinFirst: { orchestrator: () => orchestratorMade(dataRoot) },
     onChange: () => { revision++; }, onConsole: event => { if (consoleEvents.length < 5000) consoleEvents.push(event); }, onTerminal, onFeedback, toServer, github, hub, clientId: githubClientId(),
     probeCredential: async () => { const accounts = await machineAccounts(); const found = accounts.ghAvailable ? null : await machineToken(); return { ...accounts, via: found?.via ?? null }; },
     // As in the app (plugins.js): the built-ins share one process, a plugin of the user's runs in its own.

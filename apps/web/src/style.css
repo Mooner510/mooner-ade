@@ -616,7 +616,9 @@ summary { cursor: pointer; }
 .quick li.selected { background: var(--selected); }
 .quick li.divider { margin-bottom: 7px; position: relative; }
 .quick li.divider::after { content: ""; position: absolute; left: 4px; right: 4px; bottom: -4px; border-bottom: 1px solid var(--border); }
-.quick li small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* A name with its path beside it (projects, files): the name keeps its width and the path takes what is left, so a narrow window cuts the path, not the name into lines. */
+.quick li > span:has(+ small) { flex: none; max-width: 70%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.quick li small { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .quick li kbd { margin-left: auto; }
 .quick li.none { color: var(--muted); cursor: default; }
 

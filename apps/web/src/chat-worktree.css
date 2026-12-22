@@ -7,7 +7,7 @@ button.wt-badge:active { transform: scale(.92); }
 button.wt-badge:hover { background: color-mix(in srgb, var(--wt) 22%, transparent); }
 .wt-badge > .icon { flex: none; }
 .wt-badge .wt-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.wt-badge[data-tone="dirty"] { --wt: var(--warn); }
+.wt-badge[data-tone="dirty"], .wt-badge[data-tone="setup"] { --wt: var(--warn); }
 .wt-badge[data-tone="merged"] { --wt: var(--done); }
 .wt-badge[data-tone="conflict"], .wt-badge[data-tone="missing"] { --wt: var(--error); }
 /* Kept but not in use: the chat works in its origin right now. */
@@ -25,6 +25,14 @@ button.wt-badge[data-compact]:hover { background: color-mix(in srgb, var(--wt) 1
 .wt-start:hover:not(:disabled) { color: var(--fg); border-color: var(--accent); background: var(--accent-soft); }
 .wt-start[aria-pressed="true"] { color: var(--accent); border-style: solid; border-color: color-mix(in srgb, var(--accent) 60%, transparent); }
 .wt-start b { font-family: var(--mono); font-weight: 500; }
+/* New chats of the project: always, ask, never (the panel and the list of chat worktrees). The limit panel's segmented choice (.lp-seg), same metrics. */
+/* -4px above and below: the 26px control sits on its row's text line, so the row is as tall as its neighbours and the label lines up with it. */
+.wt-default { display: inline-grid; grid-auto-flow: column; grid-auto-columns: 1fr; align-items: center; gap: 2px; height: 26px; box-sizing: border-box; margin: -4px 0; padding: 2px; border-radius: 8px; background: var(--hover); }
+.wt-manager .wt-facts { margin: 4px 0; } /* the control's -4px stays off the hint above and the first worktree below */
+.wt-default button { display: grid; place-items: center; height: 100%; padding: 0 10px; border: 0; border-radius: 6px; background: none; color: var(--muted); font: inherit; font-size: 12px; line-height: 1; white-space: nowrap; cursor: pointer; }
+.wt-default button:hover:not([aria-checked=true]) { color: var(--fg); }
+.wt-default button[aria-checked=true] { color: var(--accent-fg); background: var(--accent); font-weight: 600; }
+.wt-default button:focus-visible { outline: 1px solid var(--focus); outline-offset: 1px; }
 
 .wt-modal { width: min(620px, 94vw); }
 /* The close picker has already dimmed the workspace. Keep it dimmed during the handoff. */
@@ -92,3 +100,5 @@ button.wt-badge[data-compact]:hover { background: color-mix(in srgb, var(--wt) 1
 .folder-tab .wt-badge, .group-pane .wt-badge { flex: none; box-sizing: border-box; justify-content: center; width: 20px; height: 20px; margin-left: auto; padding: 0; border: 0; background: none; }
 .folder-tab .wt-badge + .cache-timer, .group-pane .wt-badge + .cache-timer { margin-left: -10px; }
 .folder-tab .wt-badge + :is(.attn-dot, .question-alert, .ptab-close), .group-pane .wt-badge + :is(.attn-dot, .question-alert, .ptab-close) { margin-left: 0; } /* the mark already carries the auto margin: a second one (the close button on hover) would split the free space and float the mark mid-row */
+
+.wt-facts dd[data-tone="warn"] { color: var(--warn); }

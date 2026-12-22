@@ -2,10 +2,11 @@
 // and let it go. ADE makes the worktree itself for every agent (Claude, Codex, Grok Build), so it always knows the folder, the branch, the
 // repository it belongs to and the commit it started from. Every git call goes through runtime.js (argv only, the repository's hooks and
 // fsmonitor off) and never rewrites history: merges are fast-forward or a merge commit, never squash or rebase.
-import { promises as fs } from 'node:fs';
+import { constants as fsConstants, promises as fs } from 'node:fs';
 import path from 'node:path';
 import { LocalProcesses } from './runtime.js';
 import { fault } from './files.js';
+import { worktreePorts } from './worktree-ports.js';
 
 const processes = new LocalProcesses();
 const MAX_FILES = 200, MAX_COMMITS = 50;
@@ -37,6 +38,34 @@ export async function readSidecar(worktreePath) {
   try { const data = JSON.parse(await fs.readFile(sidecarOf(worktreePath), 'utf8')); return data && typeof data === 'object' ? data : null; } catch { return null; }
 }
 const writeSidecar = (worktreePath, data) => fs.writeFile(sidecarOf(worktreePath), JSON.stringify(data, null, 2), { mode: 0o600 });
+const validPorts = value => Number.isInteger(value?.port) && Number.isInteger(value?.count) && value.port > 0 && value.count > 0;
+// The worktree's block of ports (worktree-ports.js), handed out now for one made before ports existed (or whose block could not be had then).
+// null for a worktree ADE did not make (no sidecar) or when none is free.
+export async function ensureWorktreePorts(worktreePath, registry = worktreePorts) {
+  const data = await readSidecar(worktreePath);
+  if (!data) return null;
+  if (validPorts(data.ports)) return data.ports;
+  const block = await registry.allocate(path.resolve(worktreePath)).catch(() => null);
+  if (block) await updateSidecar(worktreePath, { ports: block });
+  return block;
+}
+// The variables a process started in `folder` gets when that folder is (inside) one of the project's chat worktrees (`<root>/chat-*`): the agent, a terminal.
+export async function worktreePortEnv(folder, root, registry = worktreePorts) {
+  if (typeof folder !== 'string' || !folder || !root) return {};
+  const rel = path.relative(path.resolve(root), path.resolve(folder));
+  const top = rel.split(/[\\/]/)[0];
+  if (!rel || rel.startsWith('..') || path.isAbsolute(rel) || !/^chat-/.test(top)) return {};
+  const block = await ensureWorktreePorts(path.join(root, top), registry).catch(() => null);
+  return block ? { ADE_PORT: String(block.port), ADE_PORT_COUNT: String(block.count) } : {};
+}
+// Adds to the sidecar of a worktree ADE made (the setup's result, its ports); one with no sidecar is not ADE's and is left alone.
+export async function updateSidecar(worktreePath, patch) {
+  const data = await readSidecar(worktreePath);
+  if (!data) return null;
+  const next = { ...data, ...patch };
+  await writeSidecar(worktreePath, next);
+  return next;
+}
 
 // The chat's own worktree (made by ADE for it), kept while it exists whether or not the chat is in it right now.
 const ownFile = root => path.join(root, 'worktree.json');
@@ -63,7 +92,8 @@ export async function detectWorktree(cwd) {
   const claude = /[\\/]\.claude[\\/]worktrees[\\/][^\\/]+$/.test(top);
   if (!origin && claude) origin = path.resolve(top, '..', '..', '..');
   if (!origin) origin = path.resolve((await worktreeList(top).catch(() => []))[0]?.worktree ?? path.dirname(common));
-  return { path: top, cwd: path.resolve(cwd), branch, origin, base: extra?.base ?? '', baseBranch: extra?.baseBranch ?? '', createdAt: extra?.createdAt ?? null, chatId: extra?.chatId ?? '', kind: extra ? 'ade' : claude ? 'claude' : 'other' };
+  return { path: top, cwd: path.resolve(cwd), branch, origin, base: extra?.base ?? '', baseBranch: extra?.baseBranch ?? '', createdAt: extra?.createdAt ?? null, chatId: extra?.chatId ?? '', kind: extra ? 'ade' : claude ? 'claude' : 'other',
+    ...(extra?.setup && typeof extra.setup === 'object' && { setup: extra.setup }), ...(validPorts(extra?.ports) && { ports: extra.ports }) };
 }
 
 // Where a new worktree starts. Without `want` (an ordinary chat): the commit the folder is on now. 'default': the repository's default branch, freshly
@@ -96,9 +126,57 @@ export async function worktreeBase(origin, want, { fetchMs = 15_000 } = {}) {
   return { base, baseBranch: await value(origin, ['symbolic-ref', '--quiet', '--short', 'HEAD']) };
 }
 
+// Whether `cwd` is inside a git repository (a project's "always start in a worktree" only applies there).
+export const isRepository = async cwd => Boolean(await value(cwd, ['rev-parse', '--show-toplevel']));
+
+// `.worktreeinclude` (gitignore syntax, at the repository's top): the files git ignores that a fresh worktree still needs (`.env`, local config) are copied
+// from the checkout the worktree came from. Git decides both sets (no pattern parser here): the untracked files the include patterns match, kept only when
+// they are also ignored by the repository's own rules (`--directory` lists a wholly ignored folder once, so `node_modules/` stays one line). Tracked files
+// are never touched (the worktree has them already) and a file already in the worktree is never overwritten. Links are not followed, nothing that resolves
+// outside either folder is read or written, and the caps stop a pattern that matched far too much. Returns null when there is no `.worktreeinclude`.
+export const INCLUDE_FILE = '.worktreeinclude';
+export const COPY_LIMITS = { files: 2000, bytes: 200 * 1024 * 1024 };
+export async function copyIncluded(origin, worktree, { maxFiles = COPY_LIMITS.files, maxBytes = COPY_LIMITS.bytes } = {}) {
+  const include = path.join(origin, INCLUDE_FILE);
+  if (!(await fs.lstat(include).then(stat => stat.isFile(), () => false))) return null;
+  const result = { copied: 0, bytes: 0, kept: 0, skipped: [] };
+  const skip = (file, reason) => { result.skipped.push({ path: file, reason }); };
+  let wanted, ignored;
+  try {
+    wanted = (await git(origin, ['ls-files', '-z', '--others', '--ignored', `--exclude-from=${include}`], { maxOutputBytes: 16 * 1024 * 1024 })).stdout.split('\0').filter(Boolean);
+    ignored = (await git(origin, ['ls-files', '-z', '--others', '--ignored', '--exclude-standard', '--directory'], { maxOutputBytes: 16 * 1024 * 1024 })).stdout.split('\0').filter(Boolean);
+  } catch (error) { return { ...result, error: `${INCLUDE_FILE}에 맞는 파일을 읽지 못했습니다: ${error.message.split('\n')[0]}` }; }
+  const files = new Set(ignored.filter(item => !item.endsWith('/'))), folders = ignored.filter(item => item.endsWith('/'));
+  const isIgnored = file => files.has(file) || folders.some(folder => file.startsWith(folder));
+  const [realOrigin, realTree] = await Promise.all([fs.realpath(origin), fs.realpath(worktree)]);
+  for (const file of wanted) {
+    if (!isIgnored(file)) continue; // tracked-looking or merely untracked: not ours to copy
+    if (path.isAbsolute(file) || file.split(/[\\/]/).includes('..')) { skip(file, 'outside'); continue; }
+    if (result.copied >= maxFiles) { skip(file, 'limit'); continue; }
+    const source = path.join(origin, file), target = path.join(worktree, file);
+    const stat = await fs.lstat(source).catch(() => null);
+    if (!stat) continue;
+    if (stat.isSymbolicLink()) { skip(file, 'link'); continue; }
+    if (!stat.isFile()) continue;
+    if (!inside(realOrigin, await fs.realpath(source).catch(() => '/'))) { skip(file, 'outside'); continue; }
+    if (result.bytes + stat.size > maxBytes) { skip(file, 'limit'); continue; }
+    // The nearest folder that exists must resolve inside the worktree: a tracked link in it (`config -> /etc`) must not carry the copy out.
+    let near = path.dirname(target);
+    while (!(await fs.lstat(near).then(() => true, () => false)) && near !== path.dirname(near)) near = path.dirname(near);
+    if (!inside(realTree, await fs.realpath(near).catch(() => '/'))) { skip(file, 'outside'); continue; }
+    if (await fs.lstat(target).then(() => true, () => false)) { result.kept++; continue; }
+    try {
+      await fs.mkdir(path.dirname(target), { recursive: true });
+      await fs.copyFile(source, target, fsConstants.COPYFILE_EXCL);
+      result.copied++; result.bytes += stat.size;
+    } catch { skip(file, 'error'); }
+  }
+  return result;
+}
+
 // A new worktree for a chat, branched from the commit the chat's folder is on now (or from `base`, see worktreeBase). `cwd` may be a subfolder of the
 // repository: the chat then runs in the same subfolder of the worktree.
-export async function createChatWorktree({ directory, id, cwd, base: want }) {
+export async function createChatWorktree({ directory, id, cwd, base: want, ports = worktreePorts }) {
   const top = await value(cwd, ['rev-parse', '--show-toplevel']);
   if (!top) throw fault('NOT_A_REPOSITORY', '이 폴더는 Git 저장소가 아니라 worktree를 만들 수 없습니다.', 409);
   const origin = path.resolve(top), rel = path.relative(origin, path.resolve(cwd));
@@ -112,8 +190,12 @@ export async function createChatWorktree({ directory, id, cwd, base: want }) {
   await fs.mkdir(worktreeRoot(directory), { recursive: true });
   await git(origin, ['worktree', 'add', '-b', branch, '--', folder, base]);
   const createdAt = Date.now();
-  await writeSidecar(folder, { chatId: id, origin, base, baseBranch, branch, createdAt });
-  return { path: folder, cwd: rel && !rel.startsWith('..') ? path.join(folder, rel) : folder, branch, origin, originCwd: path.resolve(cwd), base, baseBranch, createdAt, chatId: id, kind: 'ade' };
+  // Its block of ports, kept with it and given back when it is removed (removeWorktree). None free: the worktree is made all the same.
+  const block = await ports.allocate(folder).catch(() => null);
+  await writeSidecar(folder, { chatId: id, origin, base, baseBranch, branch, createdAt, ...(block && { ports: block }) });
+  // A failed copy never costs the worktree: what happened is reported with it.
+  const copy = await copyIncluded(origin, folder).catch(error => ({ copied: 0, bytes: 0, kept: 0, skipped: [], error: error.message }));
+  return { path: folder, cwd: rel && !rel.startsWith('..') ? path.join(folder, rel) : folder, branch, origin, originCwd: path.resolve(cwd), base, baseBranch, createdAt, chatId: id, kind: 'ade', ...(block && { ports: block }), ...(copy && { copy }) };
 }
 
 // Porcelain v1 -z: "XY path" records; a rename carries its old path in the next record.
@@ -258,7 +340,7 @@ async function unlinkLinks(top) {
 
 // Gives the worktree up. Without `discard` git refuses a worktree with uncommitted changes and a branch that is not merged yet (`-d`), so
 // nothing is lost by accident; `discard` (asked for with a confirmation) forces both.
-export async function removeWorktree(info, { deleteBranch = false, discard = false } = {}) {
+export async function removeWorktree(info, { deleteBranch = false, discard = false, ports = worktreePorts } = {}) {
   const listed = (await worktreeList(info.origin).catch(() => [])).some(tree => samePath(tree.worktree, info.path));
   const exists = await fs.stat(info.path).then(() => true, () => false);
   if (listed && exists) {
@@ -267,6 +349,7 @@ export async function removeWorktree(info, { deleteBranch = false, discard = fal
     await git(info.origin, ['worktree', 'remove', ...(discard ? ['--force'] : []), '--', info.path]);
   } else await git(info.origin, ['worktree', 'prune'], { ok: [0, 128] });
   await fs.rm(sidecarOf(info.path), { force: true });
+  await ports.release(info.path).catch(() => {});
   let branchDeleted = false, branchKept = '';
   if (deleteBranch && info.branch && /^[\w./-]+$/.test(info.branch) && !info.branch.startsWith('-')) {
     const removed = await git(info.origin, ['branch', discard ? '-D' : '-d', '--', info.branch], { ok: [0, 1] });

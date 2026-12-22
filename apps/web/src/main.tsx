@@ -1,5 +1,10 @@
 import { AppKeysContext, appKey, appKeysOf, keyBelongsToField, keyPlace, matches, showAppKey } from './shortcuts';
-import { QuickInput, type QuickRequest } from './QuickInput';
+import { QuickInput, fuzzy, type QuickItem, type QuickRequest, type QuickSource } from './QuickInput';
+import { agentOrder, dispatchProjects, noteDispatchAgent, onTaskNews, orphanRoots, pickDetail, queueBackgroundChat, queuedTasks, readDispatchAgent, setQueuedTasks, tellTaskNews, type AgentPick, type QueuedTask } from './task-dispatch';
+import { TaskRow, useQueuedTasks } from './TaskRows';
+import { modelChoices, type AgentModels } from './ModelSelect';
+import { displayModel, effortLabel } from './chat-model';
+import { useHiddenAgents } from './installed-agents';
 import { installTooltips } from './tooltip';
 import { startFocusReturn } from './focus-return';
 import { dragStartsOnButton, notePress } from './drag-guard';
@@ -65,7 +70,7 @@ import './style.css';
 import './mobile.css';
 import { WorktreeRowMark } from './ChatWorktree';
 import { OrchestratorList, newOrchestrator } from './orchestration/OrchestratorList';
-import { needsCount, onOrchEvent, refreshOrchestration, tellOrchEvents, useOrchestration } from './orchestration/store';
+import { needsCount, onOrchEvent, orchAvailable, refreshOrchestration, tellOrchEvents, useOrchestration } from './orchestration/store';
 import { useNeeds } from './orchestration/topic-nav';
 import { orchNotice } from './orchestration/notify';
 import { readScreens } from './orchestration/stage-screens';
@@ -178,6 +183,8 @@ function useHub(enabled: boolean, onSettings: (changed: Partial<Settings>) => vo
       if (message.type === 'app/update') { if (isRemote) setRemoteUpdate(message.state); return; }
       // A console tab's events on a remote device (the remote-access plugin sends them while a tab is open; the PC's window has its bridge).
       if (message.type === 'plugin/console') { if (isRemote) remoteConsoleEvent(message.event); return; }
+      // …and 새 작업 보내기 (task-dispatch.ts): a task became a chat (its tab is added without moving there), or its send failed after it started.
+      if (message.type === 'task/changed') { tellTaskNews(message); return; }
       if (message.type === 'usage/changed') {
         if ((message.provider === 'claude' || message.provider === 'codex' || message.provider === 'grok') && typeof message.account === 'string') refreshUsageMeters(message.provider, message.account);
         return;
@@ -420,6 +427,7 @@ function Shell() {
   const [requestedChat, setRequestedChat] = useState<{ root: string; id: string; agent: ChatAgent; cwd: string }>();
   const clearChatRequest = useCallback((request: { id: string }) => setRequestedChat(previous => previous?.id === request.id ? undefined : previous), []);
   const [recent, setRecent] = useState<Recent[]>([]), [picker, setPicker] = useState(false);
+  const recentRef = useRef(recent); recentRef.current = recent;
   // splash: the launch animation, on every start once onboarded and when the tour ends.
   const [splash, setSplash] = useState(false);
   const [settings, setSettings] = useState<Settings>(defaultSettings), [settingsOpen, setSettingsOpen] = useState<false | 'default' | 'plugins' | ChatAgent>(false), [changelogOpen, setChangelogOpen] = useState(false), [usageOpen, setUsageOpen] = useState(false), [remotePcOpen, setRemotePcOpen] = useState(false), [changelogUnread, setChangelogUnread] = useState(hasUnreadChangelog), [animTip, setAnimTip] = useState(false);
@@ -457,8 +465,12 @@ function Shell() {
   const drawerRef = useRef(drawer); drawerRef.current = drawer;
   useSwipeClose(shell, mobile && drawer, closeDrawer);
   const swipeOpenOn = useSwipeOpenChoice();
+  // Orchestrator V1 on the PC (docs/ORCHESTRATOR.md "V1 동결", orchestration/store.ts orchAvailable): off, nothing of the mode is shown. `orchShown`
+  // for its buttons, badges and notices; `orchKept` keeps a saved orchestration screen until the first answer says otherwise.
+  const orch = useOrchestration(booted && orchHere);
+  const orchShown = orchHere && orchAvailable(orch.state, false), orchKept = orchHere && orchAvailable(orch.state, true);
   // The shell is drawn only once a project is open (the welcome page comes first), so the hook must run again when it appears.
-  useSwipeOpen(shell, mobile && !drawer && swipeOpenOn && (entries.length > 0 || (orchHere && settings.appMode === 'orchestration') || (schedHere && settings.appMode === 'scheduler')), openDrawer);
+  useSwipeOpen(shell, mobile && !drawer && swipeOpenOn && (entries.length > 0 || (orchKept && settings.appMode === 'orchestration') || (schedHere && settings.appMode === 'scheduler')), openDrawer);
   // On a phone the back gesture closes the dialog on top, then the drawer; with nothing open the app goes back to its PC list.
   useEffect(() => onRemoteBack(() => {
     const dialogs = document.querySelectorAll('dialog[open]'), top = dialogs[dialogs.length - 1];
@@ -489,23 +501,22 @@ function Shell() {
   // The two screens of the app (docs/ORCHESTRATOR.md). A remote device has the orchestration mode when its PC's remote plugin lets it ask for it;
   // which screen it shows is its own (orchestration/remote.ts), the orchestrators and their settings are the PC's.
   // The scheduler is the third screen (docs/SCHEDULER.md); a device that may not read it stays on the others.
-  const mode = settings.appMode === 'orchestration' ? (orchHere ? 'orchestration' : 'ade') : settings.appMode === 'scheduler' ? (schedHere ? 'scheduler' : 'ade') : 'ade';
-  const orchestrating = mode === 'orchestration', scheduling = mode === 'scheduler', modes = orchHere || schedHere;
+  const mode = settings.appMode === 'orchestration' ? (orchKept ? 'orchestration' : 'ade') : settings.appMode === 'scheduler' ? (schedHere ? 'scheduler' : 'ade') : 'ade';
+  const orchestrating = mode === 'orchestration', scheduling = mode === 'scheduler', modes = orchShown || schedHere;
   const sched = useScheduler(booted && schedHere), schedNeeds = needsOf(sched.state);
   const [schedSelected, setSchedSelected] = useState(() => { try { return localStorage.getItem('ade-sched-selected') ?? ''; } catch { return ''; } });
   const selectSched = useCallback((id: string) => { setSchedSelected(id); try { localStorage.setItem('ade-sched-selected', id); } catch { /* private mode */ } }, []);
   const schedSeen = useRef(false); if (scheduling) schedSeen.current = true;
   const setMode = useCallback((next: Settings['appMode']) => setSettings(all => all.appMode === next ? all : { ...all, appMode: next }), []);
-  const orch = useOrchestration(booted && orchHere);
   const builtNeeds = useNeeds(), orchNeeds = needsCount(orch.state, builtNeeds);
   const [orchSelected, setOrchSelected] = useState(() => { try { return localStorage.getItem('ade-orch-selected') ?? ''; } catch { return ''; } });
   const selectOrch = useCallback((id: string) => { setOrchSelected(id); try { localStorage.setItem('ade-orch-selected', id); } catch { /* private mode */ } }, []);
   // A chat was handed to an orchestrator (orchestration/SuggestCard.tsx): its screen comes to the front with that orchestrator.
   useEffect(() => {
-    const open = (event: Event) => { const id = (event as CustomEvent<string>).detail; if (typeof id !== 'string' || !orchHere) return; selectOrch(id); setMode('orchestration'); void refreshOrchestration(); };
+    const open = (event: Event) => { const id = (event as CustomEvent<string>).detail; if (typeof id !== 'string' || !orchShown) return; selectOrch(id); setMode('orchestration'); void refreshOrchestration(); };
     addEventListener('ade:orch-open', open);
     return () => removeEventListener('ade:orch-open', open);
-  }, [selectOrch, setMode]);
+  }, [selectOrch, setMode, orchShown]);
   // A workflow, an issue DB or an issue shown from elsewhere (a quick-run button's menu, a run's issue link) (scheduler/QuickRun.tsx): the scheduler screen with it.
   useEffect(() => {
     const show = (event: Event) => { const id = (event as CustomEvent<string>).detail; if (typeof id !== 'string' || !schedHere) return; selectSched(id); setMode('scheduler'); };
@@ -625,12 +636,12 @@ function Shell() {
     setSettings(all => sameOrchSettings(all.orchestration, told) ? all : { ...all, orchestration: orchSettingsOf(told) });
   }, [orch.state]);
   useEffect(() => {
-    if (!isRemote || !booted || !orchSaved.current || readOnly || !orchHere) return;
+    if (!isRemote || !booted || !orchSaved.current || readOnly || !orchShown) return;
     const now = JSON.stringify(orchSettingsOf(settings.orchestration));
     if (now === orchSaved.current) return;
     const timer = setTimeout(() => { orchSaved.current = now; void api('orch/settings/set', { settings: settings.orchestration }).catch(cause => { orchSaved.current = ''; report(cause); void refreshOrchestration(); }); }, 400);
     return () => clearTimeout(timer);
-  }, [booted, settings.orchestration, report]);
+  }, [booted, settings.orchestration, report, orchShown]);
 
   // The general settings are the PC's one value, as the orchestration ones are: a change made here is saved a moment after the last edit (only what differs
   // from what the PC said; `app/settings`), and the PC's windows and the other devices show it. An older remote plugin does not know the action: the change then
@@ -683,7 +694,7 @@ function Shell() {
   // The orchestration mode: something waits on the user, the work came to rest, a runner failed or stalled. Each kind has its own switch
   // (settings.orchestration.notify); a popup is skipped while the user looks at that very orchestrator, as for a terminal agent.
   useEffect(() => {
-    if (!orchHere) return;
+    if (!orchShown) return;
     return onOrchEvent(event => {
       if (!settings.orchestration.notify[event.kind]) return;
       const notice0 = orchNotice(event);
@@ -699,7 +710,7 @@ function Shell() {
       }
       if (settings.notifySound) playSound(notice.sound === 'done' ? settings.soundDone : settings.soundAttention, settings.soundVolume);
     });
-  }, [settings.orchestration.notify, settings.notifyLooking, settings.notifySound, settings.soundDone, settings.soundAttention, settings.soundVolume, orch.state, orchSelected, orchestrating, setMode, selectOrch]);
+  }, [settings.orchestration.notify, settings.notifyLooking, settings.notifySound, settings.soundDone, settings.soundAttention, settings.soundVolume, orch.state, orchSelected, orchestrating, setMode, selectOrch, orchShown]);
 
   // ---- project list ----
   const addProject = useCallback((path: string) => openEntry('project/open', { path }), []);
@@ -749,9 +760,14 @@ function Shell() {
   const openFileFromOrch = useCallback(async (folder: string, path: string, location: FileLocation) => { await openExternalFile(folder, path, location); setMode('ade'); }, [openExternalFile]);
   const closeProject = useCallback(async (root: string, forceAsk = false) => {
     const handle = handles.current.get(root); if (!handle) return;
+    // Tasks waiting to start in it would have no row left to show them: closing cancels them, after asking.
+    const waiting = queuedTasks().filter(task => task.root === root);
+    if (waiting.length && await quick({ kind: 'pick', title: `시작하지 않은 작업 ${waiting.length}개가 있습니다. 작업을 취소하고 프로젝트를 닫을까요?`, items: [{ id: 'yes', label: '확인' }, { id: 'no', label: '취소' }] }) !== 'yes') return;
     let closed = false;
     try { closed = await handle.requestClose(forceAsk); } catch (cause) { report(cause); }
     if (!closed) return;
+    triedRoots.current.add(root); // not opened again by the list that still holds them until the cancels land
+    for (const task of waiting) void api('task/cancel', { id: task.id }).catch(() => {});
     const list = entriesRef.current, index = list.findIndex(entry => entry.root === root), rest = list.filter(entry => entry.root !== root);
     commit(rest); setStatus(all => { const { [root]: _gone, ...others } = all; return others; });
     // Closing a project you are not looking at leaves you where you were. Closing the one on screen moves to its neighbour.
@@ -760,16 +776,115 @@ function Shell() {
     setActiveRoot(watching !== root && rest.some(entry => entry.root === watching) ? watching : fallback);
     void api<Recent[]>('recent').then(setRecent).catch(() => {});
   }, [report]);
-  const actions = useRef({ select: (_index: number) => {}, cycle: (_step: number) => {}, close: () => {}, add: () => {}, toggle: () => {}, settings: () => {}, tutorial: () => {} });
+  // ---- 새 작업 보내기 (task-dispatch.ts, docs/CHAT_MODE_FEATURES.md §3): project → AI 에이전트 → request, sent without leaving the screen in front ----
+  // The server opens the project (it joins the sidebar here without being selected), opens a chat in it and sends the text; `task/changed` adds the tab.
+  const hiddenAgents = useHiddenAgents(settings.agentsOff);
+  const hiddenRef = useRef(hiddenAgents); hiddenRef.current = hiddenAgents;
+  const quick = (request: { kind: 'pick'; title: string; items: QuickItem[]; source?: QuickSource } | { kind: 'input'; title: string; initial?: string }) =>
+    new Promise<string | null>(resolve => setWelcomeQuick(previous => { previous?.request.resolve(null); return { key: (previous?.key ?? 0) + 1, request: { ...request, resolve } }; }));
+  async function sendTask() {
+    const recentNow = await api<Recent[]>('recent').then(list => { setRecent(list); return list; }, () => recentRef.current);
+    const projects = dispatchProjects(entriesRef.current.map(entry => ({ root: entry.root, id: entry.id, name: statusRef.current[entry.root]?.name })), recentNow);
+    if (!projects.length) throw new Error('먼저 프로젝트를 하나 여세요.');
+    const root = await quick({ kind: 'pick', title: '새 작업 보내기', items: projects.map(item => ({ id: item.root, label: item.name, icon: 'folder', detail: item.root })) });
+    const project = projects.find(item => item.root === root);
+    if (!project) return;
+    // Also says, before anything is typed, that the folder is gone.
+    const { picks } = await api<{ picks: Record<string, AgentPick> }>('task/picks', { root: project.root });
+    const agents = agentOrder((['claude', 'codex', 'grok'] as const).filter(agent => !hiddenRef.current.includes(agent)), readDispatchAgent());
+    if (!agents.length) throw new Error('쓸 수 있는 AI 에이전트가 없습니다. 설정에서 켜세요.');
+    // Another model than the last pick: the agents' model lists, asked of a project open here (the target if it is open).
+    const listFrom = entriesRef.current.find(entry => entry.root === project.root)?.id ?? entriesRef.current.find(entry => entry.id)?.id;
+    const chosen = await quick({ kind: 'pick', title: 'AI 에이전트', items: [
+      // A line under the agents sets "모델 고르기…" apart (`divider` draws it below its row).
+      ...agents.map((agent, index): QuickItem => ({ id: agent, label: agentNames[agent], icon: agent, detail: pickDetail(picks[agent], value => displayModel(value, agent), effortLabel), ...(listFrom && index === agents.length - 1 && { divider: true }) })),
+      ...(listFrom ? [{ id: 'models', label: '모델 고르기…', icon: 'tune' as const }] : [])
+    ] });
+    if (!chosen) return;
+    let agent = agents.find(item => item === chosen), model: string | undefined;
+    if (chosen === 'models' && listFrom) {
+      // The list opens at once and each agent's models join it as that agent answers (one that is not installed can take half a minute to fail).
+      let items: QuickItem[] = [], pending = agents.length; const lists: (AgentModels | null)[] = agents.map(() => null), heard = new Set<() => void>();
+      agents.forEach((item, index) => void api<AgentModels>('chat/models', { projectId: listFrom, agent: item }).catch(() => null).then(list => {
+        lists[index] = list; pending -= 1;
+        const groups = agents.map((name, at) => modelChoices(name, lists[at]).map((option): QuickItem => ({ id: `${name}\t${option.value}`, label: option.label, icon: name, detail: agentNames[name] }))).filter(group => group.length);
+        items = groups.flatMap((group, at) => group.map((entry, row) => row === group.length - 1 && at < groups.length - 1 ? { ...entry, divider: true } : entry));
+        for (const listener of heard) listener();
+      }));
+      const value = await quick({ kind: 'pick', title: '모델', items: [], source: {
+        filter: typed => { const query = typed.trim(); return !query ? items : items.map(item => ({ item, score: fuzzy(query, item.label) })).filter(entry => entry.score >= 0).sort((x, y) => y.score - x.score).map(entry => entry.item); },
+        subscribe: listener => { heard.add(listener); listener(); return () => { heard.delete(listener); }; },
+        empty: typed => pending ? '모델을 불러오는 중…' : typed.trim() ? '일치하는 항목이 없습니다.' : '사용할 수 있는 모델이 없습니다.' } });
+      if (!value) return;
+      const [name, id] = value.split('\t');
+      agent = agents.find(item => item === name); model = id;
+    }
+    if (!agent) return;
+    // The text is never lost to a failure: the box comes back with it and the reason.
+    let text = '', title = `${project.name}에 보낼 작업`;
+    for (;;) {
+      const typed = await quick({ kind: 'input', title, initial: text });
+      if (!typed) return;
+      text = typed;
+      try {
+        const opened = await api<{ id: string; root: string }>('project/open', { path: project.root });
+        if (!entriesRef.current.some(entry => entry.id === opened.id || entry.root === opened.root)) commit([...entriesRef.current, { root: opened.root, id: opened.id }]);
+        void api<Recent[]>('recent').then(setRecent).catch(() => {});
+        const sent = await api<{ state: 'started' | 'waiting' | 'failed'; reason?: string }>('task/send', { root: opened.root, agent, ...(model && { model }), text });
+        noteDispatchAgent(agent);
+        // Not started: the row under the project keeps the text and the reason, to start again or cancel.
+        if (sent.state === 'failed') report(new Error(`${project.name}: ${sent.reason ?? '시작하지 못했습니다.'}`));
+        return;
+      } catch (cause) { title = `보내지 못했습니다\n${errorText(cause)}`; }
+    }
+  }
+  // The chat a task started: its project joins the sidebar if it is not there (without being selected) and its workspace adds the tab in the background.
+  useEffect(() => onTaskNews(news => {
+    if (news.tasks) setQueuedTasks(news.tasks);
+    const found = news.started ?? news.error;
+    if (!found) return;
+    const known = entriesRef.current.find(entry => entry.id === found.projectId || entry.root === found.root);
+    if (!known) commit([...entriesRef.current, { root: found.root, id: found.projectId }]);
+    queueBackgroundChat(known?.root ?? found.root, { id: found.chatId, agent: found.agent, cwd: found.cwd });
+    if (news.error) report(new Error(`${statusRef.current[known?.root ?? found.root]?.name || basename(found.root)}: ${news.error.message}`));
+  }), [report]);
+  // 시작 전 대기열 (TaskRows.tsx): the list once connected (again), and a project with tasks that is not in the sidebar opened there in the background, once.
+  const tasks = useQueuedTasks(), triedRoots = useRef(new Set<string>());
+  useEffect(() => { if (!isRemote && booted && connection === '연결됨') void api<{ tasks: QueuedTask[] }>('task/list').then(result => setQueuedTasks(result.tasks)).catch(() => {}); }, [booted, connection]);
+  useEffect(() => {
+    if (!booted) return;
+    for (const root of orphanRoots(tasks, entriesRef.current.map(entry => entry.root), triedRoots.current)) {
+      triedRoots.current.add(root);
+      void api<{ id: string; root: string }>('project/open', { path: root }).then(opened => {
+        if (!entriesRef.current.some(entry => entry.id === opened.id || entry.root === opened.root)) commit([...entriesRef.current, { root: opened.root, id: opened.id }]);
+      }, cause => report(new Error(`${basename(root)}: ${errorText(cause)}`)));
+    }
+  }, [tasks, booted, report]);
+  // A waiting row's menu: the same choice list the palette uses, under the whole text (the row shows its first line). A failed task says why instead.
+  const cancelQueued = (task: QueuedTask) => void api('task/cancel', { id: task.id }).catch(report);
+  const openQueued = async (task: QueuedTask) => {
+    const choice = await quick({ kind: 'pick', title: task.state === 'failed' ? `시작하지 못했습니다\n${task.reason ?? ''}` : task.text, items: [
+      { id: 'start', label: '지금 시작', icon: 'play' }, { id: 'edit', label: '내용 고치기…', icon: 'edit' }, { id: 'cancel', label: '취소', icon: 'x' }] });
+    if (choice === 'start') void api<{ state: string; reason?: string }>('task/start', { id: task.id }).then(result => { if (result.state === 'failed') report(new Error(result.reason ?? '시작하지 못했습니다.')); }, report);
+    else if (choice === 'cancel') cancelQueued(task);
+    else if (choice === 'edit') {
+      const value = await quick({ kind: 'input', title: '내용 고치기', initial: task.text });
+      if (value && value !== task.text) await api('task/edit', { id: task.id, text: value }).catch(report);
+    }
+  };
+  const actions = useRef({ select: (_index: number) => {}, cycle: (_step: number) => {}, close: () => {}, add: () => {}, toggle: () => {}, settings: () => {}, tutorial: () => {}, sendTask: () => {} });
   actions.current = {
     select: index => { const entry = entriesRef.current[index === 8 ? entriesRef.current.length - 1 : index]; if (entry) setActiveRoot(entry.root); },
     cycle: step => { const list = entriesRef.current; if (list.length > 1) setActiveRoot(list[(Math.max(0, list.findIndex(entry => entry.root === current)) + step + list.length) % list.length].root); },
     close: () => void closeProject(current), add: () => setPicker(true), toggle: () => setCompact(value => !value), settings: () => setSettingsOpen('default'),
-    tutorial: () => { if (!isRemote) setSettings(previous => ({ ...previous, onboarded: false })); }
+    tutorial: () => { if (!isRemote) setSettings(previous => ({ ...previous, onboarded: false })); },
+    sendTask: () => void sendTask().catch(report)
   };
   // Stable identity, so a project that is not being shown does not re-render when another changes.
   const projectCommands = useMemo<Command[]>(() => [
     { id: 'addProject', label: '프로젝트 열기…', icon: 'folderOpen', run: () => actions.current.add() },
+    // The window's own requests (task/*): a remote window has no way to send them.
+    ...(isRemote ? [] : [{ id: 'sendTask', label: '새 작업 보내기…', icon: 'send' as const, run: () => actions.current.sendTask() }]),
     { id: 'toggleProjects', label: '프로젝트 사이드바 접기/펼치기', icon: 'panelLeft', run: () => actions.current.toggle() },
     { id: 'settings', label: '설정 열기', icon: 'settings', run: () => actions.current.settings() },
     { id: 'closeProject', label: '프로젝트 닫기', icon: 'x', run: () => actions.current.close() },
@@ -841,14 +956,14 @@ function Shell() {
       for (const command of plugin.palette ?? []) list.push({ id: `plug:${id}:${command.id}`, kind: 'command', label: command.label, icon: 'plugin', detail: plugin.name, search: plugin.name,
         run: () => pluginsBridge()?.action(id, command.id, {}).catch((error: unknown) => pushError('plugins', `${plugin.name}: ${errorText(error)}`)) });
     }
-    for (const section of visibleSections(remoteClient === 'phone', isRemote, orchSettingsHere)) list.push({ id: `set:${section.id}`, kind: 'setting', label: `설정: ${section.label}`, icon: section.icon, run: () => openSettingsSection(section.id) });
+    for (const section of visibleSections(remoteClient === 'phone', isRemote, orchSettingsHere, orchShown)) list.push({ id: `set:${section.id}`, kind: 'setting', label: `설정: ${section.label}`, icon: section.icon, run: () => openSettingsSection(section.id) });
     return list;
   };
   const paletteHost = useMemo<PaletteHost>(() => ({ entries: () => paletteEntries.current() }), []);
   // "(2) 무너에이드" and the taskbar while tabs need you (window-attention.ts).
   useEffect(() => setHapticEnabled(settings.hapticFeedback !== false), [settings.hapticFeedback]); // trackpad haptics (haptic.ts)
   // The window title and the Dock count what waits across ADE: chats and terminals, the orchestrators' questions and unread reports, the scheduler's results.
-  useWindowAttention(Object.values(status).reduce((sum, item) => sum + item.attention, 0) + (orchHere ? orchNeeds : 0) + (schedHere ? schedNeeds : 0), settings.attentionBadge);
+  useWindowAttention(Object.values(status).reduce((sum, item) => sum + item.attention, 0) + (orchShown ? orchNeeds : 0) + (schedHere ? schedNeeds : 0), settings.attentionBadge);
   // Stable, like the others: an inline arrow was new on every render and made every project's memo(Workspace) render again.
   const openUsage = useCallback(() => setUsageOpen(true), []), openRemotePc = useCallback(() => setRemotePcOpen(true), []);
   useEffect(() => onPluginsOpen(onOpenPlugins), [onOpenPlugins]);
@@ -931,6 +1046,7 @@ function Shell() {
   };
   const welcomeList: Command[] = [
     { id: 'addProject', label: '프로젝트 열기…', icon: 'folderOpen', run: async () => { const path = await chooseFolder('프로젝트 폴더 선택', ''); if (path) await addProject(path); } },
+    ...(isRemote ? [] : [{ id: 'sendTask', label: '새 작업 보내기…', icon: 'send' as const, run: () => sendTask() }]),
     { id: 'settings', label: '설정 열기', icon: 'settings', run: () => setSettingsOpen('default') },
     { id: 'feedback', label: '피드백 요청', icon: 'feedback', run: () => setWelcomeFeedback(value => !value) },
     { id: 'feedbackCapture', label: '피드백: 화면 캡쳐', icon: 'captureWindow', run: () => { if (!canCapture()) throw new Error('이 브라우저는 화면 캡쳐를 지원하지 않습니다. 이미지를 붙여넣거나 파일로 추가하세요.'); requestCapture('element'); } },
@@ -963,7 +1079,7 @@ function Shell() {
     if (choice === 'yes') closeRemote?.();
   };
   const welcomeQuickDialog = welcomeQuick && createPortal(<QuickInput key={welcomeQuick.key} request={welcomeQuick.request} onClose={() => setWelcomeQuick(current => current?.key === welcomeQuick.key ? null : current)} />, document.body);
-  if (!entries.length && !(booted && (orchestrating || scheduling))) return booted ? <><main className="welcome" inert={touring}>{(mobile || remoteClient === 'phone') && <IconButton icon="settings" label="설정" className="welcome-settings" onClick={() => setSettingsOpen('default')} />}<PickerCard {...picking} /><WelcomeFeedback settings={settings} setSettings={setSettings} open={welcomeFeedback} setOpen={setWelcomeFeedback} /><div className="welcome-links">{canRemotePc && <button type="button" className="welcome-remote" onClick={() => setRemotePcOpen(true)}><Icon name="laptop" /> 다른 PC에 접속</button>}{orchHere && <button type="button" className="welcome-remote welcome-orch" title="할 일을 말하면 AI 에이전트 여러 개가 나눠 맡아 일합니다" onClick={() => setMode('orchestration')}><Icon name="hub" /> 오케스트레이션 모드{orchNeeds > 0 && <em className="mode-count">{orchNeeds}</em>}</button>}{schedHere && <button type="button" className="welcome-remote welcome-orch" title="스크립트와 AI 채팅을 버튼이나 정해 둔 때에 실행합니다" onClick={() => setMode('scheduler')}><Icon name="clock" /> 스케줄러</button>}</div><AppUpdate compact={false} /></main><WelcomeClipBar connection={connection} onOpen={() => setSettingsOpen('plugins')} /><ErrorCorner scope="shell" />{tutorial}{animTipCard}{settingsModal}{changelogModal}{remotePcModal}{welcomeQuickDialog}{keyGuideModal}</> : <div className="shell">{bootError ? <div role="alert" className="boot-error"><b>시작하지 못했습니다</b><p>{bootError}</p><button type="button" onClick={() => location.reload()}>다시 시도</button></div> : remoteClient === 'phone' && <p role="status" className="remote-boot">PC 화면을 불러오는 중…</p>}</div>;
+  if (!entries.length && !(booted && (orchestrating || scheduling))) return booted ? <><main className="welcome" inert={touring}>{(mobile || remoteClient === 'phone') && <IconButton icon="settings" label="설정" className="welcome-settings" onClick={() => setSettingsOpen('default')} />}<PickerCard {...picking} /><WelcomeFeedback settings={settings} setSettings={setSettings} open={welcomeFeedback} setOpen={setWelcomeFeedback} /><div className="welcome-links">{canRemotePc && <button type="button" className="welcome-remote" onClick={() => setRemotePcOpen(true)}><Icon name="laptop" /> 다른 PC에 접속</button>}{orchShown && <button type="button" className="welcome-remote welcome-orch" title="할 일을 말하면 AI 에이전트 여러 개가 나눠 맡아 일합니다" onClick={() => setMode('orchestration')}><Icon name="hub" /> 오케스트레이션 모드{orchNeeds > 0 && <em className="mode-count">{orchNeeds}</em>}</button>}{schedHere && <button type="button" className="welcome-remote welcome-orch" title="스크립트와 AI 채팅을 버튼이나 정해 둔 때에 실행합니다" onClick={() => setMode('scheduler')}><Icon name="clock" /> 스케줄러</button>}</div><AppUpdate compact={false} /></main><WelcomeClipBar connection={connection} onOpen={() => setSettingsOpen('plugins')} /><ErrorCorner scope="shell" />{tutorial}{animTipCard}{settingsModal}{changelogModal}{remotePcModal}{welcomeQuickDialog}{keyGuideModal}</> : <div className="shell">{bootError ? <div role="alert" className="boot-error"><b>시작하지 못했습니다</b><p>{bootError}</p><button type="button" onClick={() => location.reload()}>다시 시도</button></div> : remoteClient === 'phone' && <p role="status" className="remote-boot">PC 화면을 불러오는 중…</p>}</div>;
 
   // The sidebar rows in screen order, for the arrow keys (tree-nav.ts) and the one row that is the Tab stop.
   const treeRows: (TreeRow & { key: string })[] = entries.flatMap(entry => {
@@ -971,7 +1087,7 @@ function Shell() {
     if (compact || !open) return [head];
     return [head, ...item.tabs.flatMap(tab => tab.panes.length
       ? [{ key: `t:${entry.root}\t${tab.id}`, level: 2, expanded: true, fixed: true }, ...tab.panes.map(pane => ({ key: `q:${entry.root}\t${tab.id}\t${pane.id}`, level: 3 }))]
-      : [{ key: `t:${entry.root}\t${tab.id}`, level: 2 }])];
+      : [{ key: `t:${entry.root}\t${tab.id}`, level: 2 }]), ...tasks.filter(task => task.root === entry.root).map(task => ({ key: `w:${task.id}`, level: 2 }))];
   });
   const rovingKey = treeRows.some(row => row.key === roving) ? roving : treeRows.some(row => row.key === currentRowKey()) ? currentRowKey() : treeRows[0]?.key;
   const treeItem = (key: string, level: number) => ({ 'data-tree-key': key, 'aria-level': level, tabIndex: key === rovingKey ? 0 : -1, onFocus: (event: React.FocusEvent) => { if (event.target === event.currentTarget) setRoving(key); } });
@@ -1003,14 +1119,14 @@ function Shell() {
       {modes && (compact
         ? <div className="mode-switch mode-switch-compact">
           {mode !== 'ade' && <IconButton icon="layers" label="ADE 모드로" onClick={() => setMode('ade')} />}
-          {orchHere && !orchestrating && <IconButton icon="hub" label={orchNeeds ? `오케스트레이션 모드로, 확인 필요 ${orchNeeds}개` : '오케스트레이션 모드로'} count={orchNeeds} onClick={() => setMode('orchestration')} />}
+          {orchShown && !orchestrating && <IconButton icon="hub" label={orchNeeds ? `오케스트레이션 모드로, 확인 필요 ${orchNeeds}개` : '오케스트레이션 모드로'} count={orchNeeds} onClick={() => setMode('orchestration')} />}
           {schedHere && !scheduling && <IconButton icon="clock" label={schedNeeds ? `스케줄러로, 확인 필요 ${schedNeeds}개` : '스케줄러로'} count={schedNeeds} onClick={() => setMode('scheduler')} />}
         </div>
         : <div className="mode-switch" role="tablist" aria-label="모드">
           {/* Three screens do not fit as words in the sidebar: the one in front is named, the others are their icons (named on hover). */}
-          <button type="button" role="tab" aria-selected={mode === 'ade'} aria-label="ADE" data-tip="ADE" onClick={() => setMode('ade')}><span className="mode-ico"><Icon name="layers" size={14} /></span>{(mode === 'ade' || !(orchHere && schedHere)) && <span className="mode-label">ADE</span>}</button>
-          {orchHere && <button type="button" role="tab" aria-selected={orchestrating} aria-label="오케스트레이션" data-tip="오케스트레이션" onClick={() => setMode('orchestration')}><span className="mode-ico mode-ico-hub"><Icon name="hub" size={12} />{orchNeeds > 0 && <em className="mode-count" aria-label={`확인 필요 ${orchNeeds}개`}>{orchNeeds > 99 ? '99+' : orchNeeds}</em>}</span>{(orchestrating || !schedHere) && <span className="mode-label">오케스트레이션</span>}</button>}
-          {schedHere && <button type="button" role="tab" aria-selected={scheduling} aria-label="스케줄러" data-tip="스케줄러" onClick={() => setMode('scheduler')}><span className="mode-ico"><Icon name="clock" size={14} />{schedNeeds > 0 && <em className="mode-count" aria-label={`확인 필요 ${schedNeeds}개`}>{schedNeeds > 99 ? '99+' : schedNeeds}</em>}</span>{(scheduling || !orchHere) && <span className="mode-label">스케줄러</span>}</button>}
+          <button type="button" role="tab" aria-selected={mode === 'ade'} aria-label="ADE" data-tip="ADE" onClick={() => setMode('ade')}><span className="mode-ico"><Icon name="layers" size={14} /></span>{(mode === 'ade' || !(orchShown && schedHere)) && <span className="mode-label">ADE</span>}</button>
+          {orchShown && <button type="button" role="tab" aria-selected={orchestrating} aria-label="오케스트레이션" data-tip="오케스트레이션" onClick={() => setMode('orchestration')}><span className="mode-ico mode-ico-hub"><Icon name="hub" size={12} />{orchNeeds > 0 && <em className="mode-count" aria-label={`확인 필요 ${orchNeeds}개`}>{orchNeeds > 99 ? '99+' : orchNeeds}</em>}</span>{(orchestrating || !schedHere) && <span className="mode-label">오케스트레이션</span>}</button>}
+          {schedHere && <button type="button" role="tab" aria-selected={scheduling} aria-label="스케줄러" data-tip="스케줄러" onClick={() => setMode('scheduler')}><span className="mode-ico"><Icon name="clock" size={14} />{schedNeeds > 0 && <em className="mode-count" aria-label={`확인 필요 ${schedNeeds}개`}>{schedNeeds > 99 ? '99+' : schedNeeds}</em>}</span>{(scheduling || !orchShown) && <span className="mode-label">스케줄러</span>}</button>}
         </div>)}
       <div className={`projects-head${scheduling ? ' sched-head' : ''}`}>
         {!compact && <strong>{orchestrating ? '오케스트레이터' : scheduling ? '스케줄러' : '프로젝트'}</strong>}<span className="spacer" />
@@ -1172,7 +1288,8 @@ function Shell() {
                 onDrop={event => { event.preventDefault(); event.stopPropagation(); owner()?.movePane(drag.id, drag.pane!, undefined, 'after'); haptic('generic'); endTabDrag(); }}>
                 <Icon name="plus" size={13} />여기에 놓으면 새 탭으로 분리
               </li>}
-              {item.loaded && !item.tabs.length && <li className="folder-empty">탭 없음 — <button onClick={() => owner()?.newTab()}>새 터미널</button></li>}
+              {tasks.filter(task => task.root === entry.root).map(task => <TaskRow key={task.id} task={task} tree={treeItem(`w:${task.id}`, 2)} onOpen={() => void openQueued(task)} onCancel={() => cancelQueued(task)} />)}
+              {item.loaded && !item.tabs.length && !tasks.some(task => task.root === entry.root) && <li className="folder-empty">탭 없음 — <button onClick={() => owner()?.newTab()}>새 터미널</button></li>}
               {drag?.root === entry.root && dropAt && dropAt.mode !== 'merge' && <li className="tab-drop-line" role="presentation" aria-hidden="true" style={{ top: dropAt.y }} />}
             </ul>}
           </section>;
@@ -1205,7 +1322,7 @@ function Shell() {
         requestedFile={requestedFile?.root === entry.root ? requestedFile : undefined} onOpenExternalFile={openExternalFile}
         onFileOpened={clearFileRequest} requestedChat={requestedChat?.root === entry.root ? requestedChat : undefined} onChatOpened={clearChatRequest}
         onLegacySettings={onLegacySettings} onStatus={onStatus} onFailed={onFailed} onOpenSettings={onOpenSettings} onOpenUsage={openUsage} onOpenRemotePc={canRemotePc ? openRemotePc : undefined} onOpenPlugins={onOpenPlugins} onAgentAlert={onAgentAlert} paletteHost={paletteHost} />)}
-      {orchHere && (orchestrating || orchSeen.current) && <Suspense fallback={orchestrating ? <>{mobile && <button type="button" className="icon-btn bar-icon m-project m-project-loading" aria-label="오케스트레이터 목록과 모드 전환" onClick={() => setDrawer(true)}><Icon name="panelLeft" /></button>}<p role="status" className="remote-boot">오케스트레이션 화면을 불러오는 중…</p></> : null}><OrchestrationView active={orchestrating} hub={hub} state={orch.state} error={orch.error} selected={orchSelected} onSelect={selectOrch} settings={settings} setSettings={setSettings} onOpenSettings={onOpenSettings} report={orchReport} projects={orchProjects} onOpenRunner={onOpenRunner} onOpenFile={openFileFromOrch} headerTools={orchestrating && <div className="bar-tools" role="group" aria-label="패널과 설정">
+      {orchKept && (orchestrating || orchSeen.current) && <Suspense fallback={orchestrating ? <>{mobile && <button type="button" className="icon-btn bar-icon m-project m-project-loading" aria-label="오케스트레이터 목록과 모드 전환" onClick={() => setDrawer(true)}><Icon name="panelLeft" /></button>}<p role="status" className="remote-boot">오케스트레이션 화면을 불러오는 중…</p></> : null}><OrchestrationView active={orchestrating} hub={hub} state={orch.state} error={orch.error} selected={orchSelected} onSelect={selectOrch} settings={settings} setSettings={setSettings} onOpenSettings={onOpenSettings} report={orchReport} projects={orchProjects} onOpenRunner={onOpenRunner} onOpenFile={openFileFromOrch} headerTools={orchestrating && <div className="bar-tools" role="group" aria-label="패널과 설정">
           <WelcomeFeedback settings={settings} setSettings={setSettings} open={orchFeedback} setOpen={setOrchFeedback} inHeader />
           {canRemotePc && <IconButton icon="laptop" tip="header" label="다른 PC에 접속" className="bar-icon" onClick={openRemotePc} />}
           <ErrorCorner scope="orchestration" inHeader />

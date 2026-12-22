@@ -49,6 +49,7 @@ import { openUsageReview } from './usage-review-open';
 import { setDrawer, useKeyboardOpen, useMobile } from './mobile';
 import { canCapture, endCapture, ensureDraft, feedbackCall, openFeedback, requestCapture, useFeedback } from './feedback-store';
 import { runPalette, type PaletteEntry, type PaletteHost } from './palette';
+import { onBackgroundChat, takeBackgroundChats } from './task-dispatch';
 import { QuickBar, SchedRootContext, WidgetToggle } from './scheduler/QuickRun';
 import { schedHere, useScheduler } from './scheduler/store';
 import { focusInPanes, focusPane } from './pane-focus';
@@ -531,6 +532,23 @@ export const Workspace = memo(forwardRef<WorkspaceHandle, WorkspaceProps>(functi
     else void takeOver(undefined, { ...chatLeaf(requestedChat.cwd, requestedChat.agent), id: requestedChat.id });
     onChatOpened?.(requestedChat);
   }, [active, project, restoring, requestedChat, onChatOpened]);
+  // A chat 새 작업 보내기 started in this project (task-dispatch.ts): a tab in the background, shown or not, like a chat a plugin opened with `background`.
+  const loaded = Boolean(project) && !restoring, activeRef = useRef(active); activeRef.current = active;
+  useEffect(() => {
+    if (!loaded) return;
+    const add = () => {
+      for (const chat of takeBackgroundChats(root)) {
+        if (tabOf(chat.id)) continue;
+        const leaf = { ...chatLeaf(chat.cwd, chat.agent), id: chat.id }, tabs = refs.paneTabs.current, only = tabs.length === 1 ? tabs[0] : null;
+        // A project opened just for this task has only the empty 새 탭 a fresh project starts with: the chat takes its place instead of sitting under it
+        // (not while the user is looking at this project).
+        if (!activeRef.current && only && (!only.pane || isLeaf(only.pane) && only.pane.kind === 'launcher')) { commitTabs([{ ...only, pane: leaf }]); continue; }
+        void takeOver(undefined, leaf, true);
+      }
+    };
+    add();
+    return onBackgroundChat(add);
+  }, [loaded, root]);
   function fileBuffer(path: string) {
     let buffer = fileBuffers.current.get(path);
     if (!buffer) { buffer = new FileBuffer(path, call, kind => recordActivity(kind, path)); fileBuffers.current.set(path, buffer); }

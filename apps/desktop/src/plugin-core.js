@@ -437,6 +437,13 @@ function keepBadCopy(file) {
     for (const name of old.slice(0, -3)) fs.rmSync(path.join(path.dirname(file), name), { force: true });
   } catch { /* the copy is a courtesy: the write goes on */ }
 }
+// Whether this device ever made an orchestrator (the server's `<dataRoot>/orchestration/index.json` lists one, archived ones too): the first state of
+// the built-in `orchestrator` (createPluginManager `builtinFirst`). A list that is there but cannot be read counts as made: such a device keeps it on.
+export function orchestratorMade(dataRoot) {
+  let text;
+  try { text = fs.readFileSync(path.join(dataRoot, 'orchestration', 'index.json'), 'utf8'); } catch (error) { return error?.code !== 'ENOENT'; }
+  try { const list = JSON.parse(text); return !Array.isArray(list) || list.length > 0; } catch { return true; }
+}
 export function createPluginStore({ file, crypto }) {
   const plainFile = path.join(path.dirname(file), 'plugins.json');
   // Why the sealed part is not usable: 'unavailable' (the key cannot be read now: locked or not approved yet) and 'io' (the file could not be
@@ -659,7 +666,7 @@ export async function probeMcpHttp({ url, token, timeoutMs = 15_000, fetchImpl =
 // probeCredential() resolves which login this PC has for GitHub ({ via } or null), for the settings page only.
 // clientId: the GitHub App / OAuth App MoonerADE signs in with (device flow); null offers token connection only.
 // openExternal(url) opens GitHub's sign-in page in the browser.
-export function createPluginManager({ dir, builtinDir = null, dataRoot, stagingRoot = path.join(dataRoot, '..', 'plugin-staging'), store, spawnHost, ask, extractZip = createZipExtractor(), nodeBinary, terminalNode = nodeBinary, appVersion = '0.0.0', onChange = () => {}, onTerminal = () => {}, onFeedback = () => {}, onConsole = () => {}, onClipboard = () => {}, remoteLinks = null, toServer = () => false, notify = () => {}, probeMcp = options => options.http ? probeMcpHttp(options.http) : probeMcpTools({ ...options, clientVersion: appVersion }), github = null, hub = null, probeCredential = async () => null, appActions = async () => { throw fail('이 MoonerADE에서는 쓸 수 없는 요청입니다.', 'UNSUPPORTED'); }, clientId = null, openExternal = () => {}, firstCheckMs = FIRST_CHECK_MS, checkEveryMs = CHECK_EVERY_MS, hubEveryMs = HUB_CHECK_EVERY_MS, selfUpdateWaitMs = 2 * 60_000, log = console, registry = pluginApi, builtinUpdates = null, builtinBadAfterMs = RESTART_WINDOW_MS + 2000 }) {
+export function createPluginManager({ dir, builtinDir = null, dataRoot, stagingRoot = path.join(dataRoot, '..', 'plugin-staging'), store, spawnHost, ask, extractZip = createZipExtractor(), nodeBinary, terminalNode = nodeBinary, appVersion = '0.0.0', onChange = () => {}, onTerminal = () => {}, onFeedback = () => {}, onConsole = () => {}, onClipboard = () => {}, remoteLinks = null, toServer = () => false, notify = () => {}, probeMcp = options => options.http ? probeMcpHttp(options.http) : probeMcpTools({ ...options, clientVersion: appVersion }), github = null, hub = null, probeCredential = async () => null, appActions = async () => { throw fail('이 MoonerADE에서는 쓸 수 없는 요청입니다.', 'UNSUPPORTED'); }, clientId = null, openExternal = () => {}, firstCheckMs = FIRST_CHECK_MS, checkEveryMs = CHECK_EVERY_MS, hubEveryMs = HUB_CHECK_EVERY_MS, selfUpdateWaitMs = 2 * 60_000, log = console, registry = pluginApi, builtinUpdates = null, builtinBadAfterMs = RESTART_WINDOW_MS + 2000, builtinFirst = {} }) {
   let list = [], closing = false;
   const hosts = new Map(); // id -> running host
   const crashes = new Map(); // id -> recent crash times, kept across restarts
@@ -670,7 +677,19 @@ export function createPluginManager({ dir, builtinDir = null, dataRoot, stagingR
 
   const identityOf = item => item.manifest ?? item.identity;
   const approvedFor = item => item.manifest && store.state.approved[item.manifest.id];
-  const builtinOn = item => store.state.builtin?.[item.manifest?.id]?.enabled !== false;
+  // A built-in is on unless the user turned it off, except the ones in `builtinFirst` (id -> () => boolean): their first state on this device is what
+  // that answers (the orchestrator: on only where one was ever made, docs/ORCHESTRATOR.md "V1 동결"). It is saved once as if the user had chosen it
+  // (settleBuiltins), so it never flips later; until it can be saved (plugins.json not read yet) the answer is asked once and kept.
+  const firstAnswers = new Map();
+  const firstOf = id => { if (!firstAnswers.has(id)) { let on = true; try { on = builtinFirst[id]() === true; } catch { /* unreadable: as before, on */ } firstAnswers.set(id, on); } return firstAnswers.get(id); };
+  const builtinOn = item => { const id = item.manifest?.id, set = store.state.builtin?.[id]?.enabled; return typeof set === 'boolean' ? set : Object.hasOwn(builtinFirst, id) ? firstOf(id) : true; };
+  function settleBuiltins() {
+    for (const id of Object.keys(builtinFirst)) {
+      if (typeof store.state.builtin?.[id]?.enabled === 'boolean') continue;
+      const on = firstOf(id);
+      try { store.update(state => ({ ...state, builtin: { ...state.builtin, [id]: { enabled: on } } })); } catch { /* plugins.json cannot be written yet: the next scan saves it */ }
+    }
+  }
   // A development folder is pinned to its path only: an edit restarts it (reconcile) instead of stopping it.
   const matches = (approval, item) => Boolean(approval) && approval.folder === item.folder && (item.dev ? approval.dev === true : approval.hash === item.hash);
   const eligible = item => Boolean(item.manifest) && !item.error && (item.builtin ? builtinOn(item) : store.state.enabled && matches(approvedFor(item), item));
@@ -809,6 +828,8 @@ export function createPluginManager({ dir, builtinDir = null, dataRoot, stagingR
     onTerminal({ node: terminalNode, plugins: running.filter(host => host.terminal).map(host => withPrefs(host.terminal)),
       // The chat commands of the running plugins (API v3), for the chat's `/` menu (local server `chat/commands`).
       slash: running.flatMap(host => (host.item.slash ?? []).map(command => ({ ...command, plugin: host.id }))),
+      // The built-ins that are on (running or not): the server leaves the orchestration mode alone while `orchestrator` is not among them.
+      builtins: list.filter(item => item.builtin && eligible(item)).map(item => item.manifest.id),
       // The orchestration screens of approved plugins that are on (API v5): the server reads their files when a window asks (plugin-ui.js).
       // They need no running host, so a screen-only plugin is here too.
       ui: list.filter(item => !item.builtin && item.manifest?.ui?.orchestration && eligible(item))
@@ -1270,6 +1291,7 @@ export function createPluginManager({ dir, builtinDir = null, dataRoot, stagingR
     const seed = builtinDir ? scanPlugins(builtinDir, { builtin: true, seen, registry }) : [];
     // Then the development folders: one takes its id ahead of an installed copy in the user's folder.
     list = [...(builtinUpdates ? builtinUpdates.pick(seed) : seed), ...scanDevPlugins(devEntries(), { seen, registry }), ...scanPlugins(dir, { seen, registry })];
+    settleBuiltins();
     reconcile();
     return snapshot();
   }

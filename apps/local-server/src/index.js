@@ -57,6 +57,9 @@ import { createLazyOutput, filledMessage, head, MAX_REPLY } from './lazy-output.
 import { terminalAsks, terminalTitle } from './terminal-question.js';
 import { chatLaunchFiles } from './chat-launch-files.js';
 import { createAgentSettings, SAVED_EFFORTS } from './agent-settings.js';
+import { readClaudeDefaults } from './claude-defaults.js';
+import { TASK_AGENTS, createTaskStarter } from './task-dispatch.js';
+import { createTaskQueue, taskCap } from './task-queue.js';
 import { toolsFor, callTool } from './orchestration/tools.js';
 import { mcpConnection } from './scheduler/mcp-http.js';
 import { readUserMcpServers } from './scheduler/user-mcp.js';
@@ -95,6 +98,9 @@ import { formatMessage as busMessage } from '../../desktop/builtin-plugins/agent
 import { finishLine, sharedGitState } from './orchestrator.js';
 import { headOf as taskHead, taskMark } from './orchestration/changes.js';
 import { builtinWorkspaceRequest, chatWorktreeRoute, peerWorktree, tidyChatWorktree } from './chat-worktree-routes.js';
+import { isRepository, worktreePortEnv, worktreeRoot } from './chat-worktree.js';
+import { worktreePorts } from './worktree-ports.js';
+import { worktreeDefault } from './worktree-setup.js';
 import { pluginPrompt, withPluginCommands } from './slash-commands.js';
 import { createChatTextStore } from './chat-text.js';
 import { MAX_CHAT_IMAGES, MAX_CHAT_SEND_BODY, MAX_IMAGE_BASE64, MAX_PREVIEW_CHARS } from './image-limit.js';
@@ -128,12 +134,16 @@ import { deviceUUID, feedbackIdentity } from './feedback-identity.js';
 
 const dataRoot = process.env.ADE_DATA_DIR || path.join(process.platform === 'win32' ? process.env.LOCALAPPDATA || os.homedir() : path.join(os.homedir(), 'Library', 'Application Support'), 'mooner-ade');
 const chatText = createChatTextStore(dataRoot);
+// Chat worktrees' ports (worktree-ports.js): one registry for every project of this data folder.
+worktreePorts.configure({ file: path.join(dataRoot, 'worktree-ports.json') });
 const pruneChatText = () => chatText.prune().catch(error => console.warn(`채팅 임시 파일 정리 실패: ${error.message}`));
 const chatTextTimer = setInterval(pruneChatText, 60_000).unref();
 void pruneChatText();
 const webRoot = path.resolve(import.meta.dirname, '../../web/dist');
 // ADE_DEV=1 serves the web UI through an in-process Vite dev server (same origin, so cookie auth keeps working) instead of web/dist.
 const devWeb = process.env.ADE_DEV === '1', devTokenEnv = process.env.ADE_DEV_TOKEN ?? ''; // read here: both are removed from the environment below
+// Whether the app's built-in Orchestrator V1 is on as this server starts (desktop main.js startServer); removed below too.
+const orchestratorEnv = process.env.ADE_ORCHESTRATOR ?? '';
 const verifyPluginsEnabled = devWeb && process.env.ADE_VERIFY_PLUGINS === '1' && !process.connected;
 let verifyPlugins = null;
 let verifyUsage = null;
@@ -162,7 +172,7 @@ let ptyHostLost = false;
 ptyHost?.onClose(() => { ptyHostLost = true; });
 // Terminals inherit process.env: a server started from one (e.g. a test run) would otherwise take over the pty-host and orphan every live terminal.
 // ADE_DEV likewise: an app launched from such a terminal would start in dev mode and look for Vite.
-delete process.env.ADE_PTY_ENDPOINT; delete process.env.ADE_PTY_TOKEN; delete process.env.ADE_DEV; delete process.env.ADE_DEV_TOKEN; delete process.env.ADE_VERIFY_PLUGINS;
+delete process.env.ADE_PTY_ENDPOINT; delete process.env.ADE_PTY_TOKEN; delete process.env.ADE_DEV; delete process.env.ADE_DEV_TOKEN; delete process.env.ADE_VERIFY_PLUGINS; delete process.env.ADE_ORCHESTRATOR;
 // Same for Claude Code's session markers: an app launched from a Claude session would make every `claude` in its terminals a "child session" (no transcripts).
 for (const name of ['CLAUDECODE', 'CLAUDE_PID', 'CLAUDE_CODE_CHILD_SESSION', 'CLAUDE_CODE_ENTRYPOINT', 'CLAUDE_CODE_SESSION_ID', 'CLAUDE_CODE_SESSION_ATTENDED', 'CLAUDE_CODE_MESSAGING_SOCKET', 'CLAUDE_CODE_MESSAGING_TOKEN']) delete process.env[name];
 const localPty = ptyHost ? null : await import('node-pty').catch(() => null);
@@ -358,6 +368,8 @@ const usage = createUsage({ version: appVersion, account: accounts, accountLogin
 } });
 const ledger = createUsageLedger({ root: path.join(dataRoot, 'usage-ledger'), deviceId: installationUUID, keyOf: (provider, key) => apiSpend.idOf(provider, key) });
 // The window's active project (app-state.json), for what runs with no project of its own (a global Command's terminal, its tool list and `ade` steps).
+// chatConcurrency: 설정 › 채팅 › 동시에 일하는 채팅 수, the cap of the queue of tasks sent with 새 작업 보내기 (task-queue.js), made just below the chats.
+let chatConcurrency = taskCap(undefined), taskQueue = null;
 let activeProjectId = '', terminalShell = '', feedbackAgentTool = true, claudeSyncedPlugins = true, mcpTrust = {};
 // The orchestration mode's app-wide defaults (docs/ORCHESTRATOR.md), as saved in the app settings.
 let orchSettings = orchestrationSettings();
@@ -374,6 +386,8 @@ function applyAppState(state) {
   // A changed keep time applies to what is already closed now, not at the next hourly look (the startup sweep covers the first read).
   if (orchSettings.tasks.keepDays !== keptDays) void orchLedger.sweep().catch(() => {});
   wakatime.configure(state?.settings?.wakatime === true, { ai: state?.settings?.wakatimeAiSync === true });
+  const cap = taskCap(state?.settings?.chatConcurrency);
+  if (cap !== chatConcurrency) { chatConcurrency = cap; taskQueue?.poke(); } // a higher cap starts what waits now
   const keep = state?.settings ?? {};
   schedRetention.runs = Number.isInteger(keep.schedKeepRuns) ? keep.schedKeepRuns : RETENTION.runs;
   schedQuiet.configure(keep.schedQuiet);
@@ -649,7 +663,7 @@ async function openChat(project, id, { cwd, agent, defaults }) {
       const chat = project.chats.get(id), dir = chat?.usageDir?.();
       return verifyUsage?.(provider) ?? usage.status(provider, { ...options, project, account: chat?.accountId?.() ?? undefined, ...(dir && { dir }) });
     }, acpModels: agent === 'grok' ? dir => grokModels.bind(grokModels.key(dir, agentKeys.signature(agent))) : null,
-    onEvent: event => { if (event.kind === 'tool_result' || event.kind === 'result') wakatime.markAiActivity(); chatEventOut(project, id, event); orchRunners.onChatEvent(project.id, id, event); schedExecutor.onChatEvent(project.id, id, event); orchInbox.onChatEvent(project.id, id, event); orchAutopost.onChatEvent(project.id, id, event); orchArtifacts.onChatEvent(project.id, id, event); if (!project.internal) orchClaims.onChatEvent(project.id, id, event); }, onState: (state, patch) => { broadcast(project, { type: 'chat/state', id, state }, patch && { type: 'chat/state', id, state: patch, patch: true }); if ((state.role === 'runner' || state.role === 'orchestrator') && state.orch) orchGroup.touch(state.orch); if (state.role === 'orchestrator' && state.orch) void orchAutoName.touch(state.orch, { chatTitle: project.chats.get(id)?.ownTitle?.() ?? state.chatTitle }); },
+    onEvent: event => { if (event.kind === 'tool_result' || event.kind === 'result') wakatime.markAiActivity(); chatEventOut(project, id, event); orchRunners.onChatEvent(project.id, id, event); schedExecutor.onChatEvent(project.id, id, event); orchInbox.onChatEvent(project.id, id, event); orchAutopost.onChatEvent(project.id, id, event); orchArtifacts.onChatEvent(project.id, id, event); if (!project.internal) orchClaims.onChatEvent(project.id, id, event); }, onState: (state, patch) => { broadcast(project, { type: 'chat/state', id, state }, patch && { type: 'chat/state', id, state: patch, patch: true }); taskQueue?.poke(); if ((state.role === 'runner' || state.role === 'orchestrator') && state.orch) orchGroup.touch(state.orch); if (state.role === 'orchestrator' && state.orch) void orchAutoName.touch(state.orch, { chatTitle: project.chats.get(id)?.ownTitle?.() ?? state.chatTitle }); },
     // A runner takes no message while a spending rule of its orchestrator covers it (orchestration/limits.js).
     guard: () => { const chat = project.chats.get(id); return chat?.role?.() === 'runner' ? orchLimits.guard(chat.orch(), id) : undefined; },
     prepare: chatLaunchFiles(dataRoot, { syncedOff: () => !claudeSyncedPlugins, preload: context => schedExecutor.preload(context.projectId, context.chatId) }), recover: () => checkAgents({ force: true }), defaults, chatText, onPlanHandoff: input => handOffPlan(project, id, input),
@@ -688,6 +702,38 @@ async function handOffPlan(project, fromId, { text, target }) {
   broadcast(project, { type: 'plugin/chat', id, agent: target.agent, cwd });
   return { id, agent: target.agent };
 }
+// "새 작업 보내기" (task-dispatch.js): the chat opens through the same `chat/open` a window uses, in the project opened for it (it joins the recent list
+// like any project opened from a window). The windows add its tab without moving to it (`task/changed` `started`).
+const startTask = createTaskStarter({
+  async open(task) {
+    const project = await openProject(task.root), id = randomUUID();
+    try { await route('chat/open', { id, agent: task.agent, ...(task.model && { model: task.model }), ...(task.effort && { effort: task.effort }) }, project); }
+    catch (error) { if (error.code === 'CHAT_LIMIT') error.message = `${error.message} 채팅을 닫은 뒤 다시 보내세요.`; throw error; }
+    const chat = project.chats.get(id);
+    if (!chat) throw fault('NOT_FOUND', '채팅을 열지 못했습니다.', 404);
+    return { chat, info: { root: project.root, projectId: project.id, chatId: id, agent: chat.agent, cwd: chat.cwd },
+      discard: async () => { project.chats.delete(id); await chat.close({ forget: true }); } };
+  },
+  onLateError: (info, error) => tellTasks({ error: { ...info, message: error?.message || '보내지 못했습니다.' } })
+});
+// Every desktop window hears it (a plugin's or a remote device's session does not: the requests are the window's own).
+function tellTasks(message) {
+  for (const socket of clients) if (!socket.workspaceContract) send(socket, { type: 'task/changed', ...message });
+}
+// 시작 전 대기열 (task-queue.js): a sent task waits while this many chats work across ADE, every project's, the orchestration mode's and the
+// scheduler's alike (a working chat is a working chat: the same `working` status the sidebar shows). A chat a previous server left running in the
+// pty-host counts as working until its project opens and the chat is adopted: nothing more is known of it then. The queue starts nothing before
+// the server listens (`begin` below); after that every chat state change, a changed setting and a look every 15 s let it start the next one.
+async function workingChats() {
+  const open = new Set();
+  let count = 0;
+  for (const project of projects.values()) for (const [id, chat] of project.chats) { open.add(id); if (chat.working()) count++; }
+  if (chatProcHost) for (const item of await ptyHost.listProcs().catch(() => [])) if (typeof item.meta?.chatId === 'string' && !open.has(item.meta.chatId)) count++;
+  return count;
+}
+taskQueue = createTaskQueue({ file: path.join(dataRoot, 'task-queue.json'), onChange: (tasks, news) => tellTasks({ tasks, ...news }),
+  host: { cap: () => chatConcurrency, working: workingChats, exists: root => fs.stat(root).then(info => info.isDirectory(), () => false), start: startTask } });
+const taskTimer = setInterval(() => taskQueue.poke(), 15_000); taskTimer.unref();
 // Chats whose agent a previous server left running in the pty-host are opened right away (not when a screen shows them), so their
 // output goes on being handled and stored.
 async function adoptChats(project) {
@@ -734,6 +780,20 @@ async function orchHome() {
 function orchChanged(events = []) {
   const message = { type: 'orch/changed', ...(events.length && { events }) };
   for (const socket of clients) if (!socket.workspaceContract || socket.plugin === 'mooner-remote') send(socket, message);
+}
+// Orchestrator V1 (docs/ORCHESTRATOR.md "V1 동결"): while the built-in plugin `orchestrator` is off, the mode does nothing here. No orchestrator or runner
+// is opened again, nothing is swept, rechecked or run on a timer, `orch/state` says `off` and every other `orch/` request of a window is refused; the data
+// stays as it is, and turning the plugin on picks it all up (startOrchestration). Later changes come with the plugin config (configurePlugins).
+// The app says it when it starts the server (ADE_ORCHESTRATOR, read below); the verify session's plugins say it with their first config, before the server
+// listens. A server with neither (tests, a server run by hand) keeps the mode on, as before.
+let orchOn = verifyPluginsEnabled ? false : orchestratorEnv !== 'off', orchStarted = false;
+function setOrchOn(on) {
+  const was = orchOn;
+  orchOn = on;
+  if (on && !orchStarted) startOrchestration();
+  // Turned on again: what came due while it was off runs now.
+  else if (on && !was) void orchQueue.tick().catch(() => {});
+  if (was !== on) orchChanged();
 }
 // An orchestrator made before 0.7.0-beta9 started on opus with high effort, the old default. Once, it moves to what the settings name now, unless the
 // user picked that model in the settings or changed the chat's own model since (then it is not the old default). `model-moved.json` lists the ones done.
@@ -986,6 +1046,7 @@ const orchLimits = createLimits({ store: orchStore, host: {
 } });
 // Work an orchestrator put off (orchestration/queue.js): it runs at its time whether or not that chat is awake, and after a restart when its time has passed.
 const orchQueue = createQueue({ root: path.join(dataRoot, 'orchestration'), store: orchStore, host: {
+  paused: () => !orchOn,
   run: (orchId, tool, args, options) => tool === 'task_recheck' ? orchBlocked.recheck(orchId, args) : tool === 'runner_start' ? orchRunners.start(orchId, args, options) : orchRunners.send(orchId, args, options),
   said: orchId => orchRunners.words.now(orchId),
   rechecked: (orchId, taskId) => orchBlocked.rechecked(orchId, taskId),
@@ -1168,10 +1229,11 @@ const schedChatReading = {
 const schedRoute = createSchedRoutes({ store: schedStore, executor: schedExecutor, engine: schedEngine, site: schedSites, issues: schedIssues, host: { changed: schedChanged, tools: schedTools, ...schedChatReading } });
 // A runner that works without any output is reported to its orchestrator (runners.js tick), and the spending rules are looked at again (limits.js tick:
 // only for orchestrators with live runners or a stop). The queue keeps its own timer.
-setInterval(() => { if (orchRunners.live()) void orchRunners.tick().catch(() => {}); void orchRunners.thinSessions().catch(() => {}); void orchLimits.tick().catch(() => {}); }, 60_000).unref();
-setInterval(() => void orchRunners.sweep().catch(() => {}), 3_600_000).unref(); // parked runners past their keep time are retired
-setInterval(() => void orchLedger.sweep().catch(() => {}), 3_600_000).unref(); // closed tasks past their keep time (tasks.keepDays) are removed for good
-setInterval(() => void orchBlocked.sweep().catch(() => {}), NEGLECT.everyMs).unref(); // a task that waits with no reason, or is open with nobody on it, is marked and told to its orchestrator
+// None of them while Orchestrator V1 is off (setOrchOn).
+setInterval(() => { if (!orchOn) return; if (orchRunners.live()) void orchRunners.tick().catch(() => {}); void orchRunners.thinSessions().catch(() => {}); void orchLimits.tick().catch(() => {}); }, 60_000).unref();
+setInterval(() => { if (orchOn) void orchRunners.sweep().catch(() => {}); }, 3_600_000).unref(); // parked runners past their keep time are retired
+setInterval(() => { if (orchOn) void orchLedger.sweep().catch(() => {}); }, 3_600_000).unref(); // closed tasks past their keep time (tasks.keepDays) are removed for good
+setInterval(() => { if (orchOn) void orchBlocked.sweep().catch(() => {}); }, NEGLECT.everyMs).unref(); // a task that waits with no reason, or is open with nobody on it, is marked and told to its orchestrator
 
 // A chat is busy while it answers, waits for an approval or still runs a background subagent.
 const chatBusy = chat => chat.busy();
@@ -1318,6 +1380,8 @@ function configurePlugins(config) {
   const plugins = Array.isArray(config?.plugins) ? config.plugins.filter(plugin => plugin && typeof plugin.id === 'string' && plugin.env && typeof plugin.env === 'object' && strings(plugin.path) && Object.values(plugin.env).every(value => typeof value === 'string')
     && (plugin.mcp === null || (typeof plugin.mcp?.name === 'string' && typeof plugin.mcp.command === 'string' && strings(plugin.mcp.args) && (plugin.mcp.disabledTools === undefined || strings(plugin.mcp.disabledTools))))) : [];
   pluginTerminal = { node: typeof config?.node === 'string' ? config.node : null, plugins };
+  // A config without the list (a sender that does not know it) leaves the mode on.
+  setOrchOn(!Array.isArray(config?.builtins) || config.builtins.includes('orchestrator'));
   // The PC's own windows ask for the screens again when they change: the plugin state they hear of may come before this list (a remote window asks on focus).
   if (pluginUi.configure(config?.ui)) for (const socket of clients) if (!socket.workspaceContract) send(socket, { type: 'plugins/ui-changed' });
   const pagesChanged = pluginPages.configure(config?.pages);
@@ -1898,7 +1962,13 @@ async function route(action, input, project, plugin = null) {
     if (action === 'orch/tools') return { tools: toolsFor(caller.role) };
     return callTool(caller, text(input.name, '도구 이름', 64), input.args && typeof input.args === 'object' ? input.args : {});
   }
-  if (action.startsWith('orch/')) return orchRoute(action, input, plugin);
+  if (action.startsWith('orch/')) {
+    if (!orchOn) {
+      if (action === 'orch/state') return { off: true, homeId: '', orchestrators: [], settings: orchSettings };
+      throw fault('ORCH_OFF', '오케스트레이터 V1 플러그인이 꺼져 있습니다.', 409);
+    }
+    return orchRoute(action, input, plugin);
+  }
   // A running `ade` step calls ADE control or the agent bus with an id this server signed (schedCallTool): those plugins ask here who it is.
   if (action === 'sched/caller') {
     if (plugin !== 'ade-control' && plugin !== 'agent-bus') throw fault('NOT_FOUND', '지원하지 않는 작업입니다.', 404);
@@ -1907,6 +1977,28 @@ async function route(action, input, project, plugin = null) {
     return { id: chatId, projectId, agent: 'scheduler', title: found.workflow.name };
   }
   if (action.startsWith('sched/')) return schedRoute(action, input, plugin);
+  // 새 작업 보내기: the window's own requests (no plugin or remote contract has them).
+  if (action.startsWith('task/') && plugin !== null) throw fault('NOT_FOUND', '지원하지 않는 작업입니다.', 404);
+  // What the project's next new chat would start on, per agent, read without opening the project: the CLI's own settings for Claude and Codex, the project's
+  // last pick (last-picks.json) for Grok Build. A folder that is gone is said here,
+  // before anything is typed. The id comes from the open project or the recent list, never from the caller.
+  if (action === 'task/picks') {
+    const root = text(input.root, '프로젝트 경로', 4096);
+    if (!(await fs.stat(root).then(info => info.isDirectory(), () => false))) throw fault('NOT_FOUND', '프로젝트 폴더가 없습니다.', 404);
+    const id = [...projects.values()].find(item => !item.internal && item.root === root)?.id ?? (await readJson(path.join(dataRoot, 'recent.json'), []).catch(() => [])).find(item => item?.root === root)?.id;
+    const all = typeof id === 'string' && /^[\w-]{1,128}$/.test(id) ? await readJson(path.join(dataRoot, id, 'last-picks.json'), {}).catch(() => ({})) : {};
+    const clean = value => typeof value === 'string' && value.length <= 200 ? value : null;
+    await agentSettings.refresh('codex').catch(() => {});
+    const own = { claude: await readClaudeDefaults(cliFolder('claude', { env: accountEnvironment() }).folder, root, accountEnvironment()).catch(() => null), codex: agentSettings.values('codex'), grok: all?.grok };
+    return { picks: Object.fromEntries(TASK_AGENTS.map(agent => [agent, { model: clean(own[agent]?.model), effort: clean(own[agent]?.effort) }])) };
+  }
+  // Started now, or kept as waiting (the cap, older tasks first) or failed (its reason and text stay): { state, id, … }. The windows hear `task/changed`.
+  if (action === 'task/send') return taskQueue.submit(input);
+  if (action === 'task/list') return { tasks: await taskQueue.list() };
+  // 지금 시작 (past the cap, once; a failed task tries again), 취소, and the text of one that has not started.
+  if (action === 'task/start') return taskQueue.startNow(text(input.id, '작업 ID', 128));
+  if (action === 'task/cancel') return taskQueue.cancel(text(input.id, '작업 ID', 128));
+  if (action === 'task/edit') return taskQueue.edit(text(input.id, '작업 ID', 128), input.text);
   if (action === 'recent/remove') {
     const root = text(input.root, '프로젝트 경로');
     return registryWrite(async () => {
@@ -2269,7 +2361,9 @@ async function route(action, input, project, plugin = null) {
         }
         // xterm handles ConEmu's OSC 9;4 progress; an inherited Windows Terminal identity suppresses Claude's reports.
         // node-pty sets TERM only off Windows; without it (and WT_SESSION) CLIs fall back to ASCII glyphs, e.g. Claude's `>` prompt instead of `❯`.
-        const native = await runtime.terminal.open({ shell, cwd, args: sessionShell.args, env: { ConEmuANSI: 'ON', WT_SESSION: '', TERM: 'xterm-256color', COLORTERM: 'truecolor', TERM_PROGRAM: 'MoonerADE', ...pluginEnv(), ADE_PANE_ID: id, ADE_PROJECT_ID: project.id, // which pane and project a CLI agent runs in: a plugin's notice names them so its click opens this pane
+        // A terminal opened in one of the project's chat worktrees gets that worktree's ports (chat-worktree.js worktreePortEnv), like its agent.
+        const ports = await worktreePortEnv(cwd, worktreeRoot(project.directory)).catch(() => ({}));
+        const native = await runtime.terminal.open({ shell, cwd, args: sessionShell.args, env: { ConEmuANSI: 'ON', ...ports, WT_SESSION: '', TERM: 'xterm-256color', COLORTERM: 'truecolor', TERM_PROGRAM: 'MoonerADE', ...pluginEnv(), ADE_PANE_ID: id, ADE_PROJECT_ID: project.id, // which pane and project a CLI agent runs in: a plugin's notice names them so its click opens this pane
            ...(typeof input.configDir === 'string' && path.isAbsolute(input.configDir) && input.configDir.length <= 1024 && !input.configDir.includes('\0') && { [input.agent === 'codex' ? 'CODEX_HOME' : input.agent === 'grok' ? 'GROK_HOME' : 'CLAUDE_CONFIG_DIR']: input.configDir }), ...accountEnv, ...sessionShell.env }, meta: { projectId: project.id, id, cwd, startedAt: Date.now() } });
         registerTerminal(project, id, native, cwd);
         if (claudeTerminalHold) { native.onExit(holdClaudeHome(claudeTerminalHold.home, claudeTerminalHold.source)); claudeTerminalHold.reserved(); }
@@ -2313,6 +2407,9 @@ async function route(action, input, project, plugin = null) {
           if (agent !== 'grok') { delete picked.model; delete picked.effort; }
           if (agent === 'claude') { await agentSettings.refresh('claude'); if (!agentSettings.pickStands(modeAt)) delete picked.permissionMode; } // what the CLI saved a moment ago counts already
           const start = agent === 'claude' && sent === undefined ? { permissionMode: agentSettings.startMode(), modeFollows: picked.permissionMode === undefined } : {};
+          // The project's "always start in a worktree" (worktree-setup.js), for every new chat opened here, a plugin's or a remote device's too, unless the
+          // caller named `defaults.worktree` itself. A folder that is not a git repository just starts there.
+          if (rest.worktree === undefined && await worktreeDefault(project.directory) === 'always' && await isRepository(cwd)) rest.worktree = true;
           chat = await openChat(project, id, { cwd, agent, defaults: { ...start, ...rest, ...(sent !== undefined && sent !== 'bypassPermissions' && { permissionMode: sent }), ...picked, ...(picked.permissionMode === 'bypassPermissions' && { allowBypass: true }), ...asked, auth, account } });
           // A plugin asks for the chat to be shown: windows with this project open add it as a tab (`background`: without moving to it).
           if (input.show === true) broadcast(project, { type: 'plugin/chat', id, agent, cwd, ...(input.background === true && { background: true }) });
@@ -3195,10 +3292,15 @@ applyAppState(startState);
 await agentSettings.adopt(startState?.settings ?? {}, { cacheTtl: agentKeys.oldCacheTtl() }).catch(error => console.warn(`예전 설정을 CLI 설정으로 옮기지 못했습니다: ${error.message}`));
 void agentSettings.adoptEffort(() => claudeInit(os.homedir(), () => claudeEnvOf(undefined)).then(init => init?.model)).catch(() => {});
 // Runners that were live when the last server stopped are opened again, so what their agents do goes on being stored and told to their orchestrators.
-void orchLedger.sweep().catch(() => {});
-void orchRunners.recover().catch(error => console.warn(`러너를 다시 열지 못했습니다: ${error.message}`)).then(() => orchRunners.sweep()).catch(() => {}).then(() => orchInbox.recover()).then(() => orchClaims.recover()).catch(() => {})
-  // What came due while ADE was closed runs now, once the runners are back.
-  .then(() => orchQueue.recover()).then(() => orchBlocked.sweep().catch(() => {})).catch(error => console.warn(`예약한 작업을 실행하지 못했습니다: ${error.message}`));
+// Once, when Orchestrator V1 is first known to be on (setOrchOn): at once without an app, else when the plugin config says so.
+function startOrchestration() {
+  orchStarted = true;
+  void orchLedger.sweep().catch(() => {});
+  void orchRunners.recover().catch(error => console.warn(`러너를 다시 열지 못했습니다: ${error.message}`)).then(() => orchRunners.sweep()).catch(() => {}).then(() => orchInbox.recover()).then(() => orchClaims.recover()).catch(() => {})
+    // What came due while ADE was closed runs now, once the runners are back.
+    .then(() => orchQueue.recover()).then(() => orchBlocked.sweep().catch(() => {})).catch(error => console.warn(`예약한 작업을 실행하지 못했습니다: ${error.message}`));
+}
+if (orchOn) startOrchestration();
 void schedExecutor.recover().catch(error => console.warn(`스케줄러 실행을 이어받지 못했습니다: ${error.message}`)).then(() => schedEngine.start()).catch(error => console.warn(`스케줄을 시작하지 못했습니다: ${error.message}`));
 applyMcpServers();
 const wakatimeTimer = setInterval(() => wakatime.pulse(), PULSE / 4);
@@ -3363,6 +3465,9 @@ if (verifyPluginsEnabled) {
 }
 await startVite(server);
 await new Promise((resolve, reject) => { server.once('error', reject); server.listen(Number(process.env.ADE_PORT) || 0, '127.0.0.1', resolve); });
+// `ADE_PORT` also names a chat worktree's port block (worktree-ports.js) in what this server starts. Its own listen port must not leak into a chat,
+// shell or terminal outside a worktree, where a dev server reading it would take this server's port.
+delete process.env.ADE_PORT;
 void ledger.backfill(dataRoot).catch(error => console.warn(`사용 기록을 소급하지 못했습니다: ${error.message}`));
 // Claude's model list is the CLI's own catalog file, which only the running CLI refreshes: a model the account gained meanwhile (Mythos after a CVP approval) would stay
 // out of the picker until a chat happens to start the CLI. At start (a little later, so the window opens first) and then hourly, a stale catalog is refreshed by one short CLI start.
@@ -3374,6 +3479,7 @@ if (!process.env.NODE_TEST_CONTEXT && process.env.ADE_NO_AGENT_PROBE !== '1') {
   setInterval(() => void syncClaudeCatalog(), 3_600_000).unref();
 }
 origin = `http://127.0.0.1:${server.address().port}`;
+taskQueue.begin(); // the queue starts what waits only now: the server answers and knows the chats that work
 void watchFeedback();
 console.log(`무너에이드: ${origin}/#token=${bootstrap}`);
 let closing = false;
@@ -3390,7 +3496,7 @@ async function syncSessionsBeforeExit() {
 // `keep: false` (the user quit the app): chats end instead of being left to the next server. Anything else (update, dev reload, background) keeps them.
 // `quit`: the app itself quits (not a dev reload or an update that replaces only this server): processes the scheduler left running end with it.
 async function shutdown({ keep = true, clearChatText = !keep, quit = true } = {}) {
-  if (closing) return; closing = true; clearInterval(sshTimer); clearInterval(remoteTimer); clearInterval(wakatimeTimer); clearInterval(lockTimer); clearInterval(pasteTimer); clearInterval(pluginBufferTimer); feedbackQueue.stop(); feedbackProgress?.stop();
+  if (closing) return; closing = true; taskQueue.stop(); clearInterval(taskTimer); clearInterval(sshTimer); clearInterval(remoteTimer); clearInterval(wakatimeTimer); clearInterval(lockTimer); clearInterval(pasteTimer); clearInterval(pluginBufferTimer); feedbackQueue.stop(); feedbackProgress?.stop();
   clearInterval(chatTextTimer);
   await chatText.stop(clearChatText).catch(error => console.warn(`채팅 임시 파일 정리 실패: ${error.message}`));
   void schedEngine.stop(); // no new runs; what runs now is ended just below

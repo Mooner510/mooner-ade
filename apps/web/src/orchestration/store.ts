@@ -4,6 +4,7 @@ import { useEffect, useSyncExternalStore } from 'react';
 import { api } from '../api';
 import type { FinishPolicy, OrchAgent, OrchestrationSettings } from './settings';
 import { isOrchEvent, type OrchEvent } from './notify';
+import { orchHere } from './remote';
 import type { ChatAgent } from '../api';
 
 export type OrchConfig = {
@@ -19,7 +20,8 @@ export type Orchestrator = {
   id: string; chatId: string; title: string; agent: OrchAgent; createdAt: number; order: number; archivedAt?: number;
   config: OrchConfig; rev: number; needs: number; unread?: { reports: number; tasks: number }; active: number; status?: 'idle' | 'working' | 'attention'; model?: string | null; effort?: string | null;
 };
-export type OrchState = { homeId: string; orchestrators: Orchestrator[]; settings: OrchestrationSettings };
+// `off`: the PC's built-in Orchestrator V1 plugin is off (docs/ORCHESTRATOR.md "V1 동결"): the list is empty and nothing of the mode is shown.
+export type OrchState = { homeId: string; orchestrators: Orchestrator[]; settings: OrchestrationSettings; off?: boolean };
 type Snapshot = { state: OrchState | null; error: string };
 
 let snapshot: Snapshot = { state: null, error: '' }, pending: Promise<void> | null = null, again = false;
@@ -28,9 +30,24 @@ const publish = (next: Snapshot) => { snapshot = next; for (const listener of li
 
 export function refreshOrchestration(): Promise<void> {
   if (pending) { again = true; return pending; }
-  pending = api<OrchState>('orch/state').then(state => publish({ state, error: '' }), cause => publish({ state: snapshot.state, error: cause instanceof Error ? cause.message : String(cause) }))
+  pending = api<OrchState>('orch/state').then(state => { keepOff(state.off === true); publish({ state, error: '' }); }, cause => publish({ state: snapshot.state, error: cause instanceof Error ? cause.message : String(cause) }))
     .finally(() => { pending = null; if (again) { again = false; void refreshOrchestration(); } });
   return pending;
+}
+// Whether the mode may be shown at all. Until the first answer the device goes by the last one it had (kept here), so a window that starts shows
+// nothing of a mode that is off; with no answer yet ever, `unknown` decides (the shell keeps a saved orchestration screen, buttons wait).
+const OFF_KEY = 'ade-orch-off';
+function keepOff(off: boolean) { try { localStorage.setItem(OFF_KEY, off ? '1' : '0'); } catch { /* private mode: this page only */ } }
+function lastOff(): boolean | null { try { const saved = localStorage.getItem(OFF_KEY); return saved === null ? null : saved === '1'; } catch { return null; } }
+export function orchAvailable(state: OrchState | null, unknown: boolean): boolean {
+  if (state) return state.off !== true;
+  const off = lastOff();
+  return off === null ? unknown : !off;
+}
+// For a part of the window outside the shell (a chat's header, the settings window): the shell asks for the state at start (main.tsx).
+export function useOrchOn(): boolean {
+  const { state } = useOrchestration(false);
+  return orchHere && orchAvailable(state, false);
 }
 // `enabled`: nothing is asked of the server (and no internal project is opened there) until the mode is first shown.
 export function useOrchestration(enabled: boolean): Snapshot {

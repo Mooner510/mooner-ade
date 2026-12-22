@@ -10,7 +10,18 @@ export type WorktreeStatus = {
 export type WorktreeInfo = {
   path: string; cwd: string; branch: string; origin: string; originCwd?: string; base?: string; baseBranch?: string; createdAt?: number | null;
   chatId?: string; kind: 'ade' | 'claude' | 'other'; inside: boolean; managed: boolean; status: WorktreeStatus | null;
+  setup?: WorktreeSetupResult; // how the repository's setup command went when the worktree was made (.ade/worktree.json)
+  ports?: { port: number; count: number }; // its block of TCP ports (ADE_PORT, ADE_PORT_COUNT), server worktree-ports.js
 };
+// "21000-21009": the worktree's ports as the panel shows them.
+export const portRange = (ports?: WorktreeInfo['ports']) => ports && ports.count > 0 ? ports.count === 1 ? String(ports.port) : `${ports.port}-${ports.port + ports.count - 1}` : '';
+export type WorktreeSetupResult = { status: string; exitCode?: number; error?: string; at?: number };
+// The setup's result in a few words, for the panel; '' when it went fine. `failed` marks the ones the badge shows.
+export function setupWords(setup?: WorktreeSetupResult) {
+  if (!setup) return { text: '', failed: false };
+  const text: Record<string, string> = { done: '완료', skipped: '건너뜀', failed: `실패${typeof setup.exitCode === 'number' ? ` (종료 코드 ${setup.exitCode})` : ''}`, timeout: '시간 초과로 중단됨', limit: '출력이 너무 많아 중단됨', stopped: '중단됨', interrupted: '앱이 종료되어 중단됨', error: '실행하지 못함', invalid: '설정 파일 오류' };
+  return { text: text[setup.status] ?? setup.status, failed: !['done', 'skipped'].includes(setup.status) };
+}
 export type WorktreeTone = { value: string; color: string; icon?: string };
 
 export function worktreeNeedsAttention(status: WorktreeStatus | null) {
@@ -56,9 +67,10 @@ const folder = (value: unknown) => typeof value === 'string' ? value.split(/[\\/
 // (branch, state in words); path and origin are in the worktree panel.
 export function worktreeBadge(info: WorktreeInfo) {
   const status = info.status, ahead = status?.ahead ?? 0, dirty = status?.dirty ?? 0;
-  const tone: 'conflict' | 'dirty' | 'ahead' | 'merged' | 'clean' | 'missing' = status && !status.exists ? 'missing' : status?.conflicted?.length || status?.midMerge ? 'conflict' : dirty ? 'dirty' : ahead ? 'ahead' : status?.merged ? 'merged' : 'clean';
-  const state = { missing: 'worktree 폴더가 없습니다', conflict: '충돌을 풀어야 합니다', dirty: '커밋 안 한 변경이 있습니다', ahead: '원본에 합치지 않은 커밋이 있습니다', merged: '원본에 모두 합쳐졌습니다', clean: '변경 없음' }[tone];
-  return { label: info.branch || folder(info.path), tone, title: [info.branch || folder(info.path), state].join('\n') };
+  const setupFailed = setupWords(info.setup).failed;
+  const tone: 'conflict' | 'setup' | 'dirty' | 'ahead' | 'merged' | 'clean' | 'missing' = status && !status.exists ? 'missing' : status?.conflicted?.length || status?.midMerge ? 'conflict' : setupFailed && !ahead && !dirty ? 'setup' : dirty ? 'dirty' : ahead ? 'ahead' : status?.merged ? 'merged' : 'clean';
+  const state = { missing: 'worktree 폴더가 없습니다', conflict: '충돌을 풀어야 합니다', setup: '준비 명령이 끝나지 못했습니다', dirty: '커밋 안 한 변경이 있습니다', ahead: '원본에 합치지 않은 커밋이 있습니다', merged: '원본에 모두 합쳐졌습니다', clean: '변경 없음' }[tone];
+  return { label: info.branch || folder(info.path), tone, title: [info.branch || folder(info.path), state, ...(setupFailed && tone !== 'setup' ? ['준비 명령이 끝나지 못했습니다'] : [])].join('\n') };
 }
 
 // What a sidebar row needs (main.tsx): small enough to travel in the workspace status on every render.
@@ -84,7 +96,19 @@ export function worktreeLine(event: Record<string, unknown>): { text: string; to
   }
   if (phase === 'enter') return { text: `worktree 진입 · ${branch || folder(event.path)}`, tones: [BRANCH(branch || folder(event.path))] };
   if (phase === 'exit') { const name = folder(event.path); return { text: `worktree에서 나옴 · 원본 ${name}`, tones: [{ value: name, color: 'var(--fg)', icon: 'folder' }] }; }
-  if (phase === 'create') return { text: event.entered === true ? `worktree에서 시작 (${branch})` : `새 worktree를 만들었습니다 · ${branch}`, tones: [BRANCH(branch)] };
+  if (phase === 'create') {
+    // What `.worktreeinclude` brought over from the original checkout (chat-worktree.js copyIncluded): said only when there was something to say.
+    const copied = Number(event.copied) || 0, passed = Number(event.copySkipped) || 0;
+    // Each phrase is kept whole (word joiners, no-break spaces): Korean may break between any two syllables, and a narrow pane split "파일 1개 복사".
+    const whole = (phrase: string) => [...phrase].join('\u2060').replaceAll('\u2060 \u2060', '\u00a0');
+    const copy = event.copyError ? `, ${whole('파일 복사 실패')}` : copied || passed ? `, ${whole(`파일 ${copied}개 복사`)}${passed ? `, ${whole(`${passed}개 건너뜀`)}` : ''}` : '';
+    return { text: `${event.entered === true ? `worktree에서 시작 (${branch})` : `새 worktree를 만들었습니다 · ${branch}`}${copy}`, tones: [BRANCH(branch)] };
+  }
+  // The setup command's own line: only when no card tells it (skipped, a bad file, out of time).
+  if (phase === 'setup') {
+    const why = event.status === 'skipped' ? '준비 명령을 건너뛰었습니다' : event.status === 'invalid' ? `준비 명령을 읽지 못했습니다${typeof event.error === 'string' ? `: ${event.error}` : ''}` : event.status === 'timeout' ? '준비 명령이 시간 초과로 중단됐습니다' : '';
+    return why ? { text: why, tones: event.status === 'skipped' ? [] : [{ value: '준비 명령', color: 'var(--warn)', icon: 'warning' }] } : null;
+  }
   if (phase === 'commit') { const subject = typeof event.subject === 'string' ? event.subject.split('\n')[0].slice(0, 80) : ''; return { text: `${ai}worktree에 커밋했습니다${subject ? ` · ${subject}` : ''}`, tones: subject ? [{ value: subject, color: 'var(--fg)', icon: 'commit' }] : [] }; }
   if (phase === 'merge') {
     const into = typeof event.into === 'string' ? event.into : '원본', how = event.fastForward ? 'fast-forward' : 'merge 커밋', count = Number(event.commits) || 0;

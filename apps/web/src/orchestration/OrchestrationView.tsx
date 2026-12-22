@@ -1,3 +1,4 @@
+// Frozen as Orchestrator V1 on 2026-12-21: bug fixes only, no new features (docs/plan/ORCH_REVIEW_20261221.md, docs/ORCHESTRATOR.md).
 // The orchestrator's board (TopicBoard.tsx) sits above its chat dock. The status line in the dock opens the conversation and composer
 // beside the board, or fills the work area on a phone. The same ChatPane supplies the composer in both layouts. While the conversation
 // is closed, HudStream shows the latest exchange over the board.

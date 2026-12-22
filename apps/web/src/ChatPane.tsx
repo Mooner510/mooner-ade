@@ -35,7 +35,7 @@ import { CodeBlock, inline, LiveMarkdown, Markdown } from './Markdown';
 import { ChatUiContext } from './UiFrame';
 import { useChatUi } from './ChatSurface';
 import { useReadMap } from './orchestration/report-read';
-import { OPEN_REPORT_EVENT, reportLink, useBoardTick } from './orchestration/store';
+import { OPEN_REPORT_EVENT, reportLink, useBoardTick, useOrchOn } from './orchestration/store';
 import { beginUiSend, releaseUiSends, syncUiSends, UI_SEND_GRACE_MS } from './ui-sent';
 import { Collapse, useHeightMorph } from './Collapse';
 import { ShellCard } from './ShellCard';
@@ -63,7 +63,7 @@ import { FilePlanDialog, FileRewindRow, rewindChanges, TurnChangesCard, turnChan
 import { cached, cachedCall, can, dataSaver, isRemote, remoteClient, remoteReadClipboard, onRemoteImage } from './transport';
 import { chatImageFile, clipImageFromApp, clipImageFromBrowser } from './clipboard-image';
 import { LAZY_HEAD, LazyMore, useLazyOutput, type LazyFetch, type LazyOutput } from './lazy-output';
-import { useChatWorktree, type StartWorktreeMerge, type WorktreeMergeRequest } from './ChatWorktree';
+import { setupActivity, useChatWorktree, WorktreeSetupCard, type SetupChoice, type StartWorktreeMerge, type WorktreeMergeRequest } from './ChatWorktree';
 import { clearWorktreeQuestion, worktreeOf } from './chat-worktree';
 import { askedAnswers, isAcpAgent, pendingAsyncQuestions, compactLabel, idleCompactNote, type IdleCompactInfo } from './chat-model';
 import { costPart, costSplit, type CostKind } from './cost-split';
@@ -528,8 +528,8 @@ type AgentsValue = { agents: Map<string, SubAgent>; colors: Map<string, string>;
 // Exported for the orchestration mode's cards (orchestration/Inbox.tsx): a runner's approval reads its paths against that runner's folder.
 export const CwdContext = createContext('');
 // What the /usage and /btw cards in the thread need from the pane: where to read the plan limits, how to colour them, and what closing or retrying a question does.
-type LocalCards = { projectId: string; chatId: string; account?: string; colors: boolean; showSession: boolean; closeBtw(key: string): void; retryBtw(key: string): void; mcpCall(input: Record<string, unknown>): Promise<any>; stopShell(runId: string): void; skipShell(runId: string, on: boolean): void; fetchOutput: LazyFetch; fill(messageIds: string[]): void; watchShell: ((runId: string, on: boolean) => void) | null; shellNote: { lastId: string; pending: number } };
-const LocalCardsContext = createContext<LocalCards>({ projectId: '', chatId: '', colors: true, showSession: true, closeBtw() {}, retryBtw() {}, mcpCall: async () => ({}), stopShell() {}, skipShell() {}, fetchOutput: async () => ({}), fill() {}, watchShell: null, shellNote: { lastId: '', pending: 0 } });
+type LocalCards = { projectId: string; chatId: string; account?: string; colors: boolean; showSession: boolean; closeBtw(key: string): void; retryBtw(key: string): void; answerSetup(requestId: string, choice: SetupChoice): void; mcpCall(input: Record<string, unknown>): Promise<any>; stopShell(runId: string): void; skipShell(runId: string, on: boolean): void; fetchOutput: LazyFetch; fill(messageIds: string[]): void; watchShell: ((runId: string, on: boolean) => void) | null; shellNote: { lastId: string; pending: number } };
+const LocalCardsContext = createContext<LocalCards>({ projectId: '', chatId: '', colors: true, showSession: true, closeBtw() {}, retryBtw() {}, answerSetup() {}, mcpCall: async () => ({}), stopShell() {}, skipShell() {}, fetchOutput: async () => ({}), fill() {}, watchShell: null, shellNote: { lastId: '', pending: 0 } });
 // Tool calls waiting at an approval prompt (awaitingTools): their rows show "승인 대기", not a spinner.
 const AwaitingContext = createContext<ReadonlySet<string>>(new Set());
 // Tool calls the user refused: shown as "거부됨" (muted), not as a red error; an instruction sent with the refusal (다르게 하기) is shown as such.
@@ -987,6 +987,7 @@ const Message = memo(function Message({ item, onRecover, recovering }: { item: I
   if (item.kind === 'usage') return <UsageCardRow item={item} enter={enter} />;
   if (item.kind === 'btw') return <BtwCardRow item={item} enter={enter} />;
   if (item.kind === 'shell') return <ShellCardRow item={item} enter={enter} />;
+  if (item.kind === 'worktree_setup') return <WorktreeSetupRow item={item} enter={enter} />;
   if (item.kind === 'file_rewind') return <FileRewindRow item={item} enter={enter} />;
   return null;
 });
@@ -1001,6 +1002,10 @@ function UsageCardRow({ item, enter }: { item: Extract<Item, { kind: 'usage' }>;
 function ShellCardRow({ item, enter }: { item: Extract<Item, { kind: 'shell' }>; enter?: true }) {
   const { stopShell, skipShell, watchShell, fetchOutput, shellNote } = useContext(LocalCardsContext);
   return <ShellCard item={item} enter={enter} onStop={stopShell} onSkip={skipShell} onWatch={watchShell} onFetch={fetchOutput} note={item.id === shellNote.lastId ? { pending: shellNote.pending } : undefined} />;
+}
+function WorktreeSetupRow({ item, enter }: { item: Extract<Item, { kind: 'worktree_setup' }>; enter?: true }) {
+  const { answerSetup } = useContext(LocalCardsContext);
+  return <WorktreeSetupCard item={item} onAnswer={choice => answerSetup(item.requestId, choice)} />;
 }
 function BtwCardRow({ item, enter }: { item: Extract<Item, { kind: 'btw' }>; enter?: true }) {
   const { closeBtw, retryBtw } = useContext(LocalCardsContext);
@@ -1565,8 +1570,9 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
     });
   }, [view.state]);
   // Handing this chat to an orchestrator, opened from its header (orchestration/SuggestCard.tsx, a card at the end of the conversation). ADE never proposes it by itself.
-  const [promoting, setPromoting] = useState(false);
-  const handable = !embed && ctx.projectId !== 'tour' && (agent === 'claude' || agent === 'codex') && can('orch/promote');
+  // Not while the PC's Orchestrator V1 plugin is off (docs/ORCHESTRATOR.md "V1 동결").
+  const [promoting, setPromoting] = useState(false), orchOn = useOrchOn();
+  const handable = orchOn && !embed && ctx.projectId !== 'tour' && (agent === 'claude' || agent === 'codex') && can('orch/promote');
   const [statsOpen, setStatsOpen] = useState(false), [modelsOpen, setModelsOpen] = useState(false), [resuming, setResuming] = useState(false), [resumeOpen, setResumeOpen] = useState(false);
   // Opening any chat counts as having tried Chat: the "try Chat" card in CLI terminals stops.
   useEffect(() => { if (ctxRef.current.settings.chatTipPending) ctxRef.current.onSettingsChange({ ...ctxRef.current.settings, chatTipPending: false }); }, []);
@@ -1978,7 +1984,7 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
   const btwApi = useRef({ closeBtw, retryBtw }); btwApi.current = { closeBtw, retryBtw };
   // The "will be sent with your next message" note is drawn once, under the newest `!` card (several waiting cards share it), not under every card.
   // Primitives first: `view.items` is new on every streamed delta, and a new `shellNote` object re-rendered every card that reads LocalCardsContext.
-  const [shellLastId, shellPending] = useMemo(() => { const shells = view.items.filter((item): item is Extract<Item, { kind: 'shell' }> => item.kind === 'shell'); return [shells[shells.length - 1]?.id ?? '', shells.filter(item => !item.sent && !item.skipped && item.status !== 'running' && item.status !== 'error').length] as const; }, [view.items]);
+  const [shellLastId, shellPending] = useMemo(() => { const shells = view.items.filter((item): item is Extract<Item, { kind: 'shell' }> => item.kind === 'shell' && !item.setup); return [shells[shells.length - 1]?.id ?? '', shells.filter(item => !item.sent && !item.skipped && item.status !== 'running' && item.status !== 'error').length] as const; }, [view.items]);
   const shellNote = useMemo(() => ({ lastId: shellLastId, pending: shellPending }), [shellLastId, shellPending]);
   // A phone sees a running `!` command's output only while its card is open: the answer is what it printed so far, the rest comes as events. Stable, so a card's effect runs once per open.
   const applyRef = useRef(apply); applyRef.current = apply;
@@ -1995,7 +2001,9 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
         .catch(() => part.forEach(message => filling.current.delete(message)));
     }
   }, [id]);
-  const localCards = useMemo<LocalCards>(() => ({ projectId: ctx.projectId, chatId: id, account: view.state.account?.id, colors: ctx.settings.usageColors, showSession: ctx.settings.claudeSession, closeBtw: key => btwApi.current.closeBtw(key), retryBtw: key => btwApi.current.retryBtw(key), shellNote, mcpCall: input => ctxRef.current.call('chat/mcp', { id, ...input }), stopShell: runId => { void ctxRef.current.call('chat/shell-stop', { id, runId }).catch(() => {}); }, skipShell: (runId, on) => { void ctxRef.current.call('chat/shell-skip', { id, runId, on }).catch(() => {}); },
+  const localCards = useMemo<LocalCards>(() => ({ projectId: ctx.projectId, chatId: id, account: view.state.account?.id, colors: ctx.settings.usageColors, showSession: ctx.settings.claudeSession, closeBtw: key => btwApi.current.closeBtw(key), retryBtw: key => btwApi.current.retryBtw(key), shellNote,
+    // The worktree setup question goes back like any approval (chat/approve), so a remote window can answer it too.
+    answerSetup: (requestId, choice) => { void ctxRef.current.call('chat/approve', { id, requestId, allow: choice !== 'skip', always: choice === 'remember' }).catch(ctxRef.current.fail); }, mcpCall: input => ctxRef.current.call('chat/mcp', { id, ...input }), stopShell: runId => { void ctxRef.current.call('chat/shell-stop', { id, runId }).catch(() => {}); }, skipShell: (runId, on) => { void ctxRef.current.call('chat/shell-skip', { id, runId, on }).catch(() => {}); },
     fetchOutput: (ref, limit, withInput) => ctxRef.current.call('chat/tool-output', { id, ref, ...(limit !== undefined && { limit }), ...(withInput && { input: true }) }),
     fill, watchShell }), [ctx.projectId, id, view.state.account?.id, ctx.settings.usageColors, ctx.settings.claudeSession, shellNote, watchShell, fill]);
   // The model, Effort and mode pickers (menus, models window, shortcuts) and the /model, /effort, /permissions commands all end here, so each leaves the same 변경 line in the chat.
@@ -2525,7 +2533,7 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
       {agent === 'claude' && ctx.settings.cacheTimer && view.state.cache && <CacheTimer cache={view.state.cache} working={view.state.status === 'working'} warn={ctx.settings.cacheWarn} />}
       <span className="pane-title" data-copy={view.state.sessionId ? '' : undefined} title={view.state.sessionId ? '세션 ID 복사' : undefined} onClick={() => view.state.sessionId && copyText(view.state.sessionId)}><span className="pane-mark"><Icon name={agent} size={12} /></span><span className="pane-label">{title || `${agentLabel}, ${basename(cwd.replace(/\\/g, '/'))}`}</span>{worktree.head}
         {view.approvals.length > 0 && <span className="question-alert" role="img" aria-label="승인 필요" title="도구 실행 승인 대기"><Icon name="alert" size={12} /></span>}
-        {!embed && view.state.role === 'runner' && view.state.adopted && <span className="pane-orch" role="img" aria-label="오케스트레이터 러너" title="오케스트레이터 러너"><Icon name="hub" size={11} /></span>}</span>
+        {orchOn && !embed && view.state.role === 'runner' && view.state.adopted && <span className="pane-orch" role="img" aria-label="오케스트레이터 러너" title="오케스트레이터 러너"><Icon name="hub" size={11} /></span>}</span>
       <span className="pane-actions">
         {!embed && !isMobile() && <PaneQuickBar where="pane" />}
         {/* Buttons that cannot work right now are hidden, not dimmed. */}
@@ -2551,7 +2559,7 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
         {hiddenTurns === 0 && history.more && <button type="button" className="chat-earlier" onClick={loadOlder}>이전 대화 더 보기</button>}
         <TurnFilesContext.Provider value={turnFiles}>{renderedTurns.map((items, index) => { const current = index === renderedTurns.length - 1; return <Turn key={items[0].key} items={items} agentIds={agentIds} settled={!current || !busy} working={current && busy} results={view.results} settings={ctx.settings} plainThinking={agent === 'claude'} onBranch={embed || caps?.branch === false ? undefined : branch} onRewind={caps?.rewind === false ? undefined : rewind} onRecover={state.recoverable ? recoverSession : undefined} recovering={recovering} />; })}</TurnFilesContext.Provider>
         {rewindAsk && <FilePlanDialog mode={{ kind: 'rewind', uuid: rewindAsk, changes: rewindChanges(view.items, rewindAsk) }} ctx={turnFiles} onClose={() => setRewindAsk('')} />}
-        {!empty && <ChatStatusRow active={busy} visible={visible} turnStartedAt={state.turnStartedAt} effort={state.effort} tokens={view.thinkingTokens} label={view.compacting ? '컨텍스트를 압축하는 중… 대화가 길수록 오래 걸립니다' : activityLabel || (state.configuring ? '설정을 적용하는 중' : '')} />}
+        {!empty && <ChatStatusRow active={busy} visible={visible} turnStartedAt={state.turnStartedAt} effort={state.effort} tokens={view.thinkingTokens} label={view.compacting ? '컨텍스트를 압축하는 중… 대화가 길수록 오래 걸립니다' : activityLabel || (state.configuring ? '설정을 적용하는 중' : busy ? setupActivity(view.items) : '')} />}
         {view.steers.map(item => { const bus = parseBusMessages(item.text), notice = bus ? null : parseAdeNotice(item.text); return notice ? <div className="chat-msg user" key={item.uuid}><UserMessageBubble text={item.text} className="bus"><NoticeCard notice={notice} /></UserMessageBubble></div> : bus ? <div className="chat-msg user" key={item.uuid}><UserMessageBubble text={item.text} className="bus"><BusCards messages={bus} /></UserMessageBubble></div> : <div className="chat-msg user" key={item.uuid}><UserImages previews={item.previews} count={item.images} /><UserMessageBubble text={item.text} className="steer" markdown={false}><small className="chat-steer">{item.held ? heldSteerLabel(item.held) : steerLabel(caps?.cancelSteer !== false, embed === 'orchestrator')}</small><span className="chat-bubble-plain">{item.text}</span></UserMessageBubble></div>; })}
         {handable && !view.state.role && promoting && <SuggestCard projectId={ctx.projectId} chatId={id} onClose={() => setPromoting(false)} report={ctx.fail} />}
         {state.error && state.status === 'idle' && !turnError && <ChatErrorAlert message={state.error} recoverable={state.recoverable} recovering={recovering} onRecover={state.recoverable ? recoverSession : undefined} />}

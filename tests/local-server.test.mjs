@@ -1034,6 +1034,7 @@ test('settings shared with the CLIs: new chats start on them, an open one follow
   const now = await saved();
   assert.deepEqual([now.model, now.modelSettings['claude-opus-5-5'].effortLevel, now.modelSettings['claude-sonnet-5-5'].effortLevel, now.permissions.defaultMode], ['claude-opus-5-5', 'high', 'low', 'acceptEdits']);
   assert.equal((await state('two')).permissionMode, 'default');
+  assert.deepEqual((await api('task/picks', { root: repo })).picks.claude, { model: 'claude-opus-5-5', effort: 'high' }, '새 작업 보내기 names the same model');
   // Changed in Settings: also over what was last picked in the project.
   await api('agent-settings/set', { agent: 'claude', values: { permissionMode: 'plan' } });
   assert.deepEqual([(await state('three')).permissionMode, (await saved()).permissions.defaultMode], ['plan', 'plan']);

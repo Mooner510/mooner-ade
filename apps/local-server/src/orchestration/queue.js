@@ -20,6 +20,7 @@
 //     fold(orchId, fromTask, intoTask)  the board's task of a merged job goes into the other's (ledger.js fold)
 //     rechecked(orchId, taskId, error)  a recheck could not run: the task's wait goes to the user (blocked.js)
 //     changed(events?)                  tells the windows
+//     paused?()                         true while Orchestrator V1 is off: a tick runs nothing
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
@@ -251,6 +252,8 @@ export function createQueue({ root, store, host, now = Date.now, newId = randomU
     // freed place may ask at once, and a job must not run twice.
     tick() {
       const round = ticking.then(async () => {
+        // Orchestrator V1 off (host.paused): nothing runs and the timer is not set again; the server ticks once more when it is turned on.
+        if (host.paused?.()) return;
         const due = (await all()).filter(item => item.status === 'waiting' && item.dueAt <= now()).sort((a, b) => a.dueAt - b.dueAt || a.createdAt - b.createdAt);
         for (const item of due) {
           const fresh = (await all()).find(other => other.id === item.id);

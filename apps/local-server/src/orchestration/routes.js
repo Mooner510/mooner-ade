@@ -1,3 +1,4 @@
+// Frozen as Orchestrator V1 on 2026-12-21: bug fixes only, no new features (docs/plan/ORCH_REVIEW_20261221.md, docs/ORCHESTRATOR.md).
 // The orchestration mode's requests from the window (docs/ORCHESTRATOR.md): the list of orchestrators, making one, its own settings. They are the
 // user's own actions: the window's, and a remote device's (the phone and another PC's window reach the app through the built-in remote plugin,
 // `mooner-remote`, whose list lets a device paired for viewing only read). Any other plugin's workspace session is refused: an agent never makes an
