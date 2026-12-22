@@ -1005,7 +1005,17 @@ export function createPluginManager({ dir, builtinDir = null, dataRoot, stagingR
   // controlling PC quotes of its user; from a message-only PC nothing counts as the user's word.
   const peerScope = value => value === 'peer' ? 'peer' : 'control';
   const peerList = () => [...(remoteLinks?.list() ?? []).map(link => ({ id: `h:${link.id}`, name: cleanName(link.name), scope: peerScope(link.scope) })), ...[...busDevices].map(([id, device]) => ({ id: `d:${id}`, name: device.name, scope: device.scope }))];
-  function pushPeers() { const host = liveHost('agent-bus'); if (host) sendHost(host, { type: 'peerbus', op: 'pcs', pcs: peerList() }); }
+  // `links`: how the message links this PC keeps are doing, connected or not (the settings page says why a PC is not there). A bus that gets it knows
+  // that this app also answers `retry` and `keep`.
+  const linkStates = () => (remoteLinks?.states?.() ?? []).map(link => ({ id: `h:${link.id}`, name: cleanName(link.name), state: ['connecting', 'open', 'ended'].includes(link.state) ? link.state : 'ended', reason: plainText(String(link.reason ?? '')).slice(0, 200) }));
+  function pushPeers() { const host = liveHost('agent-bus'); if (host) sendHost(host, { type: 'peerbus', op: 'pcs', pcs: peerList(), ...(remoteLinks?.states && { links: linkStates() }) }); }
+  // The person pressed a button in the bus settings about a PC this one connected to: start its message link over, or turn one on (remote.js).
+  async function linkAction(op, peer) {
+    const id = /^h:([\w-]{1,64})$/.exec(String(peer))?.[1], run = { retry: remoteLinks?.retry, keep: remoteLinks?.keep }[op];
+    if (!id || !run) throw busError('이 PC에서 할 수 없는 작업입니다.', 'UNSUPPORTED');
+    await run(id);
+    return null;
+  }
   function busWait(id, start) {
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => { busPending.delete(id); reject(busError('다른 PC가 제때 응답하지 않았습니다.', 'TIMEOUT')); }, BUS_TIMEOUT_MS);
@@ -1047,6 +1057,7 @@ export function createPluginManager({ dir, builtinDir = null, dataRoot, stagingR
     if (!Number.isSafeInteger(message.id)) return;
     const answer = (ok, rest) => { if (host.child?.connected) sendHost(host, { type: 'peerbus', op: 'result', id: message.id, ok, ...rest }); };
     if (message.op === 'list') answer(true, { value: peerList() });
+    else if (message.op === 'retry' || message.op === 'keep') linkAction(message.op, message.peer).then(value => answer(true, { value }), error => answer(false, { error: { message: String(error?.message ?? error).slice(0, 300), code: error?.code ?? 'ERROR' } }));
     else if (message.op === 'call') callPeer(message.peer, message.action, message.input ?? {}).then(value => answer(true, { value }), error => answer(false, { error: { message: String(error?.message ?? error).slice(0, 300), code: error?.code ?? 'ERROR' } }));
   }
   function onRemotePluginBus(host, message) {
@@ -1054,7 +1065,12 @@ export function createPluginManager({ dir, builtinDir = null, dataRoot, stagingR
       busDevices.clear();
       for (const item of Array.isArray(message.devices) ? message.devices.slice(0, 32) : []) if (typeof item?.id === 'string' && /^[\w-]{1,64}$/.test(item.id)) busDevices.set(item.id, { name: cleanName(item.name) || item.id, scope: peerScope(item.scope) });
       pushPeers();
-    } else if (message.type === 'bus/out-result') busSettle(message, '다른 PC가 요청을 거절했습니다.');
+    } else if (message.type === 'bus/out-result') {
+      // A remote plugin before 0.22 says NOT_CONNECTED also when the PC went away after it was asked. A message may have arrived then, so it must not be
+      // taken for "never sent" and go out again.
+      if (message.error?.code === 'NOT_CONNECTED' && /끊어졌/.test(String(message.error.message))) message = { ...message, error: { ...message.error, code: 'REMOTE_DISCONNECTED' } };
+      busSettle(message, '다른 PC가 요청을 거절했습니다.');
+    }
     else if (message.type === 'bus/in' && Number.isSafeInteger(message.id) && typeof message.deviceId === 'string' && busDevices.has(message.deviceId)) {
       const answer = (ok, rest) => { if (host.child?.connected) sendHost(host, { type: 'bus/in-result', id: message.id, ok, ...rest }); };
       peerIn({ id: `d:${message.deviceId}`, ...busDevices.get(message.deviceId) }, message.action, message.input ?? {}).then(value => answer(true, { value }), error => answer(false, { error: { message: String(error?.message ?? error).slice(0, 300), code: error?.code ?? 'ERROR' } }));

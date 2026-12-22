@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createBus } from '../apps/desktop/builtin-plugins/agent-bus/bus.mjs';
-import { DEFAULTS, cleanSettings, fieldsFor, parseValues } from '../apps/desktop/builtin-plugins/agent-bus/settings.mjs';
+import { DEFAULTS, cleanSettings, parseValues } from '../apps/desktop/builtin-plugins/agent-bus/settings.mjs';
 
 // Two PCs, each with its own chats and its own bus, wired the way the link does it: A's `remote.call` reaches B's `bus.incoming` with the peer B
 // knows A by (B's own id for the connection), and the other way round.
@@ -42,21 +42,13 @@ function pair(chatsA, chatsB, settingsA = { remotePcs: { 'h:B': true } }, settin
 }
 const me = (id, agent = 'claude') => ({ chatId: id, projectId: 'p1', agent });
 
-test('remote switches default to off, are cleaned and parse from the page', () => {
+test('remote switches default to off, are cleaned, and saving the form keeps them', () => {
   assert.deepEqual(cleanSettings(undefined).remotePcs, {});
   // Only booleans survive: an explicit `false` is the person's choice (it keeps a message-only PC off), anything else is dropped.
   assert.deepEqual(cleanSettings({ remotePcs: { 'h:B': true, bad: 'yes', 'no spaces': true, x: false, y: 1 } }).remotePcs, { 'h:B': true, x: false });
   assert.deepEqual(DEFAULTS.remotePcs, {}, 'the defaults are never changed');
-  const next = parseValues({ 'pc:h:B': 'true', 'pc:d:A': 'false' }, cleanSettings({ remotePcs: { 'd:A': true } }));
-  assert.deepEqual(next.remotePcs, { 'h:B': true, 'd:A': false });
-  assert.throws(() => parseValues({ 'pc:h:B': 'maybe' }), /PC 설정/);
-  assert.throws(() => parseValues({ 'pc:bad id': 'true' }), /PC 설정/);
-  const fields = fieldsFor(cleanSettings({ remotePcs: { 'h:B': true } }), { 'h:B': 'PC-B', 'd:A': 'PC-A' });
-  assert.deepEqual(fields.filter(field => field.key.startsWith('pc:')).map(field => [field.key, field.value]), [['pc:h:B', 'true'], ['pc:d:A', 'false']]);
-  // The same PC is here once per connection: each label says which way it runs, so the person turns on the one in use.
-  const both = fieldsFor(cleanSettings({}), { 'h:M': 'Mac', 'd:M2': 'ADE - Mac' }, { 'd:M2': 'peer' }).filter(field => field.key.startsWith('pc:'));
-  assert.deepEqual(both.map(field => field.label), ['PC: Mac (이 PC에서 접속)', 'PC: ADE - Mac (그 PC에서 이 PC에 접속, 메시지 전용)']);
-  assert.match(both[0].hint, /두 줄이면 연결 방향이 다른 것/);
+  // The page's form has nothing about the PCs (each has a row with buttons, agent-bus-pcs.test.mjs), and saving it leaves them alone.
+  assert.deepEqual(parseValues({ scope: 'all' }, cleanSettings({ remotePcs: { 'd:A': true } })).remotePcs, { 'd:A': true });
 });
 
 test('list_peers shows the chats of a connected PC that is switched on, without its paths', async () => {
@@ -263,16 +255,6 @@ test('a busy chat of the other PC gets no files saved yet: nothing is written fo
   assert.deepEqual(results.map(result => result.status), ['queued']);
   assert.equal(b.saved.length, 0);
   assert.equal(b.sends().length, 0);
-});
-
-test('the settings show a message-only PC as on by default, and keep an explicit off', () => {
-  const fields = fieldsFor(cleanSettings({ remotePcs: {} }), { 'h:B': 'PC-B', 'h:C': 'PC-C' }, { 'h:B': 'peer' });
-  const byKey = Object.fromEntries(fields.filter(field => field.key.startsWith('pc:')).map(field => [field.key, field]));
-  assert.equal(byKey['pc:h:B'].value, 'true');
-  assert.match(byKey['pc:h:B'].label, /메시지 전용/);
-  assert.equal(byKey['pc:h:C'].value, 'false');
-  const off = fieldsFor(cleanSettings({ remotePcs: { 'h:B': false } }), { 'h:B': 'PC-B' }, { 'h:B': 'peer' });
-  assert.equal(off.find(field => field.key === 'pc:h:B').value, 'false');
 });
 
 // list_peers says, per other PC, why it shows no chat. `pcs` is added next to `peers`; `peers` itself does not change.

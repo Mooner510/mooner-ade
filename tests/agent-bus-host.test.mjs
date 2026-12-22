@@ -35,9 +35,9 @@ function spawnHost(t) {
     for (const waiter of [...waiters]) if (waiter.test(message)) { waiters.splice(waiters.indexOf(waiter), 1); waiter.resolve(message); }
   });
   const next = test => log.find(test) ?? new Promise(resolve => waiters.push({ test, resolve }));
-  const act = (action, values) => new Promise(resolve => {
+  const act = (action, values, item) => new Promise(resolve => {
     const id = `a${Math.random()}`, listener = message => { if (message.type === 'action-result' && message.id === id) { child.off('message', listener); resolve(message); } };
-    child.on('message', listener); child.send({ type: 'action', id, action, values });
+    child.on('message', listener); child.send({ type: 'action', id, action, values, ...(item && { item }) });
   });
   t.after(() => child.kill());
   return { child, log, next, act, init: storage => child.send({ type: 'init', apiVersion: 1, id: 'agent-bus', appVersion: '0', dataDir: os.tmpdir(), storage }) };
@@ -121,15 +121,15 @@ test('the host opens its workspace session again after the server restarted', as
   assert.equal(opens(), 2, 'a new session was opened for it');
 });
 
-test('the host asks the app for the connected PCs, shows each as a switch, lists their chats, and answers what a PC asks of it', async t => {
+test('the host asks the app for the connected PCs, shows a row for each, lists their chats, and answers what a PC asks of it', async t => {
   const host = spawnHost(t);
   host.init({ settings: { remotePcs: { 'h:B': true } } });
   const offered = await host.next(message => message.type === 'terminal');
   await host.next(message => message.type === 'ready');
-  // The app says which PCs are connected: each becomes a switch on the settings page (off unless it was turned on), and is remembered.
+  // The app says which PCs are connected: each becomes a row on the settings page (off unless it was turned on), and is remembered.
   host.child.send({ type: 'peerbus', op: 'pcs', pcs: [{ id: 'h:B', name: 'PC-B' }, { id: 'd:C', name: 'PC-C' }, { id: 'bad id', name: 'x' }] });
-  const view = (await host.next(message => message.type === 'view' && message.view.fields.some(field => field.key === 'pc:d:C'))).view;
-  assert.deepEqual(view.fields.filter(field => field.key.startsWith('pc:')).map(field => [field.key, field.value]), [['pc:h:B', 'true'], ['pc:d:C', 'false']]);
+  const view = (await host.next(message => message.type === 'view' && message.view.lists?.[0]?.items.length === 2)).view;
+  assert.deepEqual(view.lists[0].items.map(item => [item.label, item.tag.text, item.actions.map(action => action.id)]), [['PC-B', '연결됨', ['pc-check', 'pc-off']], ['PC-C', '꺼짐', ['pc-on']]]);
   assert.deepEqual((await host.next(message => message.type === 'storage' && message.value.pcs?.['d:C'])).value.pcs, { 'h:B': 'PC-B', 'd:C': 'PC-C' });
 
   const client = mcpClient(offered.mcpArgs, { ADE_CHAT_ID: 'claude-1', ADE_PROJECT_ID: 'p1', ADE_CHAT_AGENT: 'claude' });
@@ -153,8 +153,59 @@ test('the host asks the app for the connected PCs, shows each as a switch, lists
   const off = await host.next(message => message.type === 'peerbus' && message.op === 'reply' && message.id === 6);
   assert.deepEqual([off.ok, off.error.code], [false, 'REMOTE_OFF']);
   // Turning a PC on from the page is saved like any other setting.
-  const saved = await host.act('save', { 'pc:d:C': 'true' });
+  const saved = await host.act('pc-on', {}, view.lists[0].items[1].id);
   assert.equal(saved.ok, true);
   host.child.send({ type: 'peerbus', op: 'incoming', id: 7, peer: { id: 'd:C', name: 'PC-C' }, action: 'peers', input: {} });
   assert.equal((await host.next(message => message.type === 'peerbus' && message.op === 'reply' && message.id === 7)).ok, true);
+});
+
+test('a PC connected both ways is one row; its buttons act at once on both connections, and the state comes from asking it', async t => {
+  const host = spawnHost(t);
+  // Off on purpose for the PC's own connection before: a reset of the form must not turn it back on.
+  host.init({ settings: { maxLength: 300, remotePcs: { 'h:OFF': false } }, pcs: { 'h:OFF': 'OFF-PC' }, pcScopes: { 'h:OFF': 'peer' } });
+  await host.next(message => message.type === 'ready');
+  const answers = { peers: () => ({ ok: true, value: [] }), check: () => ({ ok: true, value: { check: 1, ok: true } }) };
+  const asked = [];
+  host.child.on('message', message => {
+    if (message.type !== 'peerbus' || message.op === 'reply') return;
+    asked.push(message);
+    const pcs = [{ id: 'd:W', name: 'ADE - DESKTOP-W', scope: 'peer' }];
+    const reply = message.op === 'list' ? { ok: true, value: pcs } : message.op === 'call' ? (message.input.check ? answers.check() : answers.peers()) : { ok: true, value: null };
+    host.child.send({ type: 'peerbus', op: 'result', id: message.id, ...reply });
+  });
+  const rowOf = view => view.lists?.[0].items.find(item => item.label === 'DESKTOP-W');
+  const rowWhen = async test => { for (;;) { const found = rowOf(host.log.findLast(message => message.type === 'view').view); if (found && test(found)) return found; await new Promise(resolve => setTimeout(resolve, 50)); } };
+  host.child.send({ type: 'peerbus', op: 'pcs', pcs: [{ id: 'd:W', name: 'ADE - DESKTOP-W', scope: 'peer' }], links: [{ id: 'h:W2', name: 'DESKTOP-W', state: 'ended', reason: '그 PC에서 거절했습니다.' }] });
+  const ready = await rowWhen(row => row.tag.text === '사용 가능');
+  assert.match(ready.detail, /두 PC 모두/, 'asked by itself soon after it connected, both ways');
+  // Turned off: at once, for both connections, and the PC's requests are refused.
+  assert.equal((await host.act('pc-off', {}, ready.id)).ok, true);
+  const stored = () => host.log.findLast(message => message.type === 'storage').value.settings.remotePcs;
+  assert.deepEqual(stored(), { 'h:OFF': false, 'd:W': false, 'h:W2': false });
+  assert.equal(rowOf(host.log.findLast(message => message.type === 'view').view).tag.text, '꺼짐');
+  host.child.send({ type: 'peerbus', op: 'incoming', id: 90, peer: { id: 'd:W', name: 'ADE - DESKTOP-W', scope: 'peer' }, action: 'peers', input: {} });
+  assert.equal((await host.next(message => message.op === 'reply' && message.id === 90)).error.code, 'REMOTE_OFF');
+  await rowWhen(row => /거절했습니다/.test(row.detail));
+  // Back on, and now that PC has this one off: the row says where to fix it.
+  answers.peers = () => ({ ok: false, error: { code: 'REMOTE_OFF', message: 'off' } });
+  assert.equal((await host.act('pc-on', {}, ready.id)).ok, true);
+  assert.deepEqual(stored(), { 'h:OFF': false, 'd:W': true, 'h:W2': true });
+  assert.match((await rowWhen(row => row.tag.text === '그 PC에서 꺼짐')).detail, /그 PC의 설정/);
+  assert.equal((await host.act('pc-check', {}, ready.id)).ok, false);
+  // Its person turned it on there: the first thing it asks ends the old state without anyone pressing anything here.
+  answers.peers = () => ({ ok: true, value: [] });
+  host.child.send({ type: 'peerbus', op: 'incoming', id: 91, peer: { id: 'd:W', name: 'ADE - DESKTOP-W', scope: 'peer' }, action: 'peers', input: {} });
+  await rowWhen(row => row.tag.text === '사용 가능');
+  // Connect again goes to the app with this PC's own connection.
+  assert.equal((await host.act('pc-retry', {}, ready.id)).ok, true);
+  assert.deepEqual(asked.filter(message => message.op === 'retry').map(message => message.peer), ['h:W2']);
+  // The form's reset leaves the PCs alone; a connected PC cannot be forgotten, one that is not can, and its "off" stays.
+  assert.equal((await host.act('reset')).ok, true);
+  assert.deepEqual(stored(), { 'h:OFF': false, 'd:W': true, 'h:W2': true });
+  assert.equal((await host.act('pc-forget', {}, ready.id)).ok, false);
+  const other = host.log.findLast(message => message.type === 'view').view.lists[0].items.find(item => item.label === 'OFF-PC');
+  assert.equal((await host.act('pc-forget', {}, other.id)).ok, true);
+  assert.equal(stored()['h:OFF'], false);
+  assert.ok(!host.log.findLast(message => message.type === 'view').view.lists[0].items.some(item => item.label === 'OFF-PC'));
+  assert.equal((await host.act('pc-on', {}, 'pc-nothing')).ok, false);
 });

@@ -14,7 +14,7 @@ const SUBPROTOCOL = 'mooner-ade.v1';
 // REQUEST_MS: a connection request waits for a phone to scan its QR code (the PC gives up after 10 minutes).
 const REQUEST_MS = 11 * 60_000;
 const HANDSHAKE_MS = 10_000, HELLO_MS = 10_000, PAIR_MS = 180_000, OPEN_MS = 30_000, CALL_MS = 60_000, PING_MS = 30_000, IDLE_MS = 90_000;
-const MAX_FAILURES = 40;
+const MAX_FAILURES = 40, NUDGE_MS = 10_000;
 const HOST_ID = /^[\w-]{1,64}$/;
 // What a PC may give this one: view (read its screen), control (use it), peer (its agents' chats exchange messages with this PC's, nothing more).
 export const SCOPES = ['view', 'control', 'peer'];
@@ -62,6 +62,8 @@ function attach(socket) {
   socket.addEventListener('error', () => {});
   return {
     get closed() { return closed; },
+    // Given up on from this side: whoever waits hears it now (a close on a dead socket may never be answered).
+    abort(reason) { closed ??= { code: 'ABORTED', reason }; for (const waiter of waiters.splice(0)) waiter.reject(Object.assign(new Error(reason), closed)); },
     opened: () => new Promise((resolve, reject) => {
       if (socket.readyState === 1) return resolve();
       socket.addEventListener('open', () => resolve(), { once: true });
@@ -104,9 +106,10 @@ async function firstMessage(io, channel, match, ms) {
 // session at a time and starts the next after a drop: 1 s, 2 s, 4 s … up to 30 s with jitter, 40 tries in a row. A close the PC
 // meant (not allowed any more, protocol error, a different key) ends it for good; `on.closed` says why.
 // `bus`: a message link (the agent bus only). The PC gives it the bus and nothing else, and takes it with remote access off too.
-export function createLink({ connect, hostId, hostKey, key, backoff = { baseMs: 1000, maxMs: 30_000 }, random = Math.random, on = {}, bus = false }) {
+export function createLink({ connect, hostId, hostKey, key, backoff = { baseMs: 1000, maxMs: 30_000 }, random = Math.random, on = {}, bus = false, nudgeMs = NUDGE_MS }) {
   const pending = new Map();
   let ids = 0, send = null, hello = null, open = false, stopped = false, final = null, socket = null, waiting = [], sessionUp = false;
+  let current = null, probe = null, skip = null; // the open session's socket reader, a check of it in flight, and the wait before the next try
   const setOpen = value => { if (open === value) return; open = value; on.state?.(value); if (value) for (const waiter of waiting.splice(0)) waiter.resolve(); };
   const endPending = error => { for (const [id, item] of pending) { pending.delete(id); clearTimeout(item.timer); item.reject(error); } };
   const finish = error => {
@@ -124,11 +127,14 @@ export function createLink({ connect, hostId, hostKey, key, backoff = { baseMs: 
     send = sealer(socket, channel);
     send({ t: 'start', ...(bus && { bus: true }) });
     hello = await firstMessage(io, channel, message => message.t === 'hello', HELLO_MS);
+    current = io;
     setOpen(true); sessionUp = true;
     const ping = setInterval(() => { try { send({ t: 'ping' }); } catch { /* the read loop sees the close */ } }, PING_MS);
     try {
       for (;;) {
-        const message = read(channel, await io.next(IDLE_MS));
+        const frame = await io.next(IDLE_MS);
+        clearTimeout(probe); probe = null;
+        const message = read(channel, frame);
         if (!message) continue;
         if (message.t === 'api' && pending.has(message.id)) {
           const item = pending.get(message.id);
@@ -146,7 +152,7 @@ export function createLink({ connect, hostId, hostKey, key, backoff = { baseMs: 
             .then(reply => { try { answer?.(reply); } catch { /* the session ended: the PC's call ends with it */ } });
         }
       }
-    } finally { clearInterval(ping); send = null; setOpen(false); endPending(fail('PC와의 연결이 끊겼습니다.', 'REMOTE_DISCONNECTED')); }
+    } finally { clearInterval(ping); clearTimeout(probe); probe = null; current = null; send = null; setOpen(false); endPending(fail('PC와의 연결이 끊겼습니다.', 'REMOTE_DISCONNECTED')); }
   }
   // A socket that is not used any more is closed, whichever step ended the session.
   const run1 = async refresh => { try { await session(refresh); } finally { try { socket?.close(1000); } catch { /* closed */ } } };
@@ -162,7 +168,7 @@ export function createLink({ connect, hostId, hostKey, key, backoff = { baseMs: 
         if (error.code === 'HOST_KEY') return finish(error);
         if (error.code === 4002 || error.code === 4003) {
           // 4003 "access changed" / "busy" come back when the PC settles; anything else means this device may not connect.
-          if (error.code === 4002 || !/access changed|busy/.test(error.reason ?? '')) return finish(fail(error.code === 4003 ? '이 PC에서 이 기기의 접속을 허용하지 않습니다. 다시 페어링하세요.' : 'PC가 이 기기의 연결을 받아들이지 못했습니다. PC의 키가 바뀌었거나 통신 규칙이 맞지 않습니다. 다시 페어링하세요.', error.code === 4003 ? 'DENIED' : 'PROTOCOL'));
+          if (error.code === 4002 || !/access changed|busy/.test(error.reason ?? '')) return finish(fail(error.code === 4003 ? '그 PC에서 이 기기의 접속을 허용하지 않습니다. 다시 페어링하세요.' : 'PC가 이 기기의 연결을 받아들이지 못했습니다. PC의 키가 바뀌었거나 통신 규칙이 맞지 않습니다. 다시 페어링하세요.', error.code === 4003 ? 'DENIED' : 'PROTOCOL'));
         }
         if (error.code === 'HUB_REFUSED' && !refresh) { refresh = true; immediate = true; }   // maybe the token ran out: refresh it once, try again at once
         else if (error.code === 4000 || error.code === 4001) { immediate = true; failures = 0; }
@@ -173,7 +179,9 @@ export function createLink({ connect, hostId, hostKey, key, backoff = { baseMs: 
       if (stopped) break;
       if (!immediate) {
         const step = Math.min(backoff.maxMs, backoff.baseMs * 2 ** Math.max(0, failures - 1));
-        await sleep(step / 2 + random() * (step / 2));
+        const nudged = await new Promise(resolve => { const timer = setTimeout(() => resolve(false), step / 2 + random() * (step / 2)); skip = () => { clearTimeout(timer); resolve(true); }; });
+        skip = null;
+        if (nudged) failures = 0;
       }
     }
   })();
@@ -201,10 +209,21 @@ export function createLink({ connect, hostId, hostKey, key, backoff = { baseMs: 
         try { send({ t: 'api', id, action, input }); } catch (error) { pending.delete(id); clearTimeout(timer); reject(error); }
       });
     },
+    // Look at the link now (the PC just woke up): a try that waits goes at once; an open session has to answer a ping within 10 s or is started over.
+    nudge() {
+      if (stopped) return;
+      if (skip) { skip(); return; }
+      if (!current || probe) return;
+      const io = current;
+      try { send({ t: 'ping' }); } catch { return; }
+      probe = setTimeout(() => { probe = null; io.abort('no answer after a check'); }, nudgeMs);
+      probe.unref?.();
+    },
     // A message for the ADE's `/ws` (subscribe, terminal input, …). false when there is no session right now.
     send(message) { try { if (!send) return false; send({ t: 'ws', message }); return true; } catch { return false; } },
     close() {
       if (!stopped) { stopped = true; final = final ?? fail('연결을 닫았습니다.', 'CLOSED'); }
+      skip?.();
       setOpen(false); endPending(fail('연결을 닫았습니다.', 'CLOSED'));
       for (const waiter of waiting.splice(0)) waiter.reject(final);
       try { socket?.close(1000); } catch { /* already closed */ } }
@@ -323,6 +342,8 @@ export function createRemoteClient({ store, baseUrl = process.env.ADE_HUB_URL ||
     get hubHost() { return base?.host ?? null; },
     get signedIn() { return Boolean(state().tokens); },
     get account() { return state().account; },
+    // The sealed store can not be read right now: what is not known is not the same as not there.
+    get locked() { state(); return store.unavailable === true; },
 
     // ---- sign in: the browser page to open, and the code to type there when the Hub cannot send the browser back ----------------
     // PKCE with a loopback return first (loopback.js): the browser comes back to this PC, so `userCode` is null and nothing is typed.
@@ -501,7 +522,7 @@ export function createRemoteClient({ store, baseUrl = process.env.ADE_HUB_URL ||
     link(hostId, on = {}, options = {}) {
       const host = state().hosts.find(item => item.hostId === hostId);
       if (!host) throw fail('페어링하지 않은 PC입니다.', 'NOT_PAIRED');
-      return createLink({ hostId, hostKey: b64(host.key), key: keyOf(), backoff: options.backoff ?? backoff, on, bus: options.bus === true,
+      return createLink({ hostId, hostKey: b64(host.key), key: keyOf(), backoff: options.backoff ?? backoff, on, bus: options.bus === true, nudgeMs: options.nudgeMs,
         connect: async forceRefresh => dial(`${origin.replace(/^http/, 'ws')}/v1/connect/${hostId}?mode=session`, { protocols: [SUBPROTOCOL], headers: { Authorization: `Bearer ${await accessToken(forceRefresh)}` } }) });
     }
   };

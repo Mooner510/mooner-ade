@@ -134,7 +134,7 @@ PC에 접속하지 않고 두 PC의 에이전트끼리 메시지만 주고받게
 
 한 PC가 다른 PC에 접속해 있는 동안(둘 사이에 control 권한의 연결이 있을 때), 두 PC의 에이전트가 서로를 `list_peers`에서 보고 `send_message`와 `request_peer`로 메시지와 답장을 주고받습니다. 연결을 한 번 맺으면 양쪽이 모두 됩니다. 접속이 끊기면 그 PC의 채팅은 목록에서 사라지고, 대기 중이던 메시지는 `closed`로 실패합니다.
 
-- **PC별 스위치, 기본은 꺼짐.** 설정 → 플러그인 → 에이전트 버스에 연결한 적이 있는 PC마다 스위치가 나옵니다. 켜야 그 PC의 열린 채팅이 목록에 나오고, 그 PC의 에이전트도 이 PC의 채팅에 보낼 수 있습니다. **양쪽 PC가 각자 켜야** 합니다. 꺼 둔 쪽은 목록 요청과 전달 요청을 모두 `REMOTE_OFF`로 거절합니다.
+- **PC별로 켜고 끕니다.** 제어로 연결한 PC는 켜기 전까지 꺼져 있고, 메시지 전용이거나 메시지 연결을 켠 PC는 처음부터 켜져 있습니다. **양쪽 PC가 각자 켜져 있어야** 합니다. 꺼 둔 쪽은 목록 요청과 전달 요청을 모두 `REMOTE_OFF`로 거절합니다. 켜고 끄는 곳은 아래 [설정 화면의 PC 목록](#설정-화면의-pc-목록)입니다.
 - **도구 범위는 메시지뿐.** `list_peers`, `send_message`, `request_peer`만 다른 PC로 갑니다. worktree 도구(`worktree_status`, `worktree_diff`, `merge_check`, `merge_my_worktree`, `integrate_worktrees`)는 이 PC의 채팅에만 동작하고, 다른 PC의 채팅을 가리키면 `REMOTE_UNSUPPORTED`입니다. `to: "all"`도 이 PC 안에서만 퍼집니다. 다른 PC의 채팅은 이름이나 id로 지정하세요.
 - **받는 PC가 메시지를 만듭니다.** 보내는 PC는 보내는 채팅의 정보와 사용자가 입력한 최근 메시지 인용만 넘기고, 헤더(`ADE verified` 줄)는 받는 PC의 ADE가 자기 규칙으로 다시 씁니다. 받는 채팅의 실제 권한 모드가 들어가고, `the sending chat runs on another PC, "<이름>"` 줄이 더해집니다. 인용은 한 줄로 만들고 길이를 다시 자릅니다. `---` 위조 방지와 수신 에이전트의 규칙 ①~⑤는 그대로이고, 받는 PC의 태그가 붙습니다. 오케스트레이터 줄은 다른 PC에서 온 메시지에는 붙지 않습니다.
 - **신뢰의 근거.** 다른 PC의 인용을 믿는 근거는 그 PC가 사용자가 control 권한으로 직접 연결한 PC라는 점입니다. control 연결은 이미 그 PC의 터미널에 명령을 칠 수 있는 권한이므로, 인용을 믿는 것이 권한을 더 넓히지 않습니다. 이 근거가 맞지 않는 PC(남의 PC, 믿지 못하는 PC)는 연결하지 말고 스위치를 켜지 마세요.
@@ -146,6 +146,36 @@ PC에 접속하지 않고 두 PC의 에이전트끼리 메시지만 주고받게
 - **전달과 한도.** 받는 채팅이 작업 중이면 보내는 PC가 대기열(`queueSeconds`)에 두고 다시 시도합니다. 전송 한도는 보내는 PC와 받는 PC가 각각 셉니다(보내는 채팅, 연결한 PC, 받는 채팅 단위로 15초에 4건, 1분에 8건). 메시지 길이 한도는 받는 PC의 설정을 따릅니다.
 - **한계.** 두 PC 모두 새 버전이어야 합니다(호스트 플러그인의 `hello.features`에 `bus`가 있고 앱이 `peer` 프레임을 받는 버전). 한쪽이 옛 버전이면 그 연결에서는 다른 PC의 채팅이 보이지 않습니다. 답장 연쇄의 깊이 한도가 없는 점은 두 PC로 넓어져도 같습니다. 폰 연결과 view 권한 연결에는 열리지 않습니다.
 - **경로.** 한 PC의 에이전트 버스 → 앱(`plugin-core.js`의 중계, 두 연산만 허용) → 연결(접속한 쪽은 `link.call('bus/…')`, 받는 쪽은 `peer` 프레임) → 다른 PC의 앱 → 그 PC의 에이전트 버스(`bus.incoming`). 프로토콜은 mooner-ade-plugins의 docs/REMOTE_ACCESS.md "에이전트 버스 (PC끼리)"에 있습니다.
+
+### 연결을 고르는 규칙
+
+한 PC와 원격 창(control)과 메시지 연결(peer)이 함께 있을 수 있고, 두 PC가 서로에게 각각 접속해 있을 수도 있습니다. 규칙은 어느 쪽에서든 하나입니다.
+
+- **메시지 연결이 먼저, 같은 종류면 가장 최근 연결.** 접속한 쪽은 `remote-bus-routes.js`, 받는 쪽은 원격 접속 플러그인의 `busSessions`가 같은 규칙을 씁니다. 예전에는 받는 쪽이 목록에는 마지막 세션의 권한을, 실제 요청에는 첫 세션을 써서, 창을 먼저 연 PC로는 메시지가 가지 않았습니다.
+- **메시지 연결을 유지하는 페어링은 창으로 오가도 `peer`입니다.** 창을 여닫거나 연결이 잠깐 끊겨도 켜짐 상태가 바뀌지 않습니다.
+- **어느 한쪽만 새 버전이어도** 창과 메시지 연결이 함께 있는 경우는 통합니다. 둘 다 옛 버전이면 그 PC에서 원격 창을 닫고 메시지 연결만 남겨야 합니다.
+- **같은 PC의 두 방향(`h:`, `d:`)은 한 PC로 봅니다.** 이름이 같고(접속할 때 붙는 `ADE - `는 뺍니다) 방향이 서로 다른 두 항목만 묶습니다. 같은 방향의 같은 이름이 둘이면 다른 PC일 수 있어 묶지 않습니다. 허용 여부는 여전히 연결별로 판단합니다. 이름은 화면에서 묶는 데만 쓰고, 권한을 다른 연결로 넘기지 않습니다.
+- **보내다 막히면** 보내지지 않은 것이 분명할 때만(`NOT_CONNECTED`, `REMOTE_OFF`) 같은 PC의 다른 연결로 넘어갑니다. 끊김이나 시간 초과는 이미 도착했을 수 있어 두 번 보내지 않고 실패로 끝냅니다. 대기 중이던 메시지는 연결이 잠깐 끊겨도 보관 시간까지 기다립니다.
+- **답 없는 PC가 이 PC의 일을 막지 않습니다.** 채팅 목록은 10초까지만 기다리고, 이 PC의 채팅을 id로 지정하거나 `all`로 보내면 다른 PC에 묻지 않습니다.
+- **절전과 잠금 해제 뒤** 앱이 모든 연결을 바로 확인합니다(`link.nudge`: 10초 안에 답이 없으면 새로 연결, 재시도를 기다리던 연결은 즉시 시도). 키체인이 잠겨 페어링을 읽지 못한 시작에서는 연결 표시를 지우지 않고 30초마다 다시 봅니다.
+
+### 설정 화면의 PC 목록
+
+설정 → 플러그인 → 에이전트 버스의 **다른 PC**에 PC마다 한 줄이 나옵니다(`pcs.mjs`). 입력칸이 아니라 목록(`view.lists`)이라 단추를 누르면 저장 없이 바로 적용됩니다.
+
+| 상태 | 뜻 | 단추 |
+|---|---|---|
+| 사용 가능 | 확인이 끝났습니다. 양쪽인지 이 PC에서 보내는 쪽만 확인했는지 설명에 나옵니다 | 연결 확인, 끄기 |
+| 꺼짐 | 이 PC에서 꺼 두었거나 켠 적이 없습니다. 메시지 연결이 없으면 그 사실과 켜는 곳을 알려 줍니다 | 켜기, 메시지 연결 켜기 |
+| 일부만 켜짐 | 같은 PC의 두 연결 중 지금 이어진 쪽이 꺼져 있습니다 | 모두 켜기, 끄기 |
+| 그 PC에서 꺼짐 | 상대가 이 PC를 꺼 두었습니다. 상대가 옛 버전일 때의 우회 방법도 나옵니다 | 연결 확인, 끄기 |
+| 한쪽만 가능 | 이 PC에서는 보내지만 반대 방향이 실패했습니다 | 연결 확인, 다시 연결 |
+| 응답 없음, 확인 실패 | 연결은 있는데 답이 없거나 오류입니다 | 연결 확인, 다시 연결 |
+| 연결 중, 연결 끊김, 연결 안 됨 | 연결이 없습니다. 끊긴 이유가 나옵니다 | 다시 연결, 메시지 연결 켜기, 목록에서 지우기 |
+
+- **연결 확인**은 상대의 목록을 물은 뒤 `peers`에 `check: true`를 붙여 상대가 같은 연결로 되묻게 합니다. 상대나 이 PC의 원격 접속 플러그인이 옛 버전이면 반대 방향은 "확인하지 못함"입니다. PC가 새로 연결되면 한 번 저절로 확인하고, 꺼 두었던 상대가 먼저 물어 오면 상태를 다시 확인합니다.
+- **다시 연결**과 **메시지 연결 켜기**는 앱이 합니다(`peerbus`의 `retry`, `keep`). 이 요청을 모르는 앱에서는 단추가 나오지 않습니다(`pcs` 메시지에 `links`가 있을 때만).
+- **목록에서 지우기**는 연결되지 않은 PC만 됩니다. 꺼 둔 기록은 남겨, 다시 연결되었을 때 저절로 켜지지 않게 합니다. **기본값으로**도 PC별 상태는 건드리지 않습니다.
 
 ## 루프와 폭주를 막는 장치
 
@@ -169,9 +199,11 @@ PC에 접속하지 않고 두 PC의 에이전트끼리 메시지만 주고받게
 | `apps/desktop/builtin-plugins/agent-bus/plugin.json` | 매니페스트. `mcp.chatOnly`, `workspace` |
 | `…/host.mjs` | 플러그인 프로세스. 루프백 서버, 워크스페이스 세션(`chat/peers`, `chat/send`), 설정 화면 |
 | `…/bus.mjs` | 규칙(범위·전송 한도·대기열). 입출력이 없어 테스트하기 쉽습니다 |
-| `…/settings.mjs` | 설정 기본값, 검사, 화면 입력칸(PC별 스위치 `pc:<id>`) |
+| `…/settings.mjs` | 설정 기본값, 검사, 화면 입력칸, 연결별 허용 판단(`pcEnabled`) |
+| `…/pcs.mjs` | 다른 PC를 한 줄로 묶고(`groupPcs`) 상태와 단추를 정함(`pcRow`) |
 | `apps/desktop/src/plugin-core.js` | 다른 PC와의 중계(`peerbus`): 연결된 PC 목록, `peers`와 `send` 두 연산만 통과 |
 | `apps/desktop/src/remote.js`, `remote-link.js` | 접속한 쪽의 `bus/*` 호출과 PC가 보내는 `peer` 프레임 처리 |
+| `apps/desktop/src/remote-bus-routes.js` | 창과 메시지 연결 중 버스가 쓸 것과 그 권한(접속한 쪽) |
 | `apps/desktop/src/remote-peer-links.js` | 메시지 전용 PC의 백그라운드 연결(시작, 재시도, 로그아웃, 표시 파일) |
 | `…/inbox.mjs` | 다른 PC에서 온 텍스트 파일 저장(`peer-inbox`, 이름 정리, 7일 보관) |
 | `…/mcp.mjs` | 에이전트가 실행하는 MCP 서버(stdio). 호스트에 루프백으로 전달 |
@@ -182,4 +214,4 @@ PC에 접속하지 않고 두 PC의 에이전트끼리 메시지만 주고받게
 | `apps/local-server/src/chat-rpc.js` | Codex `mcp_servers.*`(env, 자동 허용), Grok Build ACP `mcpServers`(env) |
 | `apps/web/src/bus-message.ts`, `ChatPane.tsx` | 받은 메시지를 카드로 표시 |
 
-테스트: `tests/agent-bus-remote.test.mjs`(다른 PC 채팅 규칙), `tests/agent-bus-remote-routing.test.mjs`(앱의 중계), `tests/agent-bus-inbox.test.mjs`(받은 파일 저장), `tests/remote-peer-links.test.mjs`(백그라운드 연결), `tests/remote-link.test.mjs`(`peer` 프레임, v3 요청), `tests/agent-bus.test.mjs`(규칙, MCP 서버, 내장 플러그인, 프로토콜, 메시지 표시), `tests/agent-bus-host.test.mjs`(호스트 프로세스 통합), `tests/agent-bus-worktree.test.mjs`(worktree 도구, 자동 허용 예외).
+테스트: `tests/agent-bus-remote.test.mjs`(다른 PC 채팅 규칙), `tests/agent-bus-remote-routing.test.mjs`(앱의 중계), `tests/agent-bus-pcs.test.mjs`(설정 화면의 검사를 거친 PC 행, 창과 메시지 연결의 순서별 양방향, 옛 버전 조합, 연결이 실패하는 경우), `tests/agent-bus-inbox.test.mjs`(받은 파일 저장), `tests/remote-peer-links.test.mjs`(백그라운드 연결), `tests/remote-link.test.mjs`(`peer` 프레임, v3 요청), `tests/agent-bus.test.mjs`(규칙, MCP 서버, 내장 플러그인, 프로토콜, 메시지 표시), `tests/agent-bus-host.test.mjs`(호스트 프로세스 통합), `tests/agent-bus-worktree.test.mjs`(worktree 도구, 자동 허용 예외). 화면: `scripts/verify/t-agent-bus-pcs.mjs`.

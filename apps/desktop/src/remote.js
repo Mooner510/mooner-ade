@@ -10,6 +10,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { readSystemClipboard, writeSystemClipboard } from './clipboard-share.js';
 import { createBridge, remoteRequestAllowed } from './remote-bridge.js';
+import { createBusRoutes } from './remote-bus-routes.js';
 import { createRemoteClient } from './remote-link.js';
 import { createPeerLinks, UPDATE_PLUGIN } from './remote-peer-links.js';
 import { createRemoteStore } from './remote-store.js';
@@ -43,7 +44,10 @@ export function setupRemote({ userData, getWindow, trusted, iconPath, background
   const windows = new Map();   // hostId → { window, link }
   const byContents = new Map();   // webContents id → bridge
   // The links with no window, to the PCs paired for message only. They answer what those PCs' agents ask of this one through the same `onPeer`.
-  const peerLinks = createPeerLinks({ remote, marker: peerMarker(path.join(userData, 'remote-peer-links.json')), onPeer, onChange: () => onLinks() });
+  const peerLinks = createPeerLinks({ remote, marker: peerMarker(path.join(userData, 'remote-peer-links.json')), onPeer, onChange: () => onLinks(),
+    canRead: () => secureStorage?.isEncryptionAvailable?.({ quiet: true }) !== false });
+  // Which of the two (a window's link or a background one) the agent bus uses to a PC.
+  const busRoutes = createBusRoutes({ remote, peerLinks, windows });
 
   // ---- the main window's dialog -------------------------------------------------------------------------------------------
   // The answers are { ok, value } or { ok:false, error }, so the dialog gets the error text as written here, not wrapped by IPC.
@@ -98,7 +102,7 @@ export function setupRemote({ userData, getWindow, trusted, iconPath, background
   handle('open', hostId => openHost(text(hostId)));
   // The message link to a PC paired with control (docs/AGENT_BUS.md "메시지 연결"): turned on over a control session (the window's, or one opened just for
   // this), where that PC records that it takes this PC's message links with its remote access off too. Turned off from here, and that PC is told over the link.
-  handle('bus-keep', async (hostId, on) => {
+  async function busKeep(hostId, on) {
     const id = text(hostId), host = remote.pairedHost(id);
     if (!host) throw Object.assign(new Error('페어링하지 않은 PC입니다.'), { code: 'NOT_PAIRED' });
     if (host.scope !== 'control') throw Object.assign(new Error(host.scope === 'peer' ? '이미 메시지 전용으로 연결된 PC입니다.' : '제어 권한으로 연결한 PC만 메시지 연결을 켤 수 있습니다.'), { code: 'FORBIDDEN' });
@@ -117,7 +121,8 @@ export function setupRemote({ userData, getWindow, trusted, iconPath, background
     }
     peerLinks.sync({ force: true });
     return { bus: on === true };
-  });
+  }
+  handle('bus-keep', busKeep);
 
   // ---- the page's messages ------------------------------------------------------------------------------------------------
   ipcMain.on('ade:remote-bridge:post', (event, raw) => {
@@ -176,8 +181,9 @@ export function setupRemote({ userData, getWindow, trusted, iconPath, background
       },
       // The PC's agents reach this PC's chats through the agent bus. Only a link with control, to a PC that offers it, may; everything else is refused here.
       peer: (action, input) => {
-        if (!onPeer || link.hello?.scope !== 'control' || !link.hello.features?.includes('bus')) throw Object.assign(new Error('이 연결에서는 허용되지 않습니다.'), { code: 'FORBIDDEN' });
-        return onPeer({ id: `h:${hostId}`, name: host.name, scope: 'control' }, action, input);
+        const from = busRoutes.windowPeer(hostId, link);
+        if (!onPeer) throw Object.assign(new Error('이 연결에서는 허용되지 않습니다.'), { code: 'FORBIDDEN' });
+        return onPeer(from, action, input);
       },
       // The PC ended it for good (not allowed any more, a different key, too many failures): say why and close.
       closed: info => {
@@ -259,20 +265,11 @@ export function setupRemote({ userData, getWindow, trusted, iconPath, background
     }
   }
 
-  // The PCs whose chats the agent bus may reach now: linked (open), with control, and offering the bus. Named by the pairing, not by what the PC says.
-  // The windows' links (control) and the background links of the message-only PCs. `scope` is what the PC gave this one, from its own hello: the bus
-  // trusts what a controlling PC quotes of its user and does not trust it from a message-only one.
-  const windowLinks = () => [...windows].filter(([, { link }]) => link.open && link.hello?.scope === 'control' && link.hello.features?.includes('bus')).map(([hostId]) => ({ id: hostId, name: remote.pairedHost(hostId)?.name ?? '', scope: 'control' }));
-  // A PC that has both (a control pairing that keeps a message link, with its window open) is reached over its message link: that PC answers the
-  // link with message only either way, so the bus sees one scope for it, and its switch in the agent bus settings does not flip with the window.
-  const busLinks = () => { const kept = peerLinks.open(); return [...kept, ...windowLinks().filter(item => !kept.some(other => other.id === item.id))]; };
-  function busCall(hostId, action, input) {
-    if (peerLinks.open().some(item => item.id === hostId)) return peerLinks.call(hostId, action, input, 30_000);
-    const entry = windows.get(hostId);
-    if (entry && windowLinks().some(item => item.id === hostId)) return entry.link.call(`bus/${action}`, input, 30_000);
-    return peerLinks.call(hostId, action, input, 30_000);
-  }
-  return { busLinks, busCall,
+  return { busLinks: busRoutes.links, busCall: (hostId, action, input) => busRoutes.call(hostId, action, input), busKeep,
+    // For the agent bus settings: how each background link is doing, and starting one over at once.
+    busStates: () => peerLinks.states(), busRetry: hostId => peerLinks.retry(text(hostId)),
+    // The PC woke up or was unlocked: the links are checked now instead of when their timers run out (up to 90 s for a dead socket, 2 min between tries).
+    wake() { peerLinks.wake(); for (const { link } of windows.values()) link.nudge(); },
     // At start: brings the links of the message-only PCs up when the marker names one (and reads nothing when it does not).
     startPeerLinks() { peerLinks.sync(); },
     close() { peerLinks.close(); for (const { window } of [...windows.values()]) if (!window.isDestroyed()) window.destroy(); } };

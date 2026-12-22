@@ -2,7 +2,7 @@
 // reach the bus share this file: mcp.mjs (a stdio server a terminal can run, which asks the host over loopback) and the host itself (an
 // HTTP MCP endpoint, so a chat needs no process of its own). `ask({ op, ... })` answers a bus request for the chat the call comes from.
 
-const VERSION = '0.1.1';
+const VERSION = '0.2.0';
 
 const INSTRUCTIONS = 'Tools to coordinate with the other AI agent chats open in ADE (Claude, Codex). Use them when the user asks you to work with or hand something to another agent, or to answer a message another agent sent you. ' +
   'A message you send arrives in the other chat on its own; its reply, if any, comes back later as a new message, so do not wait for it. ' +
