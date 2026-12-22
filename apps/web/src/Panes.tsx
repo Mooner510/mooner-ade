@@ -43,7 +43,7 @@ import { LauncherModes } from './LauncherMenu';
 import { launchersFor, type AgentMode } from './launchers';
 import { ANSI, createBannerDetector, createQuestionTracker, stableTitle } from './terminal-agent';
 import type { Agent } from './terminal-agent';
-import { claudeComposerText, claudeDraftPaste, createClaudeFollowUp, hasEmptyClaudeComposer, claudeFollowUpVersion } from './claude-follow-up';
+import { claudeComposerText, claudeDraftPaste, createClaudeFollowUp, hasEmptyClaudeComposer, claudeFollowUpVersion, loadFollowUps, saveFollowUps } from './claude-follow-up';
 import { cacheSendWarning, cacheSendWarningText, isClaudeMessageText, type CacheSendWarning } from './claude-cache-warning';
 import { createPrefixGuide, guideActive, guideGroups, isModifierOnly, isPrefixKey, looksLikeTmux, normalizePrefix, type ScreenRow } from './tmux-guide';
 import { openLink } from './ExternalLink';
@@ -177,7 +177,7 @@ const fontStack = (settings: Settings) => terminalFontStack(settings.terminalFon
 
 function TerminalPane({ id, send, followUpInput, confirmSend, bus, visible, live, cwds, titles, agentOf, onAgent, onAgentEvent, onAgentResolved, onAgentWorking, ssh: sshSet, working: workingSet, attention, caches, focused, zoomed, onFocus, onZoom, onSplit, onClose, onToChat, onTitle, settings, chat }: Pick<Props, 'send' | 'followUpInput' | 'confirmSend' | 'bus' | 'visible' | 'live' | 'cwds' | 'titles' | 'agentOf' | 'onAgent' | 'onAgentEvent' | 'onAgentResolved' | 'onAgentWorking' | 'ssh' | 'working' | 'attention' | 'caches' | 'onFocus' | 'onZoom' | 'onSplit' | 'onClose' | 'onToChat' | 'onTitle' | 'chat'> & { id: string; focused: boolean; zoomed: boolean; settings: Settings }) {
   const host = useRef<HTMLDivElement>(null), isSsh = sshSet.has(id), identity = agentOf(id);
-  const followUp = useRef(createClaudeFollowUp());
+  const [restored] = useState(() => createClaudeFollowUp(loadFollowUps(id))), followUp = useRef(restored);
   const [editing, setEditing] = useState<{ id: number; text: string } | null>(null), editingRef = useRef(false);
   editingRef.current = editing !== null;
   const [switchingToChat, setSwitchingToChat] = useState(false);
@@ -189,6 +189,7 @@ function TerminalPane({ id, send, followUpInput, confirmSend, bus, visible, live
   // Called after every output chunk of a Claude pane; an unchanged queue must not re-render it.
   const refreshQueue = () => setQueued(previous => {
     const next = followUp.current.items;
+    saveFollowUps(id, next);
     return next.length === previous.length && next.every((item, index) => item.id === previous[index].id && item.text === previous[index].text) ? previous : next;
   });
   const checkAgent = useRef<() => void>(() => {});

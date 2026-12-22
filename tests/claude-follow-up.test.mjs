@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createClaudeFollowUp, hasEmptyClaudeComposer, claudeDraftInput, claudeDraftPaste, claudePromptInput, validClaudeDraft, claudeFollowUpVersion, claudeComposerText } from '../apps/web/src/claude-follow-up.ts';
+import { createClaudeFollowUp, loadFollowUps, saveFollowUps, hasEmptyClaudeComposer, claudeDraftInput, claudeDraftPaste, claudePromptInput, validClaudeDraft, claudeFollowUpVersion, claudeComposerText } from '../apps/web/src/claude-follow-up.ts';
 
 test('automatic follow-up requires a Claude version with progress covering the whole turn', () => {
   assert.equal(claudeFollowUpVersion('Claude Code v2.1.123'), false);
@@ -109,4 +109,17 @@ test('a queued follow-up can be edited in place but not into an invalid text', (
   assert.equal(queue.edit(first.id, '수정본'), true);
   assert.deepEqual(queue.items.map(item => item.text), ['수정본', '둘째']);
   assert.equal(queue.edit(999, '없음'), false);
+});
+
+test('a terminal\'s waiting follow-ups come back in a reloaded pane and still wait for a finished turn (feedback #37)', () => {
+  const map = new Map(), store = { getItem: key => map.get(key) ?? null, setItem: (key, value) => map.set(key, value), removeItem: key => map.delete(key) };
+  const before = createClaudeFollowUp();
+  before.enqueue('이어서 테스트'); before.enqueue('그다음 커밋');
+  saveFollowUps('t1', before.items, store);
+  const after = createClaudeFollowUp(loadFollowUps('t1', store));
+  assert.deepEqual(after.items.map(item => item.text), ['이어서 테스트', '그다음 커밋']);
+  assert.equal(after.next(true), undefined, 'nothing is sent just because it was restored');
+  saveFollowUps('t1', [], store);
+  assert.equal(map.size, 0);
+  assert.deepEqual(loadFollowUps('t1', null), []);
 });

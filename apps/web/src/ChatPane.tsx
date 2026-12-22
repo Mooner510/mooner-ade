@@ -1823,9 +1823,13 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
     const { texts, skipped } = takeFollowQueue(ctx.projectId, id);
     if (!texts.length) return;
     restoreDraft(texts.join('\n\n'), []);
+    setHeldRestore(true);
     restoredQueue.current = { count: texts.length, skipped };
   }, [ctx.projectId, id]);
-  useEffect(() => saveFollowQueue(ctx.projectId, id, queue), [ctx.projectId, id, queue]);
+  // What came back stays saved, with the edits made to it, until the box is sent or cleared: a second reload used to lose it (feedback #37).
+  const [heldRestore, setHeldRestore] = useState(false), held = heldRestore ? text : '';
+  useEffect(() => { if (heldRestore && !text.trim()) setHeldRestore(false); }, [heldRestore, text]);
+  useEffect(() => saveFollowQueue(ctx.projectId, id, held.trim() ? [{ text: held }, ...queue] : queue), [ctx.projectId, id, queue, held]);
   useEffect(() => {
     const restored = restoredQueue.current;
     if (!restored || !view.ready) return;
