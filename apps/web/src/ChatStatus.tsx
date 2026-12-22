@@ -129,9 +129,9 @@ function StatBox({ cls, icon, text, tip, color, align }: { cls: string; icon: st
 // The usage item is a button and the switch: it names what this chat is billed against (Plan Usage, or API Usage with the money it has cost) and,
 // pressed, lets the chat go on with the CLI plan or the API key. Switching is silent; the composer asks before the first message that would
 // change the login of a chat that has had a turn (the two logins do not share a prompt cache). The key itself is registered in Settings > AI 툴.
-// Claude's prompt-cache lifetime (Settings > AI 툴 too): 자동 leaves it to the CLI, the others force it. It applies to chats started or relaunched afterwards.
+// Claude's prompt-cache lifetime (Settings > AI 툴 too): Claude Code's own setting, so a terminal has it too. It applies to chats started or relaunched afterwards.
 export const cacheTtlOptions: { value: CacheTtl; label: string; hint: string }[] = [
-  { value: 'auto', label: '자동', hint: 'CLI 기본값 (API 키 5분, 구독 1시간)' },
+  { value: 'auto', label: '자동', hint: 'API 키는 5분, 구독은 1시간' },
   { value: '5m', label: '5분', hint: '캐시 쓰기 요금이 가장 낮음' },
   { value: '1h', label: '1시간', hint: '쓰기 요금 2배, 오래 쉬어도 캐시 유지' },
 ];
@@ -172,7 +172,7 @@ export const accountDetail = (account: { kind: string; label?: string; hint?: st
 // The usage item is a button and the switch: it names the account this chat runs on and what it is billed against (Plan Usage, or API Usage with the
 // money it has cost) and, pressed, lists the accounts of Settings > AI 툴 to go on with. Only this chat changes; the next message resumes the same
 // conversation on the account picked. Switching is silent; the composer asks before the first message on another account than the last turn ran on.
-// Claude's prompt-cache lifetime (Settings > AI 툴 too): 자동 leaves it to the CLI, the others force it. It applies to chats started or relaunched afterwards.
+// Claude's prompt-cache lifetime (Settings > AI 툴 too): Claude Code's own setting, so a terminal has it too. It applies to chats started or relaunched afterwards.
 function UsageButton({ state, share, align, onSettings, onAccount }: { state: ChatState; share?: string | null; align: 'left' | 'right'; onSettings?(): void; onAccount(account: string): void }) {
   const pop = useRef<HTMLSpanElement>(null), popId = useId(), [open, setOpen] = useState(false), [list, setList] = useState<AgentAccount[] | null>(null), [ttl, setTtl] = useState<CacheTtl>('auto');
   const key = state.apiKey === true, agent = state.agent === 'codex' ? state.agent : 'claude', locked = state.status !== 'idle', spent = state.apiCostUsd ?? 0;

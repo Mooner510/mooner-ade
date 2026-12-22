@@ -1454,8 +1454,7 @@ export const Workspace = memo(forwardRef<WorkspaceHandle, WorkspaceProps>(functi
   async function openChatInBackground(agent: Agent, where: 'tab' | 'split', model?: string, effort?: string, show = false) {
     if (where === 'tab' && refs.paneTabs.current.length >= 16) throw new Error('프로젝트당 최대 16개 탭을 열 수 있습니다.');
     const leaf = chatLeaf(undefined, agent);
-    const pickedEffort = effort ?? (settings.chatDefaultEffort !== 'auto' ? settings.chatDefaultEffort : undefined);
-    await call('chat/open', { id: leaf.id, agent, defaults: { ...(settings.chatDefaultPermission !== 'cli' ? { permissionMode: settings.chatDefaultPermission } : {}), ...(pickedEffort ? { effort: pickedEffort } : {}) }, ...(model ? { model } : {}), ...(effort ? { effort } : {}) });
+    await call('chat/open', { id: leaf.id, agent, ...(agent !== 'claude' && { defaults: { permissionMode: settings.chatDefaultPermission } }), ...(model ? { model } : {}), ...(effort ? { effort } : {}) });
     if (where === 'tab') { await takeOver(undefined, leaf, !show); return; }
     const current = activePane();
     if (!current) { await takeOver(undefined, leaf, !show); return; }

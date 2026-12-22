@@ -20,7 +20,7 @@ export function agentOrder<T extends string>(visible: readonly T[], last?: strin
   const first = visible.find(agent => agent === last);
   return first ? [first, ...visible.filter(agent => agent !== first)] : [...visible];
 }
-// What a new chat of that agent would start on in the project (the server's last-picks.json): the model and Effort, or the agent's own default.
+// What a new chat of that agent would start on in the project (the server's task/picks): the model and Effort, or the agent's own default.
 export type AgentPick = { model: string | null; effort: string | null };
 export const pickDetail = (pick: AgentPick | undefined, model: (value: string) => string, effort: (value: string) => string) =>
   pick?.model ? [model(pick.model), pick.effort && effort(pick.effort)].filter(Boolean).join(' ') : '기본 모델';

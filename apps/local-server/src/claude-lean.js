@@ -17,12 +17,6 @@ export const LEAN_SETTINGS = Object.freeze({ skillOverrides: LEAN_SKILLS });
 
 const readJson = async file => { try { return JSON.parse(await fs.readFile(file, 'utf8')); } catch { return null; } };
 
-// The services linked to the user's claude.ai account (Figma, Google Docs, ...) load into every Claude session: a connection each, and their tool names in the context. The setting
-// "claude.ai 커넥터" (`claudeAiConnectors`) turns them off for ADE's Claude chats; `claude mcp list` on 2.1.341 drops all nine of them with this variable. On adds nothing,
-// so a value the user set in their own environment still counts. Not part of `leanContext`: that is kept per chat from its first start, this one is the user's choice and
-// is read at every start (a running chat takes it at its next start, which changes its tool list once).
-export const claudeAiConnectorsEnv = (agent, on) => agent === 'claude' && on === false ? { ENABLE_CLAUDEAI_MCP_SERVERS: 'false' } : {};
-
 // Windows: Claude Code offers both a Bash (Git Bash) and a PowerShell tool. With Git Bash installed the Bash tool does the same work, so the PowerShell
 // tool is turned off. Left alone when the user chose for themselves (the variable in the environment or in their settings' env), when Claude Code would
 // have no Bash to fall back on, or when their sandbox backend runs PowerShell only (Claude Code refuses to start then).
@@ -42,7 +36,7 @@ export async function leanClaudeEnv({ platform = process.platform, env = process
 // What the user's claude.ai account hands every Claude Code session on its own (the user installed nothing on this PC): the plugins and skills it keeps synced in
 // `<config>/plugins/synced/<account>/<id>/` and `<config>/skills/synced/<account>/<skill>/` (`claude plugin list`: "Synced from claude.ai"; claude.ai/customize/plugins/yours
 // and /customize/skills). A plugin brings its skills and its own MCP servers (`plugin:engineering:slack`, ...): none of that is a "claude.ai connector", so
-// ENABLE_CLAUDEAI_MCP_SERVERS does not touch it. The setting "계정 동기 플러그인·스킬" (`claudeSyncedPlugins`) turns it off for ADE's Claude chats:
+// the "claude.ai 커넥터" setting (disableClaudeAiConnectors, agent-settings.js) does not touch it. The setting "계정 동기 플러그인·스킬" (`claudeSyncedPlugins`) turns it off for ADE's Claude chats:
 // the plugins as `enabledPlugins["<name>@synced"] = false` and the skills as `skillOverrides["<skill>"] = "off"`, in the chat's --settings file. The CLI has no wildcard
 // for either (`*@synced` was tried, 2.1.346), so the names are read from what the account synced; an account's first start, before its sync has landed, still loads them.
 // A skill name hides a skill of the same name of the user's own too: that is the price of the one switch.

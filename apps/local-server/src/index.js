@@ -45,7 +45,6 @@ import { createAcpModelCache } from './acp-model-cache.js';
 import { pickGrokModelList, readGrokInstalledCatalog } from './grok-models.js';
 import { readSessionStats, sessionFiles, withSubagents } from './chat-stats.js';
 import { chatFolder, openChatSession, listChatSessions, listCommands, collectCommandMetadata, seedChat, seedFromTranscript, resolveModels, probeInit, probeAgentModels, readModelCatalog, readClaudeOrgScope, refreshModelCatalog, fetchApiModelCatalog } from './chat.js';
-import { DEFAULT_K, validMinK } from './chat-idle-compact.js';
 import { resolveTerminalCommand, spawnAgent } from './agent-spawn.js';
 import { readClaudeCache, transcriptOf } from './claude-cache.js';
 import { UI_FRAME_CSP, UI_FRAME_HTML } from './ui-frame.js';
@@ -57,9 +56,10 @@ import { createRemoteUi, listFolders, gzipReply, cachedReply, CACHED_ACTIONS } f
 import { createLazyOutput, filledMessage, head, MAX_REPLY } from './lazy-output.js';
 import { terminalAsks, terminalTitle } from './terminal-question.js';
 import { chatLaunchFiles } from './chat-launch-files.js';
+import { createAgentSettings, SAVED_EFFORTS } from './agent-settings.js';
+import { readClaudeDefaults } from './claude-defaults.js';
 import { TASK_AGENTS, createTaskStarter } from './task-dispatch.js';
 import { createTaskQueue, taskCap } from './task-queue.js';
-import { claudeAiConnectorsEnv } from './claude-lean.js';
 import { toolsFor, callTool } from './orchestration/tools.js';
 import { mcpConnection } from './scheduler/mcp-http.js';
 import { readUserMcpServers } from './scheduler/user-mcp.js';
@@ -351,6 +351,10 @@ const apiSpend = createApiSpend({ file: path.join(dataRoot, 'api-key-spend.json'
 await apiSpend.load();
 const accounts = createAccountResolver();
 await loginSync.checkAll();
+// The settings ADE shares with the CLIs live in the CLIs' own files (agent-settings.js); the pages and the chats follow a change made on either side.
+const agentSettings = createAgentSettings({ file: path.join(dataRoot, 'agent-settings.json'), folderOf: agent => cliFolder(agent, { env: accountEnvironment() }).folder, homes: path.join(dataRoot, 'claude-homes'),
+  onChange: agent => { if (accountsFollowed) agentSettingsChanged(agent); } });
+await agentSettings.load();
 // Before anything else reads them: settings, orchestrations and jobs that name the CLI's login name its account.
 await moveAccountRefs(dataRoot, agent => agentKeys.movedId(agent)).catch(error => console.warn(`저장된 계정 이름을 옮기지 못했습니다: ${error.message}`));
 const usage = createUsage({ version: appVersion, account: accounts, accountLogin: (provider, id) => {
@@ -366,7 +370,7 @@ const ledger = createUsageLedger({ root: path.join(dataRoot, 'usage-ledger'), de
 // The window's active project (app-state.json), for what runs with no project of its own (a global Command's terminal, its tool list and `ade` steps).
 // chatConcurrency: 설정 › 채팅 › 동시에 일하는 채팅 수, the cap of the queue of tasks sent with 새 작업 보내기 (task-queue.js), made just below the chats.
 let chatConcurrency = taskCap(undefined), taskQueue = null;
-let activeProjectId = '', terminalShell = '', feedbackAgentTool = true, claudeAiConnectors = true, claudeSyncedPlugins = true, mcpTrust = {}, idleCompactSetting = { enabled: false, minK: DEFAULT_K };
+let activeProjectId = '', terminalShell = '', feedbackAgentTool = true, claudeSyncedPlugins = true, mcpTrust = {};
 // The orchestration mode's app-wide defaults (docs/ORCHESTRATOR.md), as saved in the app settings.
 let orchSettings = orchestrationSettings();
 // How much run history the scheduler keeps (docs/SCHEDULER.md "보관"): the store reads this object on each write, so a change applies at once.
@@ -374,19 +378,13 @@ const schedRetention = { ...RETENTION };
 function applyAppState(state) {
   activeProjectId = typeof state?.activeProjectId === 'string' ? state.activeProjectId : '';
   if (feedbackAgentTool !== (state?.settings?.feedbackAgentTool !== false)) { feedbackAgentTool = !feedbackAgentTool; applyMcpServers(); }
-  claudeAiConnectors = state?.settings?.claudeAiConnectors !== false; // read when a Claude child starts (chatEnv): a running chat takes it at its next start
-  claudeSyncedPlugins = state?.settings?.claudeSyncedPlugins !== false; // read at every start too (chatLaunchFiles `syncedOff`)
+  claudeSyncedPlugins = state?.settings?.claudeSyncedPlugins !== false; // read at every start of a Claude child (chatLaunchFiles `syncedOff`)
   terminalShell = typeof state?.settings?.terminalShell === 'string' ? state.settings.terminalShell : '';
   mcpTrust = state?.settings?.mcpTrust ?? {};
   const keptDays = orchSettings.tasks.keepDays;
   orchSettings = orchestrationSettings(state?.settings?.orchestration);
   // A changed keep time applies to what is already closed now, not at the next hourly look (the startup sweep covers the first read).
   if (orchSettings.tasks.keepDays !== keptDays) void orchLedger.sweep().catch(() => {});
-  const idle = { enabled: state?.settings?.idleCompact === true, minK: validMinK(state?.settings?.idleCompactMinK) ? state.settings.idleCompactMinK : DEFAULT_K };
-  if (idle.enabled !== idleCompactSetting.enabled || idle.minK !== idleCompactSetting.minK) {
-    idleCompactSetting = idle;
-    for (const project of projects.values()) for (const chat of project.chats.values()) chat.resyncIdleCompact?.();
-  }
   wakatime.configure(state?.settings?.wakatime === true, { ai: state?.settings?.wakatimeAiSync === true });
   const cap = taskCap(state?.settings?.chatConcurrency);
   if (cap !== chatConcurrency) { chatConcurrency = cap; taskQueue?.poke(); } // a higher cap starts what waits now
@@ -638,15 +636,24 @@ async function rememberPick(project, chat, pick) {
   const merged = Object.fromEntries(Object.entries({ ...all[chat.agent], ...pick }).filter(([, value]) => value != null));
   await writeJson(file, { ...all, [chat.agent]: merged }).catch(() => {});
 }
+// A model or an effort picked in a chat is the default from then on, in the CLI's own settings: what the CLI's /model and /effort do. A chat with a role keeps its own.
+// "max" is for this chat only, as in the CLI; a new model keeps the effort that is saved for it.
+async function shareModelPick(chat, { model, effort }) {
+  if (chat.role() || !['claude', 'codex'].includes(chat.agent)) return;
+  const patch = { ...(model !== undefined && { model }) };
+  if (effort === null ? model === undefined : effort !== undefined && (chat.agent === 'codex' || SAVED_EFFORTS.includes(effort))) { patch.effort = effort; if (chat.agent === 'claude') patch.effortModel = chat.concreteModel() ?? undefined; }
+  if (Object.keys(patch).length) await agentSettings.set(chat.agent, patch, chat.settingsDir()).catch(error => console.warn(`고른 모델을 CLI 설정에 저장하지 못했습니다: ${error.message}`));
+}
 async function openChat(project, id, { cwd, agent, defaults }) {
   const chat = await openChatSession({ directory: project.directory, id, projectId: project.id, cwd, agent, env: chatEnv(agent), executableArgs: chatArgs(agent), procHost: chatProcHost,
-    accounts: chatAccounts(agent), trusted: () => mcpTrust[agent] ?? [], idleCompact: () => idleCompactSetting, spend: apiSpend,
+    accounts: chatAccounts(agent), trusted: () => [...(mcpTrust[agent] ?? []), ...(agent === 'claude' ? agentSettings.values('claude').trusted : [])], idleCompact: idleCompactSetting, cliValues: agent === 'codex' ? () => agentSettings.values('codex') : null, startMode: () => agentSettings.startMode(), spend: apiSpend,
     // A runner's tag goes into its messages, not its instructions, unless the context rules are off (orchestration/settings.js contextMode, chat-prompt.js busPrompt).
     tagInMessage: () => orchSettings.contextMode !== 'off',
     // What else a running agent keeps from its start (chat.js launchKey): the app it was started by (the built-in plugins' tools come with it) and the
     // orchestration tools of its role. A process an update or a restart left running is replaced before its next turn when these differ.
-    launchStamp: role => `${appVersion}:${role ? createHash('sha256').update(JSON.stringify(toolsFor(role))).digest('hex').slice(0, 16) : ''}`,
-    onModePicked: permissionMode => { const chat = project.chats.get(id); if (chat) void rememberPick(project, chat, { permissionMode }); },
+    // A changed cache lifetime counts too: it is meant to hold from the next answer on.
+    launchStamp: role => `${appVersion}:${role ? createHash('sha256').update(JSON.stringify(toolsFor(role))).digest('hex').slice(0, 16) : ''}${agent === 'claude' && agentSettings.values('claude').cacheTtl !== 'auto' ? `:${agentSettings.values('claude').cacheTtl}` : ''}`,
+    onModePicked: permissionMode => { const chat = project.chats.get(id); if (chat) void rememberPick(project, chat, { permissionMode, modeAt: Date.now() }); },
     // An orchestrator whose session ADE swapped starts the new one from what ADE's records say (orchestration/thin.js).
     primer: (orchId, options) => orchRunners.primer(orchId, options),
     // The model of an orchestrator changed: a quiet, big conversation goes on in a new session instead of being written again for the new model.
@@ -1419,7 +1426,7 @@ const commandMeta = new Map(); // agent + cwd + config -> { at, promise } of the
 // dropped at once: each ask starts the CLI for up to 25 seconds, and the menu and model list ask on every chat that opens.
 const initProbes = new Map(); // cwd + config -> { at, promise, failed }
 function claudeInit(cwd, env, refresh = false) {
-  const configDir = (typeof env === 'function' ? env() : env)?.CLAUDE_CONFIG_DIR ?? '', key = JSON.stringify([cwd, configDir, agentKeys.signature('claude'), claudeAiConnectors]); // the connectors add their prompts to the command list
+  const configDir = (typeof env === 'function' ? env() : env)?.CLAUDE_CONFIG_DIR ?? '', key = JSON.stringify([cwd, configDir, agentKeys.signature('claude'), agentSettings.values('claude').connectors]); // the connectors add their prompts to the command list
   let cached = initProbes.get(key);
   if (!cached || refresh || Date.now() - cached.at > (cached.failed ? 5 * 60_000 : 3_600_000)) {
     cached = { at: Date.now(), promise: probeInit({ env, cwd }), failed: false };
@@ -1443,7 +1450,7 @@ async function startAccount(project, agent) {
 // `auth` is the chat's own login choice (its meta); the chat passes it at every start.
 // `account` is the chat's own account id; without one (model probes, the catalog) the account Settings starts new chats on.
 const launchOf = (agent, account) => agentKeys.launch(agent, account === undefined ? agentKeys.defaultId(agent) : account);
-const chatEnv = agent => account => ({ ...pluginEnv(), ...signatureEnv, ...claudeAiConnectorsEnv(agent, claudeAiConnectors), ...launchOf(agent, account).env });
+const chatEnv = agent => account => ({ ...pluginEnv(), ...signatureEnv, ...launchOf(agent, account).env });
 const chatArgs = agent => account => launchOf(agent, account).args;
 // The running CLIs that use a signed-in Claude account folder (claude-home.js createClaudeHomeHolds). Chats register their process, terminals their pty.
 const claudeHomeHolds = createClaudeHomeHolds(), holdClaudeHome = claudeHomeHolds.hold, claudeHomeBusy = claudeHomeHolds.busy;
@@ -1517,8 +1524,16 @@ function accountsChanged() {
   for (const project of projects.values()) for (const chat of project.chats.values()) chat.refreshAccount?.();
   for (const socket of clients) send(socket, { type: 'agent-accounts/changed' });
 }
+// A setting the CLIs share changed, here or in the CLI: the settings page and every chat show it, and a chat that has not started yet starts with it.
+const idleCompactSetting = () => { const { idleCompact, idleCompactMinK } = agentSettings.values('claude'); return { enabled: idleCompact === true, minK: idleCompactMinK }; };
+function agentSettingsChanged(agent) {
+  if (agent === 'claude') { initProbes.clear(); modelsProbe = null; } else agentModelProbes.clear(); // what they answer includes the default model
+  for (const project of projects.values()) for (const chat of project.chats.values()) if (chat.agent === agent) { chat.resyncDefaults?.(); chat.resyncIdleCompact?.(); }
+  for (const socket of clients) send(socket, { type: 'agent-settings/changed' });
+}
 accountsFollowed = true;
 loginSync.watch();
+agentSettings.watch();
 const accountProfile = token => claudeProfile(token, { userAgent: `MoonerADE/${appVersion}` });
 const accountLogins = createAccountLogins({ terminal: new LocalTerminal({ ptyFactory }), dataRoot, baseEnv: () => pluginEnv(),
   resolve: (file, args, env) => resolveTerminalCommand(file, args, { env: { ...process.env, ...env } }),
@@ -1538,10 +1553,11 @@ function accountUse() {
   for (const project of projects.values()) for (const chat of project.chats.values()) { const id = chat.accountId?.(); if (id && use[chat.agent]) use[chat.agent][id] = (use[chat.agent][id] ?? 0) + 1; }
   return use;
 }
+const setCacheTtl = ttl => agentSettings.set('claude', { cacheTtl: typeof ttl === 'string' ? ttl : '' });
 async function agentAccountAction(action, input = {}) {
   const agent = input.agent;
-  if (action === 'agent-accounts/status') { await agentKeys.unlock(); await loginSync.checkAll(); return { ...agentKeys.status(), use: accountUse() }; }
-  if (action === 'agent-accounts/cache-ttl') { await agentKeys.setCacheTtl(input.cacheTtl); accountsChanged(); return agentKeys.status(); }
+  if (action === 'agent-accounts/status') { await agentKeys.unlock(); await loginSync.checkAll(); return { ...agentKeys.status(), cacheTtl: agentSettings.values('claude').cacheTtl, use: accountUse() }; }
+  if (action === 'agent-accounts/cache-ttl') { await setCacheTtl(input.cacheTtl); return { ...agentKeys.status(), cacheTtl: agentSettings.values('claude').cacheTtl }; }
   if (action === 'agent-accounts/add-key') { const added = await agentKeys.addKey(agent, { key: input.key, label: input.label }); if (input.makeDefault === true) await agentKeys.setDefault(agent, added.id); accountsChanged(); return added; }
   if (action === 'agent-accounts/update') { const updated = await agentKeys.update(agent, input.id, { label: input.label }); accountsChanged(); return updated; }
   if (action === 'agent-accounts/default') { await agentKeys.setDefault(agent, input.id); accountsChanged(); return agentKeys.status(); }
@@ -1963,7 +1979,8 @@ async function route(action, input, project, plugin = null) {
   if (action.startsWith('sched/')) return schedRoute(action, input, plugin);
   // 새 작업 보내기: the window's own requests (no plugin or remote contract has them).
   if (action.startsWith('task/') && plugin !== null) throw fault('NOT_FOUND', '지원하지 않는 작업입니다.', 404);
-  // What the project's next new chat would start on, per agent (last-picks.json), read without opening the project. A folder that is gone is said here,
+  // What the project's next new chat would start on, per agent, read without opening the project: the CLI's own settings for Claude and Codex, the project's
+  // last pick (last-picks.json) for Grok Build. A folder that is gone is said here,
   // before anything is typed. The id comes from the open project or the recent list, never from the caller.
   if (action === 'task/picks') {
     const root = text(input.root, '프로젝트 경로', 4096);
@@ -1971,7 +1988,9 @@ async function route(action, input, project, plugin = null) {
     const id = [...projects.values()].find(item => !item.internal && item.root === root)?.id ?? (await readJson(path.join(dataRoot, 'recent.json'), []).catch(() => [])).find(item => item?.root === root)?.id;
     const all = typeof id === 'string' && /^[\w-]{1,128}$/.test(id) ? await readJson(path.join(dataRoot, id, 'last-picks.json'), {}).catch(() => ({})) : {};
     const clean = value => typeof value === 'string' && value.length <= 200 ? value : null;
-    return { picks: Object.fromEntries(TASK_AGENTS.map(agent => [agent, { model: clean(all?.[agent]?.model), effort: clean(all?.[agent]?.effort) }])) };
+    await agentSettings.refresh('codex').catch(() => {});
+    const own = { claude: await readClaudeDefaults(cliFolder('claude', { env: accountEnvironment() }).folder, root, accountEnvironment()).catch(() => null), codex: agentSettings.values('codex'), grok: all?.grok };
+    return { picks: Object.fromEntries(TASK_AGENTS.map(agent => [agent, { model: clean(own[agent]?.model), effort: clean(own[agent]?.effort) }])) };
   }
   // Started now, or kept as waiting (the cap, older tasks first) or failed (its reason and text stay): { state, id, … }. The windows hear `task/changed`.
   if (action === 'task/send') return taskQueue.submit(input);
@@ -2004,15 +2023,22 @@ async function route(action, input, project, plugin = null) {
   if (action === 'wakatime/status') return wakatime.status();
   if (action === 'wakatime/config') return wakatime.writeConfig(input);
   // The older single-key setting: still answers (plugins, an older page) and still takes the cache lifetime. It never touches a chat.
-  if (action === 'agent-keys/status') return agentKeys.legacyStatus();
+  if (action === 'agent-keys/status') return { ...agentKeys.legacyStatus(), cacheTtl: agentSettings.values('claude').cacheTtl };
   if (action === 'agent-keys/config') {
-    if (input?.cacheTtl !== undefined) await agentKeys.setCacheTtl(input.cacheTtl);
+    if (input?.cacheTtl !== undefined) await setCacheTtl(input.cacheTtl);
     if (typeof input?.key === 'string' && input.key.trim()) { const added = await agentKeys.addKey(input.agent, { key: input.key }); if (input.use !== false) await agentKeys.setDefault(input.agent, added.id); }
     else if (input?.use === false && input.agent) await agentKeys.setDefault(input.agent, agentKeys.loginId(input.agent));
     accountsChanged();
-    return agentKeys.legacyStatus();
+    return { ...agentKeys.legacyStatus(), cacheTtl: agentSettings.values('claude').cacheTtl };
   }
   if (action.startsWith('agent-accounts/')) return agentAccountAction(action, input);
+  // The settings ADE shares with the CLIs (agent-settings.js). They decide what agents may do without asking, so only the window reaches them, never a plugin.
+  if (action.startsWith('agent-settings/')) {
+    if (plugin !== null) throw fault('NOT_FOUND', '지원하지 않는 작업입니다.', 404);
+    if (action === 'agent-settings/status') { await agentSettings.refresh(); return agentSettings.status(); }
+    if (action === 'agent-settings/set') return agentSettings.set(input.agent, input.values);
+    if (action === 'agent-settings/trust') return agentSettings.trust({ server: input.server, ...(input.tool !== undefined && { tool: input.tool }) }, input.on === true);
+  }
   if (action === 'usage/status') {
     if (verifyUsage) return verifyUsage(input.provider);
     // `chatId`: the status bar's focused chat. Its folder is where that chat's headers were stored; `account` alone is one account by id
@@ -2362,7 +2388,8 @@ async function route(action, input, project, plugin = null) {
           const cwd = input.path ? await workspace.resolve(text(input.path, '경로')).catch(async error => (await projectWorktree(project, input.path)) ?? Promise.reject(error)) : workspace.root;
           if (!(await fs.stat(cwd)).isDirectory()) throw fault('INVALID_INPUT', '폴더를 선택하세요.');
           const agent = input.agent === undefined ? 'claude' : input.agent, defaults = input.defaults && typeof input.defaults === 'object' ? input.defaults : {};
-          // What was last picked in this project (mode, model, effort) wins over Settings' defaults; openChatSession only applies it to a new chat, and only what the agent supports.
+          // What was last picked in this project (the mode, the sandbox; Grok Build's model) wins over the default; openChatSession only applies it to a new chat, and only what the agent supports.
+          // Claude's and Codex's model and effort are not kept per project: a pick is saved in the CLI's own settings (chat/set), where a new chat of either finds it.
           const last = (await readJson(path.join(project.directory, 'last-picks.json'), {}).catch(() => ({})))[agent];
           // A new chat starts on the account named here (the new-chat menu, or a plugin per job), else on the one Settings > AI 툴 names for new chats.
           // It is copied into the chat, which keeps it from then on whatever the setting becomes. `auth` ('login' | 'key') is the older way to name one.
@@ -2376,11 +2403,14 @@ async function route(action, input, project, plugin = null) {
           if (input.effort !== undefined && (agent === 'grok' || !EFFORTS.includes(input.effort))) throw fault('INVALID_INPUT', '잘못된 Effort입니다.');
           const asked = { ...(input.model !== undefined && { model: input.model }), ...(input.effort !== undefined && { effort: input.effort }) };
           // Only the project's own last pick may start a chat in bypassPermissions: a mode the caller sent as a default cannot.
-          const picked = last && typeof last === 'object' ? last : {}, { permissionMode: sent, ...rest } = defaults;
+          const { modeAt, ...kept } = last && typeof last === 'object' ? last : {}, { permissionMode: sent, ...rest } = defaults, picked = { ...kept };
+          if (agent !== 'grok') { delete picked.model; delete picked.effort; }
+          if (agent === 'claude') { await agentSettings.refresh('claude'); if (!agentSettings.pickStands(modeAt)) delete picked.permissionMode; } // what the CLI saved a moment ago counts already
+          const start = agent === 'claude' && sent === undefined ? { permissionMode: agentSettings.startMode(), modeFollows: picked.permissionMode === undefined } : {};
           // The project's "always start in a worktree" (worktree-setup.js), for every new chat opened here, a plugin's or a remote device's too, unless the
           // caller named `defaults.worktree` itself. A folder that is not a git repository just starts there.
           if (rest.worktree === undefined && await worktreeDefault(project.directory) === 'always' && await isRepository(cwd)) rest.worktree = true;
-          chat = await openChat(project, id, { cwd, agent, defaults: { ...rest, ...(sent !== 'bypassPermissions' && { permissionMode: sent }), ...picked, ...(picked.permissionMode === 'bypassPermissions' && { allowBypass: true }), ...asked, auth, account } });
+          chat = await openChat(project, id, { cwd, agent, defaults: { ...start, ...rest, ...(sent !== undefined && sent !== 'bypassPermissions' && { permissionMode: sent }), ...picked, ...(picked.permissionMode === 'bypassPermissions' && { allowBypass: true }), ...asked, auth, account } });
           // A plugin asks for the chat to be shown: windows with this project open add it as a tab (`background`: without moving to it).
           if (input.show === true) broadcast(project, { type: 'plugin/chat', id, agent, cwd, ...(input.background === true && { background: true }) });
         } finally { project.openingChats--; }
@@ -2548,12 +2578,14 @@ async function route(action, input, project, plugin = null) {
       // like the chat itself does). The mode (bypassPermissions too), the sandbox and its network switch, and Run Everything (Grok Build's bypass) are
       // remembered as the user last set them. A model the CLI rejects is forgotten on the next start.
       const pick = {}, ok = value => typeof value === 'string' && value.length <= 200;
-      if (ok(input.permissionMode)) pick.permissionMode = input.permissionMode;
+      if (ok(input.permissionMode)) { pick.permissionMode = input.permissionMode; pick.modeAt = Date.now(); }
       if (input.sandbox !== undefined) pick.sandbox = ok(input.sandbox) ? input.sandbox : null;
       if (input.network !== undefined) pick.network = input.network === true ? true : null;
       if (input.runEverything !== undefined) pick.runEverything = input.runEverything === true ? true : null;
-      if (input.model !== undefined) { pick.model = ok(input.model) ? input.model : null; pick.effort = ok(input.effort) ? input.effort : null; }
-      else if (input.effort !== undefined) pick.effort = ok(input.effort) ? input.effort : null;
+      if (chat.agent === 'grok') {
+        if (input.model !== undefined) { pick.model = ok(input.model) ? input.model : null; pick.effort = ok(input.effort) ? input.effort : null; }
+        else if (input.effort !== undefined) pick.effort = ok(input.effort) ? input.effort : null;
+      } else if (plugin === null || plugin === 'mooner-remote') await shareModelPick(chat, input); // the user's own pick, not a plugin's
       await rememberPick(project, chat, pick);
       return {};
     }
@@ -3255,7 +3287,10 @@ function pluginWorkspace(message) {
 // Keeps a plugin session that stopped reading from piling up output in this process.
 const pluginBufferTimer = setInterval(() => { for (const client of [...pluginSessions.values()]) if (client.bufferedAmount > PLUGIN_BUFFER) client.close(); }, 1000);
 pluginBufferTimer.unref();
-applyAppState(await readJson(path.join(dataRoot, 'app-state.json'), null));
+const startState = await readJson(path.join(dataRoot, 'app-state.json'), null);
+applyAppState(startState);
+await agentSettings.adopt(startState?.settings ?? {}, { cacheTtl: agentKeys.oldCacheTtl() }).catch(error => console.warn(`예전 설정을 CLI 설정으로 옮기지 못했습니다: ${error.message}`));
+void agentSettings.adoptEffort(() => claudeInit(os.homedir(), () => claudeEnvOf(undefined)).then(init => init?.model)).catch(() => {});
 // Runners that were live when the last server stopped are opened again, so what their agents do goes on being stored and told to their orchestrators.
 // Once, when Orchestrator V1 is first known to be on (setOrchOn): at once without an app, else when the plugin config says so.
 function startOrchestration() {

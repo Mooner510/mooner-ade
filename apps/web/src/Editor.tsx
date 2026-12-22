@@ -27,11 +27,8 @@ export type Settings = {
   // cacheColdWarn asks before a message goes to a Claude whose prompt cache already expired; cacheSendWarn also asks while it has cacheSendWarnMinutes or less left.
   cacheTimer: boolean; cacheWarn: number; cacheColdWarn: boolean; cacheSendWarn: boolean; cacheSendWarnMinutes: number; followUpQueue: boolean; interactiveUi: boolean;
   // worktreeGuide: a new Claude chat is told to move into a git worktree by itself when other chats work in the repository (off: it stays where the user started it).
-  // claudeAiConnectors: the services linked to the user's claude.ai account (Figma, Google Docs, ...) load into every Claude chat; off starts the chats without them (ENABLE_CLAUDEAI_MCP_SERVERS=false).
   // claudeSyncedPlugins: the plugins and skills the claude.ai account keeps synced (engineering@synced, anthropic-skills, ...) load into every Claude chat; off starts the chats without them (claude-lean.js syncedOffSettings).
-  worktreeGuide: boolean; artifactAlways: boolean; claudeAiConnectors: boolean; claudeSyncedPlugins: boolean; usageRefresh: number;
-  // idleCompact: ADE compacts a chat on the 1h cache before it goes cold, once its context is idleCompactMinK thousand tokens or more (a chat can override it with /idlecompact).
-  idleCompact: boolean; idleCompactMinK: number;
+  worktreeGuide: boolean; artifactAlways: boolean; claudeSyncedPlugins: boolean; usageRefresh: number;
   // chatConcurrency: tasks sent with 새 작업 보내기 wait while this many chats work across ADE (0 = no cap; server task-queue.js).
   chatConcurrency: number;
   // Chat composer shortcut overrides (id -> combo, see chat-model chatKeyDefs); a missing id uses its default.
@@ -59,14 +56,15 @@ export type Settings = {
   onboarded: boolean; tourVersion: number;
   // Chat tab status line (Claude Code's own statusLine, drawn by ADE): which items, their order and side, and a separator.
   chatStatusItems: string[]; chatStatusLeft: string[]; chatStatusRight: string[]; chatStatusSeparator: string;
-  // Chat tab behaviour and looks. chatDefaultPermission/chatDefaultEffort apply to a chat when it is first created ('cli' permission and 'auto' effort = the CLI's own settings, like a plain `claude`).
+  // Chat tab behaviour and looks. chatDefaultPermission is the mode a new Codex or Grok Build chat starts in. What Claude Code and Codex have a setting for themselves (model, effort, Claude's mode, cache, connectors)
+  // is not kept here: Settings reads and writes the CLI's own file (AgentDefaults.tsx).
   chatSendKey: 'enter' | 'mod-enter'; chatToolsOpen: boolean; chatToolDisplay: 'summary' | 'detail'; chatThinkingOpen: 'live' | 'always' | 'never'; chatAutoScroll: boolean; chatSmoothStream: boolean;
   chatFileChipLabel: 'path' | 'name';
   // Pasting text last copied in ADE's editor or file tree into a chat inserts a file reference instead (설정 › 채팅 › 입력).
   chatPasteRefs: boolean;
   // A slash command typed with the Korean layout on (`/칟`) is read as the keys (`/cle`) and completed by Tab (설정 › 채팅 › 입력).
   chatKoreanSlash: boolean;
-  chatFontSize: number; chatWidth: 'narrow' | 'default' | 'wide' | 'full'; chatComposerMax: number; chatModelPins: Partial<Record<ChatAgent, string[]>>; chatModesOff: Partial<Record<ChatAgent, string[]>>; chatDefaultPermission: 'cli' | 'default' | 'acceptEdits' | 'plan' | 'auto'; chatPermissionAutoSet: boolean; chatDefaultEffort: 'auto' | 'low' | 'medium' | 'high' | 'xhigh' | 'max';
+  chatFontSize: number; chatWidth: 'narrow' | 'default' | 'wide' | 'full'; chatComposerMax: number; chatModelPins: Partial<Record<ChatAgent, string[]>>; chatModesOff: Partial<Record<ChatAgent, string[]>>; chatDefaultPermission: 'default' | 'acceptEdits' | 'plan' | 'auto'; chatPermissionAutoSet: boolean;
   // Width of the subagent / background-job drawer. It floats over the thread; dragging its left edge changes this and does not resize the thread.
   agentDrawerWidth: number;
   // App-wide look: uiZoom in percent, diffFont '' = same as the terminal font, sidebarCompact = the icon-only rail.
@@ -133,7 +131,9 @@ export function migrateSettings(saved: Partial<Settings>): Settings {
   if (typeof next.theme !== 'string' || !isThemeId(next.theme)) next.theme = 'dark';
   if (saved.onboarded === undefined) next.onboarded = true;
   // New chats start in auto mode now. A saved 'cli' from before that is the old default, not a choice (the marker is set once this ran), so it moves to 'auto' one time.
-  if (saved.chatPermissionAutoSet !== true) { next.chatPermissionAutoSet = true; if (saved.chatDefaultPermission === undefined || saved.chatDefaultPermission === 'cli') next.chatDefaultPermission = 'auto'; }
+  if (saved.chatPermissionAutoSet !== true) { next.chatPermissionAutoSet = true; if (saved.chatDefaultPermission === undefined || (saved.chatDefaultPermission as string) === 'cli') next.chatDefaultPermission = 'auto'; }
+  // 'cli' (the CLI's own setting) is gone as a choice: for Codex and Grok Build it meant asking every time.
+  if ((next.chatDefaultPermission as string) === 'cli') next.chatDefaultPermission = 'default';
   // The cache warning before sending stopped every other message, so it is off by default now. A saved `true` from before is the old default, not a
   // choice (the marker is set once this ran): it moves to off one time; turning it on again in Settings sticks.
   if (saved.quietDefaultsSet !== true) { next.quietDefaultsSet = true; next.cacheSendWarn = false; }
@@ -199,7 +199,7 @@ export const defaultSettings: Settings = {
   theme: 'dark', chatDarker: false, fontSize: 13, terminalFontSize: 13, wordWrap: true, dimInactivePanes: true,
   terminalFont: '', lineHeight: 1.2, scrollback: 10000, cursorStyle: 'bar', cursorBlink: true, copyOnSelect: false,
   sidebarWidth: 252, statusItems: [...statusItemIds], statusLeft: defaultLeft, statusRight: defaultRight, usageColors: true, usageStyle: 'bar', usageShown: { claude: [...defaultUsageMeters.claude], codex: [...defaultUsageMeters.codex], grok: [...defaultUsageMeters.grok] }, notifyDone: true, notifyApproval: true, notifySound: true, soundDone: 'marimba', soundAttention: 'alert', soundVolume: 60, soundVolumeExtended: false, diffRefresh: 30, wakatime: false, wakatimeAiSync: false, terminalShell: '', claudeSession: true,
-  agentsOff: [], agentsMuted: [], claudeArgs: '', codexArgs: '', grokArgs: '', notifyLooking: false, cacheTimer: true, cacheWarn: 20, cacheColdWarn: true, cacheSendWarn: false, cacheSendWarnMinutes: 10, followUpQueue: true, interactiveUi: true, worktreeGuide: false, artifactAlways: false, claudeAiConnectors: true, claudeSyncedPlugins: true, usageRefresh: 120, idleCompact: false, idleCompactMinK: 200, chatConcurrency: 4, chatKeys: {}, appKeys: {}, termKeys: {}, keymap: 'ade', defaultMode: 'chat', chatTipPending: true, tips: true, hintsSeen: [],
+  agentsOff: [], agentsMuted: [], claudeArgs: '', codexArgs: '', grokArgs: '', notifyLooking: false, cacheTimer: true, cacheWarn: 20, cacheColdWarn: true, cacheSendWarn: false, cacheSendWarnMinutes: 10, followUpQueue: true, interactiveUi: true, worktreeGuide: false, artifactAlways: false, claudeSyncedPlugins: true, usageRefresh: 120, chatConcurrency: 4, chatKeys: {}, appKeys: {}, termKeys: {}, keymap: 'ade', defaultMode: 'chat', chatTipPending: true, tips: true, hintsSeen: [],
   tmuxGuide: 'auto', tmuxPrefix: 'b',
   appMode: 'ade', orchestrationLayout: 'board', orchestrationChatWidth: CHAT_WIDTH.fallback, orchestration: defaultOrchestration,
   attentionBadge: true, hapticFeedback: true,
@@ -211,7 +211,7 @@ export const defaultSettings: Settings = {
   chatSendKey: 'enter', chatToolsOpen: false, chatToolDisplay: 'summary', chatThinkingOpen: 'live', chatAutoScroll: true, chatSmoothStream: true,
   chatFileChipLabel: 'path',
   chatPasteRefs: true, chatKoreanSlash: true,
-  chatFontSize: 13, chatWidth: 'default', chatComposerMax: 220, chatModelPins: {}, chatModesOff: {}, claudeSimpleModes: true, codexSimpleModes: true, chatDefaultPermission: 'auto', chatPermissionAutoSet: true, chatDefaultEffort: 'auto', agentDrawerWidth: 420,
+  chatFontSize: 13, chatWidth: 'default', chatComposerMax: 220, chatModelPins: {}, chatModesOff: {}, claudeSimpleModes: true, codexSimpleModes: true, chatDefaultPermission: 'auto', chatPermissionAutoSet: true, agentDrawerWidth: 420,
   uiZoom: 100, diffFont: '', sidebarCompact: false, animateInBackground: false,
   terminalBell: 'off', diffComputeMs: 2000, schedKeepRuns: 200, schedKeepOutputKB: 1024, schedQuiet: { on: false, from: '22:00', to: '08:00' }, confirmCloseChat: true, confirmCloseProject: true, treeGitColors: true,
   feedbackAgentTool: true, feedbackAiContext: true, feedbackAiModel: 'claude-haiku-5-5', feedbackAiEffort: 'low',

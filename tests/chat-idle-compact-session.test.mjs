@@ -63,16 +63,16 @@ test('a new request moves the timer to the new window: one compact, after the la
 
 test('the per-chat choice overrides the global setting, is kept, and follows a change of the global one', async t => {
   const chat = await open(t, { global: { enabled: false, minK: 200 } }), { events, setting } = chat;
-  assert.deepEqual(chat.session.state().idleCompact, { chat: null, on: false });
+  assert.deepEqual(chat.session.state().idleCompact, { chat: null, on: false, minK: 200 });
   await chat.session.send('hello'); await until(() => chat.session.state().cache && chat.session.state().status === 'idle');
   assert.equal(armed(chat), undefined, 'off by default');
-  assert.deepEqual(await chat.session.setIdleCompact(true), { chat: true, on: true });
+  assert.deepEqual(await chat.session.setIdleCompact(true), { chat: true, on: true, minK: 200 });
   assert.ok(armed(chat), 'turning it on arms the window at hand');
-  assert.deepEqual(await chat.session.setIdleCompact(null), { chat: null, on: false });
+  assert.deepEqual(await chat.session.setIdleCompact(null), { chat: null, on: false, minK: 200 });
   assert.equal(armed(chat), undefined);
   setting.enabled = true; chat.session.resyncIdleCompact();
   await until(() => armed(chat));
-  assert.deepEqual(await chat.session.setIdleCompact(false), { chat: false, on: false }, 'off for this chat beats a global on');
+  assert.deepEqual(await chat.session.setIdleCompact(false), { chat: false, on: false, minK: 200 }, 'off for this chat beats a global on');
   assert.equal(armed(chat), undefined);
   assert.equal((await chat.reopen()).state().idleCompact.chat, false, 'stored in the chat');
   await assert.rejects(chat.session.setIdleCompact('yes'), error => error.code === 'INVALID_INPUT');
