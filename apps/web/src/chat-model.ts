@@ -745,8 +745,8 @@ export const cvpActive = (catalog: CatalogModel[]) => catalog.some(model => mode
 const cvpCovered = (family: string, version: number[]) => family === 'mythos' || ((family === 'opus' || family === 'sonnet') && versionAtLeast(version, [5, 5]));
 // Mythos sits above Fable, Fable above the rest.
 const topRank = (family: string) => family === 'mythos' ? 0 : family === 'fable' ? 1 : 2;
-// One row per model, plus a "(1M)" row right behind Opus/Sonnet only when `[1m]` is still required (so Opus sits with Opus). Mythos and then Fable always come
-// first; the rest are newest version first (5.5 before 5.4), then the family, then the plain row before its 1M row. A row's value is what `--model` gets: always the
+// One row per model, plus a "(1M)" row right behind Opus/Sonnet only when `[1m]` is still required (so Opus sits with Opus). Rows are grouped by family (Mythos, Fable, Opus,
+// Sonnet, Haiku), newest version first inside a family (5.6 before 5.5), then the plain row before its 1M row; providers without a family keep newest version first. A row's value is what `--model` gets: always the
 // full id. Not the alias even when it points at this model: the aliases come from the catalog file, and a CLI started before its own update resolves `opus` to the
 // older model (Opus 5.5 under 2.1.353 while the catalog already said 5.6), so the pick quietly fell back.
 export function modelRows(catalog: CatalogModel[], _aliases: Record<string, string> = {}): ModelRow[] {
@@ -757,7 +757,7 @@ export function modelRows(catalog: CatalogModel[], _aliases: Record<string, stri
     const base: ModelRow = { value, label, family: model.family, id: model.id, oneM: false, main: model.main, version, cvp: cvp && cvpCovered(model.family, version) };
     return needsExplicit1mRow(model.family, version) ? [base, { ...base, value: `${value}[1m]`, label: `${label} (1M)`, oneM: true }] : [base];
   });
-  return rows.sort((a, b) => topRank(a.family) - topRank(b.family) || compareVersion(a.version, b.version) || familyRank(a.family) - familyRank(b.family) || codexFamilyRank(a) - codexFamilyRank(b) || a.family.localeCompare(b.family) || Number(a.oneM) - Number(b.oneM));
+  return rows.sort((a, b) => topRank(a.family) - topRank(b.family) || familyRank(a.family) - familyRank(b.family) || a.family.localeCompare(b.family) || compareVersion(a.version, b.version) || codexFamilyRank(a) - codexFamilyRank(b) || Number(a.oneM) - Number(b.oneM));
 }
 // Until the CLI answers (or when it has no list), the three aliases and Fable stand in for the Claude models.
 export const baseCatalog = (aliases: Record<string, string> = {}): CatalogModel[] => [
@@ -772,9 +772,15 @@ const pickTopPerGroup = (rows: ModelRow[], group: (row: ModelRow) => string, kee
   }
   return [...fixed, ...[...groups.values()].map(group => group.sort(rowNewestFirst)[0])];
 };
+// The CLI lists the previous release of a family as `main` too (Opus 5.5 beside 5.6), so only the newest version of each family stays pinned; older ones are the user's choice.
+const newestPerFamily = (rows: ModelRow[]) => {
+  const best = new Map<string, number[]>();
+  for (const row of rows) { const top = best.get(row.family); if (!top || compareVersion(row.version, top) < 0) best.set(row.family, row.version); }
+  return rows.filter(row => compareVersion(row.version, best.get(row.family)!) === 0);
+};
 // Quick menu: Claude keeps CLI `main` rows; Codex one top model per family; Grok Build one top per provider plus every xAI model.
 export function modelQuickDefaults(rows: ModelRow[], agent: ChatAgent): ModelRow[] {
-  if (agent === 'claude') return rows.filter(row => row.main);
+  if (agent === 'claude') return newestPerFamily(rows.filter(row => row.main));
   if (agent === 'codex') return pickTopPerGroup(rows, codexFamily);
   return pickTopPerGroup(rows, row => modelProvider(row.id)?.id ?? 'other', row => modelProvider(row.id)?.id === 'xai');
 }

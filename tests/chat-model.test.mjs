@@ -371,6 +371,16 @@ test('a steering message waits, then becomes an ordinary user message or disappe
   assert.equal(reduce(view, { kind: 'steer', phase: 'cancelled', uuid: 'u1' }).steers.length, 0);
 });
 
+test('quick model menu: Claude pins only the newest of each family even when the CLI lists older ones as main', () => {
+  const entry = (id, name, family, main) => ({ id, name, family, window: 1_000_000, main });
+  const rows = modelRows([
+    entry('claude-opus-5-6', 'Opus 5.6', 'opus', true), entry('claude-opus-5-5', 'Opus 5.5', 'opus', true), entry('claude-fable-5-2', 'Fable 5.2', 'fable', true),
+    entry('claude-sonnet-5-6', 'Sonnet 5.6', 'sonnet', true), entry('claude-sonnet-5-5', 'Sonnet 5.5', 'sonnet', true), entry('claude-haiku-5-5', 'Haiku 5.5', 'haiku', true),
+    entry('claude-fable-5-1', 'Fable 5.1', 'fable', false)], {});
+  assert.deepEqual(modelQuickDefaults(rows, 'claude').map(row => row.id).sort(), ['claude-fable-5-2', 'claude-haiku-5-5', 'claude-opus-5-6', 'claude-sonnet-5-6']);
+  assert.deepEqual(modelQuickRows(rows, 'claude', ['claude-sonnet-5-5']).map(row => row.id), ['claude-opus-5-6', 'claude-sonnet-5-6', 'claude-fable-5-2', 'claude-sonnet-5-5', 'claude-haiku-5-5'].sort((a, b) => rows.findIndex(r => r.id === a) - rows.findIndex(r => r.id === b)));
+});
+
 test('quick model menu: one top model per provider, all Cursor provider models, and pins', () => {
   const codex = ['gpt-6.2-sol', 'gpt-5.4-sol', 'gpt-6.2-astra', 'gpt-5.4-astra'].map(id => ({ id, name: id.replace(/-/g, ' '), family: '', window: 0, main: true }));
   const codexRows = modelRows(codex, {});
@@ -388,7 +398,7 @@ test('quick model menu: one top model per provider, all Cursor provider models, 
   assert.deepEqual(modelQuickRows(cursorRows, 'cursor', ['claude-opus-4-6']).map(row => row.id).sort(), [...cursorDefault, 'claude-opus-4-6'].sort());
 });
 
-test('model rows: Fable first, then newest version first; (1M) only for Opus 4.6 / Sonnet before 5', () => {
+test('model rows: Fable first, then grouped by family, newest version first inside it; (1M) only for Opus 4.6 / Sonnet before 5', () => {
   const catalog = [
     { id: 'claude-haiku-4-5-20251001', name: 'Haiku 4.5', family: 'haiku', window: 200000, main: false },
     { id: 'claude-opus-4-8', name: 'Opus 4.8', family: 'opus', window: 1000000, main: false },
@@ -401,9 +411,9 @@ test('model rows: Fable first, then newest version first; (1M) only for Opus 4.6
   ];
   const rows = modelRows(catalog, { opus: 'claude-opus-5-5', sonnet: 'claude-sonnet-5-5', haiku: 'claude-haiku-5-5' });
   assert.deepEqual(rows.map(row => row.label), [
-    'Fable 5.2', 'Opus 5.5', 'Sonnet 5.5', 'Haiku 5.5', 'Opus 4.8', 'Opus 4.6', 'Opus 4.6 (1M)', 'Sonnet 4.6', 'Sonnet 4.6 (1M)', 'Haiku 4.5',
+    'Fable 5.2', 'Opus 5.5', 'Opus 4.8', 'Opus 4.6', 'Opus 4.6 (1M)', 'Sonnet 5.5', 'Sonnet 4.6', 'Sonnet 4.6 (1M)', 'Haiku 5.5', 'Haiku 4.5',
   ]);
-  assert.deepEqual(rows.slice(0, 4).map(row => row.value), ['claude-fable-5-2', 'claude-opus-5-5', 'claude-sonnet-5-5', 'claude-haiku-5-5']);
+  assert.deepEqual(rows.filter(row => row.main).map(row => row.value), ['claude-fable-5-2', 'claude-opus-5-5', 'claude-sonnet-5-5', 'claude-haiku-5-5']);
   assert.equal(rows.find(row => row.label === 'Opus 4.6 (1M)').value, 'claude-opus-4-6[1m]');
   assert.equal(rows.find(row => row.label === 'Sonnet 4.6 (1M)').value, 'claude-sonnet-4-6[1m]');
   assert.equal(modelValue('claude-opus-5-5', { opus: 'claude-opus-5-5' }), 'claude-opus-5-5');
