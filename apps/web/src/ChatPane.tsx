@@ -3,6 +3,7 @@ import { createContext, memo, useCallback, useContext, useDeferredValue, useEffe
 import { api, basename, isRetiredAgent, type Leaf } from './api';
 import { SuggestCard } from './orchestration/SuggestCard';
 import { DiffView, usageHue, type DiffLayoutChoice, type McpTrust, type Settings } from './Editor';
+import { agentSettingsHere } from './AgentDefaults';
 import { addTrust } from './mcp-trust';
 import { listRoom, placeDonePop } from './popover-place';
 import { chatDarkVars, themeById } from './themes';
@@ -150,7 +151,7 @@ const nextMode = (mode: string, modes: string[]) => { const next = ({ default: '
 const MORE_MODELS = '__more__';
 // The quick menu: one top model per provider (all Cursor-provider models stay), user-pinned models, the current one if missing, then "more models".
 function modelOptions(model: string | null, catalog = baseCatalog(), aliases: Record<string, string> = {}, agent: ChatAgent = 'claude', pins: string[] = []) {
-  const all = modelRows(catalog, aliases), quick = modelQuickRows(all, agent, pins), current = modelValue(model, aliases), known = all.find(row => row.value === current);
+  const all = modelRows(catalog, aliases), quick = modelQuickRows(all, agent, pins.map(pin => modelValue(pin, aliases))), current = modelValue(model, aliases), known = all.find(row => row.value === current);
   return [...quick.map(row => ({ value: row.value, label: row.label, ...modelAppearance(`${row.family} ${row.id} ${row.label}`, agent), ...(row.cvp && { tag: 'CVP' }) })),
     ...(current && !quick.some(row => row.value === current) ? [{ value: current, label: known?.label ?? shortModel(model), ...modelAppearance(`${known?.family ?? ''} ${model}`, agent) }] : []),
     { value: MORE_MODELS, label: '더 많은 모델…', icon: 'apps', divider: true }];
@@ -213,10 +214,11 @@ function ModelsModal({ current, agent, fallback, aliases, settings, onSettingsCh
   useEffect(() => { void cachedCall('chat/model-catalog', { projectId, agent, ...(agent === 'codex' ? { refresh: true } : {}), ...(id ? { id } : {}) }, { agent, ...(id ? { id } : {}) }).then((result: any) => setCatalog(previous => result?.catalog === undefined ? [] : previous === result.catalog ? previous : result.catalog), () => setCatalog(previous => previous ?? [])); }, [projectId, agent, id]);
   const rows = useMemo(() => modelRows(catalog?.length ? catalog : fallback, aliases), [catalog, fallback, aliases]);
   const defaultQuick = useMemo(() => new Set(modelQuickDefaults(rows, agent).map(row => row.value)), [rows, agent]);
+  // A pin saved before rows carried full ids is an alias (`opus`): it is read, and rewritten on the next toggle, as the id it resolves to.
   const pins = settings.chatModelPins[agent] ?? [];
-  const pinned = useMemo(() => new Set(pins), [pins]);
+  const pinned = useMemo(() => new Set(pins.map(pin => modelValue(pin, aliases))), [pins, aliases]);
   const togglePin = (value: string, on: boolean) => {
-    const list = settings.chatModelPins[agent] ?? [];
+    const list = (settings.chatModelPins[agent] ?? []).map(pin => modelValue(pin, aliases));
     const next = on ? [...list, value] : list.filter(item => item !== value);
     onSettingsChange({ ...settings, chatModelPins: { ...settings.chatModelPins, [agent]: [...new Set(next)] } });
   };
@@ -1457,7 +1459,7 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
       opening = true;
       const fresh = !viewRef.current.ready;
       // Saving data, a fresh pane gets the newest turns only (`outline`); the older ones come with `chat/history` as the reader scrolls up.
-      return ctxRef.current.call('chat/open', { id, agent, ...(leaf.cwd ? { path: leaf.cwd } : {}), defaults: { ...(ctxRef.current.settings.chatDefaultPermission !== 'cli' ? { permissionMode: ctxRef.current.settings.chatDefaultPermission } : {}), ...(ctxRef.current.settings.chatDefaultEffort !== 'auto' ? { effort: ctxRef.current.settings.chatDefaultEffort } : {}) }, since: fresh ? 0 : viewRef.current.seq, ...(isRemote && { slim: true }), ...(dataSaver && fresh && { outline: true }) }).then(replay => {
+      return ctxRef.current.call('chat/open', { id, agent, ...(leaf.cwd ? { path: leaf.cwd } : {}), ...(agent !== 'claude' && { defaults: { permissionMode: ctxRef.current.settings.chatDefaultPermission } }), since: fresh ? 0 : viewRef.current.seq, ...(isRemote && { slim: true }), ...(dataSaver && fresh && { outline: true }) }).then(replay => {
       if (!alive) return; setProviderSwap(false); setOpenError(''); if (typeof replay.user === 'string') setUser(replay.user);
       attached.watching = true;
       if (dataSaver && !visibleRef.current) { attached.watching = false; void ctxRef.current.call('chat/unwatch', { id }).catch(() => {}); }
@@ -2089,9 +2091,9 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
       case 'idlecompact': {
         if (agent !== 'claude') { note('캐시 만료 전 압축은 Claude 채팅에서만 쓸 수 있습니다.'); return true; }
         const value = ({ on: true, off: false, auto: null } as Record<string, boolean | null>)[argument.trim().toLowerCase()];
-        if (argument && value === undefined) { note('on, off 또는 auto(앱 설정을 따름)로 입력하세요.'); return true; }
+        if (argument && value === undefined) { note('on, off 또는 auto(설정의 값)로 입력하세요.'); return true; }
         const result = argument ? await ctx.call<IdleCompactInfo>('chat/idlecompact', { id, value }) : state.idleCompact;
-        note(idleCompactNote(result, ctx.settings.idleCompactMinK));
+        note(idleCompactNote(result));
         return true;
       }
       case 'rename': {
@@ -2175,7 +2177,7 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
       // Right when a cold cache costs something, the question also offers what avoids it next time (only while that is off for this chat).
       const offer = idleCompactOffer({ agent, tips: ctx.settings.tips && !isRemote && embed !== 'issue', idleCompactOn: view.state.idleCompact?.on });
       const choice = await ctx.pick(cacheSendWarningText(warning), [{ id: 'no', label: '취소' }, { id: 'yes', label: '그래도 보내기', icon: 'send' }, ...(offer ? [{ id: 'idle', label: '보내고, 다음부터 자동 압축', icon: 'compress' as const, detail: '/idlecompact on: 캐시가 식기 전에 이 채팅을 압축해 둡니다' }] : [])]);
-      if (choice === 'idle') void ctx.call<IdleCompactInfo>('chat/idlecompact', { id, value: true }).then(result => note(idleCompactNote(result, ctx.settings.idleCompactMinK)), ctx.fail);
+      if (choice === 'idle') void ctx.call<IdleCompactInfo>('chat/idlecompact', { id, value: true }).then(result => note(idleCompactNote(result)), ctx.fail);
       else if (choice !== 'yes') return false;
     }
     // The login was switched (silently) after the chat's last turn: the first message on the other one asks, like a model change does.
@@ -2578,7 +2580,7 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
       {away && <button type="button" className="chat-jump" aria-label="맨 아래로 이동" title={`맨 아래로 (${keyName('threadBottom')})`} onClick={() => { jumpToEnd(); setPicked('keyturn'); }}><Icon name="arrowDown" size={16} /></button>}
       {dockTop}
       {showTracker && <AgentTracker list={tracked} colors={agentColors} opened={openedAgent?.id ?? null} waiting={waitingAgents} onOpen={key => setAgentOpen(current => current === key ? null : key)} onHide={() => setTrackerHidden(lastTurnKey)} />}
-      {view.approvals.map((approval, index) => <ApprovalCard key={approval.requestId} handoff={state.planHandoff ? handoffLabel(state.planHandoff) : undefined} keys={index === 0 && focused ? cardBinding : undefined} order={view.approvals.length > 1 ? `${index + 1}/${view.approvals.length}` : undefined} approval={approval} modes={modes} settings={ctx.settings} claude={agent === 'claude'} autoMode={modes.includes('auto') && state.permissionMode !== 'auto' ? agent === 'claude' ? 'now' : agent === 'codex' ? 'nextTurn' : undefined : undefined} trust={agent === 'codex' ? undefined : entry => ctx.onSettingsChange({ ...ctx.settings, mcpTrust: { ...ctx.settings.mcpTrust, [agent]: addTrust(ctx.settings.mcpTrust[agent] ?? [], entry) } })} asker={agentsValue.agents.get(askingAgents.get(approval.requestId) ?? '')} askerColor={agentColors.get(askingAgents.get(approval.requestId) ?? '')} onAnswer={(allow, always, answers, extra) => answer(approval, allow, always, answers, extra)} onInterrupt={() => interrupt()} />)}
+      {view.approvals.map((approval, index) => <ApprovalCard key={approval.requestId} handoff={state.planHandoff ? handoffLabel(state.planHandoff) : undefined} keys={index === 0 && focused ? cardBinding : undefined} order={view.approvals.length > 1 ? `${index + 1}/${view.approvals.length}` : undefined} approval={approval} modes={modes} settings={ctx.settings} claude={agent === 'claude'} autoMode={modes.includes('auto') && state.permissionMode !== 'auto' ? agent === 'claude' ? 'now' : agent === 'codex' ? 'nextTurn' : undefined : undefined} trust={agent === 'codex' ? undefined : entry => agent === 'claude' && agentSettingsHere() ? void ctx.call('agent-settings/trust', { ...entry, on: true }).catch(ctx.fail) : ctx.onSettingsChange({ ...ctx.settings, mcpTrust: { ...ctx.settings.mcpTrust, [agent]: addTrust(ctx.settings.mcpTrust[agent] ?? [], entry) } })} asker={agentsValue.agents.get(askingAgents.get(approval.requestId) ?? '')} askerColor={agentColors.get(askingAgents.get(approval.requestId) ?? '')} onAnswer={(allow, always, answers, extra) => answer(approval, allow, always, answers, extra)} onInterrupt={() => interrupt()} />)}
       {!view.approvals.length && asyncQuestions.length > 0 && <QuestionCard key={asyncQuestions[0].id} questions={asyncQuestions} submitting={sendingQuestion} onAnswer={answerAsyncQuestion} />}
       {agent === 'claude' && view.approvals.length === 0 && view.blocked && <BlockedCard items={Object.values(view.blocked).filter(item => !dismissedBlocked.has(item.toolUseId))} onAllow={allowBlocked} onDismiss={ids => setDismissedBlocked(current => new Set([...current, ...ids]))} />}
       {queue.length > 0 && <div className="chat-queue"><div role="status">{embed === 'runner' ? `전송 대기 ${queue.length}건, 창을 닫으면 대기가 취소됩니다` : sendQueueLabel(queue, embed === 'orchestrator')}</div>

@@ -99,7 +99,7 @@ export function withUtf8Ctype(env, platform = process.platform) {
 
 // `procHost` (the pty-host's piped processes, pty-client.js) runs the agent outside this server: `detach()` then leaves it running for the
 // next server, which takes it over from `live.json` exactly where this one stopped reading. Without it the agent is a child of this server.
-export async function openChatSession({ directory, id, projectId, cwd, agent = 'claude', env = {}, spawnProcess = spawnAgent, procHost = null, keyAvailable = () => true, spend = null, executable = agent === 'grok' ? 'grok' : agent, executableArgs = [], onEvent, onState, prepare, recover, defaults, onModePicked, account, quietMs = BACKGROUND_QUIET_MS, accountWaitMs = ACCOUNT_WAIT_MS, accountPollMs = ACCOUNT_POLL_MS, shell = null, shellEnv = null, shellTimeoutMs = SHELL_TIMEOUT_MS, acpModels = null, trusted = () => [], readUsage = null, limitPollMs = POLL_MS, idleCompact = () => null, tagInMessage = () => false, primer = null, modelSwap = null, idleLead = IDLE_LEAD, idleMs = null, chatText = createChatTextStore(directory), onLedger = null, onWindows = null, onTurnUsage = null, accounts = null, guard = null, onPlanHandoff = null, launchStamp = null }) {
+export async function openChatSession({ directory, id, projectId, cwd, agent = 'claude', env = {}, spawnProcess = spawnAgent, procHost = null, keyAvailable = () => true, spend = null, executable = agent === 'grok' ? 'grok' : agent, executableArgs = [], onEvent, onState, prepare, recover, defaults, onModePicked, account, quietMs = BACKGROUND_QUIET_MS, accountWaitMs = ACCOUNT_WAIT_MS, accountPollMs = ACCOUNT_POLL_MS, shell = null, shellEnv = null, shellTimeoutMs = SHELL_TIMEOUT_MS, acpModels = null, trusted = () => [], readUsage = null, limitPollMs = POLL_MS, idleCompact = () => null, cliValues = null, startMode = null, tagInMessage = () => false, primer = null, modelSwap = null, idleLead = IDLE_LEAD, idleMs = null, chatText = createChatTextStore(directory), onLedger = null, onWindows = null, onTurnUsage = null, accounts = null, guard = null, onPlanHandoff = null, launchStamp = null }) {
   // Cursor is no longer supported: a chat stored with it opens to be read (its log replays), but it never starts a process and a new one cannot be made.
   const retired = isRetiredAgent(agent);
   if (!chatAgents.includes(agent) && !retired) throw fault('INVALID_INPUT', '지원하지 않는 에이전트입니다.');
@@ -404,14 +404,23 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
   // The CLI writes the transcript a moment after it reports the response.
   const refreshCacheSoon = () => { clearTimeout(cacheLater); cacheLater = setTimeout(() => void refreshCache(), 500); cacheLater.unref?.(); };
   // Until the CLI's init event names the real model and mode, show what a plain `claude` would use here (settings.json). Never stored, never passed as a flag.
-  if (agent === 'claude') void readClaudeDefaults(configDirOf(), cwd).then(found => {
-    if (closed) return;
+  // The files can change while the chat waits for its first message (Settings, the CLI, a pick in another chat): what is shown from them follows.
+  const fromFile = {};
+  async function showDefaults() {
+    const found = agent === 'claude' ? await readClaudeDefaults(configDirOf(), cwd, process.env, concreteModel) : cliValues?.();
+    if (closed || !found) return;
     let changed = false;
-    if (meta.effort === undefined && state.effort === null && found.effort) { state.effort = found.effort; changed = true; }
-    if (meta.permissionMode === undefined && !state.sessionId && found.permissionMode && state.permissionMode === 'default') { state.permissionMode = found.permissionMode; changed = true; }
-    if (!meta.model && !state.model && found.model) { state.model = found.model; changed = true; }
+    const show = (name, unset) => {
+      const value = found[name] ?? unset, waiting = !state.sessionId && !meta.sessionId && name in fromFile && state[name] === fromFile[name];
+      if (meta[name] !== undefined || (state[name] === unset ? value === unset : !waiting) || state[name] === value) return;
+      state[name] = fromFile[name] = value; changed = true;
+    };
+    show('model', null); show('effort', null);
+    if (agent === 'claude' && !state.sessionId) show('permissionMode', 'default');
     if (changed) publish();
-  });
+  }
+  // The mode this new chat got from the default, not from a pick: until it starts, a changed default is its mode.
+  let modeFollows = saved === null && defaults?.modeFollows === true;
   // Grok setting changes run one after another on the ACP session (they never wait for the running turn); `configuring` is true while any is in flight.
   let configuring = false, configChain = Promise.resolve(), configCount = 0;
   // While a picked model is still being applied, ACP echoes the model the process started with. Those echoes are dropped so the bar does not jump back.
@@ -480,7 +489,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
     const liveCostUsd = liveCost?.estimate() ?? 0;
     return { ...state, ...(meta.role === 'orchestrator' && { capabilities: { ...state.capabilities, permissionModes: state.capabilities.permissionModes.filter(mode => ORCHESTRATOR_MODES.includes(mode)) } }), tokens, costUsd, ...(groupView && meta.role === 'orchestrator' && { group: groupView }), ...(liveCost && { liveCostUsd }), apiCostUsd: state.apiKey ? keyTotal() : state.apiCostUsd, pending: approvals.size, recoverable: canRetryTurn(), mcpServers,
       limit: meta.limit ? limitView(meta.limit, { ...limitNow, ...(typeof limitedCost === 'number' && { cost: limitedCost }) }) : null, limitOptions: limitOptions({ agent, cost: state.capabilities.cost, apiKey: state.apiKey }),
-      ...(agent === 'claude' && { idleCompact: { chat: schedulerCompact || meta.role === 'orchestrator' ? true : typeof meta.idleCompact === 'boolean' ? meta.idleCompact : null, on: idleSetting().on, ...(meta.role === 'orchestrator' && { forced: true }), ...(schedulerCompact && { forced: true, scheduler: true }) } }) };
+      ...(agent === 'claude' && { idleCompact: { chat: schedulerCompact || meta.role === 'orchestrator' ? true : typeof meta.idleCompact === 'boolean' ? meta.idleCompact : null, on: idleSetting().on, ...(idleSetting().minK !== undefined && { minK: idleSetting().minK }), ...(meta.role === 'orchestrator' && { forced: true }), ...(schedulerCompact && { forced: true, scheduler: true }) } }) };
   };
   // Windows get the keys that changed since the last publish (`patch`) instead of the whole state several times a second: during a turn that is the
   // token counts and the cost, while the commands, tools and capabilities (most of the state's size) stay where they were. Nothing changed, nothing goes out.
@@ -1368,7 +1377,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
     if (closed) throw fault('NOT_FOUND', '닫힌 채팅입니다.', 404);
     // Without a pick the CLI would follow ~/.claude/settings.json at every (re)start, so a change made in another project (or a terminal `/model`) would silently
     // switch this conversation on its next resume. The model and Effort it is running with are pinned to the chat instead.
-    if (agent === 'claude') { let pinned = false; if (!meta.model && state.model) { meta.model = state.model; pinned = true; } if (meta.effort === undefined && state.effort && state.capabilities.efforts.includes(state.effort)) { meta.effort = state.effort; pinned = true; } if (pinned) await saveMeta(); }
+    if (agent === 'claude' || (agent === 'codex' && meta.sessionId)) { let pinned = false; if (!meta.model && state.model) { meta.model = state.model; pinned = true; } if (meta.effort === undefined && state.effort && state.capabilities.efforts.includes(state.effort)) { meta.effort = state.effort; pinned = true; } if (pinned) await saveMeta(); }
     const extra = agent === 'claude' && prepare ? await prepare(root, launchContext()) : {};
     launchKey = await launchKeyOf(extra);
     // A lean chat (claude-lean.js) on Windows with Git Bash starts without the PowerShell tool, unless the user set that choice themselves.
@@ -1779,6 +1788,14 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
       return shown().idleCompact;
     },
     // The global setting changed: arm or cancel the timer.
+    // The settings this chat would start with changed (agent-settings.js).
+    resyncDefaults() {
+      if (closed) return;
+      if (modeFollows && !child && !meta.sessionId && startMode && startMode() !== meta.permissionMode) { meta.permissionMode = state.permissionMode = startMode(); publish(); void saveMeta(); }
+      void showDefaults();
+    },
+    concreteModel: () => concreteModel(meta.model ?? state.model),
+    settingsDir: () => agent === 'codex' ? codexDirOf() : configDirOf(),
     resyncIdleCompact() { if (!closed) { void syncIdleCompact(); publish(); } },
     // 제한 (status line button): this chat's limit (see chat-limit.js). No argument reads it; null clears it. Setting one takes the share's baseline and looks at the numbers at once.
     async setLimit(input) {
@@ -1821,6 +1838,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
       else if (agent !== 'grok') state.capabilities.efforts = selected?.efforts ?? (agent === 'claude' ? chatCapabilities('claude').efforts : []);
       state.capabilities.images = selected?.images !== false;
       publish();
+      void showDefaults(); // an effort is kept per model, and only the catalog says which one an alias is
       // The window comes from this catalog; without a refresh the gauge stayed on the full window (e.g. 9% of 1M) until the first turn finished.
       if (agent === 'claude') void refreshAutoCompact();
     },
@@ -1947,6 +1965,9 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
     // An account was renamed or removed in Settings: only what the screen shows changes. The running process keeps its environment.
     refreshAccount() { if (!accounts) return; const next = accountView(), label = lastAccountLabel(); if (JSON.stringify(next) !== JSON.stringify(state.account) || label !== state.lastAccountLabel) { state.account = next; state.lastAccountLabel = label; publish(); } },
     accountId() { return accounts ? meta.account : null; },
+    // The login this chat's CLI reads is about to move (login-folders.js): whether it is in the middle of something, and stopping it while it is not.
+    accountBusy: () => !quiet() || starting !== null,
+    releaseAccount: async () => !child || child.exitCode !== null || Boolean(child.signalCode) || stopWhenIdle(child)(),
     usageDir,
     replay: (since, { slim = false } = {}) => ({ events: ((list) => slim ? slimEvents(list) : list)(events.filter(event => event.seq > (Number.isSafeInteger(since) ? since : 0))), seq, state: shown(),
       approvals: [...approvals.values()] }),
@@ -2294,7 +2315,9 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
         meta.addDirs = state.addDirs = [...new Set(addDirs)];
         if (child) { restartWhenQuiet(); }
       }
+      if (permissionMode !== undefined) modeFollows = false;
       if (model !== undefined) void refreshAutoCompact(state.model, { ask: true });
+      if (model !== undefined || effort !== undefined) void showDefaults();
       await saveMeta(); publish();
     },
     // The state to start a Branch from: the transcript up to one assistant message, and the settings that make `claude` resume there as a fork.
@@ -2497,6 +2520,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
       else { await saveMeta(); if (archiveAs) await fs.rename(root, chatFolder(directory, archiveAs)); } // archiveAs: the transcript moves to another id so this id can start over as another agent
     }
   };
+  void showDefaults();
   void refreshWorktree(); // what the thread shows from the start: the worktree the chat is in or keeps
   return chatApi;
 }

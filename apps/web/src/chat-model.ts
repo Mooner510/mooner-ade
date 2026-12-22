@@ -10,7 +10,7 @@ export type OrchGroup = { costUsd: number; ownCostUsd?: number; runnersCostUsd?:
 export type Tokens = { input: number; output: number; cacheRead: number; cacheCreate: number };
 export type ModelConfigOption = { id: string; name: string; description?: string; category?: string; type: 'select'; currentValue: string; options: { value: string; name: string; description?: string }[] };
 export type ChatCapabilities = { configOptions?: ModelConfigOption[]; images: boolean; steer: boolean; cancelSteer: boolean; branch: boolean; rewind: boolean; worktree: boolean; addDirs: boolean; terminal: boolean; terminalToChat: boolean; cost: boolean; tokens: boolean; context: boolean; permissionModes: string[]; planFlow?: boolean; sandboxes?: string[]; runEverything?: boolean; efforts: string[]; catalog: CatalogModel[]; limitations: Record<string, string> };
-export type IdleCompactInfo = { chat: boolean | null; on: boolean; forced?: boolean; scheduler?: boolean };
+export type IdleCompactInfo = { chat: boolean | null; on: boolean; forced?: boolean; scheduler?: boolean; minK?: number };
 export type AutoCompact = { window: number; maxWindow: number; auto: boolean; source?: string };
 export type ChatSegmentTitles = { custom?: string; ai?: string; agent?: string };
 /** This chat's limit (the status line's 제한 button, server chat-limit.js): the rules, the rule that stopped the chat (null: not stopped) and the last numbers. */
@@ -34,7 +34,7 @@ export type ChatState = {
   handoff?: boolean; // a handoff_wait call waits for the user to run a server script (local server chat.js fold)
   cwd?: string; // the folder the CLI runs in (file paths under it are shown relative)
   limit?: ChatLimit | null; limitOptions?: { cost: boolean; windows: LimitWindow[] }; // what this chat can be limited by: cost where dollars are reported, plan windows on a plan login
-  idleCompact?: IdleCompactInfo; // Claude: whether ADE compacts this chat before its 1h prompt cache goes cold (chat: this chat's own choice, null = follows the setting)
+  idleCompact?: IdleCompactInfo; // Claude: whether ADE compacts this chat before its 1h prompt cache goes cold (chat: this chat's own choice, null = the setting's value)
   apiKey?: boolean; // the CLI runs on an API key, not its login: usage is billed to the API, so there is no plan share to show
   auth?: 'login' | 'key'; // the login this chat starts on: kept by /clear, switched from the usage button
   mcpServers?: { name: string; disabledTools: string[]; autoApprove: boolean }[]; // ADE-attached servers, including tools the user turned off
@@ -737,12 +737,13 @@ const cvpCovered = (family: string, version: number[]) => family === 'mythos' ||
 // Mythos sits above Fable, Fable above the rest.
 const topRank = (family: string) => family === 'mythos' ? 0 : family === 'fable' ? 1 : 2;
 // One row per model, plus a "(1M)" row right behind Opus/Sonnet only when `[1m]` is still required (so Opus sits with Opus). Mythos and then Fable always come
-// first; the rest are newest version first (5.5 before 5.4), then the family, then the plain row before its 1M row. A row's value is what `--model` gets: the alias when it points at this
-// very model (so the choice keeps following "latest"), else the full id.
-export function modelRows(catalog: CatalogModel[], aliases: Record<string, string>): ModelRow[] {
+// first; the rest are newest version first (5.5 before 5.4), then the family, then the plain row before its 1M row. A row's value is what `--model` gets: always the
+// full id. Not the alias even when it points at this model: the aliases come from the catalog file, and a CLI started before its own update resolves `opus` to the
+// older model (Opus 5.5 under 2.1.353 while the catalog already said 5.6), so the pick quietly fell back.
+export function modelRows(catalog: CatalogModel[], _aliases: Record<string, string> = {}): ModelRow[] {
   const cvp = cvpActive(catalog);
   const rows = catalog.flatMap(model => {
-    const alias = ALIASES.find(name => aliases[name] === model.id), value = alias ?? model.id, label = modelDisplayName(model.name);
+    const value = model.id, label = modelDisplayName(model.name);
     const version = modelVersion(model.name);
     const base: ModelRow = { value, label, family: model.family, id: model.id, oneM: false, main: model.main, version, cvp: cvp && cvpCovered(model.family, version) };
     return needsExplicit1mRow(model.family, version) ? [base, { ...base, value: `${value}[1m]`, label: `${label} (1M)`, oneM: true }] : [base];
@@ -775,11 +776,11 @@ export function modelQuickRows(rows: ModelRow[], agent: ChatAgent, pins: string[
   return push([...defaults, ...pins.map(value => byValue.get(value)).filter((row): row is ModelRow => Boolean(row))])
     .sort((a, b) => (order.get(a.value) ?? 0) - (order.get(b.value) ?? 0));
 }
-// The concrete id the CLI reports, shown as the alias row that resolves to it (rows of models without an alias keep their id).
+// The row a model belongs to. Rows carry full ids, so an alias picked earlier (a chat, the default model or a pin saved as `opus`) is shown as the id it resolves to.
 export function modelValue(model: string | null, aliases: Record<string, string>): string {
   if (!model) return '';
-  const one = /\[1m\]$/i.test(model), base = model.replace(/\[1m\]$/i, ''), alias = ALIASES.find(name => aliases[name] === base);
-  return `${alias ?? base}${one ? '[1m]' : ''}`;
+  const one = /\[1m\]$/i.test(model), base = model.replace(/\[1m\]$/i, ''), alias = base.toLowerCase();
+  return `${(ALIASES.includes(alias) && aliases[alias]) || base}${one ? '[1m]' : ''}`;
 }
 export const efforts = ['low', 'medium', 'high', 'xhigh', 'max'];
 // `extra-high` is the same step as `xhigh`; Thinking is a separate switch and must not be treated as Effort.
@@ -1573,6 +1574,6 @@ export function pickGreeting(user = '', now = new Date(), random = Math.random):
 /** The thread's divider for a finished compaction: `idle` is ADE's own compact before the prompt cache expires (idle auto-compact, /idlecompact). */
 export const compactLabel = (trigger: 'auto' | 'manual' | 'idle') => trigger === 'idle' ? '캐시 만료 전 자동 압축' : trigger === 'auto' ? '자동 압축' : '컨텍스트 압축';
 /** What /idlecompact prints without an argument. */
-export const idleCompactNote = (info: IdleCompactInfo | undefined, minK: number) => info?.forced
+export const idleCompactNote = (info: IdleCompactInfo | undefined, minK = info?.minK ?? 200) => info?.forced
   ? `캐시 만료 전 자동 Compact: 켜짐 (${info.scheduler ? '스케줄러는 항상' : '오케스트레이터는 항상'}), 1시간 캐시, 컨텍스트 ${minK}K 이상일 때만.`
-  : `캐시 만료 전 자동 Compact: ${info?.on ? '켜짐' : '꺼짐'} (${info && info.chat !== null ? '이 채팅 설정' : '앱 설정을 따름'}), 1시간 캐시, 컨텍스트 ${minK}K 이상일 때만. 변경: /idlecompact on|off|auto`;
+  : `캐시 만료 전 자동 Compact: ${info?.on ? '켜짐' : '꺼짐'} (${info && info.chat !== null ? '이 채팅 설정' : '설정의 값'}), 1시간 캐시, 컨텍스트 ${minK}K 이상일 때만. 변경: /idlecompact on|off|auto`;

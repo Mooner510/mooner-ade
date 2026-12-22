@@ -1,6 +1,5 @@
-import { promises as fs } from 'node:fs';
 import path from 'node:path';
-import { readSettingsFile } from './settings-file.js';
+import { editClaudeSettings, readSettingsFile } from './settings-file.js';
 
 // Auto Compact: Claude summarizes the conversation as context approaches a configured window (smaller than the model max).
 // Settings layers match claude-cache.js: global configDir, then cwd/.claude/*. Managed settings are not read.
@@ -115,16 +114,10 @@ export async function writeAutoCompact(configDir, model, value) {
   const parsed = parseTokenAmount(value);
   if (parsed === null) throw new Error('auto 또는 토큰 수(예: 350k, 500000)를 입력하세요.');
   if (parsed !== 'auto' && (parsed < 100_000 || parsed > 1_000_000)) throw new Error(`창 크기는 100k ~ 1000k 토큰 사이여야 합니다. (입력값 ${Math.round(parsed / 1000)}k)`);
-  const file = path.join(configDir, 'settings.json');
-  let settings = {};
-  try { settings = JSON.parse(await fs.readFile(file, 'utf8')); } catch (error) { if (error.code !== 'ENOENT') throw new Error('settings.json을 읽지 못해 바꾸지 않았습니다. 파일이 올바른 JSON인지 확인하세요.'); }
-  if (!settings || typeof settings !== 'object' || Array.isArray(settings)) throw new Error('settings.json 형식이 올바르지 않아 바꾸지 않았습니다.');
   const key = typeof model === 'string' ? model.replace(/\[[^\]]*\]$/, '') : '';
-  if (key) settings.modelSettings = { ...settings.modelSettings, [key]: { ...settings.modelSettings?.[key], autoCompactWindow: parsed } };
-  else settings.autoCompactWindow = parsed;
-  await fs.mkdir(configDir, { recursive: true });
-  const temp = `${file}.${process.pid}.tmp`;
-  await fs.writeFile(temp, `${JSON.stringify(settings, null, 2)}\n`);
-  await fs.rename(temp, file);
+  await editClaudeSettings(configDir, settings => {
+    if (key) settings.modelSettings = { ...settings.modelSettings, [key]: { ...settings.modelSettings?.[key], autoCompactWindow: parsed } };
+    else settings.autoCompactWindow = parsed;
+  });
   return parsed;
 }

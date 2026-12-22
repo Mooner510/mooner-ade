@@ -118,21 +118,6 @@ test('accounts: a subscription account is named by its e-mail; without one the n
   } finally { await removeDir(dir); }
 });
 
-test('accounts: Claude cache lifetime goes on every Claude account and survives a restart', async () => {
-  const { dir, accounts, make } = await store();
-  try {
-    const a = await accounts.addKey('claude', { key: 'sk-ant-api03-aaaaaaaa1111' });
-    await accounts.setCacheTtl('1h');
-    assert.equal(accounts.launch('claude', a.id).env.ENABLE_PROMPT_CACHING_1H, '1');
-    assert.deepEqual(accounts.launch('claude', 'cli').env, { ENABLE_PROMPT_CACHING_1H: '1' });
-    assert.ok(accounts.signature('claude', 'cli').endsWith(':1h'));
-    assert.deepEqual(accounts.launch('codex', 'cli'), { env: {}, args: [] });
-    const again = make(); await again.load();
-    assert.equal(again.status().cacheTtl, '1h');
-    await assert.rejects(accounts.setCacheTtl('2h'));
-  } finally { await removeDir(dir); }
-});
-
 test('accounts: agent-keys.json becomes one key account per agent, the one in use becomes the default, and the old file goes', async () => {
   const dir = await tempDir('ade-accounts-legacy-');
   try {
@@ -146,7 +131,7 @@ test('accounts: agent-keys.json becomes one key account per agent, the one in us
     assert.equal(accounts.defaultId('codex'), 'cli');
     assert.equal(accounts.launch('claude', LEGACY_KEY).env.ANTHROPIC_API_KEY, claudeKey);
     assert.equal(accounts.launch('codex', LEGACY_KEY).env[CODEX_KEY_ENV], codexKey);
-    assert.equal(accounts.status().cacheTtl, '5m');
+    assert.equal(accounts.oldCacheTtl(), '5m', 'the cache lifetime of then is there to be moved to the CLI setting (agent-settings.js)');
     assert.equal(accounts.status().agents.cursor, undefined, 'a Cursor key in the old file is dropped, not carried over');
     // A chat from before accounts: 'key' meant that one key, 'login' the CLI login. Today's default plays no part.
     assert.equal(accounts.legacyId('claude', 'key'), LEGACY_KEY);
@@ -184,7 +169,6 @@ test('accounts: while the keychain is locked no change is made, so the sealed ke
     await assert.rejects(locked.setDefault('codex', a.id), { code: 'SECRETS_LOCKED' });
     await assert.rejects(locked.update('codex', a.id, { label: 'renamed' }), { code: 'SECRETS_LOCKED' });
     await assert.rejects(locked.remove('codex', a.id), { code: 'SECRETS_LOCKED' });
-    await assert.rejects(locked.setCacheTtl('1h'), { code: 'SECRETS_LOCKED' });
     await assert.rejects(locked.addClaudeLogin(claudeLogin), { code: 'SECRETS_LOCKED' });
     await assert.rejects(locked.addCodexLogin({ id: 'x_login_1', home: '/tmp/codex-home' }), { code: 'SECRETS_LOCKED' });
     assert.equal(await fs.readFile(file, 'utf8'), before, 'the sealed file is untouched');

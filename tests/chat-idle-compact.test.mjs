@@ -76,7 +76,7 @@ test('the thread folds an idle compact into its own divider and keeps it on repl
 });
 
 test('/idlecompact tells where the choice comes from', () => {
-  assert.match(idleCompactNote({ chat: null, on: false }, 200), /꺼짐 \(앱 설정을 따름\).*200K/);
+  assert.match(idleCompactNote({ chat: null, on: false, minK: 200 }), /꺼짐 \(설정의 값\).*200K/);
   assert.match(idleCompactNote({ chat: true, on: true }, 150), /켜짐 \(이 채팅 설정\).*150K/);
   assert.match(idleCompactNote(undefined, 200), /꺼짐/);
   assert.match(idleCompactNote({ chat: true, on: true, forced: true }, 200), /오케스트레이터는 항상/);
