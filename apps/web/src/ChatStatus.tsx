@@ -81,13 +81,13 @@ export const chatStatusDefs: Record<string, Def> = {
   // Until a turn has been measured (and always on an API key, or for Codex) the item names what this chat is billed against; the measured share replaces it.
   share: { label: '사용량 기여도', icon: 'speed', format: '{share}', values: ({ state, share }) => ({ share: usageBasis(state, share) }),
     tip: ({ state }) => costTip(state, '사용량 기여도', false),
-    hint: 'API 키 채팅은 ‘API Usage’(토큰 과금), CLI 로그인 채팅은 측정 전 ‘Plan Usage’로 표시하고, 측정되면 이 채팅이 플랜 한도에서 차지한 %p(추정)로 바뀝니다. Claude/Codex는 5시간과 주간입니다.' },
+    hint: 'API 키 채팅은 ‘API Usage’(토큰 과금), 구독 계정 채팅은 측정 전 ‘Plan Usage’로 표시하고, 측정되면 이 채팅이 플랜 한도에서 차지한 %p(추정)로 바뀝니다. Claude/Codex는 5시간과 주간입니다.' },
   turns: { label: '턴 수', icon: 'forum', format: '{turns}턴', values: ({ state }) => ({ turns: String(state.turns) }) },
   duration: { label: '누적 소요 시간', icon: 'timer', format: '{time}', values: ({ state }) => ({ time: duration(state.durationMs) }), tip: () => '누적 응답 시간' },
   session: { label: '세션 ID', icon: 'tag', format: '{short}', values: ({ state }) => state.sessionId ? { short: state.sessionId.slice(0, 8), id: state.sessionId } : null,
     tip: ({ state }) => `세션 ID\n${state.sessionId}` },
 };
-// What a chat's usage is counted against: an API key's tokens, or the CLI login's plan (its measured share once there is one).
+// What a chat's usage is counted against: an API key's tokens, or a login's plan (its measured share once there is one).
 // Until a turn has been measured the item names what the chat is billed against; the measured share of the plan limits replaces it.
 export const usageBasis = (state: ChatState, share?: string | null) => state.apiKey ? 'API Usage' : share || 'Plan Usage';
 export const chatStatusLabels: Record<string, string> = Object.fromEntries(Object.entries(chatStatusDefs).map(([id, def]) => [id, def.label]));
@@ -158,17 +158,16 @@ function SwapText({ name, children }: { name: string; children: ReactNode }) {
   return <span key={shown.turn} className={shown.turn ? 'chat-stat-swap' : undefined}>{children}</span>;
 }
 
-// What Settings > AI 툴 holds for one agent (agent-accounts/status): the CLI login first, then the keys and logins added there. No secret: a key shows its last four.
-export type AccountKind = 'cli' | 'key' | 'token' | 'claude-login' | 'codex-login';
-export type AgentAccount = { id: string; kind: AccountKind; label: string; hint: string; identity?: { email?: string; plan?: string; org?: string }; locked?: boolean; unusable?: string };
-export type AgentAccounts = { storage: 'keychain' | 'file'; locked: boolean; recovered?: string; cacheTtl: CacheTtl; agents: Record<'claude' | 'codex', { defaultId: string; accounts: AgentAccount[] }>; use?: Record<string, Record<string, number>> };
+// What Settings > AI 툴 holds for one agent (agent-accounts/status): logins and keys, in the order they were added; a login made with the CLI itself is one of them. No secret: a key shows its last four.
+export type AccountKind = 'key' | 'token' | 'claude-login' | 'codex-login' | 'grok-login' | 'env';
+export type AgentAccount = { id: string; kind: AccountKind; label: string; hint: string; identity?: { email?: string; plan?: string; org?: string }; locked?: boolean; unusable?: string; signedOut?: boolean; inPlace?: boolean };
+export type AgentAccounts = { storage: 'keychain' | 'file'; locked: boolean; recovered?: string; cacheTtl: CacheTtl; agents: Record<'claude' | 'codex', { defaultId: string | null; accounts: AgentAccount[] }>; use?: Record<string, Record<string, number>> };
 export { accountKindWord };
-export const accountIcon: Record<AccountKind | 'missing', string> = { cli: 'terminal', key: 'key', token: 'workspace_premium', 'claude-login': 'workspace_premium', 'codex-login': 'workspace_premium', missing: 'error' };
+export const accountIcon: Record<AccountKind | 'missing', string> = { key: 'key', token: 'workspace_premium', 'claude-login': 'workspace_premium', 'codex-login': 'workspace_premium', 'grok-login': 'workspace_premium', env: 'tune', missing: 'error' };
 // The second line under an account's name: its e-mail or key, and what it bills.
-// The kind word is left out when the name already says it (the built-in CLI 로그인).
 // A Claude login names its organization too: the same e-mail in a personal and a company plan is two accounts, told apart by it.
-export const accountDetail = (account: { kind: string; label?: string; hint?: string; unusable?: string; identity?: { email?: string; plan?: string; org?: string } }) =>
-  [account.unusable && '이 PC에서 쓸 수 없음: 직접 로그인한 계정으로 다시 추가하세요', account.hint || account.identity?.email, account.identity?.org, account.identity?.plan, accountKindWord[account.kind as AccountKind] ?? ''].filter(word => word && word !== account.label).join(', ');
+export const accountDetail = (account: { kind: string; label?: string; hint?: string; unusable?: string; signedOut?: boolean; identity?: { email?: string; plan?: string; org?: string } }) =>
+  [account.signedOut ? '로그아웃됨' : account.unusable && '이 PC에서 쓸 수 없음: 직접 로그인한 계정으로 다시 추가하세요', account.hint || account.identity?.email, account.identity?.org, account.identity?.plan, accountKindWord[account.kind as AccountKind] ?? ''].filter(word => word && word !== account.label).join(', ');
 
 // The usage item is a button and the switch: it names the account this chat runs on and what it is billed against (Plan Usage, or API Usage with the
 // money it has cost) and, pressed, lists the accounts of Settings > AI 툴 to go on with. Only this chat changes; the next message resumes the same
@@ -185,7 +184,7 @@ function UsageButton({ state, share, align, onSettings, onAccount }: { state: Ch
   const openSettings = () => { pop.current?.hidePopover(); onSettings?.(); };
   const icon = current ? accountIcon[current.kind] ?? 'person' : key ? 'key' : 'speed';
   return <>
-    <button type="button" className={`stat chat-stat chat-stat-share usage-basis ${key ? 'api' : 'plan'}${current?.kind === 'missing' ? ' missing' : ''}`} aria-haspopup="dialog" aria-expanded={open} aria-controls={popId} popoverTarget={popId} title={current ? `${current.label}${current.hint ? ` (${current.hint})` : ''}` : undefined}>
+    <button type="button" className={`stat chat-stat chat-stat-share usage-basis ${key ? 'api' : 'plan'}${current?.kind === 'missing' || current?.signedOut ? ' missing' : ''}`} aria-haspopup="dialog" aria-expanded={open} aria-controls={popId} popoverTarget={popId} title={current ? `${current.label}${current.hint ? ` (${current.hint})` : ''}` : undefined}>
       <span className="icon material-symbols-outlined" style={{ fontSize: 15 }} aria-hidden="true">{icon}</span>
       {current && <span className="usage-account">{current.label}</span>}
       {/* A key account's name already says it bills the API: only the money follows it. */}
@@ -202,7 +201,7 @@ function UsageButton({ state, share, align, onSettings, onAccount }: { state: Ch
         {current?.kind === 'missing' && <button type="button" role="radio" aria-checked className="usage-option missing" disabled>
           <span>{current.label}<small>다른 계정을 고르세요</small></span>
         </button>}
-        {(list ?? (current && current.kind !== 'missing' ? [current as AgentAccount] : [])).map(account => <button key={account.id} type="button" role="radio" aria-checked={account.id === current?.id} className={`usage-option ${account.kind === 'key' ? 'api' : 'plan'}`} disabled={(locked && account.id !== current?.id) || account.locked} onClick={() => choose(account.id)}>
+        {(list ?? (current && current.kind !== 'missing' ? [current as AgentAccount] : [])).map(account => <button key={account.id} type="button" role="radio" aria-checked={account.id === current?.id} className={`usage-option ${account.kind === 'key' ? 'api' : 'plan'}`} disabled={(locked && account.id !== current?.id) || account.locked || account.signedOut} onClick={() => choose(account.id)}>
           <span className="icon material-symbols-outlined usage-option-icon" aria-hidden="true">{accountIcon[account.kind as AccountKind] ?? 'person'}</span>
           <span>{account.label}<small>{account.locked ? '키체인 잠김' : accountDetail(account)}</small></span>
           {account.id === current?.id && <span className="icon material-symbols-outlined usage-check" aria-hidden="true">check</span>}

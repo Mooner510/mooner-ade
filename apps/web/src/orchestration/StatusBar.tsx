@@ -37,8 +37,8 @@ export function useOrchUsage(orchId: string, active: boolean) {
 }
 
 // The same chip the ADE mode's bar shows (Workspace.tsx UsageStat): a `stat usage` button with the agent icon, then each window's used percent
-// and its thin bar, graded and styled by the same settings (the windows the user left on, the 5-hour one only where the plan has it). A registered
-// account is named on it; the CLI login is what a bare chip means.
+// and its thin bar, graded and styled by the same settings (the windows the user left on, the 5-hour one only where the plan has it). The account is
+// named on it ('cli': nothing is registered for this agent, so there is no name).
 type Meters = { meters: Settings['usageShown']; claudeSession: boolean };
 function AccountChip({ account, runners, colors, style, panel, loading, meters }: { account: UsageAccount; runners: number; colors: boolean; style: UsageStyle; panel: string; loading: boolean; meters: Meters }) {
   const lines = chipWindows(account.windows, { meters: meters.meters[account.agent], sessionOn: account.agent !== 'claude' || meters.claudeSession }), subscription = account.billing === 'subscription';

@@ -12,9 +12,11 @@ const runNode = `${process.platform === 'win32' ? '& ' : ''}"${process.execPath}
 const WebSocket = createRequire(new URL('../apps/local-server/package.json', import.meta.url))('ws');
 const git = (cwd, ...args) => new Promise((resolve, reject) => spawn('git', args, { cwd, stdio: 'ignore' }).on('exit', code => code ? reject(new Error(`git ${args}`)) : resolve()));
 
-async function boot(t, extraEnv = {}, { ipc = false, execArgs = [] } = {}) {
+async function boot(t, extraEnv = {}, { ipc = false, execArgs = [], seed = null } = {}) {
   const data = await mkdtemp(join(tmpdir(), 'ade-data-')), repo = await realpath(await mkdtemp(join(tmpdir(), 'ade-repo-')));
-  const child = spawn(process.execPath, [...execArgs, 'apps/local-server/src/index.js'], { env: { ...process.env, ...extraEnv, ADE_PORT: '0', ADE_DATA_DIR: data, ADE_PTY_ENDPOINT: '', ADE_PTY_TOKEN: '' }, stdio: ['ignore', 'pipe', 'inherit', ...(ipc ? ['ipc'] : [])] });
+  await seed?.(data);
+  // The CLIs' folders are its own: a server follows who is signed in there, and never the developer's.
+  const child = spawn(process.execPath, [...execArgs, 'apps/local-server/src/index.js'], { env: { ...process.env, CLAUDE_CONFIG_DIR: join(data, 'cli-claude'), CODEX_HOME: join(data, 'cli-codex'), GROK_HOME: join(data, 'cli-grok'), ...extraEnv, ADE_PORT: '0', ADE_DATA_DIR: data, ADE_PTY_ENDPOINT: '', ADE_PTY_TOKEN: '' }, stdio: ['ignore', 'pipe', 'inherit', ...(ipc ? ['ipc'] : [])] });
   t.after(async () => {
     if (child.exitCode === null && child.signalCode === null) {
       const exited = new Promise(resolve => child.once('exit', resolve));
@@ -913,7 +915,7 @@ test('a chat keeps the account it started on; Settings only decides where new ch
   await call('chat/open', { id: 'bad', agent: 'claude', auth: 'nope' }, 400);
   await call('chat/open', { id: 'ghost', agent: 'claude', account: 'k_nothere' }, 404);
   const before = (await open('before')).state;
-  assert.deepEqual([before.auth, before.apiKey, before.account.id, before.account.kind], ['login', false, 'cli', 'cli']);
+  assert.deepEqual([before.auth, before.apiKey, before.account], ['login', false, null], 'nobody is signed in and nothing is registered: no account to name');
   const a = await api('agent-accounts/add-key', { agent: 'claude', key: 'sk-ant-test-aaaaaaaaaaaaaaaaaaaa', label: '회사 키', makeDefault: true });
   const b = await api('agent-accounts/add-key', { agent: 'claude', key: 'sk-ant-test-bbbbbbbbbbbbbbbbbbbb' });
   await api('agent-accounts/add-key', { agent: 'claude', key: 'sk-ant-test-bbbbbbbbbbbbbbbbbbbb' }, 409); // the same key twice
@@ -923,7 +925,7 @@ test('a chat keeps the account it started on; Settings only decides where new ch
   // The setting for new chats moves to B: the open chats keep theirs, only the next new chat starts on B.
   await api('agent-accounts/default', { agent: 'claude', id: b.id });
   assert.equal((await accountOf('first')).id, a.id);
-  assert.equal((await accountOf('before')).id, 'cli');
+  assert.equal(await accountOf('before'), null, 'a paid key never takes over a chat that ran without one');
   assert.equal((await accountOf('second')).id, b.id);
   // A rename shows in the chat at once; nothing else changes.
   await api('agent-accounts/update', { agent: 'claude', id: a.id, label: '팀 키' });
@@ -933,7 +935,7 @@ test('a chat keeps the account it started on; Settings only decides where new ch
   assert.equal((await accountOf('first')).id, b.id);
   assert.equal((await accountOf('second')).id, b.id);
   await call('chat/set', { id: 'first', auth: 'login' });
-  assert.deepEqual([(await open('first')).state.auth, (await open('first')).state.apiKey, (await accountOf('first')).id], ['login', false, 'cli']);
+  assert.deepEqual([(await open('first')).state.auth, (await open('first')).state.apiKey, await accountOf('first')], ['login', false, null]);
   await call('chat/set', { id: 'first', account: a.id, model: 'haiku' }, 400); // alone, like the model
   await call('chat/set', { id: 'first', account: 'k_nothere' }, 404);
   await call('chat/set', { id: 'first', auth: 'nope' }, 400);
@@ -945,9 +947,55 @@ test('a chat keeps the account it started on; Settings only decides where new ch
   await api('agent-accounts/remove', { agent: 'claude', id: a.id, force: true });
   assert.deepEqual([(await accountOf('first')).id, (await accountOf('first')).kind], [a.id, 'missing']);
   const status = await api('agent-accounts/status');
-  assert.deepEqual(status.agents.claude.accounts.map(item => item.id), ['cli', b.id]);
+  assert.deepEqual(status.agents.claude.accounts.map(item => item.id), [b.id]);
   assert.equal(status.agents.claude.defaultId, b.id);
   assert.equal(JSON.stringify(status).includes('bbbbbbbbbbbbbbbb'), false);
+});
+
+test('signing in with the CLI itself shows up as an account while the server runs, and chats start on it by name', { skip: process.platform === 'darwin' && 'Claude keeps its login in the keychain there' }, async t => {
+  const cli = await mkdtemp(join(tmpdir(), 'ade-cli-')); t.after(() => rm(cli, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 }));
+  const signIn = async name => {
+    await writeFile(join(cli, '.credentials.json'), JSON.stringify({ claudeAiOauth: { accessToken: `at-${name}`, refreshToken: `rt-${name}` } }));
+    await writeFile(join(cli, '.claude.json'), JSON.stringify({ oauthAccount: { accountUuid: `u-${name}`, organizationUuid: 'o', emailAddress: `${name}@example.com` } }));
+  };
+  const { call, api } = await boot(t, { CLAUDE_CONFIG_DIR: cli, ANTHROPIC_API_KEY: '', ANTHROPIC_AUTH_TOKEN: '', CLAUDE_CODE_OAUTH_TOKEN: '' });
+  const listed = async () => (await api('agent-accounts/status')).agents.claude;
+  const early = (await call('chat/open', { id: 'early', agent: 'claude' })).state;
+  assert.equal(early.account, null, 'nobody is signed in yet');
+  await signIn('a');
+  const first = await listed();
+  assert.deepEqual(first.accounts.map(item => [item.kind, item.label]), [['claude-login', 'a@example.com']]);
+  assert.equal(first.defaultId, first.accounts[0].id);
+  assert.equal((await call('chat/open', { id: 'one', agent: 'claude' })).state.account.label, 'a@example.com');
+  assert.equal((await call('chat/open', { id: 'early', agent: 'claude' })).state.account.id, first.accounts[0].id, 'the chat that waited for a sign-in is on it');
+  // Another login in the CLI is another account; the chat keeps its own and says that it needs a sign-in (this server has no keychain to keep the login in).
+  await signIn('b');
+  const both = await listed();
+  assert.deepEqual(both.accounts.map(item => [item.label, Boolean(item.signedOut)]), [['a@example.com', true], ['b@example.com', false]]);
+  assert.equal(both.defaultId, both.accounts[1].id);
+  const one = (await call('chat/open', { id: 'one', agent: 'claude' })).state.account;
+  assert.deepEqual([one.id, one.signedOut], [first.accounts[0].id, true]);
+  assert.equal(JSON.stringify(both).includes('rt-'), false);
+  // Removed from the list, it is not added again, and the CLI stays signed in.
+  await api('agent-accounts/remove', { agent: 'claude', id: both.accounts[1].id, force: true });
+  assert.deepEqual((await listed()).accounts.map(item => item.label), ['a@example.com']);
+  assert.match(await readFile(join(cli, '.credentials.json'), 'utf8'), /rt-b/);
+});
+
+test('the first start after the update: the default and the saved jobs that named the CLI login name its account', { skip: process.platform === 'darwin' && 'Claude keeps its login in the keychain there' }, async t => {
+  const cli = await mkdtemp(join(tmpdir(), 'ade-cli-')); t.after(() => rm(cli, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 }));
+  await writeFile(join(cli, '.credentials.json'), JSON.stringify({ claudeAiOauth: { accessToken: 'at', refreshToken: 'rt' } }));
+  await writeFile(join(cli, '.claude.json'), JSON.stringify({ oauthAccount: { accountUuid: 'u', organizationUuid: 'o', emailAddress: 'a@example.com' } }));
+  const { api, data } = await boot(t, { CLAUDE_CONFIG_DIR: cli, ANTHROPIC_API_KEY: '', ANTHROPIC_AUTH_TOKEN: '', CLAUDE_CODE_OAUTH_TOKEN: '' }, { seed: async folder => {
+    await writeFile(join(folder, 'agent-accounts.json'), JSON.stringify({ version: 2, cacheTtl: 'auto', agents: { claude: { defaultId: 'cli', accounts: [{ id: 'k_one', kind: 'key', label: '키', hint: '1111' }] } }, plain: { 'k_one:claude': 'sk-ant-api03-aaaaaaaa1111' } }));
+    await mkdir(join(folder, 'scheduler'), { recursive: true });
+    await writeFile(join(folder, 'scheduler', 'schedules.json'), JSON.stringify([{ agent: 'claude', account: 'cli' }]));
+  } });
+  const moved = await readFile(join(data, 'scheduler', 'schedules.json'), 'utf8');
+  const { accounts, defaultId } = (await api('agent-accounts/status')).agents.claude;
+  const own = accounts.find(account => account.kind === 'claude-login');
+  assert.equal(defaultId, own.id);
+  assert.match(moved, new RegExp(`"account": ?"${own.id}"`));
 });
 
 // The migration itself is covered in agent-accounts.test.mjs; here the older single-key API still answers (plugins, an older page).

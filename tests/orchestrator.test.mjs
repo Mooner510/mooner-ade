@@ -105,7 +105,8 @@ test('a remote device reaches the orchestration mode through the contract (plugi
   assert.deepEqual(changed, { type: 'orch/changed', events: [{ kind: 'needs', orchId: 'o', title: 'T', reason: 'question', detail: 'd' }] });
   assert.deepEqual(workspaceV1.event({ type: 'orch/changed' }), { type: 'orch/changed' });
   assert.deepEqual(workspaceV1.event({ type: 'usage/changed', provider: 'codex', account: 'cli', extra: true }), { type: 'usage/changed', provider: 'codex', account: 'cli' });
-  const accounts = workspaceV1.result('agent-accounts/status', { storage: 'keychain', locked: false, cacheTtl: 'auto', agents: { claude: { defaultId: 'cli', accounts: [{ id: 'cli', kind: 'cli', label: 'CLI 로그인', hint: '' }, { id: 'c1', kind: 'claude-login', label: 'me', hint: 'a@b', home: '/secret/home', identity: { email: 'a@b', plan: 'max', accountKey: 'k' } }] } } });
+  const accounts = workspaceV1.result('agent-accounts/status', { storage: 'keychain', locked: false, cacheTtl: 'auto', agents: { claude: { defaultId: 'c0', accounts: [{ id: 'c0', kind: 'claude-login', label: 'out', hint: '', signedOut: true }, { id: 'c1', kind: 'claude-login', label: 'me', hint: 'a@b', home: '/secret/home', identity: { email: 'a@b', plan: 'max', accountKey: 'k' } }] } } });
+  assert.equal(accounts.agents.claude.accounts[0].signedOut, true);
   assert.deepEqual(accounts.agents.claude.accounts[1], { id: 'c1', kind: 'claude-login', label: 'me', hint: 'a@b', identity: { email: 'a@b', plan: 'max' } });
 });
 

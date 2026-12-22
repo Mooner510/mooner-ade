@@ -24,7 +24,7 @@ async function store(options = {}) {
   return { dir, file, legacyFile, accounts, make };
 }
 
-test('accounts: the CLI login is always there; keys are added, masked, kept across a restart and launched by id', async () => {
+test('accounts: with nothing registered the CLI runs as it is set up; keys are added, masked, kept across a restart and launched by id', async () => {
   const { dir, file, accounts, make } = await store();
   try {
     assert.deepEqual(accounts.launch('claude', 'cli'), { env: {}, args: [] });
@@ -54,11 +54,11 @@ test('accounts: the CLI login is always there; keys are added, masked, kept acro
     // A removed account is never replaced by another: launch says so and the chat refuses to start.
     await accounts.remove('claude', a.id);
     assert.equal(accounts.launch('claude', a.id).missing, 'removed');
-    await assert.rejects(accounts.remove('claude', 'cli'), { code: 'INVALID_INPUT' });
+    await assert.rejects(accounts.remove('claude', 'cli'), { code: 'NOT_FOUND' }, 'there is no such account');
   } finally { await removeDir(dir); }
 });
 
-test('accounts: the setting for new chats is only a default; a removed default falls back to the CLI login', async () => {
+test('accounts: the setting for new chats is only a default; without one a key is never picked instead', async () => {
   const { dir, accounts } = await store();
   try {
     const a = await accounts.addKey('claude', { key: 'sk-ant-api03-aaaaaaaa1111' });
@@ -150,7 +150,7 @@ test('accounts: agent-keys.json becomes one key account per agent, the one in us
     assert.equal(accounts.status().agents.cursor, undefined, 'a Cursor key in the old file is dropped, not carried over');
     // A chat from before accounts: 'key' meant that one key, 'login' the CLI login. Today's default plays no part.
     assert.equal(accounts.legacyId('claude', 'key'), LEGACY_KEY);
-    assert.equal(accounts.legacyId('claude', 'login'), 'cli');
+    assert.equal(accounts.legacyId('claude', 'login'), 'cli', 'the login it ran on then, whatever account that becomes');
     assert.equal(accounts.legacyId('grok', 'key'), 'cli', 'a key from the environment (none saved) keeps running on the environment');
     await assert.rejects(fs.access(legacyFile));
   } finally { await removeDir(dir); }
@@ -318,14 +318,14 @@ test('a chat keeps its own account: a new chat copies the default, an older chat
     await reopened.send('third'); await until(() => reopened.state().status === 'idle');
     assert.equal(calls.at(-1).env[CODEX_KEY_ENV], 'sk-proj-bbbbbbbb2222');
     assert.equal(reopened.replay().events.filter(event => event.kind === 'user').length, 3);
-    // A chat whose meta predates accounts ('login') is pinned to the CLI login, not to today's default (B).
+    // A chat whose meta predates accounts ('login') is pinned to the login it ran on then, not to today's default (B).
     await fs.mkdir(path.join(dir, '.ade', 'chats'), { recursive: true }).catch(() => {});
     const legacy = await open('legacy', { auth: 'login' });
     await legacy.close();
     const metaFile = (await fs.readdir(dir, { recursive: true })).find(name => name.endsWith(path.join('legacy', 'meta.json')));
     if (metaFile) { const meta = JSON.parse(await fs.readFile(path.join(dir, metaFile), 'utf8').catch(() => '{}')); delete meta.account; meta.auth = 'login'; await fs.writeFile(path.join(dir, metaFile), JSON.stringify(meta)); }
     const legacyAgain = await open('legacy');
-    assert.equal(legacyAgain.state().account.id, 'cli');
+    assert.notEqual(legacyAgain.state().account?.id, b.id);
     // A removed account stops the chat instead of running it on something else.
     await accounts.remove('codex', b.id);
     reopened.refreshAccount();
@@ -374,55 +374,4 @@ test('chat launch reads env and executableArgs functions at every spawn', async 
     await chat?.close().catch(() => {});
     await removeDir(dir);
   }
-});
-
-test('cli login: shown with its e-mail and plan like any account, and the same login is never added a second time', async () => {
-  const cli = { claude: { accountKey: 'claude:u1/o1', email: 'me@example.com', plan: 'Max', org: 'Me' }, codex: { accountKey: 'codex:acct1', email: 'me@example.com', plan: 'plus' } };
-  const { dir, accounts } = await store({ cliIdentity: async agent => cli[agent] });
-  try {
-    const status = await accounts.statusWithCli();
-    assert.equal(status.agents.claude.accounts[0].id, 'cli');
-    assert.deepEqual(status.agents.claude.accounts[0].identity, { accountKey: 'claude:u1/o1', email: 'me@example.com', plan: 'Max', org: 'Me' });
-    assert.equal(status.agents.codex.accounts[0].identity.email, 'me@example.com');
-    // Same login as the CLI's: refused whichever way it arrives, and nothing is registered or left behind.
-    await assert.rejects(accounts.addClaudeLogin({ id: 'l_same', home: path.join(dir, 'h1'), identity: { ...cli.claude } }), { code: 'ACCOUNT_EXISTS', message: /CLI 로그인/ });
-    await assert.rejects(accounts.addToken('claude', { token: 'sk-ant-oat01-aaaaaaaaaaaa', identity: { ...cli.claude } }), { code: 'ACCOUNT_EXISTS' });
-    await assert.rejects(accounts.addCodexLogin({ id: 'c_same', home: path.join(dir, 'h2'), identity: { ...cli.codex } }), { code: 'ACCOUNT_EXISTS' });
-    assert.equal(accounts.status().agents.claude.accounts.length, 1);
-    assert.equal(accounts.status().agents.codex.accounts.length, 1);
-    // Another person, or the same e-mail in another organization, is a login of its own.
-    const other = await accounts.addClaudeLogin({ id: 'l_other', home: path.join(dir, 'h3'), identity: { accountKey: 'claude:u1/o2', email: 'me@example.com', plan: 'Team', org: 'Work' } });
-    assert.equal(other.id, 'l_other');
-    // The CLI row stays what it was when nobody is signed in (or the files cannot be read).
-    const none = await store({ cliIdentity: async () => { throw new Error('unreadable'); } });
-    try { assert.equal((await none.accounts.statusWithCli()).agents.claude.accounts[0].identity, undefined); await none.accounts.addClaudeLogin({ id: 'l_ok', home: path.join(none.dir, 'h'), identity: cli.claude }); }
-    finally { await removeDir(none.dir); }
-  } finally { await removeDir(dir); }
-});
-
-test('cli login: its identity is read from the CLI folders, and the found list calls it (and the same person elsewhere) registered', async () => {
-  const home = await tempDir('ade-cli-login-');
-  try {
-    const { readCliIdentity } = await import('../apps/local-server/src/cli-login.js');
-    const { discoverAccounts } = await import('../apps/local-server/src/account-discovery.js');
-    assert.equal(await readCliIdentity('claude', { env: {}, home }), null);
-    await fs.mkdir(path.join(home, '.claude'), { recursive: true });
-    await fs.mkdir(path.join(home, '.claude-work'), { recursive: true });
-    // The default folder keeps its state file beside it (~/.claude.json).
-    await fs.writeFile(path.join(home, '.claude.json'), JSON.stringify({ oauthAccount: { accountUuid: 'u1', organizationUuid: 'o1', emailAddress: 'me@example.com', planDisplayName: 'Max', organizationName: 'Me' } }));
-    assert.deepEqual(await readCliIdentity('claude', { env: {}, home }), { accountKey: 'claude:u1/o1', email: 'me@example.com', plan: 'Max', org: 'Me' });
-    await fs.mkdir(path.join(home, '.codex'), { recursive: true });
-    const claims = Buffer.from(JSON.stringify({ email: 'me@example.com', 'https://api.openai.com/auth': { chatgpt_plan_type: 'plus' } })).toString('base64url');
-    await fs.writeFile(path.join(home, '.codex', 'auth.json'), JSON.stringify({ tokens: { access_token: 'a', id_token: `x.${claims}.y`, account_id: 'acct1' } }));
-    assert.deepEqual(await readCliIdentity('codex', { env: {}, home }), { accountKey: 'codex:acct1', email: 'me@example.com', plan: 'plus' });
-    assert.equal(await readCliIdentity('grok', { env: {}, home }), null);
-
-    const login = { token: 't', plan: 'Max' };
-    const found = await discoverAccounts('claude', { env: {}, home, registered: { identities: new Set(['claude:u1/o1']), keys: new Set(), links: new Set() }, readClaude: async ({ env }) => env.CLAUDE_CONFIG_DIR && !env.CLAUDE_CONFIG_DIR.endsWith('.claude-work') ? null : login,
-      profile: async () => ({ email: 'me@example.com', plan: 'Max', org: 'Me', accountKey: 'claude:u1/o1' }) });
-    // The CLI's own folder is registered by being the CLI login; a folder signed in as the same person is already covered by it.
-    assert.deepEqual(found.map(item => [item.kind, item.registered]), [['cli', true], ['login-dir', true]]);
-    const unregistered = await discoverAccounts('claude', { env: {}, home, registered: { identities: new Set(), keys: new Set(), links: new Set() }, readClaude: async () => login, profile: async () => ({ email: 'x@example.com', accountKey: 'claude:other' }) });
-    assert.deepEqual(unregistered.map(item => [item.kind, item.registered]), [['cli', true], ['login-dir', false]]);
-  } finally { await removeDir(home); }
 });

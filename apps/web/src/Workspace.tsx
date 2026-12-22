@@ -163,7 +163,7 @@ const UsageStat = memo(function UsageStat({ provider, colors, projectId, active,
   const peak = headlinePercent(compact, true, [credit?.percent, codexCredits?.limit?.percent]) ?? 0;
   const from = usage.source === 'log' ? `마지막 Codex 세션 기록 기준 (${new Date(usage.at).toLocaleString()})` : usage.at ? `갱신 ${new Date(usage.at).toLocaleTimeString()}` : '';
   // The account the reading belongs to, named the way the orchestration bar names it: on the chip only a registered account, in the detail always.
-  const who = usageAccountView(accountInfo), basis = accountInfo ? '포커스한 채팅의 계정' : `${usage.account?.dir || defaultAccountDir[provider]}, ${accountSources[usage.account?.from] ?? '앱 환경'} 기준`;
+  const who = usageAccountView(accountInfo ?? (usage.account?.label ? usage.account : undefined)), basis = accountInfo ? '포커스한 채팅의 계정' : `${usage.account?.dir || defaultAccountDir[provider]}, ${accountSources[usage.account?.from] ?? '앱 환경'} 기준`;
   const level = colors ? '' : peak >= 95 ? 'full' : peak >= 80 ? 'warn' : '';
   const hue = usageHueStyle;
   return <>
@@ -1835,7 +1835,7 @@ export const Workspace = memo(forwardRef<WorkspaceHandle, WorkspaceProps>(functi
   const reviewCount = pendingReviewCount(feedback.items), newsCount = progressNews(feedback.items).length;
   const layout = statusLayout(settings);
   // The bottom bar shows the usage of the AI agent the focused pane runs and of no other: a chat (its provider, on that chat's own account) or a
-  // terminal whose agent CLI is running (the project's CLI login). An editor, a plain shell or a launcher has none, so the last one shown stays
+  // terminal whose agent CLI is running (whoever is signed in in its folder). An editor, a plain shell or a launcher has none, so the last one shown stays
   // (opening a file must not make the chip vanish); before any, nothing is shown.
   const focusLeaf = findLeaf(activePane(), focus);
   const focusProvider: Usage['provider'] | undefined = focusLeaf?.kind === 'chat' ? (isRetiredAgent(focusLeaf.agent) ? undefined : focusLeaf.agent ?? 'claude') : focusLeaf && isTerminal(focusLeaf) ? agentOf(focusLeaf.id) as Usage['provider'] | undefined : undefined;

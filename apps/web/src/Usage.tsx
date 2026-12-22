@@ -12,7 +12,7 @@ export type UsageCredit = { used: number; limit: number | null; percent: number 
 export type CodexCredits = { balance: number | null; unlimited: boolean; hasCredits: boolean; limit?: { used: number; limit: number; percent: number; resetsAt: number | null } };
 const credits = (value: number) => value.toLocaleString('ko-KR', { maximumFractionDigits: 1 });
 export const codexCreditsLabel = (value: CodexCredits) => value.limit ? `${value.limit.percent}%` : value.unlimited ? '무제한' : value.balance !== null ? credits(value.balance) : value.hasCredits ? '잔액 있음' : '0';
-export type Usage = { provider: 'claude' | 'codex' | 'grok'; windows: UsageWindow[]; credit?: UsageCredit | null; codexCredits?: CodexCredits | null; plan: string; tier?: string; source: 'api' | 'log' | 'headers' | 'stream' | null; at: number; readAt?: number; error: string | null; note?: string; account: { dir: string; from: 'process' | 'direnv' | 'server' | 'chat' } };
+export type Usage = { provider: 'claude' | 'codex' | 'grok'; windows: UsageWindow[]; credit?: UsageCredit | null; codexCredits?: CodexCredits | null; plan: string; tier?: string; source: 'api' | 'log' | 'headers' | 'stream' | null; at: number; readAt?: number; error: string | null; note?: string; account: { dir: string; from: 'process' | 'direnv' | 'server' | 'chat'; label?: string; kind?: string; hint?: string; org?: string } };
 export const accountSources = { process: '실행 중인 에이전트', direnv: '프로젝트 .envrc', server: '앱 환경', chat: '이 채팅' };
 export const defaultAccountDir = { claude: '~/.claude', codex: '~/.codex', grok: '~/.grok' };
 export const usageStatusKeys: Record<Usage['provider'], string[]> = { claude: ['session', 'weekly'], codex: ['session', 'weekly'], grok: ['weekly', 'daily', 'monthly', 'period'] };
@@ -44,8 +44,8 @@ export function refreshUsageMeters(provider: Usage['provider'], account: string)
   for (const listener of listeners) listener(provider, account);
 }
 
-// `account`: a chat's own account (agent-accounts.js); without it the project's CLI login, as before. Two chats of one project on different
-// accounts read (and share) different numbers. `chatId`: that chat's folder, so a CLI login's headers land on the meter that is showing it.
+// `account`: a chat's own account (agent-accounts.js); without it the login of the folder the project's terminals use. Two chats of one project on different
+// accounts read (and share) different numbers. `chatId`: that chat's folder, so the headers of a login kept there land on the meter that is showing it.
 function readUsage(provider: Usage['provider'], projectId: string, force: boolean, account?: string, chatId?: string): Promise<Usage> {
   const input = { provider, force, projectId, ...(account && { account }), ...(chatId && { chatId }) };
   const key = usagePrefix(provider, account) + projectId + (chatId ? `\0${chatId}` : ''), hit = shared.get(key);

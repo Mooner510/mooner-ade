@@ -9,7 +9,7 @@ import { readClaudeLogin } from './usage.js';
 
 // The logins and keys already on this PC, for Settings > AI 툴 to show and register in one step. Nothing secret leaves the server:
 // each find carries an opaque `source` the server resolves again when the user picks it (agent-accounts/import).
-//   Claude: the CLI's own login, other CLAUDE_CONFIG_DIRs (~/.claude-*, the folders projects' .envrc name), ANTHROPIC_API_KEY / CLAUDE_CODE_OAUTH_TOKEN.
+//   Claude: ~/.claude, other CLAUDE_CONFIG_DIRs (~/.claude-*, the folders projects' .envrc name), ANTHROPIC_API_KEY / CLAUDE_CODE_OAUTH_TOKEN.
 //   Codex:  ~/.codex and other CODEX_HOMEs (~/.codex-*, CODEX_HOME, .envrc), OPENAI_API_KEY.
 const PROFILE_URL = 'https://api.anthropic.com/api/oauth/profile';
 const short = value => createHash('sha256').update(String(value)).digest('hex').slice(0, 12);
@@ -35,8 +35,8 @@ const isDir = dir => fs.stat(dir).then(stat => stat.isDirectory(), () => false);
 // `extraDirs`: folders the projects' .envrc name for this agent. `env`: the server's environment plus the plugins'.
 export async function discoverAccounts(agent, { env = process.env, home = os.homedir(), registered, extraDirs = [], profile = claudeProfile, readClaude = readClaudeLogin } = {}) {
   const found = [];
-  // The CLI's own login is the built-in account: it is always registered, and so is any other folder signed in as the same person.
-  const known = item => item.kind === 'cli' || Boolean((item.accountKey && registered.identities.has(item.accountKey)) || (item.secretHash && registered.keys.has(item.secretHash)) || (item.link && registered.links.has(item.link)));
+  // A folder signed in as somebody who is an account already is that account, wherever the account keeps its own login.
+  const known = item => Boolean((item.accountKey && registered.identities.has(item.accountKey)) || (item.secretHash && registered.keys.has(item.secretHash)) || (item.link && registered.links.has(item.link)));
   const push = item => { const { secretHash, ...rest } = item; found.push({ ...rest, registered: known(item) }); };
   if (agent === 'claude') {
     const defaultDir = path.join(home, '.claude');
@@ -47,9 +47,8 @@ export async function discoverAccounts(agent, { env = process.env, home = os.hom
       const login = await readClaude({ env: own }).catch(() => null);
       if (!login) continue;
       const who = await profile(login.token).catch(() => null);
-      const cli = dir === (env.CLAUDE_CONFIG_DIR || defaultDir);
-      // A folder's login renews itself every few hours, so it is not copied: registering it signs the same account in once more (setup-token).
-      push({ source: `login:${short(dir)}`, kind: cli ? 'cli' : 'login-dir', path: dir, email: who?.email ?? '', plan: who?.plan || login.plan || '', org: who?.org ?? '', accountKey: who?.accountKey ?? '', action: cli ? null : 'login' });
+      // A folder's login renews itself every few hours, so it is never copied: registering it makes the folder the place the account is kept in (login-folders.js).
+      push({ source: `login:${short(dir)}`, kind: 'login-dir', path: dir, email: who?.email ?? '', plan: who?.plan || login.plan || '', org: who?.org ?? '', accountKey: who?.accountKey ?? '', action: 'import' });
     }
     if (validKey(env.ANTHROPIC_API_KEY)) push({ source: 'env:ANTHROPIC_API_KEY', kind: 'env-key', path: 'ANTHROPIC_API_KEY', hint: env.ANTHROPIC_API_KEY.slice(-4), secretHash: keyHash(env.ANTHROPIC_API_KEY), action: 'import' });
     if (validKey(env.CLAUDE_CODE_OAUTH_TOKEN)) {
@@ -62,9 +61,8 @@ export async function discoverAccounts(agent, { env = process.env, home = os.hom
     for (const dir of dirs) {
       const file = path.join(dir, 'auth.json'), who = await readCodexIdentity(file);
       if (!who) continue;
-      const cli = dir === cliDir;
       if (who.apiKey) { push({ source: `codex-key:${short(dir)}`, kind: 'login-dir', path: dir, email: '', plan: 'API 키 로그인', accountKey: '', action: null }); continue; }
-      push({ source: `codex-home:${short(dir)}`, kind: cli ? 'cli' : 'login-dir', path: dir, email: who.email, plan: who.plan, accountKey: who.accountKey, link: file, action: cli ? null : 'import' });
+      push({ source: `codex-home:${short(dir)}`, kind: 'login-dir', path: dir, email: who.email, plan: who.plan, accountKey: who.accountKey, link: file, action: 'import' });
     }
     if (validKey(env.OPENAI_API_KEY)) push({ source: 'env:OPENAI_API_KEY', kind: 'env-key', path: 'OPENAI_API_KEY', hint: env.OPENAI_API_KEY.slice(-4), secretHash: keyHash(env.OPENAI_API_KEY), action: 'import' });
   }
@@ -79,9 +77,10 @@ export async function resolveSource(agent, source, { env = process.env, home = o
     if (!allowed.includes(name) || !validKey(env[name])) return null;
     return { kind: name === 'CLAUDE_CODE_OAUTH_TOKEN' ? 'token' : 'key', secret: env[name], name };
   }
-  if (agent === 'codex' && source.startsWith('codex-home:')) {
-    const dirs = new Set([path.join(home, '.codex'), ...(await folders(home, '.codex')), ...(env.CODEX_HOME ? [env.CODEX_HOME] : []), ...extraDirs]);
-    for (const dir of dirs) if (`codex-home:${short(dir)}` === source) { const file = path.join(dir, 'auth.json'); return { kind: 'codex-home', dir, link: file, identity: await readCodexIdentity(file) }; }
+  const kind = { claude: ['login:', '.claude', env.CLAUDE_CONFIG_DIR], codex: ['codex-home:', '.codex', env.CODEX_HOME] }[agent];
+  if (kind && source.startsWith(kind[0])) {
+    const dirs = new Set([path.join(home, kind[1]), ...(await folders(home, kind[1])), ...(kind[2] ? [kind[2]] : []), ...extraDirs]);
+    for (const dir of dirs) if (`${kind[0]}${short(dir)}` === source) return { kind: 'folder', dir };
   }
   return null;
 }

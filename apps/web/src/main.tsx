@@ -163,6 +163,8 @@ function useHub(enabled: boolean, onSettings: (changed: Partial<Settings>) => vo
       if (message.type === 'feedback/changed') { void refreshFeedback(); return; }
       // So is the orchestration mode's state (the list, what waits on the user): it is read again, whichever screen is in front.
       if (message.type === 'orch/changed') { void refreshOrchestration(); tellOrchEvents(message.events); return; }
+      // The accounts changed (one was added here, or by signing in with the CLI itself): the settings page reads them again (Settings.tsx).
+      if (message.type === 'agent-accounts/changed') { window.dispatchEvent(new Event('ade-accounts-changed')); return; }
       // …and the scheduler's (its Commands, what runs, the schedules): any window may have a run button somewhere.
       if (message.type === 'sched/changed') { onSchedChanged(message); return; }
       // …and the orchestration screens plugins offer (the stage): the view switch asks again.

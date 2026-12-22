@@ -41,7 +41,7 @@ test('Codex status bar and details show remaining credits, including credit-only
   assert.match(render(credits, windows), /12%/);
   assert.match(render(credits, windows), /주간 한도는 이 계정에 없어 표시하지 않습니다/);
   assert.doesNotMatch(render(null, windows), /크레딧/);
-  // The account is named like the orchestration bar names it: a registered account on the chip and as the detail's title, the CLI login not on the chip.
+  // The account is named like the orchestration bar names it: a registered account on the chip and as the detail's title, none on the chip without one.
   const named = render(credits, windows, { id: 'work', kind: 'codex-login', label: '회사', hint: 'me@corp.com' });
   assert.match(named, /<small class="usage-account-name">회사<\/small>/);
   assert.match(named, /<strong>회사<\/strong>/);
@@ -50,5 +50,5 @@ test('Codex status bar and details show remaining credits, including credit-only
   const bare = render(credits, windows);
   assert.doesNotMatch(bare, /usage-account-name/);
   assert.match(bare, /<strong>Codex 사용량<\/strong>/);
-  assert.match(bare, /CLI 로그인/);
+  assert.match(bare, /이 PC의 설정/);
 });

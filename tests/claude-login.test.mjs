@@ -126,7 +126,7 @@ test('a signed-in account is stored with its folder, launches with it, is unique
     assert.equal(accounts.tokenOf('claude', 'l_one'), null);
     assert.equal(accounts.authOf('claude', 'l_one'), 'login');
     assert.deepEqual(accounts.identity('claude', 'l_one'), { accountKey: 'claude:u-1', label: 'ai@example.com', plan: 'Max 20x', stable: true, provider: 'claude', auth: 'login' });
-    assert.notEqual(accounts.signature('claude', 'l_one'), accounts.signature('claude', 'cli'));
+    assert.notEqual(accounts.signature('claude', 'l_one'), accounts.signature('claude', 'l_none'));
     await assert.rejects(accounts.addClaudeLogin({ id: 'l_two', home: path.join(dir, 'other'), identity: { accountKey: 'claude:u-1' } }), { code: 'ACCOUNT_EXISTS' });
     const unnamed = await accounts.addClaudeLogin({ id: 'l_three', home: path.join(dir, 'third'), identity: { accountKey: 'claude:u-3' } });
     assert.equal(unnamed.label, '구독 계정 2');
