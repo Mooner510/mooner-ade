@@ -64,6 +64,8 @@ try {
   await shot('compare-1-side');
   // 2. Slider: the handle starts in the middle, a drag and the arrow keys move it, after the handle is the after picture.
   await mode(0, '슬라이더');
+  // A chat at its bottom follows it: scroll up by the wheel once so it lets go, or the card leaves the screen before the drag.
+  await c.send('Input.dispatchMouseEvent', { type: 'mouseWheel', x: 800, y: 400, deltaX: 0, deltaY: -300 }); await sleep(600); await show(0);
   const stage = await rect(0, '.ba-stage'), handle = () => c.ev(`return +${ba(0)}.querySelector('[role=slider]').getAttribute('aria-valuenow')`);
   assert.equal(await handle(), 50);
   const clip = () => c.ev(`return getComputedStyle(${ba(0)}.querySelector('.ba-img[data-side=after]')).clipPath`);
@@ -117,6 +119,24 @@ try {
   const tall = await rect(1, '.ba-stage');
   assert.ok(Math.abs(tall.w / tall.h - 300 / 640) < 0.02 && tall.w < 400, `stage ratio ${tall.w}x${tall.h}`);
   await shot('compare-4-tall');
+  // 4b. The same tall pair enlarged in a wide window.
+  await c.send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 960, deviceScaleFactor: 1, mobile: false }); await sleep(400);
+  await show(1); await shot('compare-4a-tall-card');
+  // The picture sits in the middle of its card and of the large view, not against the left edge.
+  const offCenter = root => c.ev(`const b = ${root}, o = b.getBoundingClientRect(), r = b.querySelector('.ba-stage').getBoundingClientRect(); return (r.x + r.width / 2) - (o.x + o.width / 2)`);
+  assert.ok(Math.abs(await offCenter(ba(1))) <= 1, 'centred in the card: ' + await offCenter(ba(1)));
+  await c.ev(`${ba(1)}.querySelector('.ba-zoom').click()`); await sleep(500);
+  await shot('compare-4b-tall-zoomed');
+  const zoomed = `document.querySelector('dialog.compare-modal .ba')`;
+  assert.ok(Math.abs(await offCenter(zoomed)) <= 1, 'centred in the large view: ' + await offCenter(zoomed));
+  const overflow = () => c.ev(`const d = document.querySelector('dialog.compare-modal'); return d.scrollHeight - d.clientHeight`);
+  assert.equal(await overflow(), 0, 'the taller picture still fits without scrolling');
+  const pick = label => c.ev(`[...document.querySelectorAll('dialog.compare-modal .ba-modes button')].find(b => b.textContent === '${label}').click()`).then(() => sleep(400));
+  await pick('나란히'); await shot('compare-4c-tall-zoomed-side');
+  assert.equal(await overflow(), 0, 'side by side fits too');
+  await pick('슬라이더');
+  await c.key('Escape', 'Escape'); await sleep(500);
+  await c.send('Emulation.clearDeviceMetricsOverride'); await sleep(300);
   // 5. A missing picture: the pair falls back to side by side, with the server's reason, and no mode switch.
   await show(2);
   await c.waitFor(`${ba(2)}.querySelector('.ba-failed')`, 8000).catch(() => {});
