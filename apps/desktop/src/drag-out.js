@@ -3,13 +3,15 @@
 // Electron's startDrag hands the real file to the system.
 //
 // Only the app's own main window may ask, and only for a file that is plainly the person's own: an absolute path that is already its real path
-// (no link on the way), a regular file, inside the home folder and not behind a dot (.ssh, .env, .claude) — the same shape of path the scheduler keeps
-// as an artifact (scheduler/artifacts.js collectArtifacts). Anything else is ignored without an answer, so the page learns nothing about a path.
+// (no link on the way), a regular file, inside the home folder and not behind a dot (.ssh, .env, .claude). The one exception is a file inside a Claude Code
+// worktree (.claude/worktrees/<name>/), a checkout of the person's own project. Anything else is ignored without an answer, so the page learns nothing about a path.
 import fs from 'node:fs';
 import path from 'node:path';
 
 const inside = (root, target) => target === root || target.startsWith(root.endsWith(path.sep) ? root : root + path.sep);
-const plain = (root, target) => path.relative(root, target).split(path.sep).every(part => !part.startsWith('.'));
+// The two folders that lead into a worktree do not count; a dot at or below the worktree's own name, or anywhere else, still does.
+const plain = (root, target) => path.relative(root, target).split(path.sep).join('/').replace(/(^|\/)\.claude\/worktrees\/(?=[^/]+\/)/g, '$1')
+  .split('/').every(part => !part.startsWith('.'));
 
 // The path to hand over, or null. `files` is the node:fs (a test passes a fake).
 export function draggablePath(file, home, files = fs) {

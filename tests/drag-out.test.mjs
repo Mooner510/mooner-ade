@@ -22,6 +22,18 @@ test('a plain file in the home folder is handed over as it is, Korean and bracke
   assert.equal(draggablePath(zip, home), zip);
 });
 
+test('a file inside a Claude Code worktree is handed over, though .claude starts with a dot', () => {
+  const tree = path.join(home, 'repo', '.claude', 'worktrees');
+  const make = file => { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, 'x'); return file; };
+  const built = make(path.join(tree, 'fix-a', 'dist', 'a.zip'));
+  assert.equal(draggablePath(built, home), built);
+  for (const bad of [
+    make(path.join(tree, 'fix-a', '.env')), make(path.join(tree, 'fix-a', '.git', 'config')), // a dot inside the worktree
+    make(path.join(tree, '.hidden', 'a.zip')), make(path.join(tree, 'loose.zip')), // a dot name, a file beside the worktrees
+    make(path.join(home, 'repo', '.claude', 'settings.json')), make(path.join(home, '.claude', 'projects', 'a.jsonl')) // the rest of .claude
+  ]) assert.equal(draggablePath(bad, home), null, bad);
+});
+
 test('refuses what is not plainly the person\'s own file', () => {
   for (const bad of [
     path.join(home, '.ssh', 'id_ed25519'), path.join(home, '.env'), // behind a dot

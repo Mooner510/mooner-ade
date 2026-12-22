@@ -37,8 +37,9 @@ function FileChip({ file }: { file: FileRef }) {
   // A file that is not there (a path the AI guessed, or a file since deleted) shows a red ✕ for its icon; a click still opens the menu, which says it is unknown.
   const target = useFileTarget({ projectId: chat?.projectId, chatId: chat?.chatId, path: file.path }, Boolean(chat));
   const missing = target === false;
-  // A file that is there can be dragged out as a real file. Not a folder, and not what main.js refuses anyway: anything behind a dot (drag-out.js).
-  const drag = typeof target === 'string' && !file.folder && !/(^|[\\/])\./.test(target) ? dragProps(target) : {};
+  // A file that is there can be dragged out as a real file. Not a folder, and not what main.js refuses anyway: anything behind a dot, save the folders that
+  // lead into a worktree (drag-out.js).
+  const drag = typeof target === 'string' && !file.folder && !/(^|[\\/])\./.test(target.replace(/([\\/])\.claude[\\/]worktrees[\\/](?=[^\\/]+[\\/])/g, '$1')) ? dragProps(target) : {};
   const hint = 'draggable' in drag ? '클릭하여 열기, 끌어서 파일로 내보내기' : '클릭하여 열기';
   return <span role="button" tabIndex={0} className="md-file" data-missing={missing || undefined} title={`${fullLabel}\n${missing ? '알 수 없는 파일' : hint}`} {...drag} aria-label={missing ? `${fullLabel} 알 수 없는 파일` : `${fullLabel} 열기`} onClick={open} onKeyDown={event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); open(); } }}>{missing ? <span className="md-file-missing"><Icon name="x" size={13} /></span> : <FileIcon name={name} folder={file.folder} />}<span>{label.split('/').flatMap((part, i) => i ? ['/', <wbr key={i} />, part] : [part])}</span></span>;
 }
