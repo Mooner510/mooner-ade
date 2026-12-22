@@ -44,7 +44,8 @@ import { readCodexConversation } from './cli-conversations.js';
 import { createAcpModelCache } from './acp-model-cache.js';
 import { pickGrokModelList, readGrokInstalledCatalog } from './grok-models.js';
 import { readSessionStats, sessionFiles, withSubagents } from './chat-stats.js';
-import { chatFolder, openChatSession, listChatSessions, listCommands, collectCommandMetadata, seedChat, seedFromTranscript, resolveModels, probeInit, probeAgentModels, readModelCatalog, readClaudeOrgScope, refreshModelCatalog, fetchApiModelCatalog } from './chat.js';
+import { chatFolder, openChatSession, listChatSessions, listCommands, collectCommandMetadata, seedChat, seedFromTranscript, resolveModels, probeInit, probeAgentModels, readModelCatalog, claudeCatalogScope, refreshModelCatalog, fetchApiModelCatalog } from './chat.js';
+import { DEFAULT_K, validMinK } from './chat-idle-compact.js';
 import { resolveTerminalCommand, spawnAgent } from './agent-spawn.js';
 import { readClaudeCache, transcriptOf } from './claude-cache.js';
 import { UI_FRAME_CSP, UI_FRAME_HTML } from './ui-frame.js';
@@ -1642,17 +1643,25 @@ async function agentAccountAction(action, input = {}) {
 // Claude's launch environment for one account: the plugin environment plus the account's own config folder (a chat sets that one itself at its start).
 const claudeEnvOf = account => { const launch = launchOf('claude', account); return { ...chatEnv('claude')(account), ...(launch.claudeHome && { CLAUDE_CONFIG_DIR: launch.claudeHome }) }; };
 let apiCatalog = null; // { key, at, promise }
+// The organization of a subscription-token account, from its stored identity (`claude:<person>/<organization>`); null for any other account or when it was never read.
+// A token has no sign-in folder, so this is the only thing that says whose `tok-*` catalog file is its own.
+function tokenOrgOf(account) {
+  const found = agentKeys.get('claude', account === undefined ? agentKeys.defaultId('claude') : account);
+  const key = found?.kind === 'token' ? String(found.identity?.accountKey ?? '') : '';
+  return key.includes('/') ? key.slice(key.indexOf('/') + 1) : null;
+}
+const catalogScopeOf = async account => claudeCatalogScope({ ...process.env, ...claudeEnvOf(account) }, os.homedir(), tokenOrgOf(account));
 async function claudeCatalog(refresh = false, account) {
   const env = claudeEnvOf(account), apiKey = env.ANTHROPIC_API_KEY ?? process.env.ANTHROPIC_API_KEY;
-  const fromCli = async () => readModelCatalog(undefined, await readClaudeOrgScope(env.CLAUDE_CONFIG_DIR ?? process.env.CLAUDE_CONFIG_DIR));
+  const fromCli = async () => readModelCatalog(undefined, await catalogScopeOf(account));
   if (!apiKey) return fromCli();
   if (!apiCatalog || apiCatalog.key !== apiKey || refresh || Date.now() - apiCatalog.at > 3_600_000) {
     const entry = { key: apiKey, at: Date.now(), promise: fetchApiModelCatalog({ apiKey, baseURL: env.ANTHROPIC_BASE_URL ?? process.env.ANTHROPIC_BASE_URL }) };
     apiCatalog = entry;
     entry.promise.then(list => { if (!list.length && apiCatalog === entry) apiCatalog = null; }); // a failed request is retried next time
   }
-  const list = await apiCatalog.promise;
-  return list.length ? list : fromCli();
+  // A key whose request failed has no list yet: never the sign-in's (another account, maybe another organization); the picker shows its plain names until the next try.
+  return apiCatalog.promise;
 }
 // The CLI only rewrites its catalog while it runs. Asked for an account (a model list is opened), a stale catalog is refreshed by one short CLI start, at most once a minute per config folder.
 const catalogRefreshes = new Map(); // config folder -> { at, promise }
@@ -1662,7 +1671,7 @@ function refreshClaudeCatalog(account) {
   const key = env.CLAUDE_CONFIG_DIR ?? process.env.CLAUDE_CONFIG_DIR ?? '';
   let entry = catalogRefreshes.get(key);
   if (!entry || Date.now() - entry.at > 60_000) {
-    entry = { at: Date.now(), promise: refreshModelCatalog({ env: () => claudeEnvOf(account), waitMs: 20_000 }).then(result => { if (result.status === 'refreshed') modelsProbe = null; return result; }, () => null) };
+    entry = { at: Date.now(), promise: refreshModelCatalog({ env: () => claudeEnvOf(account), waitMs: 20_000, tokenOrg: tokenOrgOf(account) }).then(result => { if (result.status === 'refreshed') modelsProbe = null; return result; }, () => null) };
     catalogRefreshes.set(key, entry);
     if (catalogRefreshes.size > 16) catalogRefreshes.delete(catalogRefreshes.keys().next().value);
   }
@@ -2704,7 +2713,7 @@ async function route(action, input, project, plugin = null) {
       }
       const account = project.chats.get(input.id)?.accountId?.() ?? undefined, accountKey = String(account ?? '');
       if (!modelsProbe || modelsProbe.root !== workspace.root || modelsProbe.account !== accountKey || input.refresh === true || Date.now() - modelsProbe.at > 3_600_000) {
-        const entry = { at: Date.now(), root: workspace.root, account: accountKey, promise: resolveModels({ env: () => claudeEnvOf(account), cwd: workspace.root, init: () => claudeInit(workspace.root, () => claudeEnvOf(account), input.refresh === true) }).catch(() => ({})) };
+        const entry = { at: Date.now(), root: workspace.root, account: accountKey, promise: resolveModels({ env: () => claudeEnvOf(account), tokenOrg: tokenOrgOf(account), cwd: workspace.root, init: () => claudeInit(workspace.root, () => claudeEnvOf(account), input.refresh === true) }).catch(() => ({})) };
         modelsProbe = entry;
         entry.promise.then(models => { if (!Object.keys(models).length && modelsProbe === entry) modelsProbe = null; }); // a failed probe is retried next time
       }

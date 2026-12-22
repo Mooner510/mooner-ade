@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { openChatSession } from '../apps/local-server/src/chat.js';
-import { isOwnMemoryFile, isOwnPlanFile, plansFolders, projectsFolders } from '../apps/local-server/src/cli-own-files.js';
+import { accountFolders, isOwnMemoryFile, isOwnPlanFile, plansFolders, projectsFolders } from '../apps/local-server/src/cli-own-files.js';
 
 const until = async (predicate, message = 'chat did not settle', attempts = 300) => { for (let i = 0; i < attempts; i++) { if (predicate()) return; await new Promise(resolve => setTimeout(resolve, 10)); } assert.fail(message); };
 const fake = fileURLToPath(new URL('./fixtures/fake-claude-control.mjs', import.meta.url));
@@ -103,4 +103,33 @@ test('a chat on a subscription account answers the memory file in the account\'s
   await session.send(`planfile:${planFile}`);
   await until(() => said(session).split('=allow').length === 3, 'the plan file of the account folder asked');
   assert.equal(session.state().pending, 0);
+});
+
+test('an account\'s own folders are its folder and the sibling folders made for it, and no other account\'s', async t => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'ade-own-files-siblings-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  for (const name of ['l_aaaaaaaaaaaa', 'l_aaaaaaaaaaaa--1a2b3c4d', 'l_aaaaaaaaaaaa--5e6f7a8b', 'l_aaaaaaaaaaaab', 'l_bbbbbbbbbbbb']) await mkdir(path.join(root, name));
+  const home = path.join(root, 'l_aaaaaaaaaaaa');
+  assert.deepEqual(accountFolders(home).sort(), [home, `${home}--1a2b3c4d`, `${home}--5e6f7a8b`].sort(), 'a longer account id or another account is not a sibling');
+  assert.deepEqual(accountFolders(null), []);
+  assert.deepEqual(accountFolders(path.join(root, 'gone')), [path.join(root, 'gone')], 'a folder not made yet is still its own');
+});
+
+test('a chat that took over a running CLI (no readyAccount) answers the memory file of its account\'s folder, found through the accounts', { timeout: 30_000 }, async t => {
+  const { root, home } = await configDir(t);
+  const other = path.join(root, 'other-config');
+  await mkdir(other, { recursive: true });
+  const memoryFile = path.join(home, 'projects', '-Users-me-app', 'memory', 'MEMORY.md'), stranger = path.join(root, 'nobody', 'projects', 'x', 'memory', 'MEMORY.md');
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'ade-own-files-takeover-'));
+  // `prepare` names no folder (as when the chat never ran it); the account still has one.
+  const accounts = { get: () => ({}), legacyId: () => 'l_test', authOf: () => 'login', keyId: () => null, identity: () => null, prepare: async () => ({}), homeOf: () => home };
+  const session = await openChatSession({ directory, id: 'own-takeover', cwd: directory, executable: process.execPath, executableArgs: [fake], env: { CLAUDE_CONFIG_DIR: other }, accounts });
+  t.after(async () => { await session.close(); await rm(directory, { recursive: true, force: true }); });
+  await session.send(`planfile:${memoryFile}`);
+  await until(() => said(session).includes('=allow'), 'the memory file of the account folder asked');
+  assert.equal(session.state().pending, 0);
+  await until(() => session.state().status === 'idle');
+  await mkdir(path.dirname(stranger), { recursive: true });
+  await session.send(`planfile:${stranger}`);
+  await until(() => session.state().pending === 1, 'a folder that is nobody\'s own is still asked about');
 });
