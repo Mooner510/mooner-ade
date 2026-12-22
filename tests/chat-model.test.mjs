@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { agentsOf, planSections, autoDenial, emptyPick, isResultText, pickOption, pickOther, processGroups, toolRuns, isHandoffWait, handoffArgs, handoffRunLine, questionAnswers, questionsAnswered, toolSummary, toolLabel, artifactsOf, classifyArtifactUrl, awaitingTools, approvalAgents, keepAgents, enqueueSendNow } from '../apps/web/src/chat-model.ts';
+import { agentsOf, planSections, autoDenial, emptyPick, isResultText, pickOption, pickOther, processGroups, toolRuns, isHandoffWait, isImageMaker, handoffArgs, handoffRunLine, questionAnswers, questionsAnswered, toolSummary, toolLabel, artifactsOf, classifyArtifactUrl, awaitingTools, approvalAgents, keepAgents, enqueueSendNow } from '../apps/web/src/chat-model.ts';
 import { contextEnds, contextWindow, contextGauge, contextPercent, contextReported, acpSettingName, effortLabel, effortLevel, emptyView, fillFormat, fromReplay, acpModelGroups, isChatSlashCommand, isAcpEffort, isAcpSwitch, modelDisplayName, modelAppearance, modelProvider, modelColor, modelQuickDefaults, modelQuickRows, modelRows, cvpActive, modelValue, parseChatSlashCommand, parseContextSetting, partialToolInput, permissionLabel, permissionModeColor, reduce, ro, settingsLine, shortModel, withSettingChange, hasStarted, turnAllowsMessageActions, turnDoneParts, turnTokenRows } from '../apps/web/src/chat-model.ts';
 
 const tool = id => ({ type: 'tool_use', id, name: 'Bash', input: {} }), say = text => ({ type: 'text', text });
@@ -15,6 +15,18 @@ test('message sends stay visible outside folded process and identify the destina
     assert.equal(shapeOf(flow(T('t1'), { block, sub: false }, '전달했습니다.')), 'PRR');
     assert.equal(toolSummary(name, input), 'wave-ac, 검수를 계속해 주세요.');
   }
+});
+
+test('a generated picture stays in the reply: never folded under 과정 or bundled', () => {
+  const made = { ...tool('img'), name: 'imageGeneration', input: { prompt: '비 오는 카페의 고양이' } };
+  assert.equal(isImageMaker('imageGeneration'), true);
+  assert.equal(isImageMaker('image_gen'), true);
+  assert.equal(isImageMaker('video_gen'), false);
+  assert.equal(shapeOf(flow(T('t1'), { block: made, sub: false }, '만들었어요.')), 'PRR');
+  const turn = flow(T('a'), T('b'), T('c'), { block: made, sub: false }, T('d'), T('e'), T('f'), '끝.');
+  assert.deepEqual(toolRuns(turn, processGroups(turn).groups).map(run => [run.start, run.end]), [[0, 3], [4, 7]]);
+  assert.equal(toolLabel('imageGeneration'), '이미지 생성');
+  assert.equal(toolSummary('imageGeneration', made.input), '비 오는 카페의 고양이');
 });
 
 test('a server handoff wait is a card of its own: never folded under 과정 or bundled, and its run line is derived from the name', () => {
