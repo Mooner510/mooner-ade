@@ -251,7 +251,7 @@ test('shortcut editor changes, cancels, rejects duplicates and resets individual
   await edit('새 탭'); await press('k', 'KeyK', 1);
   assert.equal(await evaluate('saved.appKeys.newTab'), 'alt+k');
   assert.equal(await resetDisabled(), false);
-  await edit('탭 닫기'); await press('k', 'KeyK', 1);
+  await edit('탭 닫기 (분할이면 포커스된 pane만)'); await press('k', 'KeyK', 1);
   assert.match(await evaluate('document.querySelector("[role=alert]").textContent'), /이미 쓰는/);
   assert.equal(await evaluate('saved.appKeys.closeTab'), undefined);
   await press('Escape', 'Escape');

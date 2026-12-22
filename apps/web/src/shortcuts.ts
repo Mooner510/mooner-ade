@@ -13,7 +13,7 @@ type AppKeyDef = { id: string; group: string; label: string; keys: string; mac?:
 export const appKeyDefs: AppKeyDef[] = [
   { id: 'newTab', group: '탭', label: '새 탭', keys: 'mod+shift+t', mac: 'meta+t' },
   { id: 'launcher', group: '탭', label: '새 탭에서 실행…', keys: '' },
-  { id: 'closeTab', group: '탭', label: '탭 닫기', keys: 'mod+shift+w', mac: 'meta+w' },
+  { id: 'closeTab', group: '탭', label: '탭 닫기 (분할이면 포커스된 pane만)', keys: 'mod+shift+w', mac: 'meta+w' },
   { id: 'nextTab', group: '탭', label: '다음 탭', keys: '', mac: 'meta+shift+]' },
   { id: 'prevTab', group: '탭', label: '이전 탭', keys: '', mac: 'meta+shift+[' },
   { id: 'nextTab2', group: '탭', label: '다음 탭 (Page Down)', keys: 'ctrl+pagedown', mac: '', term: true },
