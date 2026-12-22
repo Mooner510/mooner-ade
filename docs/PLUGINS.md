@@ -24,8 +24,10 @@ ADE 0.6.3의 플러그인 계약을 API v1로 정의합니다. `plugin.json`의 
 | v3 | 지원 | v2에 [채팅 명령](#채팅-명령-slashcommands-api-v3)(`slashCommands`)과 [피드백 제안](#피드백-제안-feedbackpropose-api-v3)(`feedback/propose`)을 더함. `init.apiVersions`(이 앱이 실행하는 API 목록), `init.features`에 `slashCommands`·`feedback.propose`와 v1의 `workspace.quiet`·`workspace.lazyOutput`·`confirm.alt` ([스키마](../apps/plugin-api/v3/manifest.schema.json), [IPC](../apps/plugin-api/v3/ipc.schema.json)) |
 | v4 | 지원 | v3에 [스케줄러](#스케줄러-api-v4)를 더함. 작업공간 요청 `sched/list`·`sched/run`·`sched/stop`·`sched/runs`·`sched/instances`·`sched/run-log`와 이벤트 `sched/changed`, `init.features`의 `scheduler` ([스키마](../apps/plugin-api/v4/manifest.schema.json), [IPC](../apps/plugin-api/v4/ipc.schema.json)) |
 | v5 | 지원 | v4에 [오케스트레이션 화면](#오케스트레이션-화면-uiorchestration-api-v5)(`ui.orchestration`)을 더하고 `main`을 선택으로 바꿈(화면만 있는 플러그인). `init.features`의 `ui.orchestration`. 작업공간은 v4와 같음 ([스키마](../apps/plugin-api/v5/manifest.schema.json), [IPC](../apps/plugin-api/v5/ipc.schema.json)) |
+| v6 | 지원 | v5에 [플러그인 페이지와 스케줄러 데이터](#플러그인-페이지와-스케줄러-데이터-uipage-scheduler-api-v6)(`ui.page`, `scheduler`)를 더함. `commands`·`page` 메시지, `notify`의 `push`. `init.features`의 `ui.page`·`scheduler.data`·`palette`·`notify.push` ([스키마](../apps/plugin-api/v6/manifest.schema.json), [IPC](../apps/plugin-api/v6/ipc.schema.json)) |
+| v7 | 지원 | v6에 [플러그인 패널](#플러그인-패널-uipanels-api-v7)(`ui.panels`)을 더함. `page` 메시지의 `panel`·`projectId`, `init.features`의 `ui.panels`. 작업공간은 v6과 같음 ([스키마](../apps/plugin-api/v7/manifest.schema.json), [IPC](../apps/plugin-api/v7/ipc.schema.json)) |
 
-v2는 v1의 모듈을, v3는 v1·v2의 모듈을, v4는 v3의 모듈을, v5는 v4의 모듈을 다시 씁니다(`apps/plugin-api/v2/host.js`, `v3/host.js`, `v3/workspace.js`, `v4/host.js`, `v4/workspace.js`, `v5/host.js`, `v5/workspace.js`). 앞 버전을 종료하려면 뒤 버전이 쓰는 부분을 그 폴더로 먼저 옮깁니다.
+v2는 v1의 모듈을, v3는 v1·v2의 모듈을, v4는 v3의 모듈을, v5는 v4의 모듈을, v6은 v4·v5의 모듈을, v7은 v6의 모듈을 다시 씁니다(`apps/plugin-api/v2/host.js`, `v3/host.js`, `v3/workspace.js`, `v4/host.js`, `v4/workspace.js`, `v5/host.js`, `v5/workspace.js`). 앞 버전을 종료하려면 뒤 버전이 쓰는 부분을 그 폴더로 먼저 옮깁니다.
 
 ## 내장 플러그인
 
@@ -619,6 +621,36 @@ xterm 터미널을 그립니다. 글꼴, 색, 커서 같은 설정은 앱의 터
 | 폰 알림 | `notify`에 `push: true`를 더하면 원격 접속 플러그인을 거쳐 폰에도 갑니다(스케줄러 알림과 같은 길, 조용한 시간 규칙이 적용됨). 분당 한도는 `notify`와 같습니다 |
 | 도구 확인 | 설정의 플러그인 페이지에서 사용자가 "에이전트가 이 도구를 쓸 때 묻지 않기"를 켜면, 에이전트가 그 플러그인의 MCP 도구를 확인 없이 씁니다. 플러그인이 스스로 켤 수는 없습니다 |
 - 페이지는 이 PC의 창에서 보입니다. 원격 창과 폰에는 아직 나오지 않습니다.
+
+### 플러그인 패널 (`ui.panels`, API v7)
+
+플러그인이 직접 그리는 화면을 작업 화면의 탭이나 분할 칸으로 엽니다. 채팅, 터미널, 편집기와 같은 자리이므로 나란히 두고, 머리줄을 끌어 옮기고, 크기를 바꾸고, 최대화할 수 있습니다. 배치는 프로젝트마다 저장됩니다.
+
+```json
+{
+  "id": "my-desk", "name": "작업판", "version": "0.1.0", "apiVersion": 7,
+  "main": "host.js",
+  "ui": { "panels": [
+    { "id": "projects", "name": "프로젝트", "entry": "ui/projects.js" },
+    { "id": "request", "name": "요청", "entry": "ui/request.js" }
+  ] }
+}
+```
+
+- 패널은 8개까지입니다. `id`는 `[a-z][a-z0-9-]{0,31}`이고 저장된 배치가 이 이름으로 패널을 찾으므로 버전이 올라가도 바꾸지 않습니다. `name`은 20자 이하, `entry`는 `ui.page`와 같은 규칙입니다. `main`이 없어도 됩니다.
+- 여는 곳: 새 탭 메뉴와 빈 탭의 목록, 명령 팔레트의 "패널 열기: <이름>"(지금 칸의 오른쪽에 엶). 같은 패널은 프로젝트마다 하나이고, 다시 열면 열려 있는 것으로 갑니다.
+- 패널에는 `entry`가 있는 폴더의 파일을 넘깁니다. 그 폴더의 `.js`는 이름순으로 모두 실행하고 `entry`를 마지막에 실행하지만, **같은 플러그인의 다른 화면의 `entry`는 넘기지 않습니다**. 함께 쓰는 코드는 같은 폴더에 다른 이름으로 둡니다. 패널 둘이 같은 `entry`를 쓰고 `ade.panel`로 나눠도 됩니다.
+- 격리 창과 `ade` 함수는 [플러그인 페이지](#플러그인-페이지와-스케줄러-데이터-uipage-scheduler-api-v6)와 같고, 아래를 더합니다.
+
+| | 내용 |
+| --- | --- |
+| `ade.panel`, `ade.projectId` | 이 패널의 `id`, 이 작업 화면의 프로젝트 id(페이지에서는 둘 다 `null`) |
+| `ade.setState(value)`, `ade.state` | 패널이 보관할 JSON(64 KiB 이하). 프로젝트마다 따로 저장합니다 |
+
+- **칸을 옮기거나 최대화하면 패널이 처음부터 다시 로드됩니다**(브라우저가 옮겨진 프레임을 새로 읽습니다). 쓰던 글, 고른 항목, 스크롤 위치처럼 남아야 하는 것은 바뀔 때마다 `ade.setState`로 맡기고, 시작할 때 `ade.state`로 그립니다. 앱을 다시 켰을 때도 같은 값을 받습니다. 탭을 바꿔 가려진 동안에는 그대로 살아 있습니다.
+- 플러그인 프로세스와의 메시지: 패널의 `ade.send(data)`는 `{ type: 'page', op: 'message', panel, projectId, data }`로 옵니다. 프로세스가 `{ type: 'page', panel, data }`를 보내면 그 패널만, `panel`이 없으면 열린 페이지와 패널이 모두 받습니다. 여러 프로젝트에 같은 패널이 열려 있으면 모두 받으므로, 가려야 하면 `data`에 프로젝트 id를 넣습니다.
+- 패널 안에서도 탭과 칸 이동, 프로젝트 이동, 명령 팔레트 단축키는 동작합니다. 닫기와 분할 같은 나머지 앱 단축키는 넘기지 않습니다(플러그인 코드가 키를 흉내 낼 수 있기 때문입니다).
+- 플러그인을 끄거나 지워도 칸은 남아 안내를 보여 주고, 다시 켜면 돌아옵니다. 원격 창과 폰에서는 자리만 남고 안내가 나옵니다.
 
 ### 작업공간 (`workspace`)
 

@@ -4289,5 +4289,5 @@ dialog.usage-review > header .spacer { flex: 1; }
 .plugin-frame[data-ready] > iframe { opacity: 1; }
 body.frame-shield .plugin-frame > iframe { pointer-events: none; }
 .plugin-frame-note { flex: 1; min-height: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; padding: 16px; text-align: center; font-size: 12.5px; color: var(--muted); }
-.plugin-frame-note p { margin: 0; max-width: 42ch; }
+.plugin-frame-note p { margin: 0; max-width: 42ch; word-break: keep-all; }
 @media (prefers-reduced-motion: reduce) { .plugin-frame > iframe { transition: none; } }

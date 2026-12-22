@@ -11,18 +11,18 @@ import { isRemote } from './transport';
 // What a panel shows outside its pane (`ade.open`) is the app shell's to do (main.tsx).
 const open = (kind: string, id: string) => { window.dispatchEvent(new CustomEvent('ade:plugin-open', { detail: { kind, id } })); };
 
-export function PluginPanelPane({ leaf, projectId, focused, visible, onFocus, onClose }: { leaf: Leaf; projectId: string; focused: boolean; visible: boolean; onFocus(id: string): void; onClose(id: string): void }) {
+export function PluginPanelPane({ leaf, projectId, focused, zoomed, visible, onFocus, onZoom, onClose }: { leaf: Leaf; projectId: string; focused: boolean; zoomed: boolean; visible: boolean; onFocus(id: string): void; onZoom(id: string): void; onClose(id: string): void }) {
   const panels = usePluginPanels(), panel = panels?.find(item => item.id === leaf.plugin && item.panel === leaf.panel);
   const plugin = usePluginsState()?.plugins.find(item => item.id === leaf.plugin);
   const [seen, setSeen] = useState(visible);
   useEffect(() => { if (visible) setSeen(true); }, [visible]);
-  const note = isRemote ? '이 패널은 PC의 ADE 창에서만 보입니다.' : panels && !panel ? '이 패널을 더한 플러그인이 꺼져 있거나 없습니다. 플러그인을 켜면 다시 보입니다.' : '';
+  const note = isRemote ? '이 패널은 PC의 ADE 창에서만 보입니다.' : panels && !panel ? '플러그인이 꺼져 있거나 없습니다. 켜면 이 자리에 다시 보입니다.' : '';
   return <section className={`terminal-pane plugin-panel-pane ${focused ? 'focused' : ''}`} data-feedback-region="플러그인 패널 pane" onMouseDownCapture={() => onFocus(leaf.id)} onFocus={() => onFocus(leaf.id)}>
     <div className="pane-tools" role="toolbar" aria-label="플러그인 패널">
-      <span className="pane-title"><span className="pane-mark">{plugin ? <PluginIcon plugin={plugin} size={12} /> : null}</span><span className="pane-label">{panel?.name ?? '플러그인 패널'}</span></span>
-      <span className="pane-actions"><IconButton icon="x" label="pane 닫기" onClick={() => onClose(leaf.id)} /></span>
+      <span className="pane-title"><span className="pane-mark">{plugin ? <PluginIcon plugin={plugin} size={12} /> : null}</span><span className="pane-label">{panel?.name ?? plugin?.name ?? '플러그인 패널'}</span></span>
+      <span className="pane-actions"><IconButton icon={zoomed ? 'minimize' : 'maximize'} tip="header" label={zoomed ? '원래 크기로' : '최대화'} action="zoom" onClick={() => onZoom(leaf.id)} /><IconButton icon="x" label="pane 닫기" onClick={() => onClose(leaf.id)} /></span>
     </div>
-    {note ? <div className="plugin-frame-note"><p>{note}</p><button type="button" onClick={() => onClose(leaf.id)}>패널 닫기</button></div>
+    {note ? <div className="plugin-frame-note"><p>{note}</p></div>
       : panel && seen && projectId ? <PluginFrame screen={panel} projectId={projectId} active={visible} onOpen={open} onActive={() => onFocus(leaf.id)} /> : null}
   </section>;
 }

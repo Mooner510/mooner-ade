@@ -68,6 +68,7 @@ function runtime(bridgeVersion) {
       if (started || !Array.isArray(data.files) || typeof data.entry !== 'string') return;
       started = true;
       panel = typeof data.panel === 'string' ? data.panel : null; projectId = typeof data.projectId === 'string' ? data.projectId : null; state = data.state ?? null;
+      if (panel) document.documentElement.style.background = 'var(--surface)';
       files = new Map(data.files.filter(file => file && typeof file.path === 'string').map(file => [file.path, file]));
       applyTheme(data.theme);
       const fonts = document.createElement('style');
