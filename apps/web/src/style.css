@@ -2478,17 +2478,18 @@ dialog.image-gallery { --image-gutter: clamp(54px, 9vw, 76px); }
 /* The pair, large: a window of its own (the zoom icon), in the mode it was in; the images use what the screen has. */
 dialog.compare-modal { width: min(96vw, 1600px); max-width: none; max-height: 96dvh; padding: 12px; overflow: auto; border: 1px solid var(--border-strong); border-radius: 12px; background: var(--surface); color: var(--fg); }
 dialog.compare-modal .ba { padding: 0; border: 0; background: transparent; }
-dialog.compare-modal .ba-stage { --h: min(82dvh, 1000px); }
-dialog.compare-modal .ba-side .ba-img { max-height: 80dvh; width: auto; max-width: 100%; cursor: default; }
+/* Enlarged, the pictures take what the window leaves under the head row (and, side by side, under the chips). */
+dialog.compare-modal .ba-stage { --h: calc(96dvh - 62px); }
+dialog.compare-modal .ba-side .ba-img { max-height: calc(96dvh - 92px); width: auto; max-width: 100%; cursor: default; }
 .ba-sides { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
 @container (max-width: 460px) { .ba-sides { grid-template-columns: minmax(0, 1fr); } }
-.ba-side { display: grid; align-content: start; justify-items: start; gap: 6px; min-width: 0; margin: 0; }
+.ba-side { display: grid; align-content: start; justify-items: center; gap: 6px; min-width: 0; margin: 0; }
 .ba-side > button { display: block; max-width: 100%; padding: 0; border: 0; background: transparent; cursor: zoom-in; }
-.ba-side .ba-img { display: block; max-width: 100%; max-height: min(440px, 60vh); border-radius: 6px; object-fit: contain; }
+.ba-side .ba-img { display: block; max-width: 100%; max-height: min(560px, 72vh); border-radius: 6px; object-fit: contain; }
 .ba-failed { margin: 0; color: var(--muted); font-size: .9em; }
 .ba-chip { display: inline-flex; align-items: center; padding: 1px 8px; border-radius: 999px; font-size: 11.5px; line-height: 1.6; background: var(--input); color: var(--muted); border: 1px solid var(--border-strong); }
 .ba-chip[data-side=after] { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 45%, transparent); background: var(--accent-soft); }
-.ba-stage { --h: min(520px, 65vh); position: relative; overflow: hidden; aspect-ratio: var(--ratio); width: min(100%, calc(var(--h) * var(--ratio))); max-width: 100%; border-radius: 6px; background: var(--input); user-select: none; -webkit-user-select: none; }
+.ba-stage { --h: min(640px, 75vh); justify-self: center; position: relative; overflow: hidden; aspect-ratio: var(--ratio); width: min(100%, calc(var(--h) * var(--ratio))); max-width: 100%; border-radius: 6px; background: var(--input); user-select: none; -webkit-user-select: none; }
 .ba-stage > .ba-img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; pointer-events: none; }
 .ba-stage[data-mode=slide] { touch-action: pan-y; cursor: ew-resize; }
 .ba-stage[data-mode=slide] > .ba-img[data-side=after] { clip-path: inset(0 0 0 var(--pos)); }
