@@ -361,6 +361,9 @@ export function normalizeClaude(raw, mainModel = null) {
   // A subagent (Agent/Task call) started, made progress (live only) or ended. Keyed by its Agent call's tool_use id, which the pane tracks it by.
   if (raw.type === "system" && raw.subtype === "background_tasks_changed" && Array.isArray(raw.tasks) && raw.tasks.every(task => typeof task?.task_id === "string"))
     return [{ kind: "background_tasks", tasks: raw.tasks.map(task => [task.task_id, typeof task.run_id === "string" ? task.run_id : null]) }];
+  // A command or subagent that ran in the foreground was moved to the background (it outlived its time limit, or the user sent it there).
+  if (raw.type === "system" && raw.subtype === "task_updated" && raw.patch?.is_backgrounded === true && typeof raw.task_id === "string")
+    return [{ kind: "task", phase: "background", taskId: raw.task_id, ...(typeof raw.run_id === "string" && { runId: raw.run_id }), background: true }];
   if (raw.type === "system" && TASK_PHASES[raw.subtype] && (typeof raw.tool_use_id === "string" || (raw.subtype === "task_notification" && typeof raw.task_id === "string")))
     return [taskEvent(raw)];
   if (raw.type === "stream_event") {

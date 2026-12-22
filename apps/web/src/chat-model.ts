@@ -452,7 +452,7 @@ export function reduce(view: ChatView, event: any): ChatView {
       const next: TaskInfo = { ...prev, ...info, ...(phase === 'start' && { startedAt: at, status: undefined, endedAt: undefined, report: '' }), ...(phase === 'end' && { endedAt: at, activity: '' }) };
       const tasks = { ...base, [id]: next };
       // Only background subagents get a marker: a foreground one's result is already right under its own card, and a shell/Monitor ends quietly (its chip just goes away).
-      const ownsJob = (item: Item): item is AssistantItem => item.kind === 'assistant' && item.blocks.some(block => block.type === 'tool_use' && block.id === id && isJobTool(block));
+      const ownsJob = (item: Item): item is AssistantItem => item.kind === 'assistant' && item.blocks.some(block => block.type === 'tool_use' && block.id === id && isJobTool(block, next));
       const owner = view.items.find(ownsJob) ?? view.activeTaskCalls?.find(ownsJob);
       const isJob = Boolean(owner);
       // A job a subagent started is that subagent's to hear about (its end answers the subagent, not the main thread), so only a main-thread job gets the rule.
@@ -943,7 +943,8 @@ export type SubAgent = { id: string; type: string; description: string; prompt: 
 type ToolUse = Extract<Block, { type: 'tool_use' }>;
 // Work that keeps running after its tool call returns: a Monitor, or a shell started with run_in_background. It is tracked like a background
 // subagent (the CLI reports its start and end the same way), shown as a job: its command instead of a prompt, no steps of its own.
-export const isJobTool = (block: { name: string; input?: any }) => block.name === 'Monitor' || ((block.name === 'Bash' || block.name === 'PowerShell') && block.input?.run_in_background === true);
+// A shell the CLI moved to the background while it ran (its task says so) is one too, though its call did not ask for it.
+export const isJobTool = (block: { name: string; input?: any }, task?: { background?: boolean }) => block.name === 'Monitor' || ((block.name === 'Bash' || block.name === 'PowerShell') && (block.input?.run_in_background === true || task?.background === true));
 // Every Agent call in `items`, in order, with what its subagent did (its own messages are the items whose `parent` is the call), and every job.
 // Status: the CLI's end report wins; a background one without it runs while its child lives (`liveTasks`); a foreground one is over once its result is in.
 export function agentsOf(items: Item[], results: ChatView['results'], tasks: ChatView['tasks'], busy: boolean, liveTasks?: string[], sessionEffort?: string | null, activeTaskCalls?: AssistantItem[]): SubAgent[] {
@@ -963,7 +964,7 @@ export function agentsOf(items: Item[], results: ChatView['results'], tasks: Cha
       const starting = !task && item.fresh && index > turnEdge && index < items.length;
       const backgroundStatus = (): AgentStatus => liveTasks?.includes(block.id) ? 'running' : starting ? 'starting'
         : task ? (liveTasks === undefined ? 'unknown' : 'stopped') : result ? 'done' : 'unknown';
-      if (isJobTool(block)) {
+      if (isJobTool(block, task)) {
         const command = String(input.command ?? ''), status: AgentStatus = task?.status ? (task.status === 'completed' ? 'done' : task.status === 'failed' ? 'error' : 'stopped')
           : result?.isError ? 'error' : backgroundStatus();
         agents.push({ id: block.id, job: true, type: block.name === 'Monitor' ? 'Monitor' : '백그라운드 셸', description: String(task?.description || input.description || command), prompt: command ? `\`\`\`${block.name === 'PowerShell' ? 'powershell' : 'shell'}\n${command}\n\`\`\`` : '',

@@ -1175,7 +1175,8 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
       else foregroundTasks.add(id);
       if (event.taskId) taskIds.set(id, event.taskId);
       if (event.runId) taskRuns.set(id, event.runId); else taskRuns.delete(id);
-    } else { live.delete(id); foregroundTasks.delete(id); taskIds.delete(id); taskRuns.delete(id); }
+    } else if (event.phase === 'background') foregroundTasks.delete(id);
+    else { live.delete(id); foregroundTasks.delete(id); taskIds.delete(id); taskRuns.delete(id); }
     state.liveTasks = [...live];
     // The last background task ended without a turn of its own: the pending restart or the idle countdown can go on now.
     if (event.phase !== 'start' && !live.size) { if (restartAfterTurn && quiet()) restart(); else setStatus(); }
