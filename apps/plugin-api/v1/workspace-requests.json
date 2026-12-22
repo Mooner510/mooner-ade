@@ -61,6 +61,7 @@
     "chat/to-terminal": "id force",
     "chat/turn-file": "id from to path original encoding",
     "chat/worktree/cleanup": "path discard confirm deleteBranch",
+    "chat/worktree/default": "value",
     "chat/worktree/enter": "id",
     "chat/worktree/leave": "id",
     "chat/worktree/list": "",

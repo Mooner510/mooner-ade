@@ -98,7 +98,7 @@ MoonerADE 안드로이드 앱(`mooner-webapps/apps/ade`)은 PC가 이 화면을 
   - 피드백 목록은 피드백 함이나 설정의 피드백을 열 때만 묻는다. 변경 푸시는 열려 있을 때만 다시 받는다.
   - 프로젝트 트리의 git 색(`files/git-status`)과 열린 폴더 목록은 60초 폴링을 하지 않는다(원격 기기는 파일 변경 알림도 받지 않는다). 트리가 보일 때, git이 바뀌었다고 알릴 때, 트리 메뉴의 "새로고침"을 누를 때만 읽는다. 데이터 절약이 아닐 때는 60초마다 읽되, git 색은 바뀐 것이 없으면 `unchanged`만 받는다.
 - **큰 답은 gzip:** `chat/open`, `chat/history`, `chat/blocks`, `chat/tool-output`, `chat/sessions`, `files/list`, `files/read`, `git/log`, 턴의 파일 diff(`chat/turn-file`)는 `encoding: 'gzip'`을 붙여 묻는다.
-- **채팅 되돌리기, 턴 diff, worktree:** 카드나 diff 탭, worktree 창을 열 때만 한 번 묻고 폴링하지 않는다. worktree 상태 요약은 채팅 상태 이벤트로 오므로 따로 묻지 않는다.
+- **채팅 되돌리기, 턴 diff, worktree:** 카드나 diff 탭, worktree 창을 열 때만 한 번 묻고 폴링하지 않는다. worktree 상태 요약은 채팅 상태 이벤트로 오므로 따로 묻지 않는다. 새 채팅의 worktree 기본값(`chat/worktree/default`)과 준비 명령 승인(스레드의 승인 카드, `chat/approve`로 답한다)도 같은 길이다. 준비 명령의 질문과 결과 이벤트(`worktree`의 `setup-ask`, `setup-answer`, `setup`, `shell`의 `setup`)는 계약(`workspace.js`)에 있어야 기기에 닿는다. 없으면 카드가 보이지 않아 채팅이 승인을 기다리며 멈춘다. `새 작업 보내기`(`task/*`)는 PC 창 전용이라 원격 창에서는 팔레트에서 빠진다. 확인은 `scripts/verify/t-worktree-remote.mjs`.
 - **사용률:** 같은 AI 에이전트와 프로젝트의 사용률 표시는 한 번 받은 값을 나눠 쓴다. 3분마다 묻는다(서버도 3분 동안 같은 값을 쓴다). 턴의 시작과 끝에는 지금처럼 새로 읽는다.
 - **Git 상태(데이터 절약일 때):** 프로젝트를 열 때 브랜치 이름을 위해 한 번 읽는다. 주기적인 확인(`diffRefresh`)과 파일 변경 때의 확인은 Git 패널이 열려 있을 때만 한다.
 

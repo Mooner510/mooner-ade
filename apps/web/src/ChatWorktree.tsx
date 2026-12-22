@@ -5,6 +5,7 @@ import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { Icon, SettingGlyph } from './Icon';
 import { Modal } from './views';
 import { copyText } from './toast';
+import { readOnly } from './transport';
 import { CodeBlock } from './Markdown';
 import { usePlayedEntrance } from './QuestionCard';
 import type { Item } from './chat-model';
@@ -115,7 +116,7 @@ function WorktreeDefaultChoice({ call }: { call: Call }) {
   const [value, change] = useWorktreeDefault(call, true);
   if (!value) return null;
   return <div className="wt-default" role="radiogroup" aria-label="새 채팅을 worktree에서 시작">
-    {DEFAULT_CHOICES.map(([key, label]) => <button key={key} type="button" role="radio" aria-checked={value === key} onClick={() => void change(key)}>{label}</button>)}
+    {DEFAULT_CHOICES.map(([key, label]) => <button key={key} type="button" role="radio" aria-checked={value === key} disabled={readOnly} onClick={() => void change(key)}>{label}</button>)}
   </div>;
 }
 
