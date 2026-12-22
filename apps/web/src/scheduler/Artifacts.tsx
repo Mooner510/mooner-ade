@@ -1,8 +1,9 @@
 // Kept files (docs/SCHEDULER.md "산출물"): what a run made, and the files and folders linked to an issue. Each opens a preview: a picture, a document, a
 // page, the files of a zip or of a folder. On the computer ADE runs on a file can also be shown in the Finder, opened with its program and dragged out.
-import { useEffect, useRef, useState, type DragEvent } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { api } from '../api';
 import { isRemote } from '../transport';
+import { dragProps, startDrag } from '../drag-out';
 import { errorText } from '../errors';
 import { Icon, IconButton, type IconName } from '../Icon';
 import { Markdown } from '../Markdown';
@@ -94,18 +95,9 @@ export function ArtifactPreview({ source, index, artifact }: { source: FileSourc
     {body}
   </div>;
 }
-// A file in the list can be dragged out of the window as a real file (into a browser's upload box, a mail window, the Finder). Only the desktop app can do
-// it (preload `startDrag`; main.js checks the path); a phone or a plain browser keeps a button that only opens the preview. A folder is not dragged.
-const startDrag = () => (window as unknown as { adeDesktop?: { startDrag?(file: string): void } }).adeDesktop?.startDrag;
+// A file in the list can be dragged out of the window (drag-out.ts); a phone or a plain browser keeps a button that only opens the preview. A folder is not dragged.
 const canDragOut = (file: Artifact) => file.kind !== 'dir' && !isRemote && Boolean(startDrag());
 const childPath = (folder: string, name: string) => folder + (folder.includes('\\') ? '\\' + name.replaceAll('/', '\\') : '/' + name);
-function dragProps(path?: string) {
-  if (!path || isRemote || !startDrag()) return {};
-  return { draggable: true, onDragStart(event: DragEvent<HTMLElement>) {
-    event.preventDefault();
-    startDrag()?.(path);
-  } };
-}
 // Kept files with a preview of the open one. A lone file opens by itself unless `openOne` is false. `openFirst`: the first file opens even when there are more. `onDetach`: each file can be let go (an issue's).
 export function FileList({ source, files, title = '산출물', openFirst = false, openOne = true, onDetach, preview }: { preview?: { path: string; select(path: string): void }; source: FileSource; files: (Artifact | IssueFile)[]; title?: string; openFirst?: boolean; openOne?: boolean; onDetach?(file: Artifact): void }) {
   const [open, setOpen] = useState(-1), key = sourceKey(source);
