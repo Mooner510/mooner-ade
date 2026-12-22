@@ -1012,12 +1012,14 @@ test('a panel plugin of API v7 offers each panel with the entries to leave out, 
   const server = [];
   const { dir, manager, hosts, asked, terminals } = setup(t, { answers: [0, 0], toServer: message => { server.push(message); return true; } });
   const panels = [{ id: 'projects', name: '프로젝트', entry: 'ui/projects.js' }, { id: 'chats', name: '채팅', entry: 'ui/chats.js' }];
-  const folder = plugin(dir, 'desk', { id: 'desk', name: '작업판', version: '0.1.0', apiVersion: 7, main: 'host.js', ui: { panels } });
+  const folder = plugin(dir, 'desk', { id: 'desk', name: '작업판', version: '0.1.0', apiVersion: 7, main: 'host.js', ui: { panels }, read: ['chats'] });
   fs.mkdirSync(path.join(folder, 'ui'));
   for (const panel of panels) fs.writeFileSync(path.join(folder, panel.entry), '// panel');
   await manager.setEnabled(true);
   const approved = await manager.approve('desk');
   assert.match(asked.at(-1).detail, /패널\(프로젝트, 채팅\)/);
+  assert.match(asked.at(-1).detail, /열린 채팅의 제목과 상태를 읽습니다\. 대화 내용은 읽지 않습니다/);
+  assert.deepEqual(terminals.at(-1).grants.desk.read, ['chats']);
   assert.deepEqual(approved.plugins[0].panels, panels.map(({ id, name }) => ({ id, name })));
   assert.deepEqual(terminals.at(-1).panels.map(item => [item.id, item.panel, item.entry, item.skip]), [['desk', 'projects', 'ui/projects.js', ['ui/chats.js']], ['desk', 'chats', 'ui/chats.js', ['ui/projects.js']]]);
   assert.deepEqual(terminals.at(-1).pages, []);

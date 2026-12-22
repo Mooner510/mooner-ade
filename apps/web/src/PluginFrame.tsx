@@ -106,6 +106,9 @@ export const PluginFrame = memo(function PluginFrame({ screen: page, projectId, 
         const input = data.input && typeof data.input === 'object' && !Array.isArray(data.input) ? data.input : {};
         request(data.action, input).then(value => answer({ ok: true, value }), (error: Error & { code?: string }) => answer({ ok: false, error: { code: error.code ?? 'FAILED', message: errorText(error) } }))
           .finally(() => { if (mine === run.current) pending.current -= 1; });
+      } else if (data.type === 'read' && Number.isSafeInteger(data.id) && panel !== undefined) {
+        const mine = run.current, answer = (value: object) => { if (mine === run.current) post('result', { id: data.id, ...value }); };
+        call<{ list: unknown[] }>('plugins/panel-read', { id: page.id, panel, kind: String(data.kind) }).then(value => answer({ ok: true, value: value.list }), (error: Error & { code?: string }) => answer({ ok: false, error: { code: error.code ?? 'FAILED', message: errorText(error) } }));
       } else if (data.type === 'post') void call('plugins/page-post', { id: page.id, panel, projectId, data: data.data ?? null }).catch(() => {});
       else if (data.type === 'state' && panel !== undefined) {
         const text = JSON.stringify(data.value ?? null);
@@ -117,6 +120,8 @@ export const PluginFrame = memo(function PluginFrame({ screen: page, projectId, 
       else if (data.type === 'active') { if (document.activeElement === frame.current) latest.current.onActive?.(); }
       else if (data.type === 'key' && data.key && typeof data.key === 'object' && document.activeElement === frame.current) window.dispatchEvent(new CustomEvent('ade:frame-key', { detail: data.key }));
       else if (data.type === 'open' && (data.kind === 'db' || data.kind === 'workflow') && typeof data.id === 'string' && data.id) latest.current.onOpen(data.kind, data.id);
+      // A chat or a project, from a panel the person is using (it holds the focus): it moves the whole window.
+      else if (data.type === 'open' && panel !== undefined && (data.kind === 'chat' || data.kind === 'project') && typeof data.id === 'string' && data.id && document.activeElement === frame.current) latest.current.onOpen(data.kind, data.id);
       // A link opens as every link of ADE does (the system browser or the app it names); only the kinds a link of an issue's source has.
       else if (data.type === 'open' && data.kind === 'link' && typeof data.id === 'string' && LINK.test(data.id) && data.id.length <= 4000) openLink(data.id);
       else if (data.type === 'copy' && typeof data.text === 'string' && data.text && data.text.length <= 200_000) copyText(data.text);

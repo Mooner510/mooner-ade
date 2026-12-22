@@ -1,6 +1,6 @@
 // A plugin's panels in the workspace (plugin API v7 `ui.panels`, docs/PLUGINS.md "플러그인 패널"), with a probe plugin of four panels written for the run:
 // opened from the launcher and the palette, at most one of each, laid out 2×2 by dragging a header, each running only its own script; what a panel keeps
-// (ade.setState) and the layout come back after a move and a reload; its process answers the panel that asked; app keys work inside a frame; turned off,
+// (ade.setState) and the layout come back after a move, a maximize and a reload; it reads the lists it declared and goes to a chat; its process answers the panel that asked; app keys work inside a frame; turned off,
 // the panes stay and say why, and come back when it is on again.
 // The probe plugin and its tab are removed at the end; the session is shared.
 // Usage: VERIFY_TAB=<name> node scripts/verify/t-plugin-panels.mjs   (shots in <session>/shots/plugin-panels-*.png)
@@ -11,11 +11,13 @@ import { S, WebSocket } from './lib.mjs';
 
 const c = await connect(p => p.url.includes('127.0.0.1')), e = env();
 const sleep = ms => new Promise(r => setTimeout(r, ms)), results = [];
-const check = (name, actual, expected = true) => { const ok = JSON.stringify(actual) === JSON.stringify(expected); results.push(ok); console.log(`${ok ? 'PASS' : 'FAIL'} ${name}${ok ? '' : `  actual=${JSON.stringify(actual)} expected=${JSON.stringify(expected)}`}`); };
+const began = Date.now(), check = (name, actual, expected = true) => { const ok = JSON.stringify(actual) === JSON.stringify(expected); results.push(ok); console.log(`${ok ? 'PASS' : 'FAIL'} ${Math.round((Date.now() - began) / 1000)}s ${name}${ok ? '' : `  actual=${JSON.stringify(actual)} expected=${JSON.stringify(expected)}`}`); };
 const call = (action, input = {}) => c.ev(`const r = await fetch('/api/${action}', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: ${JSON.stringify(JSON.stringify(input))} }); return await r.json()`);
 const until = async (read, ms = 10000) => { const end = Date.now() + ms; while (Date.now() < end) { const value = await read().catch(() => null); if (value) return value; await sleep(150); } return null; };
-// A tab in the background gives its last painted picture while it holds frames of their own process: a moment of screencast makes it paint.
-const shot = async name => { await c.send('Page.startScreencast', { format: 'jpeg', quality: 10 }); await sleep(350); const { data } = await c.send('Page.captureScreenshot', { format: 'png' }); await c.send('Page.stopScreencast'); mkdirSync(join(S, 'shots'), { recursive: true }); writeFileSync(join(S, 'shots', `plugin-panels-${name}.png`), Buffer.from(data, 'base64')); };
+// A tab in the background hardly paints: a mouse move takes 5 s, a closing pane never ends and a picture is an old one. Emulated focus makes this page
+// count as visible; the window itself stays where it is.
+await c.send('Emulation.setFocusEmulationEnabled', { enabled: true });
+const shot = async name => { await sleep(350); const { data } = await c.send('Page.captureScreenshot', { format: 'png' }); mkdirSync(join(S, 'shots'), { recursive: true }); writeFileSync(join(S, 'shots', `plugin-panels-${name}.png`), Buffer.from(data, 'base64')); };
 
 // Every panel frame of this tab is a target of its own (OOPIF); `ade.panel` says which panel it is.
 const open = [];
@@ -45,16 +47,22 @@ const input = document.createElement('input'); input.id = 'text'; input.placehol
 input.oninput = () => ade.setState({ text: input.value });
 const button = document.createElement('button'); button.className = 'primary'; button.textContent = '보내기'; button.onclick = () => ade.send({ ping: input.value });
 main.append(title, input, button); document.body.append(main);
-ade.on('message', data => window.heard.push(data));`;
+ade.on('message', data => window.heard.push(data));
+window.changes = []; ade.on('changed', data => window.changes.push(data));`;
 const HOST = `process.on('message', message => {
   if (message?.type === 'init') process.send({ type: 'ready' });
   else if (message?.type === 'page' && message.op === 'message') process.send({ type: 'page', panel: message.panel, data: { pong: message.data?.ping ?? null, panel: message.panel, project: message.projectId } });
   else if (message?.type === 'shutdown') process.exit(0);
 });`;
-const answer = async (count = 10) => { for (let i = 0; i < count; i++) { for (const request of (await call('verify/plugins/poll', { revision: -1 })).confirmations ?? []) await call('verify/plugins/confirm', { id: request.id, accept: true }); await sleep(120); } };
-const grant = async (name, args) => { const done = call(`verify/plugins/${name}`, { args }); await answer(); return done; };
+// A change the person confirms: MoonerADE's own dialogs of this session are answered through its API until the change is done.
+const grant = async (name, args) => {
+  let done = false; const work = call(`verify/plugins/${name}`, { args }).finally(() => { done = true; });
+  while (!done) { for (const request of (await call('verify/plugins/poll', { revision: -1 })).confirmations ?? []) await call('verify/plugins/confirm', { id: request.id, accept: true }); await sleep(100); }
+  return work;
+};
 const reload = async () => { await c.send('Page.reload'); await sleep(1200); await c.waitFor(`!!document.querySelector('.mode-switch') && !document.querySelector('.splash')`, 60000); };
-const PANE = 'main.app:not([hidden]) .tab-page:not([hidden]) .plugin-panel-pane';
+// Not the copy a closing pane leaves for its animation, which never ends in a background tab.
+const PANEL = '.plugin-panel-pane:not(.pane-ghost *)', PANE = `main.app:not([hidden]) .tab-page:not([hidden]) ${PANEL}`;
 const names = () => c.ev(`return [...document.querySelectorAll('${PANE} .pane-label')].map(el => el.textContent)`);
 const rects = () => c.ev(`return Object.fromEntries([...document.querySelectorAll('${PANE}')].map(el => { const r = el.getBoundingClientRect(); return [el.querySelector('.pane-label').textContent, [r.left, r.top, r.width, r.height].map(Math.round)]; }))`);
 const fromPalette = async text => {
@@ -63,11 +71,15 @@ const fromPalette = async text => {
   await c.type(`패널 열기: ${text}`); await sleep(250); await c.key('Enter', 'Enter'); await sleep(350);
 };
 
+// Every open panel of the session's projects, in any tab (a run that was cut short leaves some, and a panel is open once per project).
+const closePanes = async () => { for (let i = 0; i < 12 && await c.ev(`const x = document.querySelector('${PANEL} [aria-label="pane 닫기"]'); x?.click(); return !!x`).catch(() => false); i++) await sleep(450); };
+
 let installed = false, approved = false;
 await c.waitFor(`!!document.querySelector('.mode-switch')`, 60000);
+await sleep(1000); await closePanes();
 try {
   rmSync(pluginDir, { recursive: true, force: true }); mkdirSync(join(pluginDir, 'ui'), { recursive: true });
-  writeFileSync(join(pluginDir, 'plugin.json'), JSON.stringify({ id: ID, name: '패널 검증', version: '0.1.0', apiVersion: 7, main: 'host.js', ui: { panels: PANELS.map(([id, name]) => ({ id, name, entry: `ui/${id}.js` })) } }));
+  writeFileSync(join(pluginDir, 'plugin.json'), JSON.stringify({ id: ID, name: '패널 검증', version: '0.1.0', apiVersion: 7, main: 'host.js', ui: { panels: PANELS.map(([id, name]) => ({ id, name, entry: `ui/${id}.js` })) }, read: ['chats'] }));
   writeFileSync(join(pluginDir, 'host.js'), HOST);
   for (const [id] of PANELS) writeFileSync(join(pluginDir, 'ui', `${id}.js`), SCRIPT(id));
   installed = true;
@@ -89,6 +101,7 @@ try {
   await fromPalette('개요 판');
   check('the palette opens the others beside it, each once', (await names()).sort(), PANELS.map(([, name]) => name).sort());
   let frame = await all(4);
+  if (!frame) console.log('frames:', JSON.stringify([Object.keys(await frames()), await c.ev(`return [...document.querySelectorAll('.plugin-frame, .plugin-frame-note')].map(el => el.className + (el.dataset.ready ?? '') + el.textContent)`)]));
   check('every panel draws', Object.keys(frame ?? {}).sort(), ['alpha', 'beta', 'delta', 'gamma']);
   check('each runs only its own script', await Promise.all(['alpha', 'beta', 'gamma', 'delta'].map(id => frame[id].ev('return window.ran'))), [['alpha'], ['beta'], ['gamma'], ['delta']]);
   await shot('row');
@@ -117,6 +130,25 @@ try {
   check('the palette key works inside a frame', await until(() => c.ev(`return document.querySelector('.quick input') ? true : null`), 3000), true);
   await c.key('Escape', 'Escape'); await sleep(200);
 
+  // ---- the lists it declared, and going to a chat ----
+  const chats = await frame.beta.ev(`return await ade.read('chats')`);
+  check('it reads the open chats, only the named fields', chats.length > 0 && Object.keys(chats[0]).sort(), ['agent', 'cwd', 'id', 'projectId', 'status', 'title']);
+  check('a list it did not declare is refused', await frame.beta.ev(`try { await ade.read('projects'); return 'read'; } catch (error) { return error.code; }`), 'FORBIDDEN');
+  const mineNow = chats.filter(item => item.projectId === project);
+  const madeId = crypto.randomUUID(); await call('chat/open', { projectId: project, id: madeId, agent: 'claude' });
+  check('a chat that opens is told to the panels', await until(() => frame.beta.ev(`return window.changes.some(item => item.read === 'chats') && (await ade.read('chats')).some(item => item.id === '${madeId}') || null`)), true);
+  await call('chat/close', { projectId: project, id: madeId, forget: true });
+  check('and one that closes', await until(() => frame.beta.ev(`return !(await ade.read('chats')).some(item => item.id === '${madeId}') || null`)), true);
+  const paned = await c.ev(`return [...document.querySelectorAll('main.app:not([hidden]) .pane-content[data-pane-id]')].map(el => el.dataset.paneId)`), goal = mineNow.find(item => paned.includes(item.id));
+  if (goal) {
+    const tab = await c.ev(`return document.querySelector('.folder-tab.active')?.textContent ?? ''`);
+    await c.click(bx + bw / 2, by + bh - 20); await sleep(200);
+    await frame.beta.ev(`ade.open('chat', '${goal.id}'); return true`);
+    check('ade.open goes to the chat', await until(() => c.ev(`const el = document.querySelector('.pane-content[data-pane-id="${goal.id}"]'); return el && el.offsetParent ? true : null`)), true);
+    await fromPalette('개요 판');
+    check('and the palette back to the panels', (await names()).length, 4);
+  } else console.log('SKIP ade.open (no chat with a pane in this project)');
+
   // ---- a divider dragged over a frame ----
   const dragAt = await rects(), left = dragAt['프로젝트 판'];
   await c.drag(left[0] + left[2] + 3, left[1] + 60, left[0] + left[2] + 120, left[1] + 60); await sleep(300);
@@ -132,6 +164,13 @@ try {
   // ---- narrow, light ----
   await c.send('Emulation.setDeviceMetricsOverride', { width: 820, height: 640, deviceScaleFactor: 0, mobile: false }); await sleep(400); await shot('narrow'); await c.send('Emulation.clearDeviceMetricsOverride');
 
+  // ---- maximized and back (its frame loads again, what it kept stays) ----
+  await c.ev(`[...document.querySelectorAll('${PANE}')].find(el => el.textContent.includes('요청 판')).querySelector('[aria-label="최대화"]').click(); return true`);
+  check('a panel can be maximized', await until(async () => { const list = await names(); return list.length === 1 && list; }), ['요청 판']);
+  await sleep(600); await shot('zoomed');
+  await c.ev(`document.querySelector('${PANE} [aria-label="원래 크기로"]').click(); return true`);
+  check('and put back', await until(async () => (await names()).length === 4 || null), true);
+
   // ---- off and on ----
   await grant('revoke', [ID]); approved = false;
   check('turned off, the panes stay and say why', await until(() => c.ev(`const list = [...document.querySelectorAll('${PANE} .plugin-frame-note')]; return list.length === 4 && list[0].textContent.includes('꺼져 있거나 없습니다') || null`)), true);
@@ -139,8 +178,7 @@ try {
   await grant('approve', [ID]); approved = true;
   check('on again, they draw', Object.keys(await all(4) ?? {}).length, 4);
 } finally {
-  // The probe's panes are closed one by one; the tab goes with the last.
-  for (let i = 0; i < 6 && await c.ev(`const x = document.querySelector('${PANE} [aria-label="pane 닫기"]'); x?.click(); return !!x`).catch(() => false); i++) await sleep(450);
+  await closePanes();
   for (const ws of open) ws.close();
   if (approved) await grant('revoke', [ID]).catch(() => {});
   if (installed) { rmSync(pluginDir, { recursive: true, force: true }); await call('verify/plugins/rescan').catch(() => {}); }

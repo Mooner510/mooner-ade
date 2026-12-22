@@ -3,6 +3,7 @@
 //   the sandboxed frame of v6's page (apps/local-server/src/plugin-page-frame.js). A project's workspace has at most one of each.
 // - `{ type: 'page', panel?, data }` from the plugin's process reaches one panel (`panel`), or without it every open page and panel; what a panel sent
 //   arrives as `{ type: 'page', op: 'message', panel, projectId, data }`.
+// - `read ["projects" | "chats"]`: lists its panels may read (`ade.read`): names, folders, titles and states, never what a chat says.
 // v7 reuses v6's host: retiring v6 means moving what v7 uses here first.
 import { fail, plainText, str, UNSAFE_TEXT } from '../metadata.js';
 import * as v6 from '../v6/host.js';
@@ -10,18 +11,24 @@ import * as v6 from '../v6/host.js';
 export const { validView, validBadge, pluginTerminal, actionValues, consoleEvent, consoleRequest, SLASH_NAME, MAX_SLASH, MAX_PROMPT, MAX_PAGE_MESSAGE } = v6;
 
 export const MAX_PANELS = 8;
+export const READS = Object.freeze(['projects', 'chats']);
 export const PANEL_ID = /^[a-z][a-z0-9-]{0,31}$/;
 const ENTRY = /^(?![/\\:])(?:[\w-]+\/)+[\w.-]+\.js$/;
 
 export function validManifest(value, identity) {
-  const { ui, ...rest } = value ?? {};
-  if (!ui || typeof ui !== 'object' || Array.isArray(ui) || ui.panels === undefined) return v6.validManifest(value, identity);
+  const { ui, read, ...rest } = value ?? {};
+  if (!ui || typeof ui !== 'object' || Array.isArray(ui) || ui.panels === undefined) {
+    if (read !== undefined) throw fail('read는 ui.panels가 있을 때만 쓸 수 있습니다.');
+    return v6.validManifest(value, identity);
+  }
+  if (read !== undefined && (!Array.isArray(read) || !read.length || read.some(item => !READS.includes(item)))) throw fail(`read는 ${READS.join(', ')} 중에서 고른 목록이어야 합니다.`);
   const { panels, ...screens } = ui, others = Object.keys(screens).length > 0;
   // v6 checks the rest; a plugin that is only panels borrows a main name, dropped right after (as v5 and v6 do for a screen).
   const borrow = rest.main === undefined && !others;
   const manifest = v6.validManifest({ ...rest, ...(borrow && { main: 'main.js' }), ...(others && { ui: screens }) }, identity);
   if (borrow) delete manifest.main;
   manifest.ui = { ...manifest.ui, panels: validPanels(panels) };
+  if (read !== undefined) manifest.read = [...new Set(read)];
   return manifest;
 }
 
@@ -47,5 +54,5 @@ export function onMessage(host, message, context) {
 
 export function encode(message, context = {}) {
   const out = v6.encode(message, context);
-  return out.type === 'init' ? { ...out, features: [...out.features, 'ui.panels'] } : out;
+  return out.type === 'init' ? { ...out, features: [...out.features, 'ui.panels', 'panel.read'] } : out;
 }

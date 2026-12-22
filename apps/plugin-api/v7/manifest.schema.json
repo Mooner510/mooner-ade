@@ -346,6 +346,18 @@
           "description": "Workflows by id or name."
         }
       }
+    },
+    "read": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {
+        "enum": [
+          "projects",
+          "chats"
+        ]
+      },
+      "description": "Lists the plugin's panels may read with ade.read: projects (id, name, folder) and open chats (id, title, agent, state, folder). Never what a chat says. Needs ui.panels."
     }
   },
   "required": [

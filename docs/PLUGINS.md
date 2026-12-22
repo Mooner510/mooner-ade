@@ -25,7 +25,7 @@ ADE 0.6.3의 플러그인 계약을 API v1로 정의합니다. `plugin.json`의 
 | v4 | 지원 | v3에 [스케줄러](#스케줄러-api-v4)를 더함. 작업공간 요청 `sched/list`·`sched/run`·`sched/stop`·`sched/runs`·`sched/instances`·`sched/run-log`와 이벤트 `sched/changed`, `init.features`의 `scheduler` ([스키마](../apps/plugin-api/v4/manifest.schema.json), [IPC](../apps/plugin-api/v4/ipc.schema.json)) |
 | v5 | 지원 | v4에 [오케스트레이션 화면](#오케스트레이션-화면-uiorchestration-api-v5)(`ui.orchestration`)을 더하고 `main`을 선택으로 바꿈(화면만 있는 플러그인). `init.features`의 `ui.orchestration`. 작업공간은 v4와 같음 ([스키마](../apps/plugin-api/v5/manifest.schema.json), [IPC](../apps/plugin-api/v5/ipc.schema.json)) |
 | v6 | 지원 | v5에 [플러그인 페이지와 스케줄러 데이터](#플러그인-페이지와-스케줄러-데이터-uipage-scheduler-api-v6)(`ui.page`, `scheduler`)를 더함. `commands`·`page` 메시지, `notify`의 `push`. `init.features`의 `ui.page`·`scheduler.data`·`palette`·`notify.push` ([스키마](../apps/plugin-api/v6/manifest.schema.json), [IPC](../apps/plugin-api/v6/ipc.schema.json)) |
-| v7 | 지원 | v6에 [플러그인 패널](#플러그인-패널-uipanels-api-v7)(`ui.panels`)을 더함. `page` 메시지의 `panel`·`projectId`, `init.features`의 `ui.panels`. 작업공간은 v6과 같음 ([스키마](../apps/plugin-api/v7/manifest.schema.json), [IPC](../apps/plugin-api/v7/ipc.schema.json)) |
+| v7 | 지원 | v6에 [플러그인 패널](#플러그인-패널-uipanels-api-v7)(`ui.panels`, `read`)을 더함. `page` 메시지의 `panel`·`projectId`, `init.features`의 `ui.panels`·`panel.read`. 작업공간은 v6과 같음 ([스키마](../apps/plugin-api/v7/manifest.schema.json), [IPC](../apps/plugin-api/v7/ipc.schema.json)) |
 
 v2는 v1의 모듈을, v3는 v1·v2의 모듈을, v4는 v3의 모듈을, v5는 v4의 모듈을, v6은 v4·v5의 모듈을, v7은 v6의 모듈을 다시 씁니다(`apps/plugin-api/v2/host.js`, `v3/host.js`, `v3/workspace.js`, `v4/host.js`, `v4/workspace.js`, `v5/host.js`, `v5/workspace.js`). 앞 버전을 종료하려면 뒤 버전이 쓰는 부분을 그 폴더로 먼저 옮깁니다.
 
@@ -633,7 +633,8 @@ xterm 터미널을 그립니다. 글꼴, 색, 커서 같은 설정은 앱의 터
   "ui": { "panels": [
     { "id": "projects", "name": "프로젝트", "entry": "ui/projects.js" },
     { "id": "request", "name": "요청", "entry": "ui/request.js" }
-  ] }
+  ] },
+  "read": ["projects", "chats"]
 }
 ```
 
@@ -646,7 +647,12 @@ xterm 터미널을 그립니다. 글꼴, 색, 커서 같은 설정은 앱의 터
 | --- | --- |
 | `ade.panel`, `ade.projectId` | 이 패널의 `id`, 이 작업 화면의 프로젝트 id(페이지에서는 둘 다 `null`) |
 | `ade.setState(value)`, `ade.state` | 패널이 보관할 JSON(64 KiB 이하). 프로젝트마다 따로 저장합니다 |
+| `ade.read('projects')` | 최근 프로젝트와 열린 프로젝트 `{ id, name, root, open, pinned, openedAt }`의 목록 |
+| `ade.read('chats')` | 열린 채팅 `{ id, projectId, title, agent, status, cwd }`의 목록. `status`는 `idle`, `working`, `attention`(답이나 승인을 기다림), `closed`. 오케스트레이터와 러너의 채팅은 빠집니다 |
+| `ade.on('changed', fn)` | 위 목록이 바뀌면 `{ read: 'projects' \| 'chats' }`(1초에 두 번까지). 다시 `ade.read`로 읽습니다 |
+| `ade.open('chat', id)`, `ade.open('project', id)` | 그 채팅의 탭이나 그 프로젝트로 갑니다(닫힌 프로젝트는 엽니다). 사람이 패널을 쓰고 있을 때만 됩니다 |
 
+- `read`에 적은 목록만 읽을 수 있고 승인 창에 나옵니다. 적지 않은 것은 `FORBIDDEN`입니다. **대화 내용은 주지 않습니다.** 채팅을 만들거나 메시지를 보내는 일은 `ade.send`로 플러그인 프로세스에 맡기고, 프로세스가 `workspace` 권한으로 합니다.
 - **칸을 옮기거나 최대화하면 패널이 처음부터 다시 로드됩니다**(브라우저가 옮겨진 프레임을 새로 읽습니다). 쓰던 글, 고른 항목, 스크롤 위치처럼 남아야 하는 것은 바뀔 때마다 `ade.setState`로 맡기고, 시작할 때 `ade.state`로 그립니다. 앱을 다시 켰을 때도 같은 값을 받습니다. 탭을 바꿔 가려진 동안에는 그대로 살아 있습니다.
 - 플러그인 프로세스와의 메시지: 패널의 `ade.send(data)`는 `{ type: 'page', op: 'message', panel, projectId, data }`로 옵니다. 프로세스가 `{ type: 'page', panel, data }`를 보내면 그 패널만, `panel`이 없으면 열린 페이지와 패널이 모두 받습니다. 여러 프로젝트에 같은 패널이 열려 있으면 모두 받으므로, 가려야 하면 `data`에 프로젝트 id를 넣습니다.
 - 패널 안에서도 탭과 칸 이동, 프로젝트 이동, 명령 팔레트 단축키는 동작합니다. 닫기와 분할 같은 나머지 앱 단축키는 넘기지 않습니다(플러그인 코드가 키를 흉내 낼 수 있기 때문입니다).

@@ -354,7 +354,7 @@ test('v7 adds panels: ui.panels [{ id, name, entry }], messages to and from one 
   assert.throws(() => v7.host.validManifest({}, id));
   assert.throws(() => v7.host.validManifest({ ui: { panels, other: {} } }, id));
   assert.throws(() => v6.host.validManifest({ ui: { panels } }, { ...id, apiVersion: 6 }), 'v6 has none');
-  assert.equal(v7.host.encode({ type: 'init' }, { apiVersions: [7] }).features.at(-1), 'ui.panels');
+  assert.deepEqual(v7.host.encode({ type: 'init' }, { apiVersions: [7] }).features.slice(-2), ['ui.panels', 'panel.read']);
   const sent = [], context = { relayPage: (_, data, panel) => sent.push([data, panel]) }, host = { item: { manifest: { ui: { panels } } } };
   v7.host.onMessage(host, { type: 'page', data: 1 }, context);
   v7.host.onMessage(host, { type: 'page', data: 2, panel: 'chats' }, context);

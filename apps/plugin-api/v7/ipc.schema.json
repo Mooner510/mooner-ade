@@ -55,7 +55,8 @@
                 "scheduler.data",
                 "palette",
                 "notify.push",
-                "ui.panels"
+                "ui.panels",
+                "panel.read"
               ]
             },
             "apiVersions": {
