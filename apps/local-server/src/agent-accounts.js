@@ -30,9 +30,8 @@ export const AUTH_VARIABLES = {
   codex: ['OPENAI_API_KEY', 'CODEX_API_KEY', CODEX_KEY_ENV],
   grok: ['XAI_API_KEY']
 };
-// Claude's prompt-cache lifetime: 'auto' leaves it to the CLI (5 minutes on an API key, 1 hour on a subscription login), the others force it with the CLI's own switches.
+// Claude's prompt-cache lifetime as this app kept it before it became Claude Code's own setting (agent-settings.js): 'auto' leaves it to the CLI (5 minutes on an API key, 1 hour on a subscription login).
 export const CACHE_TTLS = ['auto', '5m', '1h'];
-const cacheEnv = { '5m': { FORCE_PROMPT_CACHING_5M: '1' }, '1h': { ENABLE_PROMPT_CACHING_1H: '1' } };
 // kinds: key (API key), token (Claude subscription, setup-token), claude-login (a Claude subscription signed in in a CLAUDE_CONFIG_DIR: e-mail, plan and usage
 // are known), codex-login (a ChatGPT login in a CODEX_HOME), grok-login (whoever is signed in in the Grok Build folder), env (what the CLI is set up with
 // without a sign-in: a cloud provider, a key in the environment or in its own settings).
@@ -358,29 +357,25 @@ export function createAgentAccounts({ file, legacyFile = null, sealer = null, ho
       agents[agent].defaultId = account?.id ?? null;
       await save();
     },
-    async setCacheTtl(ttl) {
-      await ensureUnlocked();
-      if (!CACHE_TTLS.includes(ttl)) throw fault('INVALID_INPUT', '잘못된 캐시 시간입니다.');
-      cacheTtl = ttl; await save();
-    },
+    // The cache lifetime this app kept itself before it became the CLI's own setting (agent-settings.js adopt).
+    oldCacheTtl: () => cacheTtl,
     // What a chat of `agent` on account `id` adds to its launch: { env, args }. An env value of `undefined` means "remove it" (another source's login).
     // `missing`: the account is gone (removed) or its secret cannot be read (keychain locked); the chat must not start on something else.
     launch(agent, id) {
-      const extra = agent === 'claude' ? { ...(cacheEnv[cacheTtl] ?? {}) } : {};
       const account = find(agent, id);
-      if (!account && api.unnamed(agent, id)) return { env: extra, args: [] };
-      if (!account) return { env: extra, args: [], missing: 'removed' };
-      if (account.signedOut) return { env: extra, args: [], missing: 'signed-out' };
+      if (!account && api.unnamed(agent, id)) return { env: {}, args: [] };
+      if (!account) return { env: {}, args: [], missing: 'removed' };
+      if (account.signedOut) return { env: {}, args: [], missing: 'signed-out' };
       const unset = Object.fromEntries(AUTH_VARIABLES[agent].map(name => [name, undefined]));
       // Stored in the folder the CLI uses: the chat runs in that folder as it is. A default folder is not named (Claude would look for its login elsewhere then).
-      if (account.inPlace) return { env: { ...(account.kind !== 'env' && unset), ...extra, [FOLDER_VARIABLE[agent]]: account.viaVariable || agent === 'codex' ? account.home : undefined }, args: [], folder: account.home, viaVariable: account.viaVariable === true };
+      if (account.inPlace) return { env: { ...(account.kind !== 'env' && unset), [FOLDER_VARIABLE[agent]]: account.viaVariable || agent === 'codex' ? account.home : undefined }, args: [], folder: account.home, viaVariable: account.viaVariable === true };
       // CODEX_HOME itself is set by the chat (it also decides the folder the history lives in), from `codexHome`.
       if (account.kind === 'codex-login') return { env: unset, args: [], codexHome: account.home, link: account.link ?? null };
       // CLAUDE_CONFIG_DIR itself is set by the chat (it also decides the folder the history is read from), from `claudeHome`.
-      if (account.kind === 'claude-login') return { env: { ...unset, ...extra }, args: [], claudeHome: account.home };
+      if (account.kind === 'claude-login') return { env: unset, args: [], claudeHome: account.home };
       const secret = secretOf(agent, account.id);
-      if (!secret) return { env: extra, args: [], missing: locked ? 'locked' : 'removed' };
-      if (agent === 'claude') return { env: { ...unset, ...extra, ...(account.kind === 'token' ? { CLAUDE_CODE_OAUTH_TOKEN: secret } : { ANTHROPIC_API_KEY: secret }) }, args: [] };
+      if (!secret) return { env: {}, args: [], missing: locked ? 'locked' : 'removed' };
+      if (agent === 'claude') return { env: { ...unset, ...(account.kind === 'token' ? { CLAUDE_CODE_OAUTH_TOKEN: secret } : { ANTHROPIC_API_KEY: secret }) }, args: [] };
       if (agent === 'codex') return { env: { ...unset, [CODEX_KEY_ENV]: secret }, args: codexArgs };
       return { env: { ...unset, XAI_API_KEY: secret }, args: [] };
     },
@@ -388,7 +383,7 @@ export function createAgentAccounts({ file, legacyFile = null, sealer = null, ho
     signature(agent, id = agents[agent]?.defaultId) {
       const account = find(agent, id);
       const base = !account ? 'login' : HOME_KINDS.includes(account.kind) ? `home:${keyHash(account.home)}` : `${account.kind}:${keyHash(secretOf(agent, account.id) || account.id)}`;
-      return base + (agent === 'claude' && cacheTtl !== 'auto' ? `:${cacheTtl}` : '');
+      return base;
     },
     flush: () => writing
   };

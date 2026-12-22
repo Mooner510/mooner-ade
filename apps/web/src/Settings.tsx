@@ -2,11 +2,12 @@ import { appKey, appKeyDefs, appKeysOf, combosOverlap, defaultKeys, keymaps, sho
 import { createContext, useContext, useEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent, type KeyboardEvent, type MouseEvent, type PointerEvent, type ReactNode } from 'react';
 import { api } from './api';
 import { edgeHaptic, haptic, hapticSupported, hapticTarget } from './haptic';
-import { agentNames, chatStatusLayout, defaultSettings, restoreDefaultSettings, statusLayout, terminalFontStack, usageHue, type Settings } from './Editor';
+import { agentNames, chatStatusLayout, defaultSettings, restoreDefaultSettings, statusLayout, terminalFontStack, usageHue, type McpTrust, type Settings } from './Editor';
 import { APP_THEMES, themeById, type ThemeId } from './themes';
 import { dialogYRange, windowBarHeight } from './window-chrome';
 import { accountDetail, accountIcon, chatItemView, chatStatusDefs, chatStatusLabels, type AgentAccount, type AgentAccounts, type CacheTtl } from './ChatStatus';
-import { chatKey, chatKeyDefs, comboOf, effortLabel, effortLevel, effortStyle, emptyState, hideableModes, permissionLabel, showCombo, validCombo } from './chat-model';
+import { AgentDefaults, useAgentSettings, type AgentSettingsApi } from './AgentDefaults';
+import { chatKey, chatKeyDefs, comboOf, emptyState, hideableModes, permissionLabel, showCombo, validCombo } from './chat-model';
 import { chatKeyGroup } from './chat-key-guide';
 import { Icon, IconButton, type IconName } from './Icon';
 import { HubSignIn, PluginSettings, canListRemotePlugins, pluginsBridge, usePluginUpdateCount, usePluginsState } from './PluginSettings';
@@ -447,7 +448,7 @@ function ChatAuthSettings({ agent }: { agent: KeyAgent }) {
   const importFound = (item: Discovered) => void api<AgentAccount>('agent-accounts/import', { agent, source: item.source }).then(added => { setMessage(`${added.label}을(를) 추가했습니다.`); void reload(); find(); }, fail);
   const saveName = (id: string) => { if (!renaming?.label.trim()) return; void act('agent-accounts/update', { id, label: renaming.label }, '이름을 바꿨습니다.'); setRenaming(null); };
   // Signing in with the CLI itself adds an account too: the open page follows it (the server tells every window when the list changes).
-  useEffect(() => { const again = () => { void reload(); }; window.addEventListener('ade-accounts-changed', again); return () => window.removeEventListener('ade-accounts-changed', again); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { const again = () => { void reload(); }; const names = ['ade-accounts-changed', 'ade-agent-settings-changed']; for (const name of names) window.addEventListener(name, again); return () => { for (const name of names) window.removeEventListener(name, again); }; }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const accountsList = entry?.accounts ?? [], editable = !isRemote || can('agent-accounts/default');
   return <>
     <h4 className="setting-group">채팅 계정</h4>
@@ -525,7 +526,7 @@ function ChatAuthSettings({ agent }: { agent: KeyAgent }) {
           : item.action && <button type="button" className="set-btn" onClick={() => importFound(item)}>추가</button>}
       </div>)}
     </div>}
-    {agent === 'claude' && (!isRemote || can('agent-accounts/cache-ttl')) && <Row title="프롬프트 캐시 유지 시간" hint="자동은 CLI 기본값(API 키는 5분, 구독 로그인은 1시간)을 따릅니다. 1시간은 캐시 쓰기 요금이 입력의 2배(5분은 1.25배)지만 오래 쉬었다 이어도 캐시를 씁니다. 다음에 시작하는 채팅부터 적용합니다.">
+    {agent === 'claude' && (!isRemote || can('agent-accounts/cache-ttl')) && <Row title="프롬프트 캐시 유지 시간" hint="자동이면 API 키는 5분, 구독 로그인은 1시간입니다. 1시간은 캐시 쓰기 요금이 입력의 2배(5분은 1.25배)지만 오래 쉬었다 이어도 캐시를 씁니다. 터미널의 Claude Code에도 같이 적용됩니다.">
       {status && <Dropdown label="프롬프트 캐시 유지 시간" value={status.cacheTtl ?? 'auto'}
         options={[{ value: 'auto', label: '자동' }, { value: '5m', label: '5분 강제' }, { value: '1h', label: '1시간 강제' }]}
         onChange={value => void api<AgentAccounts>('agent-accounts/cache-ttl', { cacheTtl: value as CacheTtl }).then(setStatus, fail)} />}
@@ -548,11 +549,14 @@ function ShellSetting({ settings, set }: { settings: Settings; set<K extends key
 }
 
 // What the approval card's "이 도구 신뢰" / "이 MCP 신뢰" added: allowed without asking until removed here. (Codex asks MCP tools through its own question, which names no server, so it has none.)
-function McpTrustList({ provider, settings, onChange }: { provider: 'claude' | 'grok'; settings: Settings; onChange(settings: Settings): void }) {
-  const list = settings.mcpTrust[provider];
+// Claude Code's are the allow rules of its own settings, whoever added them; one ADE kept itself before that is listed until it is taken away.
+function McpTrustList({ provider, settings, onChange, shared }: { provider: 'claude' | 'grok'; settings: Settings; onChange(settings: Settings): void; shared: AgentSettingsApi }) {
+  const own = settings.mcpTrust[provider], rules = provider === 'claude' ? shared.values?.claude.trusted ?? [] : [], same = (a: McpTrust, b: McpTrust) => a.server === b.server && a.tool === b.tool;
+  const list = [...rules, ...own.filter(entry => !rules.some(rule => same(rule, entry)))];
+  const drop = (entry: McpTrust) => { if (rules.some(rule => same(rule, entry))) shared.trust(entry, false); if (own.some(item => same(item, entry))) onChange({ ...settings, mcpTrust: { ...settings.mcpTrust, [provider]: own.filter(item => !same(item, entry)) } }); };
   if (!list.length) return <p className="setting-note">신뢰한 MCP가 없습니다. 승인 카드에서 허용 옆 ▾ 메뉴의 "이 도구 신뢰"나 "이 MCP 신뢰"를 고르면 여기에 추가됩니다.</p>;
   return <>{list.map(entry => <Row key={`${entry.server}\0${entry.tool ?? ''}`} title={entry.server} hint={entry.tool ?? '모든 도구'}>
-    <button type="button" onClick={() => onChange({ ...settings, mcpTrust: { ...settings.mcpTrust, [provider]: list.filter(item => item !== entry) } })} aria-label={`${trustLabel(entry)} 신뢰 해제`}>해제</button>
+    <button type="button" onClick={() => drop(entry)} aria-label={`${trustLabel(entry)} 신뢰 해제`}>해제</button>
   </Row>)}</>;
 }
 function UsageMeterChips({ provider, settings, onChange }: { provider: UsageProvider; settings: Settings; onChange(settings: Settings): void }) {
@@ -791,10 +795,10 @@ export function SettingsModal({ settings, onChange, onClose, initialSection, ini
   const shown = (id: Section) => !device && (!phone || !PHONE_HIDDEN.includes(id)) && (!isRemote || orchSettingsHere || !REMOTE_HIDDEN.includes(id)) && (searching || selected?.id === id);
   const missing = useMissingAgents(true);
   const set = <K extends keyof Settings>(key: K, value: Settings[K]) => onChange({ ...settings, [key]: value });
-  const number = (key: 'fontSize' | 'terminalFontSize' | 'scrollback' | 'sidebarWidth' | 'diffRefresh' | 'lineHeight' | 'cacheWarn' | 'cacheSendWarnMinutes' | 'idleCompactMinK' | 'usageRefresh' | 'letterSpacing' | 'scrollSensitivity' | 'minimumContrast' | 'diffContextLines' | 'systemRefresh' | 'reviewWidth' | 'chatFontSize' | 'chatComposerMax' | 'uiZoom' | 'diffComputeMs' | 'schedKeepRuns' | 'schedKeepOutputKB', min: number, max: number, step = 1) =>
+  const number = (key: 'fontSize' | 'terminalFontSize' | 'scrollback' | 'sidebarWidth' | 'diffRefresh' | 'lineHeight' | 'cacheWarn' | 'cacheSendWarnMinutes' | 'usageRefresh' | 'letterSpacing' | 'scrollSensitivity' | 'minimumContrast' | 'diffContextLines' | 'systemRefresh' | 'reviewWidth' | 'chatFontSize' | 'chatComposerMax' | 'uiZoom' | 'diffComputeMs' | 'schedKeepRuns' | 'schedKeepOutputKB', min: number, max: number, step = 1) =>
     <input type="number" min={min} max={max} step={step} value={settings[key]} onChange={event => { const value = Number(event.target.value); if (Number.isFinite(value) && value >= min && value <= max && (step < 1 || Number.isInteger(value))) set(key, value as never); }} />;
   const swipeOpen = useSwipeOpenChoice();
-  const toggle = (key: 'dimInactivePanes' | 'cursorBlink' | 'copyOnSelect' | 'notifyDone' | 'notifyApproval' | 'notifySound' | 'notifyLooking' | 'cacheTimer' | 'cacheColdWarn' | 'cacheSendWarn' | 'idleCompact' | 'tips' | 'followUpQueue' | 'interactiveUi' | 'worktreeGuide' | 'artifactAlways' | 'claudeAiConnectors' | 'claudeSyncedPlugins' | 'usageColors' | 'claudeSession' | 'claudeSimpleModes' | 'codexSimpleModes' | 'rightClickPaste' | 'optionAsMeta' | 'confirmClose' | 'boldBright' | 'terminalGpu' | 'diffIgnoreWhitespace' | 'diffFoldUnchanged' | 'clock12h' | 'clockSeconds' | 'chatToolsOpen' | 'chatAutoScroll' | 'chatSmoothStream' | 'sidebarCompact' | 'animateInBackground' | 'confirmCloseChat' | 'confirmCloseProject' | 'treeGitColors' | 'feedbackAgentTool' | 'feedbackAiContext' | 'chatDarker') =>
+  const toggle = (key: 'dimInactivePanes' | 'cursorBlink' | 'copyOnSelect' | 'notifyDone' | 'notifyApproval' | 'notifySound' | 'notifyLooking' | 'cacheTimer' | 'cacheColdWarn' | 'cacheSendWarn' | 'tips' | 'followUpQueue' | 'interactiveUi' | 'worktreeGuide' | 'artifactAlways' | 'claudeSyncedPlugins' | 'usageColors' | 'claudeSession' | 'claudeSimpleModes' | 'codexSimpleModes' | 'rightClickPaste' | 'optionAsMeta' | 'confirmClose' | 'boldBright' | 'terminalGpu' | 'diffIgnoreWhitespace' | 'diffFoldUnchanged' | 'clock12h' | 'clockSeconds' | 'chatToolsOpen' | 'chatAutoScroll' | 'chatSmoothStream' | 'sidebarCompact' | 'animateInBackground' | 'confirmCloseChat' | 'confirmCloseProject' | 'treeGitColors' | 'feedbackAgentTool' | 'feedbackAiContext' | 'chatDarker') =>
     <input type="checkbox" role="switch" checked={settings[key]} onChange={event => set(key, event.target.checked as never)} />;
   // Switch on = the agent is not in the list (shown / alerting).
   const inList = (key: 'agentsOff' | 'agentsMuted', agent: string, label: string) =>
@@ -848,11 +852,15 @@ export function SettingsModal({ settings, onChange, onClose, initialSection, ini
     addEventListener('resize', fit);
     return () => { dialog.removeEventListener('transitionend', done); removeEventListener('resize', fit); };
   }, [barLive, narrow]);
+  const shared = useAgentSettings();
+  const sharedSwitch = (label: string, on: boolean, key: 'connectors' | 'idleCompact') =>
+    <input type="checkbox" role="switch" aria-label={label} checked={on} onChange={event => shared.set('claude', { [key]: event.target.checked })} />;
   const agentBody = (tab: 'claude' | 'codex' | 'grok') => <>
+    {tab !== 'grok' && <AgentDefaults agent={tab} settings={shared} />}
     <h4 className="setting-group">실행</h4>
     <Row title="런처에 표시" hint="새 탭 메뉴, 새 pane, 명령 팔레트에 표시합니다. 끄면 목록에서만 숨깁니다.">{inList('agentsOff', tab, `${agentNames[tab]} 표시`)}</Row>
-    {tab === 'claude' && argsRow('claude', 'claudeArgs', '--model opus')}
-    {tab === 'codex' && argsRow('codex', 'codexArgs', '--model gpt-5')}
+    {tab === 'claude' && argsRow('claude', 'claudeArgs', '--verbose')}
+    {tab === 'codex' && argsRow('codex', 'codexArgs', '--search')}
     {tab === 'grok' && argsRow('grok', 'grokArgs', '--model grok-4.7')}
     {(tab === 'claude' || tab === 'codex') && !device && <Row title="CLI 버전" hint="새 버전이 나오면 설정 버튼에 점이 찍힙니다. 이미 열린 채팅과 터미널은 시작할 때의 버전을 그대로 씁니다."><CliUpdateRow agent={tab} /></Row>}
     {tab === 'grok' ? <p className="setting-note">Grok Build는 터미널에서 grok login으로 한 번 로그인하면 채팅과 터미널이 같은 계정을 씁니다.</p> : <ChatAuthSettings agent={tab} />}
@@ -864,7 +872,7 @@ export function SettingsModal({ settings, onChange, onClose, initialSection, ini
     <Row title="이 에이전트의 알림" hint="끄면 이 에이전트의 알림과 소리를 모두 끕니다. 알림 종류와 소리는 ‘공용’에서 정합니다.">{inList('agentsMuted', tab, `${agentNames[tab]} 알림`)}</Row>
     {tab !== 'codex' && <>
       <h4 className="setting-group">신뢰한 MCP</h4>
-      <McpTrustList provider={tab} settings={settings} onChange={onChange} />
+      <McpTrustList provider={tab} settings={settings} onChange={onChange} shared={shared} />
     </>}
     {tab !== 'grok' && <>
       <h4 className="setting-group">사용량 (상태바)</h4>
@@ -889,14 +897,14 @@ export function SettingsModal({ settings, onChange, onClose, initialSection, ini
       <Row title="캐시가 식은 뒤 전송 경고" hint="캐시가 이미 식은 채로 메시지를 보내려 하면 먼저 확인합니다. 대화 전체가 캐시 없이 다시 처리됩니다. 후속 대기열의 자동 전송에도 적용됩니다.">{toggle('cacheColdWarn')}</Row>
       <Row title="곧 식을 때도 경고" hint="캐시가 식기 직전에 보내려 할 때도 확인합니다. 자주 뜰 수 있어 기본은 꺼짐입니다.">{toggle('cacheSendWarn')}</Row>
       {settings.cacheSendWarn && <Row title="경고 기준 남은 시간(분)" hint="1시간 캐시의 남은 시간이 이 값 이하이면 경고합니다. 5분 캐시는 식은 뒤에만 경고합니다. (1–60분)">{number('cacheSendWarnMinutes', 1, 60)}</Row>}
-      <Row title="캐시 만료 전 자동 Compact (채팅)" hint="1시간 캐시의 채팅이 쉬는 동안 캐시가 식기 직전에 /compact를 한 번 실행해, 돌아왔을 때 요약만 새로 기록되게 합니다. 요약은 세부 내용을 잃고, 돌아오지 않아도 사용량을 씁니다. 5분 캐시는 제외, 오케스트레이터 채팅은 이 설정과 상관없이 항상 켜집니다. 채팅마다 /idlecompact로 바꿀 수 있습니다. 터미널은 Claude Code가 직접 합니다.">{toggle('idleCompact')}</Row>
-      {settings.idleCompact && <Row title="자동 Compact 기준(k 토큰)" hint="컨텍스트가 이 크기 이상일 때만 합니다. 기본 200k, 최소 100k. (100–1000)">{number('idleCompactMinK', 100, 1000)}</Row>}
+      {shared.values && <Row title="캐시 만료 전 자동 Compact" hint="1시간 캐시의 채팅이 쉬는 동안 캐시가 식기 직전에 /compact를 한 번 실행해, 돌아왔을 때 요약만 새로 기록되게 합니다. 요약은 세부 내용을 잃고, 돌아오지 않아도 사용량을 씁니다. 5분 캐시는 제외, 오케스트레이터 채팅은 이 설정과 상관없이 항상 켜집니다. 채팅마다 /idlecompact로 바꿀 수 있습니다. 터미널에서는 같은 값으로 Claude Code가 직접 합니다.">{sharedSwitch('캐시 만료 전 자동 Compact', shared.values.claude.idleCompact === true, 'idleCompact')}</Row>}
+      {shared.values?.claude.idleCompact === true && <Row title="자동 Compact 기준(k 토큰)" hint="컨텍스트가 이 크기 이상일 때만 합니다. 기본 200k, 최소 100k. (100–1000)"><input type="number" min={100} max={1000} aria-label="자동 Compact 기준" key={shared.values.claude.idleCompactMinK} defaultValue={shared.values.claude.idleCompactMinK} onBlur={event => { const value = Number(event.target.value); if (Number.isInteger(value) && value >= 100 && value <= 1000) { if (value !== shared.values!.claude.idleCompactMinK) shared.set('claude', { idleCompactMinK: value }); } else event.target.value = String(shared.values!.claude.idleCompactMinK); }} onKeyDown={event => { if (event.key === 'Enter') event.currentTarget.blur(); }} /></Row>}
       {!isRemote && <Row title="팁 표시" hint="기능과 단축키를 소개하는 팁을 한 번씩 표시합니다.">{toggle('tips')}</Row>}
       <Row title="Follow-up 대기열 (Tab)" hint="Claude가 작업 중일 때 입력창에서 Tab을 누르면 메시지를 대기열에 넣고 작업이 끝나면 보냅니다. 끄면 Tab은 항상 Claude Code로 전달됩니다.">{toggle('followUpQueue')}</Row>
       <Row title="인터랙티브 UI" hint="계산기, 폼, 미리보기처럼 UI가 더 나은 답변을 채팅 안에서 직접 조작할 수 있게 보여 줍니다. 격리된 샌드박스에서 실행되며, 끄면 코드 블록으로 표시됩니다. 새 채팅부터 적용됩니다.">{toggle('interactiveUi')}</Row>
       <Row title="worktree 자동 이동 안내" hint="켜면 새 채팅의 AI 에이전트가 같은 저장소에서 다른 채팅이 일하거나 작업이 길 때 스스로 git worktree로 옮겨 작업합니다. 끄면 시작한 폴더에서 그대로 작업합니다. 새 채팅부터 적용됩니다.">{toggle('worktreeGuide')}</Row>
       <Row title="Artifact 항상 켜기" hint="기본은 메시지에 ‘artifact’, ‘아티팩트’가 들어갈 때만 그 채팅에서 Artifact 도구를 켭니다. 이 옵션을 켜면 모든 채팅이 처음부터 켜지지만 요청마다 컨텍스트가 약 1.3만 토큰 늘어납니다.">{toggle('artifactAlways')}</Row>
-      {!isRemote && <Row title="claude.ai 커넥터" hint="claude.ai 계정에 연결한 서비스(Figma, Google 문서 등)를 Claude 채팅에서 쓸 수 있게 합니다. 끄면 채팅 시작이 빨라지고 컨텍스트가 줄어들지만 그 서비스는 쓸 수 없습니다. 열려 있는 채팅은 다시 시작될 때 적용됩니다.">{toggle('claudeAiConnectors')}</Row>}
+      {shared.values && <Row title="claude.ai 커넥터" hint="claude.ai 계정에 연결한 서비스(Figma, Google 문서 등)를 채팅과 터미널의 Claude Code에서 쓸 수 있게 합니다. 끄면 시작이 빨라지고 컨텍스트가 줄어들지만 그 서비스는 쓸 수 없습니다. 열려 있는 채팅은 다시 시작될 때 적용됩니다.">{sharedSwitch('claude.ai 커넥터', shared.values.claude.connectors, 'connectors')}</Row>}
       {!isRemote && <Row title="계정 동기 플러그인·스킬" hint="claude.ai 계정에 설치돼 따라오는 플러그인(engineering·design·data 등)과 스킬(docs·pdf 등)을 Claude 채팅에서 쓸 수 있게 합니다. 끄면 그 플러그인이 달고 오는 서비스 연결(Slack·Figma 등)까지 빠져 컨텍스트가 줄어듭니다. claude.ai 커넥터와는 별개이고, 계정에서 지우려면 claude.ai의 플러그인·스킬 화면에서 끄세요. 열려 있는 채팅은 다시 시작될 때 적용됩니다.">{toggle('claudeSyncedPlugins')}</Row>}
     </>}
   </>;
@@ -1133,12 +1141,10 @@ export function SettingsModal({ settings, onChange, onClose, initialSection, ini
             {!phone && <Row title="ADE에서 복사한 코드는 참조로 붙여넣기" hint="ADE 편집기에서 여러 줄을(또는 선택 없이 한 줄을) 복사하거나 파일 트리에서 파일을 복사한 뒤 채팅 입력창에 붙여넣으면 내용 대신 @경로#줄 참조가 들어갑니다. 원문은 Ctrl/⌘+Shift+V로 붙여넣습니다."><input type="checkbox" role="switch" aria-label="ADE에서 복사한 코드는 참조로 붙여넣기" checked={settings.chatPasteRefs} onChange={event => set('chatPasteRefs', event.target.checked)} /></Row>}
             <Row title="한글로 친 슬래시 명령 변환" hint="한/영 전환을 잊고 /칟처럼 입력해도 /cle로 읽어 명령 목록에 보여 주고, Tab이나 Enter로 /clear처럼 실제 명령으로 바꿔 줍니다."><input type="checkbox" role="switch" aria-label="한글로 친 슬래시 명령 변환" checked={settings.chatKoreanSlash} onChange={event => set('chatKoreanSlash', event.target.checked)} /></Row>
           </Group>
-          <Group title="새 채팅 기본값">
-            <p className="setting-note">새 채팅에 적용됩니다. 단, 프로젝트에서 마지막으로 고른 권한 모드(Bypass 포함), 샌드박스, Run Everything, 모델, Effort가 있으면 그 값이 우선합니다(Grok Build의 모델/Effort 제외). 에이전트가 지원하는 권한 모드와 Effort만 반영되며(Grok Build는 자동 모드가 없어 에이전트 모드로 시작), 채팅마다 입력창 아래에서 바꿀 수 있습니다.</p>
-            <Row title="권한 모드" hint="모든 권한 건너뛰기(bypassPermissions)는 위험해서 기본값으로 고를 수 없습니다. 프로젝트에서 마지막으로 Bypass를 골랐다면 그 프로젝트의 새 채팅은 Bypass로 시작합니다.">
-              <Dropdown label="새 채팅 권한 모드" value={settings.chatDefaultPermission} options={[{ value: 'cli', label: 'CLI 설정 따름' }, { value: 'default', label: '기본 (매번 확인)' }, { value: 'acceptEdits', label: '편집 자동 승인' }, { value: 'plan', label: '계획 모드' }, { value: 'auto', label: '자동' }]} onChange={value => set('chatDefaultPermission', value as Settings['chatDefaultPermission'])} /></Row>
-            <Row title="Effort" hint="자동은 에이전트의 기본값을 따릅니다. 높을수록 오래 생각하고 비용이 늘어납니다.">
-              <Dropdown label="새 채팅 Effort" className={`chat-effort effort-${effortLevel(settings.chatDefaultEffort) || 'medium'}`} value={settings.chatDefaultEffort} options={[{ value: 'auto', label: 'CLI 설정 따름' }, ...['low', 'medium', 'high', 'xhigh', 'max'].map(value => ({ value, label: effortLabel(value), ...effortStyle[effortLevel(value)] }))]} onChange={value => set('chatDefaultEffort', value as Settings['chatDefaultEffort'])} /></Row>
+          <Group title="새 채팅">
+            <p className="setting-note">모델과 Effort, Claude의 권한 모드는 {goTo('ai', 'AI 툴', 'claude')}에서 에이전트마다 정합니다. 프로젝트에서 마지막으로 고른 권한 모드(Bypass 포함), 샌드박스, Run Everything이 있으면 그 프로젝트의 새 채팅은 그 값으로 시작합니다.</p>
+            <Row title="권한 모드 (Codex, Grok Build)" hint="Grok Build는 자동 모드가 없어 에이전트 모드로 시작합니다. 모든 권한 건너뛰기(bypassPermissions)는 위험해서 기본값으로 고를 수 없습니다. 프로젝트에서 마지막으로 Bypass를 골랐다면 그 프로젝트의 새 채팅은 Bypass로 시작합니다.">
+              <Dropdown label="새 채팅 권한 모드" value={settings.chatDefaultPermission} options={[{ value: 'default', label: '기본 (매번 확인)' }, { value: 'acceptEdits', label: '편집 자동 승인' }, { value: 'plan', label: '계획 모드' }, { value: 'auto', label: '자동' }]} onChange={value => set('chatDefaultPermission', value as Settings['chatDefaultPermission'])} /></Row>
           </Group>
           <Group title="권한 모드 목록">
             <p className="setting-note">각 Provider의 ‘모드 간소화’를 끈 경우에 입력창의 권한 모드 목록에 보일 모드를 고릅니다(간소화가 켜져 있으면 자동, 계획, Bypass만 보입니다). 계획, 자동, Bypass는 항상 보입니다. 지금 쓰는 모드는 숨겨도 그 채팅에서는 계속 보입니다. Grok Build는 에이전트, 질문, 계획만 있습니다.</p>

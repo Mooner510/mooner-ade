@@ -49,7 +49,7 @@ test('new chats default to auto mode; the old saved "cli" default moves once, a 
   assert.equal(migrateSettings({}).chatDefaultPermission, 'auto');
   assert.equal(migrateSettings({ chatDefaultPermission: 'plan' }).chatDefaultPermission, 'plan', 'an explicit pick is kept');
   const migrated = migrateSettings({ chatDefaultPermission: 'cli' });
-  assert.equal(migrateSettings({ ...migrated, chatDefaultPermission: 'cli' }).chatDefaultPermission, 'cli', 'chosen after the migration');
+  assert.equal(migrateSettings({ ...migrated, chatDefaultPermission: 'cli' }).chatDefaultPermission, 'default', 'following the CLI is gone as a choice: for Codex and Grok it meant asking every time');
 });
 
 test('a newer tutorial is due once more for everyone who finished an older one, then stays done', () => {
