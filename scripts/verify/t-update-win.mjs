@@ -132,7 +132,7 @@ robocopy(installedFrom, installed); setVersion(installed, installedVersion);
 robocopy(nextFrom, next); setVersion(next, nextVersion);
 for (const root of [installed, next]) {
   const updater = join(root, 'resources/app/apps/desktop/src/updater.js');
-  const code = readFileSync(updater, 'utf8'), guard = 'const developmentOptions = !app.isPackaged;';
+  const code = readFileSync(updater, 'utf8'), guard = 'const developmentOptions = !isInstalledBuild({ isPackaged: app.isPackaged, dir: import.meta.dirname, exists: fs.existsSync });';
   if (code.includes(guard)) writeFileSync(updater, code.replace(guard, 'const developmentOptions = true;'));
 }
 const freePort = () => new Promise(done => { const probe = net.createServer(); probe.listen(0, '127.0.0.1', () => { const { port } = probe.address(); probe.close(() => done(port)); }); });

@@ -62,7 +62,7 @@ export const PluginFrame = memo(function PluginFrame({ screen: page, projectId, 
     const read = panel === undefined ? call<Files>('plugins/page-files', { id: page.id })
       : Promise.all([call<Files>('plugins/panel-files', { id: page.id, panel }), saving.current ? null : call<{ state: unknown }>('plugins/panel-state', { id: page.id, panel, projectId })])
         .then(([value, held]) => { if (!gone && held && !saving.current) kept.current = held.state; return value; });
-    read.then(value => { if (!gone) { setFiles(value); init(value); } }, (error: Error) => { if (!gone) setFailed(`${page.name} 화면을 불러오지 못했어요: ${error.message}`); });
+    read.then(value => { if (!gone) { filesRef.current = value; setFiles(value); init(value); } }, (error: Error) => { if (!gone) setFailed(`${page.name} 화면을 불러오지 못했어요: ${error.message}`); });
     return () => { gone = true; };
   }, [page.id, panel, projectId, page.version, page.name, init]);
   // A page that never says it is ready is not left blank (counted while the window is shown).

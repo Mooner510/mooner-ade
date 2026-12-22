@@ -53,7 +53,7 @@ function copyAs(dest, version, patch) {
   return bundle;
 }
 const installed = copyAs(dirs.install, '0.0.1', (bundle, app) =>
-  replace(join(app, 'apps/desktop/src/updater.js'), 'const developmentOptions = !app.isPackaged;', 'const developmentOptions = true;'));
+  replace(join(app, 'apps/desktop/src/updater.js'), 'const developmentOptions = !isInstalledBuild({ isPackaged: app.isPackaged, dir: import.meta.dirname, exists: fs.existsSync });', 'const developmentOptions = true;'));
 const next = copyAs(dirs.next, '9.9.9', (bundle, app) => {
   const src = join(app, 'apps/desktop/src');
   if (before) {
