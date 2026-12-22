@@ -43,7 +43,7 @@ async function rig(t, { env = {}, saved = null, app = true } = {}) {
     signIn: name => write(path.join(home, '.codex', 'auth.json'), { tokens: { access_token: `at-${name}`, refresh_token: `rt-${name}`, account_id: name, id_token: idToken({ email: `${name}@example.com`, 'https://api.openai.com/auth': { chatgpt_plan_type: 'plus' } }) } })
   };
   // Every folder that holds this refresh token: two would sign each other out.
-  const holders = async token => (await fs.readdir(root, { recursive: true })).filter(name => /(\.credentials|auth)\.json$/.test(name)).reduce(async (before, name) => { const all = await before; return (await fs.readFile(path.join(root, name), 'utf8')).includes(`"${token}"`) ? [...all, name] : all; }, Promise.resolve([]));
+  const holders = async token => (await fs.readdir(root, { recursive: true })).sort().filter(name => /(\.credentials|auth)\.json$/.test(name)).reduce(async (before, name) => { const all = await before; return (await fs.readFile(path.join(root, name), 'utf8')).includes(`"${token}"`) ? [...all, name] : all; }, Promise.resolve([]));
   return { root, home, data, file, env, start, claude, codex, holders, changes };
 }
 const listOf = (accounts, agent = 'claude') => accounts.status().agents[agent].accounts;
