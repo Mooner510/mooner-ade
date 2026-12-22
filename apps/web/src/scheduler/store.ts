@@ -282,7 +282,7 @@ export function pageOf(selected: string): SchedPage {
   const [kind, id, extra] = selected.split(':');
   if (kind === 'db' && id) return { kind: 'db', id, ...(extra && { issue: extra }) };
   if (kind === 'wf' && id) return { kind: 'workflow', id, ...(extra && { run: extra }) };
-  // A plugin's page (API v6 `ui.page`, PluginPage.tsx).
+  // A plugin's page (API v6 `ui.page`, PluginFrame.tsx).
   if (kind === 'pl' && id) return { kind: 'plugin', id };
   return { kind: 'home' };
 }

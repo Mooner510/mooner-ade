@@ -102,7 +102,7 @@ export function readIcon(folder, manifest) {
 }
 // The files and folder the manifest names must be there (and be a file / a folder, not a link).
 export function checkPluginFiles(folder, manifest) {
-  for (const target of [manifest.main, manifest.mcp?.script, manifest.ui?.orchestration?.entry, manifest.ui?.page?.entry, ...(manifest.slashCommands ?? []).map(command => command.prompt)].filter(Boolean)) if (!fs.lstatSync(path.join(folder, target), { throwIfNoEntry: false })?.isFile()) throw fail(`${target} 파일이 없습니다.`);
+  for (const target of [manifest.main, manifest.mcp?.script, manifest.ui?.orchestration?.entry, manifest.ui?.page?.entry, ...(manifest.ui?.panels ?? []).map(panel => panel.entry), ...(manifest.slashCommands ?? []).map(command => command.prompt)].filter(Boolean)) if (!fs.lstatSync(path.join(folder, target), { throwIfNoEntry: false })?.isFile()) throw fail(`${target} 파일이 없습니다.`);
   if (manifest.terminal?.bin && !fs.lstatSync(path.join(folder, manifest.terminal.bin), { throwIfNoEntry: false })?.isDirectory()) throw fail(`${manifest.terminal.bin} 폴더가 없습니다.`);
 }
 
@@ -329,6 +329,8 @@ export function grantsFor(manifest) {
     manifest.ui?.orchestration && `오케스트레이션 화면에 보기(${manifest.ui.orchestration.name})를 더합니다. 이 보기는 격리된 창에서 돌며 네트워크와 파일에 닿지 못하고, 오케스트레이터의 현황만 받습니다.`,
     // API v6: a page of its own in the scheduler, as closed as the screen above, and the scheduler data it declared.
     manifest.ui?.page && `스케줄러에 화면(${manifest.ui.page.name})을 더합니다. 이 화면은 격리된 창에서 돌며 네트워크와 파일에 닿지 못하고, 아래에 선언한 스케줄러 데이터만 다룹니다.`,
+    // API v7: panels in the workspace, in the same closed frame.
+    manifest.ui?.panels && `작업 화면에 탭이나 분할 칸으로 여는 패널(${manifest.ui.panels.map(panel => panel.name).join(', ')})을 더합니다. 패널은 격리된 창에서 돌며 네트워크와 파일에 닿지 못합니다.`,
     manifest.scheduler?.dbs.length && `스케줄러 DB(${manifest.scheduler.dbs.join(', ')})의 레코드를 읽고 쓰고, 그 초안과 질문을 사용자 대신 다룹니다. 초안을 보낼 때는 MoonerADE가 먼저 확인 창을 띄웁니다.`,
     manifest.scheduler?.workflows.length && `스케줄러 워크플로(${manifest.scheduler.workflows.join(', ')})를 실행하고 기록을 읽습니다.`,
     manifest.terminal && `새로 여는 MoonerADE 터미널에 명령${manifest.terminal.bin ? `(${manifest.terminal.bin} 폴더)` : ''}과 환경 변수${manifest.terminal.envPrefix ? `(${manifest.terminal.envPrefix}*)` : ''}를 추가합니다.`,
@@ -744,6 +746,8 @@ export function createPluginManager({ dir, builtinDir = null, dataRoot, stagingR
           orchestration: item.manifest?.ui?.orchestration && eligible(item) ? { name: item.manifest.ui.orchestration.name } : null,
           // The page it adds to the scheduler (API v6), offered while it is approved and on.
           page: item.manifest?.ui?.page && eligible(item) ? { name: item.manifest.ui.page.name } : null,
+          // The panels it adds to the workspace (API v7), offered the same way.
+          panels: item.manifest?.ui?.panels && eligible(item) ? item.manifest.ui.panels.map(({ id, name }) => ({ id, name })) : [],
           // The commands it puts in the command palette while it runs (API v6 `commands`); one picked comes back to it as an `action`.
           palette: host?.status === 'running' ? host.palette ?? [] : [],
           update: identity && !item.builtin && !item.dev ? updateView(item) : null,
@@ -837,8 +841,13 @@ export function createPluginManager({ dir, builtinDir = null, dataRoot, stagingR
       // The scheduler pages (API v6 `ui.page`), read the same way, and what each plugin of API v6 declared of the scheduler: the server refuses the rest.
       pages: list.filter(item => !item.builtin && item.manifest?.ui?.page && eligible(item))
         .map(item => ({ id: item.manifest.id, dir: item.dir, hash: item.hash, entry: item.manifest.ui.page.entry, name: item.manifest.ui.page.name })),
+      // The workspace panels (API v7 `ui.panels`). `skip`: the entries of the plugin's other screens, which may share the panel's folder and must not run in it.
+      panels: list.filter(item => !item.builtin && item.manifest?.ui?.panels && eligible(item)).flatMap(item => {
+        const { orchestration, page, panels } = item.manifest.ui, entries = [orchestration?.entry, page?.entry, ...panels.map(panel => panel.entry)].filter(Boolean);
+        return panels.map(panel => ({ id: item.manifest.id, panel: panel.id, dir: item.dir, hash: item.hash, entry: panel.entry, name: panel.name, skip: entries.filter(entry => entry !== panel.entry) }));
+      }),
       grants: Object.fromEntries(list.filter(item => !item.builtin && item.manifest?.apiVersion >= 6 && eligible(item))
-        .map(item => [item.manifest.id, { dbs: item.manifest.scheduler?.dbs ?? [], workflows: item.manifest.scheduler?.workflows ?? [], workspace: item.manifest.workspace === true }])) });
+        .map(item => [item.manifest.id, { dbs: item.manifest.scheduler?.dbs ?? [], workflows: item.manifest.scheduler?.workflows ?? [], workspace: item.manifest.workspace === true, apiVersion: item.manifest.apiVersion }])) });
   }
   // Runs the plugin's MCP server once, as the agents would get it, to list its tools. Again only when what would run changes.
   function discoverTools(host, force = false) {
@@ -1246,13 +1255,13 @@ export function createPluginManager({ dir, builtinDir = null, dataRoot, stagingR
     } else if (op === 'closed') sendHost(host, { type: 'workspace', op, session });
     else if (op === 'api-result' && Number.isSafeInteger(message.id)) sendHost(host, { type: 'workspace', op, session, id: message.id, ok: message.ok === true, ...(message.ok === true ? { value: message.value ?? null } : { error: message.error ?? null }) });
   }
-  // ---- pages (API v6 `ui.page`) -------------------------------------------------------------------------------------
+  // ---- pages (API v6 `ui.page`) and panels (API v7 `ui.panels`) -------------------------------------------------------------------------------------
   // What the plugin's process sends its open pages goes to the server, which hands it to every window that shows one (local-server fromApp).
-  function relayPage(host, data) {
+  function relayPage(host, data, panel) {
     let size = 0;
     try { size = JSON.stringify(data ?? null).length; } catch { return; }
     if (size > host.contract.host.MAX_PAGE_MESSAGE) { log.warn(`[plugin ${host.id}] 화면에 보낼 메시지가 너무 큽니다.`); return; }
-    toServer({ type: 'plugin/page', plugin: host.id, data: data ?? null });
+    toServer({ type: 'plugin/page', plugin: host.id, ...(panel !== undefined && { panel }), data: data ?? null });
   }
   // A notice the plugin wants on the person's phone too (API v6 `notify { push: true }`): the server hands it to the remote-access plugin,
   // as it does the scheduler's notices (its quiet hours apply).
@@ -1260,8 +1269,10 @@ export function createPluginManager({ dir, builtinDir = null, dataRoot, stagingR
   // What a page sent with ade.send(data): to its plugin's process, if it runs.
   function pageMessage(message) {
     const host = hosts.get(message.plugin);
-    if (!host?.child?.connected || host.status !== 'running' || !host.item.manifest.ui?.page || message.op !== 'message') return;
-    sendHost(host, { type: 'page', op: 'message', data: message.data ?? null });
+    if (!host?.child?.connected || host.status !== 'running' || message.op !== 'message') return;
+    const ui = host.item.manifest.ui, panel = message.panel;
+    if (panel === undefined ? !ui?.page : !ui?.panels?.some(item => item.id === panel)) return;
+    sendHost(host, { type: 'page', op: 'message', ...(panel !== undefined && { panel, projectId: message.projectId ?? '' }), data: message.data ?? null });
   }
   // The server started again: every session is gone, so the hosts open what they need again.
   function serverReset() {

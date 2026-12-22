@@ -92,7 +92,7 @@ try {
   const listed = await until(() => c.ev(`return [...document.querySelectorAll('.sched-list-row')].find(el => el.textContent.includes('할 일 모음')) ? true : null`));
   check('the sidebar lists the page under 화면', listed === true && await c.ev(`return [...document.querySelectorAll('.sched-list-group small')].some(el => el.textContent === '화면')`));
   await c.ev(`[...document.querySelectorAll('.sched-list-row')].find(el => el.textContent.includes('할 일 모음')).click(); return true`);
-  check('the page frame comes up', await until(() => c.ev(`return document.querySelector('.sched-plugin-page[data-ready]') ? true : null`), 15000), true);
+  check('the page frame comes up', await until(() => c.ev(`return document.querySelector('.plugin-frame[data-ready]') ? true : null`), 15000), true);
   check('the header names the page', await c.ev(`return document.querySelector('.sched-page-title > span:last-child')?.textContent`), '할 일 모음');
   frame = await until(pageFrame, 10000);
   check('the page made the DB it declared, as a table', await until(() => frame.ev(`return window.probe?.db ?? null`)) !== null);

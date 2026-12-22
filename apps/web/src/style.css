@@ -4281,3 +4281,13 @@ dialog.usage-review > header .spacer { flex: 1; }
 .image-gen-frame[data-live] { animation: image-gen-in .4s cubic-bezier(.22, 1, .36, 1); }
 @keyframes image-gen-in { from { opacity: 0; transform: translateY(6px); } }
 @media (prefers-reduced-motion: reduce) { .image-gen-frame[data-smooth] { transition: none; } .image-gen-frame[data-live] { animation: none; } }
+
+/* 플러그인이 그리는 화면(PluginFrame): 스케줄러의 페이지(API v6)와 작업 화면의 패널(API v7). */
+.plugin-panel-pane { display: flex; flex-direction: column; background: var(--surface); }
+.plugin-frame { flex: 1; min-height: 0; min-width: 0; display: flex; }
+.plugin-frame > iframe { flex: 1; width: 100%; height: 100%; border: 0; background: transparent; color-scheme: normal; opacity: 0; transition: opacity .2s; }
+.plugin-frame[data-ready] > iframe { opacity: 1; }
+body.frame-shield .plugin-frame > iframe { pointer-events: none; }
+.plugin-frame-note { flex: 1; min-height: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; padding: 16px; text-align: center; font-size: 12.5px; color: var(--muted); }
+.plugin-frame-note p { margin: 0; max-width: 42ch; }
+@media (prefers-reduced-motion: reduce) { .plugin-frame > iframe { transition: none; } }

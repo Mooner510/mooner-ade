@@ -11,6 +11,7 @@ import { useExit, useTipNotice } from './use-notice';
 import { Spotlight } from './Spotlight';
 import { PluginIcon, PluginPanel, pluginUpdateCount, usePluginsState } from './PluginSettings';
 import { useConsolePlugins } from './console-events';
+import { usePluginPanels } from './plugin-screens';
 import { PluginBadges, RemoteClipButton } from './ClipboardShare';
 import { usageAccountView } from './usage-account';
 import { accountSources, barWindows, CodexCreditRow, codexCreditsLabel, CreditRow, defaultAccountDir, defaultUsageMeters, headlinePercent, missingMeters, money, placeAbove, UsageRows, usageHueStyle, usageStatusShort, useUsage, type Usage, type UsageStyle } from './Usage';
@@ -18,7 +19,7 @@ import type { ChatCtx } from './ChatPane';
 import { showCombo, type Block, type ChatAccount, type ChatState } from './chat-model';
 import { Icon, IconButton, type IconName } from './Icon';
 import { useHiddenAgents } from './installed-agents';
-import { chatAgent, consolePlugin, Launchers, markSplit, Panes, tabPlugins, type Agent, type AgentEventKind, type ClaudeCache, type EditorCtx, type TerminalBus } from './Panes';
+import { chatAgent, consolePlugin, Launchers, markSplit, panelCommand, Panes, pluginPanel, tabPlugins, type Agent, type AgentEventKind, type ClaudeCache, type EditorCtx, type TerminalBus } from './Panes';
 import { useShells, shellLabel } from './shells';
 import { LauncherMenu } from './LauncherMenu';
 import { launchersFor, type AgentMode } from './launchers';
@@ -66,8 +67,8 @@ export type Hub = { subscribe(projectId: string, handler: (message: any) => void
 // looking: the user is on that very pane; inWindow: the user is in this ADE window at all (another pane, tab or project of it), where the sidebar and the tab
 // already show it, so no OS banner is needed.
 export type AgentAlert = { kind: AgentEventKind; agent: Agent; tabId: string; paneId: string; name: string; looking?: boolean; inWindow?: boolean };
-export type PaneInfo = { id: string; label: string; kind: 'terminal' | 'editor' | 'chat' | 'launcher'; agent?: Agent; attention: boolean; asking: boolean; working: boolean; focused: boolean; cache?: ClaudeCache; worktree?: WorktreeMark; account?: string };
-export type TabInfo = { id: string; label: string; kind?: 'chat' | 'launcher'; count: number; panes: PaneInfo[]; agent?: Agent; attention: boolean; asking: boolean; working: boolean; cache?: ClaudeCache; worktree?: WorktreeMark; account?: string };
+export type PaneInfo = { id: string; label: string; kind: 'terminal' | 'editor' | 'chat' | 'launcher' | 'panel'; agent?: Agent; attention: boolean; asking: boolean; working: boolean; focused: boolean; cache?: ClaudeCache; worktree?: WorktreeMark; account?: string };
+export type TabInfo = { id: string; label: string; kind?: 'chat' | 'launcher' | 'panel'; count: number; panes: PaneInfo[]; agent?: Agent; attention: boolean; asking: boolean; working: boolean; cache?: ClaudeCache; worktree?: WorktreeMark; account?: string };
 export type WorkspaceStatus = { id: string; name: string; loaded: boolean; attention: number; tabs: TabInfo[]; activeTab: string };
 // The shell lists every project's tabs in its sidebar, so a project exposes them here instead of drawing its own tab strip.
 // `forceAsk` is for explicit project and pane controls. Tab controls confirm by default and pass `skipConfirmation` for the modifier shortcut.
@@ -77,6 +78,8 @@ export type WorkspaceHandle = { requestClose(forceAsk?: boolean): Promise<boolea
   // A plugin's notice about a chat or terminal: open it (false when this project has no such pane) / mark it as needing the person until they focus it.
   openPane(id: string): boolean; flagPane(id: string): void };
 // when: the key only counts in that situation (Ctrl+Tab while an editor has the focus); otherwise it goes on to the field or the shell.
+// Commands whose key also works while a plugin's frame has the focus.
+const FRAME_KEYS = /^(?:(?:next|prev)Tab2?|tab\d|pane\d|focus(?:Next|Prev)|(?:next|prev)Project|project\d|(?:next|prev)Attention|focusSidebar|palette2?)$/;
 // Commands an agent may not run through the ADE control plugin (`ui/command`): typing into a terminal, and the duplicate key bindings.
 const UI_COMMAND_BLOCKED = new Set(['sendEof', 'sendToChat', 'palette2', 'nextTab2', 'prevTab2']);
 export type Command = { id: string; label: string; keys?: string; run(): void | Promise<unknown>; when?(event: KeyboardEvent): boolean } &
@@ -268,7 +271,7 @@ export const Workspace = memo(forwardRef<WorkspaceHandle, WorkspaceProps>(functi
   }, []);
   const feedback = useFeedback();
   // Plugins that declare `header` add one button to the top bar; it opens the plugin's panel in the right-panel slot.
-  const pluginsState = usePluginsState(), pluginUpdates = pluginUpdateCount(pluginsState), consolePlugins = useConsolePlugins();
+  const pluginsState = usePluginsState(), pluginUpdates = pluginUpdateCount(pluginsState), consolePlugins = useConsolePlugins(), pluginPanels = usePluginPanels();
   const headerPlugins = (pluginsState?.plugins ?? []).filter(plugin => plugin.header && plugin.state === 'running');
   const pluginShown = headerPlugins.find(plugin => plugin.id === pluginOpen) ?? null;
   const mobileTools = useId();
@@ -742,6 +745,7 @@ export const Workspace = memo(forwardRef<WorkspaceHandle, WorkspaceProps>(functi
     if (leaf.kind === 'launcher') return '새 창';
     if (leaf.kind === 'chat') return titles[leaf.id] || `${leaf.agent === 'codex' ? 'Codex' : leaf.agent === 'cursor' ? 'Cursor (지원 종료)' : leaf.agent === 'grok' ? 'Grok Build' : 'Claude'} 채팅`;
     if (leaf.kind === 'console') return consolePlugins?.find(plugin => plugin.id === leaf.plugin)?.name ?? '콘솔';
+    if (leaf.kind === 'panel') return pluginPanels?.find(item => item.id === leaf.plugin && item.panel === leaf.panel)?.name ?? '플러그인 패널';
     const title = titles[leaf.id] || fallbackTitle, cwd = project?.terminals.find(terminal => terminal.id === leaf.id)?.cwd;
     // Windows shells title themselves with their executable path; show just the program name.
     const clean = title && /^[A-Za-z]:[\\/]|^\//.test(title) ? basename(title.replace(/\\/g, '/')).replace(/\.exe$/i, '') : title;
@@ -765,8 +769,8 @@ export const Workspace = memo(forwardRef<WorkspaceHandle, WorkspaceProps>(functi
   const tabInfo = JSON.stringify(paneTabs.map(tab => {
     const list = leafList(tab.pane);
     const focusedId = refs.tabFocus.current[tab.id], current = list.find(leaf => leaf.id === focusedId) || list[0];
-    return { id: tab.id, label: tabLabel(tab), kind: current?.kind === 'chat' ? 'chat' : !current || current.kind === 'launcher' ? 'launcher' : undefined, count: list.length, agent: current?.kind === 'chat' ? current.agent ?? 'claude' : current && current.kind !== 'editor' ? agentOf(current.id) : undefined, attention: list.some(leaf => attention[leaf.id]), asking: list.some(leaf => attention[leaf.id] === 'attention'), working: list.some(leaf => working.has(leaf.id)), cache: list.length === 1 ? cacheOf(list[0].id) : undefined, worktree: list.length === 1 ? worktreeMarks[list[0].id] : undefined, account: list.length === 1 && list[0].kind === 'chat' ? chatAccounts[list[0].id] || undefined : undefined,
-      panes: list.length > 1 ? list.map(leaf => ({ id: leaf.id, label: leafLabel(leaf), kind: leaf.kind === 'editor' ? 'editor' : leaf.kind === 'chat' ? 'chat' : leaf.kind === 'launcher' ? 'launcher' : 'terminal', agent: leaf.kind === 'editor' ? undefined : leaf.kind === 'chat' ? leaf.agent ?? 'claude' : agentOf(leaf.id), attention: Boolean(attention[leaf.id]), asking: attention[leaf.id] === 'attention', working: working.has(leaf.id), focused: leaf.id === current?.id, cache: cacheOf(leaf.id), worktree: worktreeMarks[leaf.id], account: leaf.kind === 'chat' ? chatAccounts[leaf.id] || undefined : undefined })) : [] };
+    return { id: tab.id, label: tabLabel(tab), kind: current?.kind === 'chat' ? 'chat' : !current || current.kind === 'launcher' ? 'launcher' : current.kind === 'panel' ? 'panel' : undefined, count: list.length, agent: current?.kind === 'chat' ? current.agent ?? 'claude' : current && current.kind !== 'editor' ? agentOf(current.id) : undefined, attention: list.some(leaf => attention[leaf.id]), asking: list.some(leaf => attention[leaf.id] === 'attention'), working: list.some(leaf => working.has(leaf.id)), cache: list.length === 1 ? cacheOf(list[0].id) : undefined, worktree: list.length === 1 ? worktreeMarks[list[0].id] : undefined, account: list.length === 1 && list[0].kind === 'chat' ? chatAccounts[list[0].id] || undefined : undefined,
+      panes: list.length > 1 ? list.map(leaf => ({ id: leaf.id, label: leafLabel(leaf), kind: leaf.kind === 'editor' ? 'editor' : leaf.kind === 'chat' ? 'chat' : leaf.kind === 'launcher' ? 'launcher' : leaf.kind === 'panel' ? 'panel' : 'terminal', agent: leaf.kind === 'editor' ? undefined : leaf.kind === 'chat' ? leaf.agent ?? 'claude' : agentOf(leaf.id), attention: Boolean(attention[leaf.id]), asking: attention[leaf.id] === 'attention', working: working.has(leaf.id), focused: leaf.id === current?.id, cache: cacheOf(leaf.id), worktree: worktreeMarks[leaf.id], account: leaf.kind === 'chat' ? chatAccounts[leaf.id] || undefined : undefined })) : [] };
   }));
   useEffect(() => {
     onStatus(root, { id: project?.id ?? '', name: basename((project?.root ?? root).replace(/\\/g, '/')), loaded: Boolean(project), attention: attentionCount, tabs: JSON.parse(tabInfo), activeTab });
@@ -945,7 +949,7 @@ export const Workspace = memo(forwardRef<WorkspaceHandle, WorkspaceProps>(functi
   const savedAgent = (id: string) => sshSet.has(id) ? undefined : agentOf(id);
   const remember = (tree: Pane | null): Pane | null => leafList(tree).reduce<Pane | null>((next, leaf) => {
     if (leaf.kind === 'launcher') return next && remove(next, leaf.id);
-    if (leaf.kind === 'editor' || leaf.kind === 'chat' || leaf.kind === 'console' || !next) return next;
+    if (leaf.kind === 'editor' || leaf.kind === 'chat' || leaf.kind === 'console' || leaf.kind === 'panel' || !next) return next;
     const cwd = cwds[leaf.id] ?? leaf.cwd, agent = savedAgent(leaf.id);
     return mapLeaf(next, leaf.id, item => ({ ...item, ...(cwd ? { cwd } : {}), agent }));
   }, tree);
@@ -1024,10 +1028,25 @@ export const Workspace = memo(forwardRef<WorkspaceHandle, WorkspaceProps>(functi
     const anchor = leaves(current).includes(anchorId) ? anchorId : leaves(current)[0];
     commitPane(!current || !anchor ? leaf : split(current, anchor, leaf, direction)); setFocusLeaf(leaf.id);
   }
+  // A panel is open at most once per project: asked for again, the open one is shown.
+  function revealPanel({ plugin, panel }: { plugin: string; panel: string }) {
+    for (const tab of refs.paneTabs.current) {
+      const leaf = leafList(tab.pane).find(item => item.kind === 'panel' && item.plugin === plugin && item.panel === panel);
+      if (leaf) { revealPane(tab.id, leaf.id); return true; }
+    }
+    return false;
+  }
   async function openTerminalLeaf(anchorId: string, direction: 'row' | 'column' = 'row', path?: string, command = '') {
     if (chatAgent(command)) return addChatLeaf(anchorId, direction, path, chatAgent(command));
     if (consolePlugin(command)) {
       const leaf: Leaf = { id: newId(), kind: 'console', plugin: consolePlugin(command) }, current = activePane();
+      const anchor = leaves(current).includes(anchorId) ? anchorId : leaves(current)[0];
+      commitPane(!current || !anchor ? leaf : split(current, anchor, leaf, direction)); setFocusLeaf(leaf.id); return;
+    }
+    const wanted = pluginPanel(command);
+    if (wanted) {
+      if (revealPanel(wanted)) return;
+      const leaf: Leaf = { id: newId(), kind: 'panel', ...wanted }, current = activePane();
       const anchor = leaves(current).includes(anchorId) ? anchorId : leaves(current)[0];
       commitPane(!current || !anchor ? leaf : split(current, anchor, leaf, direction)); setFocusLeaf(leaf.id); return;
     }
@@ -1051,6 +1070,13 @@ export const Workspace = memo(forwardRef<WorkspaceHandle, WorkspaceProps>(functi
   async function fillLauncher(id: string, command: string) {
     if (chatAgent(command) || consolePlugin(command)) {
       const tree = treeOf(id), leaf: Leaf = consolePlugin(command) ? { id: newId(), kind: 'console', plugin: consolePlugin(command) } : chatLeaf(undefined, chatAgent(command));
+      if (tree) { commitFor(id, mapLeaf(tree, id, () => leaf)); setFocusLeaf(leaf.id); }
+      return;
+    }
+    const wanted = pluginPanel(command);
+    if (wanted) {
+      if (revealPanel(wanted)) { removeTerminalPane(id); return; }
+      const tree = treeOf(id), leaf: Leaf = { id: newId(), kind: 'panel', ...wanted };
       if (tree) { commitFor(id, mapLeaf(tree, id, () => leaf)); setFocusLeaf(leaf.id); }
       return;
     }
@@ -1106,6 +1132,8 @@ export const Workspace = memo(forwardRef<WorkspaceHandle, WorkspaceProps>(functi
   }
   // A plain new tab opens empty, showing the launcher; a command or folder opens its terminal right away.
   async function newTab(command = '', path?: string) {
+    const wanted = pluginPanel(command);
+    if (wanted && revealPanel(wanted)) return;
     const tab: PaneTab = { id: newId(), pane: null };
     commitTabs([...refs.paneTabs.current, tab]); refs.activeTab.current = tab.id; setActiveTab(tab.id); setZoom('');
     if (!command && !path) { setFocusLeaf(''); return; }
@@ -1338,7 +1366,7 @@ export const Workspace = memo(forwardRef<WorkspaceHandle, WorkspaceProps>(functi
     const running = Boolean(info && !info.exited);
     if (running && (forceAsk || settingsRef.current.confirmClose)) {
       if (!(await askClose('터미널 프로세스를 종료할까요?'))) return;
-    } else if (forceAsk && !(await askClose(leaf?.kind === 'launcher' ? '이 창을 닫을까요?' : '이 터미널을 닫을까요?'))) return;
+    } else if (forceAsk && !(await askClose(leaf?.kind === 'launcher' ? '이 창을 닫을까요?' : leaf?.kind === 'panel' ? '이 패널을 닫을까요?' : '이 터미널을 닫을까요?'))) return;
     if (info) await call('terminal/close', { id });
     removeTerminalPane(id);
     await refresh();
@@ -1574,7 +1602,7 @@ export const Workspace = memo(forwardRef<WorkspaceHandle, WorkspaceProps>(functi
     if (!settingsRef.current.feedbackAiContext) return undefined;
     const desktop = (window as unknown as { adeDesktop?: { appInfo?(): Promise<{ version: string }> } }).adeDesktop;
     const appVersion = await desktop?.appInfo?.().then(info => info.version, () => undefined);
-    const kinds: Record<string, string> = { terminal: '터미널', editor: 'diff 편집기', chat: '채팅', launcher: '새 창', console: '플러그인 콘솔' };
+    const kinds: Record<string, string> = { terminal: '터미널', editor: 'diff 편집기', chat: '채팅', launcher: '새 창', console: '플러그인 콘솔', panel: '플러그인 패널' };
     const paneName = (leaf: Leaf) => {
       if (leaf.kind === 'chat') return `${kinds.chat}(${leaf.agent ?? 'claude'})`;
       if (leaf.kind && leaf.kind !== 'terminal') return kinds[leaf.kind];
@@ -1618,6 +1646,7 @@ export const Workspace = memo(forwardRef<WorkspaceHandle, WorkspaceProps>(functi
     { id: 'usage', label: '사용 기록 보기', icon: 'chart', run: openUsageReview },
     { id: 'plugins', label: '플러그인 설정 열기', icon: 'plugin', run: onOpenPlugins },
     ...headerPlugins.map((plugin): Command => ({ id: `plugin:${plugin.id}`, label: `플러그인 패널: ${plugin.name}`, icon: 'plugin', run: () => togglePlugin(plugin.id!) })),
+    ...(pluginPanels ?? []).map((panel): Command => ({ id: `panel:${panel.id}:${panel.panel}`, label: `패널 열기: ${panel.name}`, icon: 'plugin', run: () => launch(panelCommand(panel), 'split') })),
   ];
   // ---- 채팅으로 보내기 (send-to-chat.ts): the key, the palette and the context menus all end here ----
   const sendRoots = () => { const current = refs.project.current; return { project: current?.root ?? root, repo: (current?.repositories.find(repo => repo.id === refs.repository.current) ?? current?.repositories[0])?.path }; };
@@ -1697,8 +1726,17 @@ export const Workspace = memo(forwardRef<WorkspaceHandle, WorkspaceProps>(functi
       if (skipConfirmation) run(() => closePaneTab(refs.activeTab.current, true));
       else if (command) run(async () => command.run());
     };
-    window.addEventListener('keydown', handler, true);
-    return () => window.removeEventListener('keydown', handler, true);
+    // A key pressed inside a plugin's frame (PluginFrame.tsx). The plugin's own code could send one too, so only keys that move around or open the palette count.
+    const framed = (event: Event) => {
+      if (!refs.project.current || !refs.active.current || document.querySelector('.tour, .feedback-capture, dialog[open], .quick')) return;
+      const key = (event as CustomEvent<Partial<KeyboardEventInit>>).detail;
+      if (typeof key.key !== 'string' || typeof key.code !== 'string') return;
+      const typed = { key: key.key, code: key.code, metaKey: key.metaKey === true, ctrlKey: key.ctrlKey === true, altKey: key.altKey === true, shiftKey: key.shiftKey === true };
+      const command = refs.commands.current.find(item => item.keys && FRAME_KEYS.test(item.id) && matches(item.keys, typed));
+      if (command) run(async () => command.run());
+    };
+    window.addEventListener('keydown', handler, true); window.addEventListener('ade:frame-key', framed);
+    return () => { window.removeEventListener('keydown', handler, true); window.removeEventListener('ade:frame-key', framed); };
   }, []);
 
   // ---- render ----
@@ -1788,7 +1826,7 @@ export const Workspace = memo(forwardRef<WorkspaceHandle, WorkspaceProps>(functi
   const { onModeChange } = paneControls;
   const paneProps = {
     ...paneControls, send, bus: bus.current, live, cwds, titles, agentOf, ssh: sshSet, working, attention, caches,
-    onAgentWorking, onAgentResolved: clearAttention, onTitle, editor: editorCtx, chat: chatCtx
+    onAgentWorking, onAgentResolved: clearAttention, onTitle, editor: editorCtx, chat: chatCtx, projectId: project?.id ?? ''
   };
 
   useEffect(() => {
@@ -1891,7 +1929,7 @@ export const Workspace = memo(forwardRef<WorkspaceHandle, WorkspaceProps>(functi
     <button ref={compactHeader ? launcherButton : undefined} className="bar-button new-tab" aria-label="새 터미널 탭" onClick={() => run(() => newTab())}><Icon name="plus" /><span>새 탭</span></button>
     {!compactHeader && <button ref={launcherButton} className="bar-button caret" data-tip={withKey('새 탭 종류 선택', showAppKey(appKeysOf(settings), 'launcher'))} aria-label="새 탭 종류 선택" aria-haspopup="dialog" aria-expanded={menuOpen} onPointerDown={event => { if (menuOpen) event.preventDefault(); }} onKeyDown={event => { if (event.key === 'ArrowDown') { event.preventDefault(); setMenuOpen(true); } }} onClick={() => { if (menuOpen) closeLauncherMenu(); else setMenuOpen(true); }}><Icon name="chevronDown" size={14} /></button>}
     {menuOpen && <><button className="context-dismiss" aria-label="메뉴 닫기" tabIndex={-1} onClick={closeLauncherMenu} />
-      <LauncherMenu mode={settings.defaultMode} items={launchers} nudge={settings.chatTipPending} consoles={tabPlugins(consolePlugins).map(({ plugin, command, detail }) => ({ id: plugin.id!, name: plugin.name, icon: <PluginIcon plugin={plugin} size={18} />, command, detail }))} onModeChange={onModeChange} onClose={closeLauncherMenu} onLaunch={command => { closeLauncherMenu(); run(() => launch(command, 'tab')); }} /></>}
+      <LauncherMenu mode={settings.defaultMode} items={launchers} nudge={settings.chatTipPending} consoles={tabPlugins(consolePlugins).map(({ plugin, command, detail }) => ({ id: plugin.id!, name: plugin.name, icon: <PluginIcon plugin={plugin} size={18} />, command, detail })).concat((pluginPanels ?? []).map(panel => { const plugin = pluginsState?.plugins.find(item => item.id === panel.id); return { id: panelCommand(panel), name: panel.name, icon: plugin ? <PluginIcon plugin={plugin} size={18} /> : <Icon name="plugin" size={18} />, command: panelCommand(panel), detail: plugin?.name ?? '플러그인 패널' }; }))} onModeChange={onModeChange} onClose={closeLauncherMenu} onLaunch={command => { closeLauncherMenu(); run(() => launch(command, 'tab')); }} /></>}
   </div>;
   const settingsButton = <IconButton icon="settings" tip="header" label={pluginUpdates ? `설정 (플러그인 업데이트 ${pluginUpdates}개)` : '설정'} count={pluginUpdates} keys={showAppKey(appKeysOf(settings), 'settings')} className="bar-icon" onClick={onOpenSettings} />;
   const panelActions = <>

@@ -29,8 +29,10 @@ import { Icon, IconButton, SplitButton, type IconName } from './Icon';
 import { CacheTimer, type ClaudeCache } from './CacheTimer';
 import { ChatPane, type ChatCtx } from './ChatPane';
 import { ConsolePane } from './ConsolePane';
-import { PluginIcon, type PluginInfo } from './PluginSettings';
+import { PluginIcon, usePluginsState, type PluginInfo } from './PluginSettings';
 import { useConsolePlugins } from './console-events';
+import { PluginPanelPane } from './PluginPanelPane';
+import { usePluginPanels, type PluginPanelEntry } from './plugin-screens';
 import { menuKeys, useFitMenu } from './use-fit-menu';
 import { PINNED_TAB_EVENT } from './tab-pin';
 import { copyText, toastPasted, toastAttached, setToastAnchor } from './toast';
@@ -119,6 +121,8 @@ type Props = {
   confirmSend(message: string): Promise<boolean>;
   tabId: string; pane: Pane; visible: boolean; onLayout(tabId: string, pane: Pane): void; send(message: object): boolean; bus: TerminalBus; live: Set<string>; cwds: Record<string, string>; titles: Record<string, string>; agentOf(id: string): Agent | undefined; onAgent(id: string, agent: Agent): void; onAgentEvent(id: string, kind: AgentEventKind): void; onAgentResolved(id: string): void; onAgentWorking(id: string, working: boolean): void; ssh: Set<string>; working: Set<string>; attention: Record<string, AgentEventKind>; caches: Record<string, ClaudeCache>; focus: string; zoom: string;
   onFocus(id: string): void; onZoom(id: string): void; onSplit(id: string, direction: 'row' | 'column'): void; onClose(id: string): void; onTitle(id: string, title: string): void; onLaunch(id: string, command: string): void; onToChat(id: string): void; onModeChange(mode: AgentMode): void; editor: EditorCtx; chat: ChatCtx;
+  // Whose workspace this is (a plugin's panel, PluginPanelPane).
+  projectId: string;
 };
 
 export { launchers } from './launchers';
@@ -128,10 +132,13 @@ export const tabPlugins = <T extends Pick<PluginInfo, 'id' | 'console'>>(plugins
 // `ade:console:<plugin id>` opens that plugin's console tab.
 export const consolePlugin = (command: string) => /^ade:console:([a-z0-9][a-z0-9-]{1,39})$/.exec(command)?.[1];
 export const chatAgent = (command: string): Agent | undefined => ({ 'ade:chat:claude': 'claude', 'ade:chat:codex': 'codex', 'ade:chat:grok': 'grok' } as Record<string, Agent>)[command];
+// `ade:panel:<plugin id>:<panel id>` opens a plugin's panel (plugin API v7 `ui.panels`), listed after the consoles.
+export const panelCommand = (panel: Pick<PluginPanelEntry, 'id' | 'panel'>) => `ade:panel:${panel.id}:${panel.panel}`;
+export const pluginPanel = (command: string) => { const found = /^ade:panel:([a-z0-9][a-z0-9-]{1,39}):([a-z][a-z0-9-]{0,31})$/.exec(command); return found ? { plugin: found[1], panel: found[2] } : undefined; };
 // The centered picker shown by an empty tab and by a fresh split; the shell button takes focus so Enter opens a plain terminal.
 export function Launchers({ title, onLaunch, autoFocus, hidden = [], mode, shell, onModeChange, nudge }: { onModeChange(mode: AgentMode): void; shell: string; mode: AgentMode; title?: string; onLaunch(command: string): void; autoFocus?: boolean; hidden?: string[]; nudge?: boolean }) {
   const hide = useHiddenAgents(hidden, true), shells = useShells(), greeting = useMemo(() => pickGreeting(), []);
-  const consoles = tabPlugins(useConsolePlugins());
+  const consoles = tabPlugins(useConsolePlugins()), panels = usePluginPanels() ?? [], plugins = usePluginsState()?.plugins;
   return <div className="empty-tab" data-mode={mode}>
     <div className="launcher-heading"><LauncherModes mode={mode} onChange={onModeChange} nudge={nudge} /><h2>{greeting}</h2></div>
     <div className="launchers">{launchersFor(mode, shellLabel(shells, shell)).filter(item => !hide.includes(item.id)).map((item, index) =>
@@ -142,7 +149,11 @@ export function Launchers({ title, onLaunch, autoFocus, hidden = [], mode, shell
       {consoles.map(({ plugin, command }) => <button key={plugin.id} onClick={() => onLaunch(command)}>
         <span className="launcher-icon"><PluginIcon plugin={plugin} size={22} /></span><span className="launcher-copy"><strong>{plugin.name}</strong></span>
         <span className="launcher-arrow" aria-hidden="true"><Icon name="arrowRight" size={16} /></span>
-      </button>)}</div>
+      </button>)}
+      {panels.map(panel => { const command = panelCommand(panel), plugin = plugins?.find(item => item.id === panel.id); return <button key={command} onClick={() => onLaunch(command)}>
+        <span className="launcher-icon">{plugin ? <PluginIcon plugin={plugin} size={22} /> : <Icon name="plugin" size={22} />}</span><span className="launcher-copy"><strong>{panel.name}</strong>{plugin && plugin.name !== panel.name && <small>{plugin.name}</small>}</span>
+        <span className="launcher-arrow" aria-hidden="true"><Icon name="arrowRight" size={16} /></span>
+      </button>; })}</div>
   </div>;
 }
 function LauncherPane({ id, focused, onFocus, onClose, onLaunch, hidden, mode, shell, onModeChange, nudge }: { onModeChange(mode: AgentMode): void; shell: string; mode: AgentMode; id: string; focused: boolean; hidden: string[]; onFocus(id: string): void; onClose(id: string): void; onLaunch(id: string, command: string): void; nudge: boolean }) {
@@ -994,6 +1005,7 @@ const PaneContent = memo(function PaneContent(props: Props & { leaf: Leaf }) {
   if (leaf.kind === 'editor') return <EditorGroup leaf={leaf} focused={focused} zoomed={zoomed} visible={visible && (!zoom || zoomed)} ctx={editor} onFocus={onFocus} onZoom={onZoom} />;
   if (leaf.kind === 'chat') return <ChatPane leaf={leaf} focused={focused} zoomed={zoomed} visible={visible} ctx={chat} onFocus={onFocus} onZoom={onZoom} onSplit={props.onSplit} />;
   if (leaf.kind === 'console') return <ConsolePane leaf={leaf} focused={focused} settings={editor.settings} onFocus={onFocus} onClose={props.onClose} />;
+  if (leaf.kind === 'panel') return <PluginPanelPane leaf={leaf} projectId={props.projectId} focused={focused} visible={visible && (!zoom || zoomed)} onFocus={onFocus} onClose={props.onClose} />;
   if (leaf.kind === 'launcher') return <LauncherPane onModeChange={props.onModeChange} shell={editor.settings.terminalShell} mode={editor.settings.defaultMode}
     hidden={editor.settings.agentsOff} nudge={editor.settings.chatTipPending} id={leaf.id} focused={focused} onFocus={onFocus} onClose={props.onClose} onLaunch={props.onLaunch} />;
   return <TerminalPane {...props} id={leaf.id} focused={focused} zoomed={zoomed} settings={editor.settings} />;

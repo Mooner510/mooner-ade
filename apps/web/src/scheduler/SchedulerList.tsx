@@ -5,7 +5,7 @@ import { createPortal } from 'react-dom';
 import { closeAll, PopupMenu, type MenuEntry } from '../GitMenu';
 import { Icon, IconButton, type IconName } from '../Icon';
 import { SchedulerIcon } from './SchedulerIcon';
-import { usePluginPages } from './plugin-pages';
+import { usePluginPages } from '../plugin-screens';
 import { quickRun } from './QuickRun';
 import { schedReport } from './RunControl';
 import { editWorkflow, newDb, newWorkflow } from './SchedulerView';
