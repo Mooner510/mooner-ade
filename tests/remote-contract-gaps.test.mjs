@@ -45,3 +45,18 @@ test('the settings the chat and the file tree read reach a device from the PC', 
   const settings = workspace.result('app/state', { version: 1, openProjects: [], settings: { worktreeGuide: true, treeGitColors: false, chatKoreanSlash: true, chatPasteRefs: true, chatFileChipLabel: 'name', schedRepeatSuggest: false, tmuxPrefix: 'x' } }).settings;
   assert.deepEqual(settings, { worktreeGuide: true, treeGitColors: false, chatKoreanSlash: true, chatPasteRefs: true, chatFileChipLabel: 'name' });
 });
+
+test('a device sees the worktree setup question and the setup run, so the chat does not wait for a yes nobody can give', () => {
+  const ask = chatEvent({ kind: 'worktree', phase: 'setup-ask', requestId: 'r1', commands: ['pnpm i', 'pnpm build'], file: '.ade/worktree.json', changed: true, secret: 'x' });
+  assert.deepEqual({ ...ask, seq: undefined, at: undefined }, { kind: 'worktree', phase: 'setup-ask', requestId: 'r1', commands: ['pnpm i', 'pnpm build'], file: '.ade/worktree.json', changed: true, seq: undefined, at: undefined });
+  assert.equal(chatEvent({ kind: 'worktree', phase: 'setup-answer', requestId: 'r1', choice: 'remember' }).choice, 'remember');
+  const made = chatEvent({ kind: 'worktree', phase: 'create', path: '/w', branch: 'b', base: 'main', by: 'user', entered: true, copied: 2, copySkipped: 1, copyError: 'x' });
+  assert.equal(made.copied, 2); assert.equal(made.copySkipped, 1); assert.equal(made.entered, true); assert.equal(made.copyError, 'x');
+  assert.equal(chatEvent({ kind: 'worktree', phase: 'setup', branch: 'b', status: 'timeout', exitCode: 1, error: 'e' }).status, 'timeout');
+  assert.equal(chatEvent({ kind: 'shell', phase: 'start', id: 's', command: 'pnpm i', cwd: '/w', shell: 'sh', setup: true }).setup, true);
+});
+
+test('the project default for new chat worktrees reaches the PC with only its value', () => {
+  assert.deepEqual(workspace.request('chat/worktree/default', { projectId: 'p', value: 'always', extra: 1 }), { projectId: 'p', value: 'always' });
+  assert.deepEqual(workspace.request('chat/worktree/default', { projectId: 'p' }), { projectId: 'p' });
+});

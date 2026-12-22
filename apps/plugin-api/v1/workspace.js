@@ -117,14 +117,16 @@ const chatEvents = new Map(Object.entries({
   file_rewind: 'chat uuid undo restored restoredMore removed removedMore failed failedCount skipped',
   session: 'sessionId model permissionMode cwd tools slashCommands commands',
   settings: 'permissionMode by effort model from reason',
-  shell: 'phase ids id command cwd shell stream text status exitCode signal ms stdout stderr on needsTerminal error skipped lazy',
+  shell: 'phase ids id command cwd shell stream text status exitCode signal ms stdout stderr on needsTerminal error skipped lazy setup',
   steer: 'phase uuid text images previews shells resent clientMessageId',
   task: 'phase toolUseId description agentType background status report taskId summary usage lastToolName run pid',
   title: 'source text',
   tool_result: 'toolUseId isError content lazy',
   usage: 'contextWindow tokens contextTokens contextSource',
   user: 'text images previews shells uuid clientMessageId',
-  worktree: 'phase path from name branch'
+  // `setup-ask` / `setup-answer`: a new worktree's setup command waiting for the user's yes (the thread's card) and what was answered; `setup`: its result line.
+  // `create`: what `.worktreeinclude` copied. Without these a device never sees the question and the chat waits for it.
+  worktree: 'phase path from name branch base by entered copied copySkipped copyError requestId commands file changed choice status error exitCode'
 }).map(([kind, names]) => [kind, ['kind', 'seq', 'at', ...keys(names)]]));
 function chatEvent(value) {
   const allowed = chatEvents.get(value?.kind);
