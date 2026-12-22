@@ -60,7 +60,23 @@ export function createVerifyPlugins({ dataRoot, verifyOut, appVersion, env = pro
   // Downloaded copies of the built-ins are read from this session's folder (nothing is fetched here): drop `<id>/<version>/` folders in to see the update rows.
   const builtinUpdates = createBuiltinUpdates({ dir: path.join(root, 'builtin-updates'), seedDir: builtinDir, extractZip: createZipExtractor(),
     inspect: parent => scanPlugins(parent, { builtin: true, seen: new Set(), registry: pluginApi }), supported: apiVersion => Boolean(pluginApi.get(apiVersion)), onChange: () => { revision++; } });
+  // Other PCs for the agent bus' settings page (t-agent-bus-pcs.mjs): this session has no real ones. `peers.json` in this folder, read when it changes:
+  // { pcs: [{ id: 'h:…' | 'd:…', name, scope }] connected now, links: [{ id, name, state, reason }], answers: { id: 'ok' | 'old' | an error code | 'hang' } }.
+  const peersFile = path.join(root, 'peers.json');
+  const peers = () => { try { return JSON.parse(fs.readFileSync(peersFile, 'utf8')); } catch { return {}; } };
+  const bare = item => ({ ...item, id: item.id.slice(2) }), done = [];
+  const remoteLinks = {
+    list: () => (peers().pcs ?? []).filter(pc => pc.id.startsWith('h:')).map(bare), states: () => (peers().links ?? []).map(bare),
+    async call(id, action, input) {
+      const answer = peers().answers?.[`h:${id}`] ?? 'ok';
+      if (answer === 'hang') return new Promise(() => {});
+      if (answer !== 'ok' && answer !== 'old') throw Object.assign(new Error('fake'), { code: answer });
+      return action !== 'peers' ? { status: 'sent' } : input.check && answer === 'ok' ? { check: 1, ok: true } : [];
+    },
+    retry: async id => { done.push({ op: 'retry', id }); }, keep: async id => { done.push({ op: 'keep', id }); }
+  };
   const manager = createPluginManager({
+    remoteLinks,
     dir, builtinDir, builtinUpdates, dataRoot: path.join(root, 'plugin-data'), store, ask, nodeBinary: process.execPath, appVersion,
     // As in the app: Orchestrator V1 starts on only where the session's server ever made an orchestrator.
     builtinFirst: { orchestrator: () => orchestratorMade(dataRoot) },
@@ -76,6 +92,8 @@ export function createVerifyPlugins({ dataRoot, verifyOut, appVersion, env = pro
   let rescanTimer;
   const watcher = fs.watch(dir, { recursive: true }, () => { clearTimeout(rescanTimer); rescanTimer = setTimeout(() => { if (!closed) manager.rescan(); }, 500); });
   watcher.on('error', () => watcher.close());
+  const onPeers = () => { if (!closed) manager.linksChanged(); };
+  fs.watchFile(peersFile, { interval: 300 }, onPeers);
   const handlers = {
     state: () => ({ ...manager.snapshot(), testSession: true }),
     poll: input => ({ revision, ...(input.revision !== revision && { state: handlers.state() }), console: consoleEvents.splice(0), confirmations: [...pending.values()].map(({ id, options, expiresAt }) => ({ id, options, expiresAt })) }),
@@ -83,6 +101,7 @@ export function createVerifyPlugins({ dataRoot, verifyOut, appVersion, env = pro
     setEnabled: input => manager.setEnabled(input.args?.[0] === true),
     setBuiltin: input => manager.setBuiltin(String(input.args?.[0]), input.args?.[1] === true),
     rescan: () => manager.rescan(),
+    peerCalls: () => done.splice(0),
     // The browser has no folder dialog: the page asks for the path and the dialog of approveDev confirms it.
     addDev: input => manager.approveDev(String(input.args?.[0] ?? '')),
     reloadDev: input => manager.reloadDev(String(input.args?.[0])),
@@ -115,6 +134,6 @@ export function createVerifyPlugins({ dataRoot, verifyOut, appVersion, env = pro
   return {
     async route(name, input) { if (closed || !Object.hasOwn(handlers, name)) throw new Error('지원하지 않는 플러그인 검증 작업입니다.'); const result = await handlers[name](input); devWatchers.sync(); return result; },
     fromServer: message => manager.fromServer(message), submitFeedback: input => manager.submitFeedback(input), queryFeedbackStatus: input => manager.queryFeedbackStatus(input),
-    close() { closed = true; clearTimeout(rescanTimer); watcher.close(); devWatchers.close(); for (const request of [...pending.values()]) request.finish(request.options.cancelId ?? 1); manager.close(); }
+    close() { closed = true; fs.unwatchFile(peersFile, onPeers); clearTimeout(rescanTimer); watcher.close(); devWatchers.close(); for (const request of [...pending.values()]) request.finish(request.options.cancelId ?? 1); manager.close(); }
   };
 }

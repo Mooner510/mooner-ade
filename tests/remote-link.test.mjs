@@ -369,3 +369,31 @@ test('the pairing follows the scope the PC gives now: a known scope only, the bu
   assert.equal(client.setScope('host-1', 'view'), true);
   assert.equal(client.pairedHost('host-1').scope, 'view');
 });
+
+test('after a sleep: a live session answers the check and stays, a dead one is replaced at once, and a waiting try goes now', async t => {
+  const { client, hub } = await paired(t);
+  const states = [], link = client.link('host-1', { state: open => states.push(open) }, { nudgeMs: 150, backoff: { baseMs: 20, maxMs: 40 } });
+  t.after(() => link.close());
+  await link.whenOpen();
+  const count = () => hub.state.sessions.filter(session => session.mode === 'session').length, wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+  link.nudge(); link.nudge();
+  await wait(300);
+  assert.deepEqual([states, count()], [[true], 1], 'it answered: nothing changes');
+  // The socket is there but nobody answers on it, as after a sleep: without the check this takes 90 s to notice.
+  hub.state.sessions.findLast(session => session.mode === 'session').ws._socket.pause();
+  const asked = link.call('snapshot', {}, 5000);
+  link.nudge();
+  await assert.rejects(asked, { code: 'REMOTE_DISCONNECTED' });
+  await link.whenOpen(3000);
+  assert.deepEqual([states, count()], [[true, false, true], 2]);
+
+  // A link between tries does not wait its turn out.
+  const slow = client.link('host-1', {}, { backoff: { baseMs: 60_000, maxMs: 60_000 } });
+  t.after(() => slow.close());
+  await slow.whenOpen();
+  hub.state.sessions.findLast(session => session.mode === 'session').ws.close(1011);
+  await wait(200);
+  assert.equal(slow.open, false, 'the next try is half a minute away');
+  slow.nudge();
+  await slow.whenOpen(3000);
+});

@@ -1371,13 +1371,14 @@ body:has(dialog.settings-modal.bar-live) .app > .statusbar { color: var(--fg); b
 .plugin-count { padding: 0 6px; border-radius: 999px; font-size: 11px; line-height: 16px; color: var(--muted); background: color-mix(in srgb, var(--fg) 7%, transparent); font-variant-numeric: tabular-nums; }
 .plugin-list-empty { padding: 10px 12px; border: 1px dashed var(--plugin-line); border-radius: 10px; }
 .plugin-items { margin: 0; padding: 0; list-style: none; border: 1px solid var(--plugin-line); border-radius: 12px; background: var(--plugin-card); overflow: hidden; }
-.plugin-items > li { display: flex; align-items: center; gap: 12px; padding: 10px 12px; }
+.plugin-items > li { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 10px 12px; }
 .plugin-items > li + li { border-top: 1px solid var(--plugin-line); }
-.plugin-item-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+/* With no room for a readable line beside the buttons, they go below it. */
+.plugin-item-text { flex: 1 1 220px; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .plugin-item-text > span { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .plugin-item-text strong { font-weight: 600; }
 .plugin-item-text small { color: var(--muted); line-height: 1.45; overflow-wrap: anywhere; }
-.plugin-item-actions { flex: none; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
+.plugin-item-actions { flex: 0 1 auto; margin-left: auto; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
 .plugin-item-actions .plugin-button { min-height: 26px; padding: 0 10px; font-size: 12px; }
 
 .plugin-update-policy fieldset { display: grid; gap: 2px; min-width: 0; padding: 0; border: 0; }

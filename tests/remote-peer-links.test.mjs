@@ -224,3 +224,54 @@ test('a marker that is broken or holds odd ids is harmless', () => {
   t.peerLinks.sync({ force: true });
   assert.deepEqual(t.links.map(link => link.hostId), ['a'], 'an id that is not a plain id is never linked');
 });
+
+test('a store that can not be read now is not an empty one: links and marker stay, and it is looked at again quietly', () => {
+  const t = setup({ marker: { hosts: ['a'] }, hosts: [peerHost('a')] });
+  t.remote.locked = true;
+  t.peerLinks.sync();
+  assert.equal(t.links.length, 0);
+  assert.deepEqual(t.marker.value, { hosts: ['a'] }, 'the marker would be the only thing that brings the link up at the next start');
+  const waiting = () => t.timers.filter(timer => timer.ms === 30_000 && !timer.cleared);
+  assert.equal(waiting().length, 1);
+  t.remote.locked = false;
+  waiting()[0].fn();
+  assert.deepEqual(t.links.map(link => link.hostId), ['a'], 'up by itself once the keychain opens');
+  // A link that is up is not stopped by it either.
+  t.up(t.links[0]);
+  t.remote.locked = true;
+  t.peerLinks.sync({ force: true });
+  assert.ok(!t.links[0].closed);
+});
+
+test('after a sleep every link is checked and one waiting for a later try goes now; a refusal still waits for the person', () => {
+  const t = setup({ hosts: [peerHost('up'), peerHost('gave-up'), peerHost('refused')] });
+  t.peerLinks.sync({ force: true });
+  const [up, gave, refused] = t.links;
+  let nudged = 0;
+  up.nudge = () => { nudged += 1; };
+  t.up(up);
+  gave.on.closed({ code: 'GAVE_UP', message: 'offline' });
+  refused.on.closed({ code: 'DENIED', message: 'no' });
+  t.peerLinks.wake();
+  assert.equal(nudged, 1);
+  assert.deepEqual(t.links.slice(3).map(link => link.hostId), ['gave-up']);
+  // 다시 연결 starts any of them over, whatever ended it.
+  t.peerLinks.retry('refused');
+  assert.equal(t.links.at(-1).hostId, 'refused');
+  t.peerLinks.retry('up');
+  assert.ok(up.closed && t.links.at(-1).hostId === 'up');
+  assert.deepEqual(t.peerLinks.states().map(state => [state.id, state.state]), [['up', 'connecting'], ['gave-up', 'connecting'], ['refused', 'connecting']]);
+  assert.throws(() => t.peerLinks.retry('nobody'), { code: 'NOT_KEPT' });
+  t.remote.signedIn = false;
+  assert.throws(() => t.peerLinks.retry('up'), { code: 'NOT_SIGNED_IN' });
+});
+
+test('a PC whose plugin is too old for message links is tried again later, so an update there is enough', () => {
+  const t = setup({ hosts: [{ hostId: 'a', name: 'A', scope: 'control', bus: true }] });
+  t.peerLinks.sync({ force: true });
+  t.up(t.links[0], 'control');
+  assert.equal(t.peerLinks.stateOf('a').state, 'ended');
+  t.timers.find(timer => timer.ms === 10 * 60_000 && !timer.cleared).fn();
+  t.up(t.links[1], 'peer');
+  assert.equal(t.peerLinks.stateOf('a').state, 'open');
+});

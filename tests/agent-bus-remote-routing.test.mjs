@@ -14,7 +14,7 @@ function fakeHost() {
   Object.assign(child, { sent: [], connected: true, exitCode: null, send(message, done) { child.sent.push(message); done?.(); }, kill() { child.exitCode = 0; child.connected = false; child.emit('exit', 0); } });
   return child;
 }
-async function setup(t, { links = [], callLink = async () => null, remotePlugin = true } = {}) {
+async function setup(t, { links = [], callLink = async () => null, remotePlugin = true, more = {} } = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ade-bus-route-')), dir = path.join(root, 'plugins'), builtinDir = path.join(root, 'builtin'), hosts = {};
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   fs.mkdirSync(path.join(dir, 'remote'), { recursive: true });
@@ -26,7 +26,7 @@ async function setup(t, { links = [], callLink = async () => null, remotePlugin 
   const linkState = { links, calls: [] };
   const manager = createPluginManager({ dir, builtinDir, dataRoot: path.join(root, 'data'), store, nodeBinary: '/node', log: { log() {}, warn() {}, error() {} },
     spawnHost: options => (hosts[options.id] = fakeHost()), ask: async () => 0,
-    remoteLinks: { list: () => linkState.links, call: (id, action, input) => { linkState.calls.push({ id, action, input }); return callLink(id, action, input); } } });
+    remoteLinks: { list: () => linkState.links, call: (id, action, input) => { linkState.calls.push({ id, action, input }); return callLink(id, action, input); }, ...more } });
   t.after(() => manager.close());
   await manager.rescan();
   if (remotePlugin) { await manager.setEnabled(true); await manager.approve('remote'); }
@@ -131,4 +131,33 @@ test('the scope of a PC (message only or control) goes along: from the link\'s h
   assert.equal(s.peerbus('incoming').at(-1).peer.scope, 'control');
   s.bus.emit('message', { type: 'peerbus', op: 'reply', id: s.peerbus('incoming').at(-1).id, ok: true, value: [] });
   await odd;
+});
+
+test('the bus hears how the kept links are doing, and its retry and keep reach only a PC this one connected to', async t => {
+  const done = [];
+  const s = await setup(t, { more: { states: () => [{ id: 'hostA', name: 'A\n', state: 'ended', reason: '거절' }, { id: 'hostB', name: 'B', state: 'odd' }], retry: async id => { done.push(['retry', id]); }, keep: async id => { throw Object.assign(new Error('제어 권한이 필요합니다.'), { code: 'FORBIDDEN' }); } } });
+  s.manager.linksChanged();
+  assert.deepEqual(s.peerbus('pcs').at(-1).links, [{ id: 'h:hostA', name: 'A', state: 'ended', reason: '거절' }, { id: 'h:hostB', name: 'B', state: 'ended', reason: '' }]);
+  const ask = async (id, op, peer) => { s.bus.emit('message', { type: 'peerbus', op, id, peer }); await tick(); return s.peerbus('result').find(message => message.id === id); };
+  assert.equal((await ask(1, 'retry', 'h:hostA')).ok, true);
+  assert.deepEqual(done, [['retry', 'hostA']]);
+  assert.deepEqual((await ask(2, 'keep', 'h:hostA')).error, { message: '제어 권한이 필요합니다.', code: 'FORBIDDEN' });
+  assert.equal((await ask(3, 'retry', 'd:dev-1')).error.code, 'UNSUPPORTED');
+  const plain = await setup(t);
+  plain.manager.linksChanged();
+  assert.equal('links' in plain.peerbus('pcs').at(-1), false, 'nothing is claimed when the app cannot say');
+});
+
+test('an older remote plugin that lost a PC after asking it does not read as "never sent"', async t => {
+  const s = await setup(t);
+  s.remote.emit('message', { type: 'bus/devices', devices: [{ id: 'dev-1', name: 'Laptop' }] });
+  const codes = [];
+  for (const [id, message] of [[1, '그 PC와의 연결이 끊어졌습니다.'], [2, '그 PC와 연결되어 있지 않습니다.']]) {
+    s.bus.emit('message', { type: 'peerbus', op: 'call', id, peer: 'd:dev-1', action: 'send', input: {} });
+    const out = s.remote.sent.filter(item => item.type === 'bus/out').at(-1);
+    s.remote.emit('message', { type: 'bus/out-result', id: out.id, ok: false, error: { code: 'NOT_CONNECTED', message } });
+    await tick();
+    codes.push(s.peerbus('result').find(item => item.id === id).error.code);
+  }
+  assert.deepEqual(codes, ['REMOTE_DISCONNECTED', 'NOT_CONNECTED']);
 });

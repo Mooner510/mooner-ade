@@ -1,5 +1,6 @@
 import { readFileSync, writeFileSync } from 'node:fs'; import { WebSocket, S, sleep } from './lib.mjs'; import { join } from 'node:path';
-export const env = () => JSON.parse(readFileSync(join(S, 'env.json'), 'utf8'));
+// VERIFY_CDP: the session's Chrome answers on another port than its record says (it outlived a restart that could not read the port).
+export const env = () => { const e = JSON.parse(readFileSync(join(S, 'env.json'), 'utf8')); return process.env.VERIFY_CDP ? { ...e, cdp: process.env.VERIFY_CDP } : e; };
 // The user keeps working while a test runs: never pull the Chrome window to the front or move it. The one exception is the feedback screen capture
 // (getDisplayMedia fails on a hidden page): connect(match, { focus: true }).
 const FOCUS = new Set(['Page.bringToFront', 'Target.activateTarget', 'Browser.setWindowBounds']);
