@@ -11,7 +11,7 @@ import { useExit, useTipNotice } from './use-notice';
 import { Spotlight } from './Spotlight';
 import { PluginIcon, PluginPanel, pluginUpdateCount, usePluginsState } from './PluginSettings';
 import { useConsolePlugins } from './console-events';
-import { usePluginPanels } from './plugin-screens';
+import { frameKey, usePluginPanels } from './plugin-screens';
 import { PluginBadges, RemoteClipButton } from './ClipboardShare';
 import { usageAccountView } from './usage-account';
 import { accountSources, barWindows, CodexCreditRow, codexCreditsLabel, CreditRow, defaultAccountDir, defaultUsageMeters, headlinePercent, missingMeters, money, placeAbove, UsageRows, usageHueStyle, usageStatusShort, useUsage, type Usage, type UsageStyle } from './Usage';
@@ -1729,9 +1729,8 @@ export const Workspace = memo(forwardRef<WorkspaceHandle, WorkspaceProps>(functi
     // A key pressed inside a plugin's frame (PluginFrame.tsx). The plugin's own code could send one too, so only keys that move around or open the palette count.
     const framed = (event: Event) => {
       if (!refs.project.current || !refs.active.current || document.querySelector('.tour, .feedback-capture, dialog[open], .quick')) return;
-      const key = (event as CustomEvent<Partial<KeyboardEventInit>>).detail;
-      if (typeof key.key !== 'string' || typeof key.code !== 'string') return;
-      const typed = { key: key.key, code: key.code, metaKey: key.metaKey === true, ctrlKey: key.ctrlKey === true, altKey: key.altKey === true, shiftKey: key.shiftKey === true };
+      const typed = frameKey(event);
+      if (!typed) return;
       const command = refs.commands.current.find(item => item.keys && FRAME_KEYS.test(item.id) && matches(item.keys, typed));
       if (command) run(async () => command.run());
     };

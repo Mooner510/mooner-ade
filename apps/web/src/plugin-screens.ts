@@ -49,3 +49,10 @@ export function pageEvent(message: { plugin?: unknown; panel?: unknown; op?: unk
   for (const listener of listeners) listener(event);
 }
 export function onPageEvent(listener: (event: PageEvent) => void) { listeners.add(listener); return () => { listeners.delete(listener); }; }
+
+// The key an `ade:frame-key` event carries (PluginFrame.tsx), in the shape shortcuts.ts `matches` reads. It comes from the plugin's frame: every part is checked.
+export function frameKey(event: Event) {
+  const key = (event as CustomEvent<Partial<KeyboardEventInit>>).detail;
+  if (typeof key?.key !== 'string' || typeof key.code !== 'string') return null;
+  return { key: key.key, code: key.code, metaKey: key.metaKey === true, ctrlKey: key.ctrlKey === true, altKey: key.altKey === true, shiftKey: key.shiftKey === true };
+}
