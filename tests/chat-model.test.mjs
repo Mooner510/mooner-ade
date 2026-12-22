@@ -403,12 +403,29 @@ test('model rows: Fable first, then newest version first; (1M) only for Opus 4.6
   assert.deepEqual(rows.map(row => row.label), [
     'Fable 5.2', 'Opus 5.5', 'Sonnet 5.5', 'Haiku 5.5', 'Opus 4.8', 'Opus 4.6', 'Opus 4.6 (1M)', 'Sonnet 4.6', 'Sonnet 4.6 (1M)', 'Haiku 4.5',
   ]);
-  assert.deepEqual(rows.slice(0, 4).map(row => row.value), ['claude-fable-5-2', 'opus', 'sonnet', 'haiku']);
+  assert.deepEqual(rows.slice(0, 4).map(row => row.value), ['claude-fable-5-2', 'claude-opus-5-5', 'claude-sonnet-5-5', 'claude-haiku-5-5']);
   assert.equal(rows.find(row => row.label === 'Opus 4.6 (1M)').value, 'claude-opus-4-6[1m]');
   assert.equal(rows.find(row => row.label === 'Sonnet 4.6 (1M)').value, 'claude-sonnet-4-6[1m]');
-  assert.equal(modelValue('claude-opus-5-5', { opus: 'claude-opus-5-5' }), 'opus');
+  assert.equal(modelValue('claude-opus-5-5', { opus: 'claude-opus-5-5' }), 'claude-opus-5-5');
+  assert.equal(modelValue('opus', { opus: 'claude-opus-5-5' }), 'claude-opus-5-5');
+  assert.equal(modelValue('opus[1m]', { opus: 'claude-opus-5-5' }), 'claude-opus-5-5[1m]');
+  assert.equal(modelValue('opus', {}), 'opus');
   assert.equal(modelValue('claude-opus-4-8', { opus: 'claude-opus-5-5' }), 'claude-opus-4-8');
   assert.equal(modelValue(null, {}), '');
+});
+
+// The catalog file says `opus` is 5.6 while a CLI started before its update still resolves `opus` to 5.5: the newest row must send the full id, or the pick falls back.
+test('Claude model rows send the full id, never the alias the running CLI may resolve differently', () => {
+  const catalog = [
+    { id: 'claude-opus-5-6', name: 'Opus 5.6', family: 'opus', window: 1000000, main: true },
+    { id: 'claude-opus-5-5', name: 'Opus 5.5', family: 'opus', window: 1000000, main: true },
+  ];
+  const aliases = { opus: 'claude-opus-5-6' };
+  const rows = modelRows(catalog, aliases);
+  assert.deepEqual(rows.map(row => [row.label, row.value]), [['Opus 5.6', 'claude-opus-5-6'], ['Opus 5.5', 'claude-opus-5-5']]);
+  // A chat or pin saved as `opus` before this lands on the row it resolves to.
+  assert.equal(rows.find(row => row.value === modelValue('opus', aliases)).label, 'Opus 5.6');
+  assert.ok(modelQuickRows(rows, 'claude', [modelValue('opus', aliases)]).every(row => row.value !== 'opus'));
 });
 
 test('chat shortcuts: combos come from event.code, overrides win, bare keys are refused', async () => {

@@ -737,12 +737,13 @@ const cvpCovered = (family: string, version: number[]) => family === 'mythos' ||
 // Mythos sits above Fable, Fable above the rest.
 const topRank = (family: string) => family === 'mythos' ? 0 : family === 'fable' ? 1 : 2;
 // One row per model, plus a "(1M)" row right behind Opus/Sonnet only when `[1m]` is still required (so Opus sits with Opus). Mythos and then Fable always come
-// first; the rest are newest version first (5.5 before 5.4), then the family, then the plain row before its 1M row. A row's value is what `--model` gets: the alias when it points at this
-// very model (so the choice keeps following "latest"), else the full id.
-export function modelRows(catalog: CatalogModel[], aliases: Record<string, string>): ModelRow[] {
+// first; the rest are newest version first (5.5 before 5.4), then the family, then the plain row before its 1M row. A row's value is what `--model` gets: always the
+// full id. Not the alias even when it points at this model: the aliases come from the catalog file, and a CLI started before its own update resolves `opus` to the
+// older model (Opus 5.5 under 2.1.353 while the catalog already said 5.6), so the pick quietly fell back.
+export function modelRows(catalog: CatalogModel[], _aliases: Record<string, string> = {}): ModelRow[] {
   const cvp = cvpActive(catalog);
   const rows = catalog.flatMap(model => {
-    const alias = ALIASES.find(name => aliases[name] === model.id), value = alias ?? model.id, label = modelDisplayName(model.name);
+    const value = model.id, label = modelDisplayName(model.name);
     const version = modelVersion(model.name);
     const base: ModelRow = { value, label, family: model.family, id: model.id, oneM: false, main: model.main, version, cvp: cvp && cvpCovered(model.family, version) };
     return needsExplicit1mRow(model.family, version) ? [base, { ...base, value: `${value}[1m]`, label: `${label} (1M)`, oneM: true }] : [base];
@@ -775,11 +776,11 @@ export function modelQuickRows(rows: ModelRow[], agent: ChatAgent, pins: string[
   return push([...defaults, ...pins.map(value => byValue.get(value)).filter((row): row is ModelRow => Boolean(row))])
     .sort((a, b) => (order.get(a.value) ?? 0) - (order.get(b.value) ?? 0));
 }
-// The concrete id the CLI reports, shown as the alias row that resolves to it (rows of models without an alias keep their id).
+// The row a model belongs to. Rows carry full ids, so an alias picked earlier (a chat, the default model or a pin saved as `opus`) is shown as the id it resolves to.
 export function modelValue(model: string | null, aliases: Record<string, string>): string {
   if (!model) return '';
-  const one = /\[1m\]$/i.test(model), base = model.replace(/\[1m\]$/i, ''), alias = ALIASES.find(name => aliases[name] === base);
-  return `${alias ?? base}${one ? '[1m]' : ''}`;
+  const one = /\[1m\]$/i.test(model), base = model.replace(/\[1m\]$/i, ''), alias = base.toLowerCase();
+  return `${(ALIASES.includes(alias) && aliases[alias]) || base}${one ? '[1m]' : ''}`;
 }
 export const efforts = ['low', 'medium', 'high', 'xhigh', 'max'];
 // `extra-high` is the same step as `xhigh`; Thinking is a separate switch and must not be treated as Effort.
