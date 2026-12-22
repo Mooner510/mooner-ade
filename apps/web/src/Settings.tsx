@@ -456,7 +456,7 @@ function ChatAuthSettings({ agent }: { agent: KeyAgent }) {
   const terminalNote = !entry?.terminal || entry.terminal.id === entry.defaultId || entry.accounts.find(account => account.id === entry.defaultId)?.kind === 'env' ? '' : entry.terminal.note ?? (terminalAt ? `터미널은 지금 ${terminalAt.label} 계정을 씁니다.` : '터미널의 CLI는 로그아웃되어 있습니다.');
   const accountsList = entry?.accounts ?? [], editable = !isRemote || can('agent-accounts/default');
   return <>
-    <h4 className="setting-group">채팅 계정</h4>
+    <h4 className="setting-group">계정</h4>
     <Row title="기본 계정" hint={`새 채팅과 터미널의 ${agentNames[agent]}가 이 계정을 씁니다. 터미널에서 다른 계정으로 로그인하면 여기도 그 계정으로 바뀝니다. 열려 있는 채팅은 쓰던 계정을 유지하고, 채팅마다 상태바에서 따로 바꿀 수 있습니다.`}>
       {entry && !editable && <span>{accountsList.find(account => account.id === entry.defaultId)?.label ?? ''}</span>}
       {entry && editable && accountsList.length > 0 && <Dropdown label={`${agentNames[agent]} 기본 계정`} value={entry.defaultId ?? ''}

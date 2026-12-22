@@ -1600,7 +1600,10 @@ async function agentAccountAction(action, input = {}) {
     await loginSync.check(agent);
     const listed = agentKeys.status().agents[agent].accounts;
     const registered = { identities: new Set([...listed.map(item => item.identity?.accountKey)].filter(Boolean)), keys: new Set(listed.map(item => agentKeys.secretHash(agent, item.id)).filter(Boolean)), links: new Set(listed.map(item => item.link).filter(Boolean)) };
-    return discoverAccounts(agent, { env: { ...process.env, ...pluginEnv() }, registered, extraDirs: await envrcAccountDirs(agent), profile: accountProfile });
+    const found = await discoverAccounts(agent, { env: { ...process.env, ...pluginEnv() }, registered, extraDirs: await envrcAccountDirs(agent), profile: accountProfile });
+    // A folder that is an account's own place is that account, also while nobody can be asked whose login it is (offline).
+    const places = agentKeys.folders(agent);
+    return found.map(item => item.kind === 'login-dir' && places.some(place => samePath(place.folder, item.path)) ? { ...item, registered: true } : item);
   }
   if (action === 'agent-accounts/import') {
     const found = await resolveSource(agent, input.source, { env: { ...process.env, ...pluginEnv() }, extraDirs: await envrcAccountDirs(agent) });
