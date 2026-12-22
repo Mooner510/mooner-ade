@@ -46,7 +46,7 @@ function copyAs(dest, version, patch) {
 const installed = copyAs(dirs.install, '0.0.1', app => {
   const file = join(app, 'apps/desktop/src/updater.js'), code = readFileSync(file, 'utf8');
   const line = "const inline = process.platform === 'darwin' && main();";
-  const guard = 'const developmentOptions = !app.isPackaged;';
+  const guard = 'const developmentOptions = !isInstalledBuild({ isPackaged: app.isPackaged, dir: import.meta.dirname, exists: fs.existsSync });';
   if (!code.includes(guard)) throw new Error('테스트용 업데이트 설정 위치를 찾지 못했습니다.');
   const fixture = code.replace(guard, 'const developmentOptions = true;');
   if (oldWindow && !code.includes(line)) throw new Error('updater.js에서 진행률 분기를 찾지 못했습니다.');
