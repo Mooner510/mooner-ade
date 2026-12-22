@@ -542,6 +542,13 @@ const AgentsContext = createContext<AgentsValue>({ agents: new Map(), colors: ne
 const AGENT_HUES = [212, 152, 36, 282, 350, 188, 96, 320];
 const agentColor = (index: number) => `hsl(${AGENT_HUES[index % AGENT_HUES.length]} 62% 62%)`;
 const AGENT_STATUS: Record<AgentStatus, string> = { starting: '시작 대기', running: '실행 중', done: '완료', error: '오류', stopped: '중단됨', unknown: '상태 미확인' };
+// The end time with its "n분 전" tail; the tail moves on every 30 seconds while the tab is visible.
+function TurnDoneTime({ done }: { done: TurnDone }) {
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => { const timer = setInterval(() => { if (!document.hidden) setNow(Date.now()); }, 30_000); return () => clearInterval(timer); }, []);
+  return <span className="chat-done-time">{turnDoneParts(done, now).map(part => <span key={part}>{part}</span>)}</span>;
+}
+
 function useTick(on: boolean) {
   const [now, setNow] = useState(Date.now);
   useEffect(() => { if (!on) return; setNow(Date.now()); const timer = setInterval(() => { if (!document.hidden) setNow(Date.now()); }, 1000); const shown = () => { if (!document.hidden) setNow(Date.now()); }; document.addEventListener('visibilitychange', shown); return () => { clearInterval(timer); document.removeEventListener('visibilitychange', shown); }; }, [on]);
@@ -907,7 +914,7 @@ const Turn = memo(function Turn({ items, agentIds, settled, working, results, se
       {(finalItem.uuid || !onBranch) && <IconButton icon="branch" disabled={!onBranch} label={onBranch ? '여기서 분기 (새 탭에서 이 지점부터 이어가기)' : '이 CLI는 과거 지점 분기를 지원하지 않습니다'} size={13} onClick={() => onBranch?.(finalItem.uuid!)} />}
       {(finalItem.uuid || !onRewind) && <IconButton icon="undo" disabled={!onRewind} label={onRewind ? '여기로 되돌리기 (이후 대화 삭제)' : '이 CLI는 과거 지점 복원을 지원하지 않습니다'} size={13} onClick={() => onRewind?.(finalItem.uuid!)} />}
       {(finalItem.done?.tokens || finalItem.done?.costUsd) && <TurnTokens done={finalItem.done} />}
-      {finalItem.done && <span className="chat-done-time">{turnDoneParts(finalItem.done).map(part => <span key={part}>{part}</span>)}</span>}</div>}
+      {finalItem.done && <TurnDoneTime done={finalItem.done} />}</div>}
   </div>;
 }, sameTurn);
 

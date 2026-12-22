@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { agentsOf, planSections, autoDenial, emptyPick, isResultText, pickOption, pickOther, processGroups, toolRuns, isHandoffWait, isImageMaker, handoffArgs, handoffRunLine, questionAnswers, questionsAnswered, toolSummary, toolLabel, artifactsOf, classifyArtifactUrl, awaitingTools, approvalAgents, keepAgents, enqueueSendNow } from '../apps/web/src/chat-model.ts';
-import { contextEnds, contextWindow, contextGauge, contextPercent, contextReported, acpSettingName, effortLabel, effortLevel, emptyView, fillFormat, fromReplay, acpModelGroups, isChatSlashCommand, isAcpEffort, isAcpSwitch, modelDisplayName, modelAppearance, modelProvider, modelColor, modelQuickDefaults, modelQuickRows, modelRows, cvpActive, modelValue, parseChatSlashCommand, parseContextSetting, partialToolInput, permissionLabel, permissionModeColor, reduce, ro, settingsLine, shortModel, withSettingChange, hasStarted, turnAllowsMessageActions, turnDoneParts, turnTokenRows } from '../apps/web/src/chat-model.ts';
+import { contextEnds, contextWindow, contextGauge, contextPercent, contextReported, acpSettingName, effortLabel, effortLevel, emptyView, fillFormat, fromReplay, acpModelGroups, isChatSlashCommand, isAcpEffort, isAcpSwitch, modelDisplayName, modelAppearance, modelProvider, modelColor, modelQuickDefaults, modelQuickRows, modelRows, cvpActive, modelValue, parseChatSlashCommand, parseContextSetting, partialToolInput, permissionLabel, permissionModeColor, reduce, ro, settingsLine, shortModel, withSettingChange, hasStarted, turnAllowsMessageActions, turnDoneParts, turnTokenRows, agoText } from '../apps/web/src/chat-model.ts';
 
 const tool = id => ({ type: 'tool_use', id, name: 'Bash', input: {} }), say = text => ({ type: 'text', text });
 const flow = (...entries) => entries.map(entry => typeof entry === 'string' ? { block: say(entry), sub: false } : entry);
@@ -371,6 +371,16 @@ test('a steering message waits, then becomes an ordinary user message or disappe
   assert.equal(reduce(view, { kind: 'steer', phase: 'cancelled', uuid: 'u1' }).steers.length, 0);
 });
 
+test('quick model menu: Claude pins only the newest of each family even when the CLI lists older ones as main', () => {
+  const entry = (id, name, family, main) => ({ id, name, family, window: 1_000_000, main });
+  const rows = modelRows([
+    entry('claude-opus-5-6', 'Opus 5.6', 'opus', true), entry('claude-opus-5-5', 'Opus 5.5', 'opus', true), entry('claude-fable-5-2', 'Fable 5.2', 'fable', true),
+    entry('claude-sonnet-5-6', 'Sonnet 5.6', 'sonnet', true), entry('claude-sonnet-5-5', 'Sonnet 5.5', 'sonnet', true), entry('claude-haiku-5-5', 'Haiku 5.5', 'haiku', true),
+    entry('claude-fable-5-1', 'Fable 5.1', 'fable', false)], {});
+  assert.deepEqual(modelQuickDefaults(rows, 'claude').map(row => row.id).sort(), ['claude-fable-5-2', 'claude-haiku-5-5', 'claude-opus-5-6', 'claude-sonnet-5-6']);
+  assert.deepEqual(modelQuickRows(rows, 'claude', ['claude-sonnet-5-5']).map(row => row.id), ['claude-opus-5-6', 'claude-sonnet-5-6', 'claude-fable-5-2', 'claude-sonnet-5-5', 'claude-haiku-5-5'].sort((a, b) => rows.findIndex(r => r.id === a) - rows.findIndex(r => r.id === b)));
+});
+
 test('quick model menu: one top model per provider, all Cursor provider models, and pins', () => {
   const codex = ['gpt-6.2-sol', 'gpt-5.4-sol', 'gpt-6.2-astra', 'gpt-5.4-astra'].map(id => ({ id, name: id.replace(/-/g, ' '), family: '', window: 0, main: true }));
   const codexRows = modelRows(codex, {});
@@ -388,7 +398,7 @@ test('quick model menu: one top model per provider, all Cursor provider models, 
   assert.deepEqual(modelQuickRows(cursorRows, 'cursor', ['claude-opus-4-6']).map(row => row.id).sort(), [...cursorDefault, 'claude-opus-4-6'].sort());
 });
 
-test('model rows: Fable first, then newest version first; (1M) only for Opus 4.6 / Sonnet before 5', () => {
+test('model rows: Fable first, then grouped by family, newest version first inside it; (1M) only for Opus 4.6 / Sonnet before 5', () => {
   const catalog = [
     { id: 'claude-haiku-4-5-20251001', name: 'Haiku 4.5', family: 'haiku', window: 200000, main: false },
     { id: 'claude-opus-4-8', name: 'Opus 4.8', family: 'opus', window: 1000000, main: false },
@@ -401,9 +411,9 @@ test('model rows: Fable first, then newest version first; (1M) only for Opus 4.6
   ];
   const rows = modelRows(catalog, { opus: 'claude-opus-5-5', sonnet: 'claude-sonnet-5-5', haiku: 'claude-haiku-5-5' });
   assert.deepEqual(rows.map(row => row.label), [
-    'Fable 5.2', 'Opus 5.5', 'Sonnet 5.5', 'Haiku 5.5', 'Opus 4.8', 'Opus 4.6', 'Opus 4.6 (1M)', 'Sonnet 4.6', 'Sonnet 4.6 (1M)', 'Haiku 4.5',
+    'Fable 5.2', 'Opus 5.5', 'Opus 4.8', 'Opus 4.6', 'Opus 4.6 (1M)', 'Sonnet 5.5', 'Sonnet 4.6', 'Sonnet 4.6 (1M)', 'Haiku 5.5', 'Haiku 4.5',
   ]);
-  assert.deepEqual(rows.slice(0, 4).map(row => row.value), ['claude-fable-5-2', 'claude-opus-5-5', 'claude-sonnet-5-5', 'claude-haiku-5-5']);
+  assert.deepEqual(rows.filter(row => row.main).map(row => row.value), ['claude-fable-5-2', 'claude-opus-5-5', 'claude-sonnet-5-5', 'claude-haiku-5-5']);
   assert.equal(rows.find(row => row.label === 'Opus 4.6 (1M)').value, 'claude-opus-4-6[1m]');
   assert.equal(rows.find(row => row.label === 'Sonnet 4.6 (1M)').value, 'claude-sonnet-4-6[1m]');
   assert.equal(modelValue('claude-opus-5-5', { opus: 'claude-opus-5-5' }), 'claude-opus-5-5');
@@ -927,9 +937,10 @@ test('a finished turn keeps its end time, duration and tokens on the last answer
   const done = view.items.find(item => item.kind === 'assistant')?.done;
   assert.deepEqual(done?.ms, 65_000);
   const noon = new Date(2026, 10, 15, 11, 40).getTime(), pm = new Date(2026, 10, 15, 15, 0).getTime(), mid = new Date(2026, 10, 15, 0, 5).getTime();
-  assert.deepEqual(turnDoneParts({ at: noon, ms: 65_000 }, noon), ['1분 5초 소요', '오전 11시 40분']);
-  assert.deepEqual(turnDoneParts({ at: pm, ms: null }, pm), ['오후 3시']);
-  assert.deepEqual(turnDoneParts({ at: mid, ms: 0 }, mid + 3 * 86_400_000), ['0초 소요', '11월 15일 오전 12시 5분']);
+  assert.deepEqual(turnDoneParts({ at: noon, ms: 65_000 }, noon), ['1분 5초 소요', '오전 11시 40분 (방금)']);
+  assert.deepEqual(turnDoneParts({ at: pm, ms: null }, pm), ['오후 3시 (방금)']);
+  assert.deepEqual(turnDoneParts({ at: mid, ms: 0 }, mid + 3 * 86_400_000), ['0초 소요', '11월 15일 오전 12시 5분 (3일 전)']);
+  assert.deepEqual([0, 59_999, 60_000, 3_599_999, 3_600_000, 86_399_999, 86_400_000, 3 * 86_400_000].map(agoText), ['방금', '방금', '1분 전', '59분 전', '1시간 전', '23시간 전', '1일 전', '3일 전']);
   assert.deepEqual(turnTokenRows(done), [
     { icon: 'token', label: '토큰', up: { label: '입력', value: '10' }, down: { label: '출력', value: '2k' } },
     { icon: 'database', label: '캐시', up: { label: '쓰기', value: '30' }, down: { label: '읽기', value: '500' } }]);
