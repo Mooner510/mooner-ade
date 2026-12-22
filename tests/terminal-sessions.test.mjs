@@ -200,5 +200,11 @@ test('the PowerShell claude function skips the session flags for subcommands but
   const claude = init.split('\n').find(line => line.startsWith('function global:claude'));
   assert.match(claude, /\$args\[0\] -in @\('update','upgrade'/);
   assert.match(claude, /\} else \{ & .*--settings .* @args \} \}$/);
-  assert.match(init.split('\n').find(line => line.startsWith('function global:codex')), /^function global:codex \{ & \(Get-Command codex .*--no-daemon/);
+  const codex = init.split('\n').find(line => line.startsWith('function global:codex'));
+  assert.match(codex, /^function global:codex \{ \$found = @\(Get-Command codex .*& \$cli --no-daemon/);
+  // npm installs `codex.cmd` beside an extensionless `codex`: both wrappers must run one file, never the joined list (feedback #73).
+  for (const line of [claude, codex]) {
+    assert.match(line, /\$cli = \(@\(\$found \| Where-Object \{ '\.exe', '\.cmd', '\.bat', '\.com' -contains \$_\.Extension \}\) \+ \$found\)\[0\]\.Source;/);
+    assert.doesNotMatch(line, /\)\.Source @args|ErrorAction Stop\)\.Source/);
+  }
 });
