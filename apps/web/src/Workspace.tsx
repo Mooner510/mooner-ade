@@ -1354,7 +1354,7 @@ export const Workspace = memo(forwardRef<WorkspaceHandle, WorkspaceProps>(functi
     else if (before === 'attention' && status !== 'attention') clearAttention(id);
     if (status === 'idle' && before === 'working') onAgentEvent(id, 'done', silent);
   }
-  async function closeTerminal(id: string, forceAsk = false) {
+  async function closeTerminal(id: string, forceAsk = false, skipConfirmation = false) {
     const leaf = findLeaf(treeOf(id), id);
     if (leaf?.kind === 'chat') return closeChat(id, { forceAsk });
     if (leaf?.kind === 'editor') {
@@ -1364,9 +1364,9 @@ export const Workspace = memo(forwardRef<WorkspaceHandle, WorkspaceProps>(functi
     }
     const info = refs.project.current?.terminals.find(terminal => terminal.id === id);
     const running = Boolean(info && !info.exited);
-    if (running && (forceAsk || settingsRef.current.confirmClose)) {
+    if (running && !skipConfirmation && (forceAsk || settingsRef.current.confirmClose)) {
       if (!(await askClose('터미널 프로세스를 종료할까요?'))) return;
-    } else if (forceAsk && !(await askClose(leaf?.kind === 'launcher' ? '이 창을 닫을까요?' : leaf?.kind === 'panel' ? '이 패널을 닫을까요?' : '이 터미널을 닫을까요?'))) return;
+    } else if (forceAsk && !(await askClose(leaf?.kind === 'launcher' ? '이 창을 닫을까요?' : leaf?.kind === 'panel' ? '이 패널을 닫을까요?' : leaf?.kind === 'console' ? '이 콘솔을 닫을까요?' : '이 터미널을 닫을까요?'))) return;
     if (info) await call('terminal/close', { id });
     removeTerminalPane(id);
     await refresh();
@@ -1464,6 +1464,22 @@ export const Workspace = memo(forwardRef<WorkspaceHandle, WorkspaceProps>(functi
     const leaf = findLeaf(activePane(), refs.focus.current); if (!leaf) return;
     if (leaf.kind === 'editor') { if (leaf.active) await closeTab(leaf.id, leaf.active); }
     else await closeTerminal(leaf.id);
+  }
+
+  // The close-tab key. It closes what the user is in, never the panes beside it: in a split tab the focused pane (in an editor, its open file),
+  // and the whole tab only when nothing else is in it. The tab's own X and the palette still close the tab with all its panes.
+  async function closeByKey(skipConfirmation = false) {
+    const panes = leafList(activePane()), leaf = panes.find(item => item.id === refs.focus.current);
+    if (panes.length < 2 && (leaf?.tabs?.length ?? 0) < 2) return closePaneTab(refs.activeTab.current, skipConfirmation);
+    if (!leaf) return;
+    if (leaf.kind === 'editor') {
+      if (leaf.active) await closeTab(leaf.id, leaf.active);
+      // The last file takes its pane with it: the focus moves to a pane that is still there.
+      if (!findLeaf(activePane(), refs.focus.current)) setFocusLeaf(leaves(activePane())[0] || '');
+    } else if (leaf.kind === 'chat') {
+      if (!skipConfirmation) await closeChat(leaf.id, { forceAsk: true, fromTab: true });
+      else if (!worktreeMergeRunning(leaf.id)) await finishChatClose(leaf.id);
+    } else await closeTerminal(leaf.id, !skipConfirmation, skipConfirmation);
   }
 
   // ---- keyboard: moving between tabs and panes without the mouse (shortcuts.ts workspaceKeyDefs) ----
@@ -1723,7 +1739,7 @@ export const Workspace = memo(forwardRef<WorkspaceHandle, WorkspaceProps>(functi
       if (!inTerminal && keyBelongsToField(event, keyPlace(event.target), mac)) return;
       event.preventDefault(); event.stopPropagation();
       if (id === 'closeTab' && event.repeat) return;
-      if (skipConfirmation) run(() => closePaneTab(refs.activeTab.current, true));
+      if (id === 'closeTab') run(() => paneActions.current.closeByKey(skipConfirmation));
       else if (command) run(async () => command.run());
     };
     // A key pressed inside a plugin's frame (PluginFrame.tsx). The plugin's own code could send one too, so only keys that move around or open the palette count.
@@ -1757,7 +1773,7 @@ export const Workspace = memo(forwardRef<WorkspaceHandle, WorkspaceProps>(functi
   const chatCardOn = useTipNotice(`chat-mode:${root}`, [['chatmode', active && project && chatModeTipDue(settings, findLeaf(activePane(), focus)?.kind, project.terminals.some(terminal => terminal.id === focus && !terminal.exited) ? agentOf(focus) : undefined)]]);
   const gitCard = useExit(Boolean(gitCardOn)), chatCard = useExit(Boolean(chatCardOn)), gitSheet = useExit(gitOpen);
   // Panes stay mounted across tab switches. Give them stable callbacks that still read the current workspace when invoked.
-  const actions = { addChatLeaf, closeTab, togglePinTab, closeGroup, pick, onChatState, closeTerminal, chatToTerminal, branchChat, resumeChat, importCliChat, switchChatAgent, onAgentEvent, splitTerminal, fillLauncher, terminalToChat, setFocusLeaf, startWorktreeMerge };
+  const actions = { addChatLeaf, closeTab, closeByKey, togglePinTab, closeGroup, pick, onChatState, closeTerminal, chatToTerminal, branchChat, resumeChat, importCliChat, switchChatAgent, onAgentEvent, splitTerminal, fillLauncher, terminalToChat, setFocusLeaf, startWorktreeMerge };
   const paneActions = useRef(actions);
   paneActions.current = actions;
   const onTitle = useCallback((id: string, title: string) => setTitles(previous => previous[id] === title ? previous : { ...previous, [id]: title }), []);

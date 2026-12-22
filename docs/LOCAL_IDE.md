@@ -63,7 +63,7 @@ macOS 첫 실행은 `apps/desktop/dist/electron-<version>/MoonerADE.app`을 생�
 | `mod+Alt+]` / `mod+Alt+[` | 다음 / 이전 프로젝트 |
 | `⌘B` / `Ctrl+Alt+B` | 사이드바 접기/펼치기 |
 | `⌘T` / `Ctrl+Shift+T` | 새 터미널 탭 |
-| `⌘W` / `Ctrl+Shift+W` | 탭 닫기 |
+| `⌘W` / `Ctrl+Shift+W` | 탭 닫기. 탭이 분할되어 있으면 포커스된 pane만(편집기는 보고 있는 파일만) 닫고 옆 pane은 그대로 둠. 분할된 탭 전체는 사이드바의 탭 X나 팔레트의 "탭 닫기"로 닫음 |
 | `⌘⇧]` `⌘⇧[` / `Ctrl+PageDown` `Ctrl+PageUp` | 다음 / 이전 탭 |
 | `Alt+1…9` | N번째 탭 (9는 마지막) |
 | `⌘D` `⇧⌘D` / `Ctrl+Shift+D` `Ctrl+Shift+E` | 좌우 / 상하 분할 (macOS는 ⌘, 그 외는 Ctrl+Shift. `Ctrl+D`는 셸의 EOF라 쓰지 않음) |
