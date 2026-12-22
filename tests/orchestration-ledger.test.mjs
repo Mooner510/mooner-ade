@@ -67,6 +67,10 @@ test('the tools: tasks and decisions for an orchestrator, task_done for a runner
   assert.match(ORCHESTRATOR_PROMPT, /never restate them/, 'a task does not repeat what the runner already gets');
   assert.match(RUNNER_PROMPT, /never cd into it/);
   assert.match(RUNNER_PROMPT, /\(task_step\)/);
+  // A draft the user approves is read where they are (feedback #67), and a follow-up refreshes the result card (feedback #70).
+  assert.match(ORCHESTRATOR_PROMPT, /goes in full on the card[^\n]*fenced block[^\n]*never the one place to read it/);
+  assert.match(RUNNER_PROMPT, /draft awaiting the user's approval is the first block of the report/);
+  assert.match(RUNNER_PROMPT, /ends with task_done again/);
   // What a chat uses every turn comes with the session instead of a tool search first.
   for (const [role, name] of [['orchestrator', 'runner_start'], ['orchestrator', 'overview'], ['runner', 'task_step'], ['runner', 'task_done']]) assert.deepEqual(toolsFor(role).find(tool => tool.name === name)._meta, { 'anthropic/alwaysLoad': true }, name);
   assert.equal(toolsFor('orchestrator').find(tool => tool.name === 'runner_limits')._meta, undefined, 'a rare one is still searched for');
@@ -516,4 +520,15 @@ test('a runner that ended with words only gets its last words as the report of i
   r.runners.onChatEvent('p-allowed', started.runner, chat.end('덧붙입니다.'));
   await r.settled();
   assert.equal((await r.store.ledger(r.entry.id)).reports.length, 1, 'the task has a report now');
+});
+
+test('a follow-up answered without task_done names what the earlier result left unverified (feedback #70)', async t => {
+  const r = await rig(t);
+  const first = await r.call('runner_start', { project: r.allowed, task: '우편 점검', new_task: { title: '우편 점검' } });
+  await r.call('task_done', { check: [], unverified: ['받는 분이 승인한 뒤의 도착'], summary: '시험 우편을 보냈습니다.' }, r.as(first.runner));
+  await r.call('runner_send', { runner: first.runner, task_id: first.task, message: '도착했는지 읽기 전용으로 확인' });
+  const chat = r.projects.get('p-allowed').chats.get(first.runner);
+  r.runners.onChatEvent('p-allowed', first.runner, chat.end('도착해서 열람됐습니다.'));
+  await r.settled(); await r.fire();
+  assert.match(r.orchChat.sent.at(-1).text, /earlier result listed as not verified: "받는 분이 승인한 뒤의 도착"[^\n]*only what still holds/);
 });

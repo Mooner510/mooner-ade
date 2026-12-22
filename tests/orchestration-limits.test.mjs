@@ -384,3 +384,11 @@ test('a runner has a budget from its start; spending it stops the runner, tells 
   assert.deepEqual((await r.call('runner_send', { runner: short.runner, message: '더', budget_usd: 2 })).budget, { usd: 2, capUsd: 7.4 }, 'always from what it has cost now');
   await assert.rejects(r.call('runner_set', { runner: short.runner }), { code: 'INVALID_INPUT', message: /budget_usd/ });
 });
+
+test('a full reading whose reset time is already past does not stop the account (feedback #69)', async t => {
+  const r = await orchRig(t);
+  r.usage.set('claude:cli', { plan: 'Max', windows: [{ key: 'session', label: '5시간', percent: 100, resetsAt: r.now() - 60_000 }, { key: 'weekly', label: '주간', percent: 10, resetsAt: r.now() + 50 * HOUR }] });
+  const runner = await r.call('runner_start', { project: r.allowed, task: '초기화 뒤 이어 가기' });
+  assert.equal((await r.call('runner_send', { runner: runner.runner, message: '계속' })).runner, runner.runner);
+  assert.deepEqual(await stops(r), []);
+});

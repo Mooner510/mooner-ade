@@ -38,6 +38,12 @@ const typed = event => (event.kind === 'user' || (event.kind === 'steer' && even
 // The answer asks the user something: its last line is a question, or it ends with a choice form (ui blocks).
 const asks = text => { const tail = text.trim().split('\n').filter(line => line.trim() && !line.startsWith('```')).at(-1) ?? ''; return /[?？]\s*\**\s*$/.test(tail) || /"form"/.test(text.slice(-1500)); };
 
+// The answer's last line tells the user to do or check something ("확인해 주세요."). A closing offer ("더 필요하면 말씀해 주세요") asks for nothing.
+export const awaitsUser = text => {
+  const tail = text.trim().split('\n').filter(line => line.trim() && !line.startsWith('```')).at(-1) ?? '';
+  return /(?:주세요|주십시오|부탁(?:해요|합니다|드립니다|드려요)|\bplease (?:check|confirm|verify|run|try|review)\b[^.!?]*)[.!]?[\s*)]*$/i.test(tail) && !/(?:필요|원하|궁금)[^.]{0,20}면|언제든/.test(tail);
+};
+
 // Match explicit CLI login failures; a generic exit or an invalid API key has its own meaning.
 const loginFailure = value => /^(?:not logged in\b|please run \/login\b|login required\b)|\boauth token has expired\b/i.test(String(value ?? '').trim());
 

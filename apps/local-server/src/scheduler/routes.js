@@ -132,7 +132,9 @@ export function createSchedRoutes({ store, executor, engine = null, site = null,
         // An agent gets each workflow without its nodes and edges (sched_workflow_get has them): they were 95% of the answer (26 KB for two
         // workflows on a real PC), read again on every look, while what the list is asked for is which workflows there are and how they run.
         const workflows = plugin === AGENT ? (await store.list()).map(listedWorkflow) : await store.list();
-        return { workflows, summary: await executor.summary(), schedules: await store.schedules(), scheduleStatus: await engine?.status() ?? {}, placements: await store.placements(), dbs: await issues?.list() ?? [], procs: executor.procs(), zone: localZone() };
+        // The shell a node with shell "" runs in here: an agent wrote bash for a computer whose terminal is PowerShell (feedback #71).
+        const shell = plugin === AGENT ? host.shell?.() : null;
+        return { workflows, summary: await executor.summary(), schedules: await store.schedules(), scheduleStatus: await engine?.status() ?? {}, placements: await store.placements(), dbs: await issues?.list() ?? [], procs: executor.procs(), zone: localZone(), ...(shell && { shell: { id: shell.id, label: shell.label }, platform: process.platform }) };
       }
       case 'sched/workflow/get': return await need(id(input.id));
       case 'sched/workflow/upsert': {

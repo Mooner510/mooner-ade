@@ -85,6 +85,7 @@ export const TopicBoard = memo(function TopicBoard({ orch, board, failure = '', 
     {!board && !failure && <p className="orch-dash-loading" role="status">보드를 불러오는 중이에요</p>}
     {failure && <div className="orch-fail" role="alert"><span>{board ? '최신 보드를 불러오지 못했어요. 지금 보이는 것은 이전 내용이에요.' : '보드를 불러오지 못했어요.'}</span><button type="button" className="secondary" onClick={() => retryBoard(orch.id)}>다시 시도</button></div>}
     {board && <UnreadBar board={board} results={turns.filter(turn => turn.t === 'review').length} />}
+    {board && !!deck.inbox.queued && <p className="tp-queued" role="status">대기 중인 질문 {deck.inbox.queued}건. 질문에 답하면 차례로 올라와요.</p>}
     {board && (board.stops.length > 0 || board.queue.length > 0) && <div className="orch-dash-notes"><SpendStops board={board} /><QueueList board={board} report={report} /></div>}
     {empty && <div className="orch-dash-empty" role="status"><Icon name="layers" size={22} /><strong>아직 맡긴 일이 없어요</strong>
       <ol>

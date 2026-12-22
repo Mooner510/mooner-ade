@@ -338,3 +338,14 @@ test('while Orchestrator V1 is off (host.paused) a due job waits untouched and r
   await r.queue.tick();
   assert.equal((await runnersOf(r)).length, 1, 'turned on: what came due runs');
 });
+
+test('the user runs a failed job again by hand (feedback #69)', async t => {
+  const r = await orchRig(t);
+  r.usage.set('claude:cli', window(r, 10, 4 * HOUR));
+  const { job } = await r.call('queue_add', start(r, { in_minutes: 5 }));
+  const file = path.join(r.data, 'orchestration', 'queue.json'), list = await saved(r);
+  await fs.writeFile(file, JSON.stringify(list.map(item => item.id === job ? { ...item, status: 'failed', ranAt: r.now(), error: 'the session window is still used up' } : item)));
+  assert.deepEqual(await r.route('orch/queue/run', { id: r.entry.id, job }), {});
+  assert.equal((await runnersOf(r)).length, 1);
+  assert.deepEqual((await saved(r)).map(item => item.status), ['done']);
+});

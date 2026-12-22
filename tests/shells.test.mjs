@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { detectShells, missingAgents, resolveShell } from '../apps/local-server/src/shells.js';
+import { detectShells, missingAgents, namedShell, resolveShell } from '../apps/local-server/src/shells.js';
 
 const win = { platform: 'win32', env: { SystemRoot: 'C:\\Windows', ProgramFiles: 'C:\\Program Files', PATH: '' } };
 
@@ -35,4 +35,14 @@ test('an agent counts as installed once its command sits in any PATH directory, 
   assert.deepEqual(missingAgents([], { platform: 'linux', isFile: () => true }), ['claude', 'codex', 'grok']);
   // A bare shim does not run on Windows, so only the .cmd one counts: codex.cmd is found, the bare claude is not.
   assert.deepEqual(missingAgents(['C:\\npm'], { platform: 'win32', isFile }), ['claude', 'grok']);
+});
+
+test('a shell a workflow names is that shell or none, never another in its place (feedback #71)', () => {
+  const linux = { platform: 'linux', env: {}, find: () => null }, listed = [{ id: '/bin/zsh', path: '/bin/zsh' }, { id: '/bin/bash', path: '/bin/bash' }];
+  assert.equal(namedShell('bash', listed, linux).path, '/bin/bash');
+  assert.equal(namedShell('pwsh', listed, linux), null);
+  assert.equal(namedShell('pwsh', listed, { ...linux, find: () => '/opt/bin/pwsh' }).path, '/opt/bin/pwsh');
+  const windows = [{ id: 'powershell', path: 'powershell.exe' }, { id: 'gitbash', path: 'bash.exe' }];
+  assert.equal(namedShell('bash', windows, { platform: 'win32' }).id, 'gitbash');
+  assert.equal(namedShell('zsh', windows, { platform: 'win32' }), null);
 });

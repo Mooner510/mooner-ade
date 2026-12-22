@@ -1,9 +1,22 @@
+// A terminal pane's waiting follow-ups, kept for this window only: a reload or a remounted pane gets them back (feedback #37). An app restart
+// ends the terminal's process too, so nothing is carried over to send into a new one.
+type Store = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
+const storeKey = (id: string) => `ade:terminal-follow-up:${id}`;
+const windowStore = (): Store | null => { try { return sessionStorage; } catch { return null; } };
+export function loadFollowUps(id: string, store = windowStore()): string[] {
+  try { const saved: unknown = JSON.parse(store?.getItem(storeKey(id)) ?? '[]'); return Array.isArray(saved) ? saved.filter(item => typeof item === 'string') : []; } catch { return []; }
+}
+export function saveFollowUps(id: string, items: { text: string }[], store = windowStore()) {
+  try { if (items.length) store?.setItem(storeKey(id), JSON.stringify(items.map(item => item.text))); else store?.removeItem(storeKey(id)); } catch { /* quota or blocked storage */ }
+}
+
 // shortcut: relies on Claude's OSC 9;4 turn status and prompt layout, update when the CLI changes either contract.
-export function createClaudeFollowUp() {
+export function createClaudeFollowUp(saved: string[] = []) {
   // `awaiting`: state was lost (replay/reconnect), so the next idle report means "the turn already ended" even without having seen it run.
   let working = false, ready = false, awaiting = false;
   const items: { id: number; text: string }[] = [];
   let sequence = 0;
+  for (const text of saved) if (validClaudeDraft(text)) items.push({ id: ++sequence, text });
   const finish = () => { if (working) ready = true; working = false; };
   return {
     get working() { return working; },

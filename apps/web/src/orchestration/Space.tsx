@@ -138,7 +138,8 @@ function build(orch: Orchestrator, board: Board, topics: Topic[], turns: Turn[],
   const slotted = board.queue.filter(job => job.slot && job.status === 'waiting'), order = (job: BoardJob) => job.status === 'failed' ? 0 : job.slot ? 1 : 2;
   const jobLine = (job: BoardJob): QueueLine => {
     const title = job.note || (job.tool === 'runner_start' ? basename(job.target) : '러너에게 보낼 일'), base = { key: `j:${job.id}`, title };
-    if (job.status === 'failed') return { ...base, badge: `실행 실패 ${clock(job.ranAt ?? job.dueAt, now)}`, tone: 'stop', ...(job.error && { tip: job.error }) };
+    // A failed one can be run again by hand (feedback #69); a failed recheck is the user's card instead.
+    if (job.status === 'failed') return { ...base, badge: `실행 실패 ${clock(job.ranAt ?? job.dueAt, now)}`, tone: 'stop', ...(job.error && { tip: job.error }), ...(job.tool !== 'task_recheck' && { job: job.id, failed: true }) };
     if (job.tool === 'runner_send') return { ...base, badge: '러너 없음', tone: 'stop', tip: '보낼 러너가 종료됐어요', job: job.id };
     if (job.slot) return { ...base, badge: `자리 대기 ${slotted.indexOf(job) + 1}번째`, tip: '러너 자리가 나면 바로', job: job.id };
     if (job.cond) return { ...base, badge: `한도 초기화 대기 ${soon(job.dueAt - now)}`, tip: `${WINDOW[job.cond.window] ?? job.cond.window} 한도 초기화 후 ${clock(job.dueAt, now)}`, job: job.id };

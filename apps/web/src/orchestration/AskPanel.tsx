@@ -75,6 +75,7 @@ export function AskPanel({ turns, topics, width, onWidth, onClose, ...deck }: Pr
     <div className="ap-grip" role="separator" aria-orientation="vertical" aria-label="질문 목록 너비" aria-valuemin={ASKS_WIDTH.min} aria-valuemax={ASKS_WIDTH.max} aria-valuenow={width} tabIndex={0} onPointerDown={startResize} onKeyDown={onResizeKey} />
     <header className="ap-head"><strong>질문</strong>{asks.length > 0 && <em className="ap-count">{asks.length}</em>}<span className="ap-gap" /><IconButton icon="x" label="질문 목록 닫기" keys="Esc" onClick={onClose} /></header>
     <div ref={box} className="ap-body">
+      {!!deck.inbox.queued && <p className="ap-queued" role="status">대기 중인 질문 {deck.inbox.queued}건. 질문에 답하면 차례로 올라와요.</p>}
       {shown.length > 0
         ? <><ul className="ap-list">{live.map(row)}</ul>
           {put.length > 0 && <><h4 className="ap-later">나중에 볼 것 {put.length}</h4><ul className="ap-list">{put.map(row)}</ul></>}</>

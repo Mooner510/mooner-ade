@@ -89,7 +89,7 @@ try {
   // ---- the jobs ----
   const rows = () => c.ev(`return ${JOBS}.map(e => [e.dataset.status, e.querySelector('.orch-job-text b').textContent, e.querySelector('.orch-job-text small').firstChild.textContent, e.querySelector('.orch-job-text small i').textContent, [...e.querySelectorAll('.icon-btn')].map(b => b.getAttribute('aria-label'))])`);
   check('Q1 the jobs wait under the tasks: what, when or for which reset, and where', [await c.ev(`${WORDS} return [words(${SECTION}?.querySelector('h3')), ${SECTION}?.previousElementSibling?.className]`), await rows()],
-    [['예약2', 'orch-task-list'], [['waiting', '테스트 전체 실행', clock(now + 2 * HOUR), basename(FOLDER), ['지금 실행', '예약 취소']], ['waiting', '정리 이어 하기', `5시간 한도 초기화 후 ${clock(now + 3 * HOUR)}`, '정리 담당', ['지금 실행', '예약 취소']], ['failed', '배포 확인', `${clock(now - HOUR)} 실행 실패`, '정리 담당', []]]]);
+    [['예약2', 'orch-task-list'], [['waiting', '테스트 전체 실행', clock(now + 2 * HOUR), basename(FOLDER), ['지금 실행', '예약 취소']], ['waiting', '정리 이어 하기', `5시간 한도 초기화 후 ${clock(now + 3 * HOUR)}`, '정리 담당', ['지금 실행', '예약 취소']], ['failed', '배포 확인', `${clock(now - HOUR)} 실행 실패`, '정리 담당', ['다시 실행']]]]);
   check('Q2 why a job failed is on hover, not in the row', await c.ev(`return ${JOBS}[2].title`), 'That runner was retired. Start a new one.');
   check('Q3 the two buttons say what they do', await c.ev(`return ${JOBS}[0] ? [...${JOBS}[0].querySelectorAll('.icon-btn')].map(b => b.dataset.tip) : null`), ['지금 실행', '예약 취소']);
   await c.shot('orchestration-queue');

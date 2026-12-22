@@ -23,7 +23,7 @@ export type RackView = {
   kind: 'rack'; runnerId?: string; number?: string; agent?: string; name: string; chat?: string; label: string; tip: string; led?: UnitState; live?: boolean; since?: string; plate?: string[]; tag?: { model: string | null; effort: string | null }; out?: CellView['out']; facts?: { text: string; tip: string }[];
   current?: CellView; lines: CellView[]; more: number; open: boolean; crowded: boolean; mark?: UnitState; runner?: UnitState; dim?: boolean; count?: number; dispH?: number; outLine?: boolean; titleFit?: Fit;
 };
-export type QueueLine = { key: string; title: string; badge: string; tone?: UnitState; tip?: string; topicId?: string; taskId?: string; job?: string; more?: number; fit?: Fit };
+export type QueueLine = { key: string; title: string; badge: string; tone?: UnitState; tip?: string; topicId?: string; taskId?: string; job?: string; failed?: boolean; more?: number; fit?: Fit };
 export type View =
   | { kind: 'core'; title: string; code: string; agent?: string; led: UnitState; working: number; max: number; need: number; running: number; queued: number; tone: UnitState; rows: CoreRow[]; screenH: number }
   | { kind: 'lights'; lights: { id: string; n: string; state?: UnitState; gone: boolean; tip: string }[] }
@@ -132,8 +132,8 @@ export const Unit = memo(function Unit({ id, data }: NodeProps<SpaceNode>) {
     <div className="sp-lines">{view.lines.map((line, index) => <div key={line.key} className="sp-line" style={line.fit?.wrap ? { height: bayHeight(line.fit) } : undefined} {...fitMark(line.fit)} data-state={line.tone} data-picked={(data.cursor && data.at === index && isPicked(data.picked, line)) || undefined} data-cursor={(data.cursor && data.at === index) || undefined}>
       <Led state={line.tone} /><Name cell={line} />
       <span className="sp-r"><span className="sp-badge" data-tone={line.tone} title={line.tip}>{line.badge}</span>
-        {line.job && can('orch/queue/run') && <><button type="button" className="sp-qact nodrag" title="지금 실행" aria-label="지금 실행" onClick={() => acts.onJob(line.job!, 'run')}><Icon name="play" size={11} /></button>
-          <button type="button" className="sp-qact nodrag" title="예약 취소" aria-label="예약 취소" onClick={() => acts.onJob(line.job!, 'cancel')}><Icon name="trash" size={11} /></button></>}
+        {line.job && can('orch/queue/run') && <><button type="button" className="sp-qact nodrag" title={line.failed ? '다시 실행' : '지금 실행'} aria-label={line.failed ? '다시 실행' : '지금 실행'} onClick={() => acts.onJob(line.job!, 'run')}><Icon name="play" size={11} /></button>
+          {!line.failed && <button type="button" className="sp-qact nodrag" title="예약 취소" aria-label="예약 취소" onClick={() => acts.onJob(line.job!, 'cancel')}><Icon name="trash" size={11} /></button>}</>}
         {(() => { const fold = foldAt(id, line, index === view.lines.length - 1, view.open, view.more); return fold && <Fold {...fold} />; })()}</span>
     </div>)}</div>
   </div>;

@@ -65,7 +65,8 @@ const PLAN_WINDOWS = ['session', 'weekly'];
 // covers the account: the monthly extra-usage total can stay high, and even tick, after an earlier window already reset.
 const EXTRA_NEAR = 99;
 const planWindows = windows => (windows ?? []).filter(item => PLAN_WINDOWS.includes(item.key) && Number.isFinite(item.percent));
-const usedUp = windows => planWindows(windows).filter(item => item.percent >= 100);
+// A full window whose reset time is behind us is a reading from before the reset (a 429 serves the last good one, usage.js), not one used up again.
+const usedUp = (windows, at) => planWindows(windows).filter(item => item.percent >= 100 && !(item.resetsAt > 0 && item.resetsAt <= at));
 const approaching = windows => planWindows(windows).filter(item => item.percent >= EXTRA_NEAR && item.percent < 100);
 const soonest = (items, at) => {
   if (!items.length) return null;
@@ -132,7 +133,7 @@ export function createLimits({ store, host, now = Date.now, setTimer = setTimeou
       // `credit.used` is the provider's monthly extra-usage total (Claude `extra_usage.used_credits`, Codex spend used). It stays after a window
       // resets, so it is not "extra usage is being spent now". The provider's per-turn `isUsingOverage` is not in this reading.
       if (!allowed.allow) {
-        const full = usedUp(windows)[0], seen = base[`credit:${name}`], hold = base[`hold:${name}`], near = soonest(approaching(windows), now());
+        const full = usedUp(windows, now())[0], seen = base[`credit:${name}`], hold = base[`hold:${name}`], near = soonest(approaching(windows), now());
         const room = planWindows(windows).length > 0 && planWindows(windows).every(item => item.percent < EXTRA_NEAR);
         if (extra !== null && (seen === undefined || extra < seen)) base[`credit:${name}`] = extra; // the first reading, or a new period
         if (full) hits.push({ id: `credit:${name}`, scope: name, rule: `${full.key} plan window used up (credit not allowed)`, label: `${WINDOWS[full.key]} 한도 소진, 크레딧 허용 안 함`, resetsAt: full.resetsAt });

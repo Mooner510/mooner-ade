@@ -111,7 +111,8 @@ export function createAgentAccounts({ file, legacyFile = null, sealer = null, ho
   // What an account is called when the user gave no name: its e-mail, and with the organization when another account has the same e-mail
   // (one person in a personal and a company plan); without an e-mail, the numbered fallback.
   const autoLabel = (agent, kind, identity, fallback) => {
-    const email = text(identity?.email, 60), org = text(identity?.org, 60);
+    // Codex names no organization; its plan tells two workspaces of one e-mail apart (feedback #56).
+    const email = text(identity?.email, 60), org = text(identity?.org || (agent === 'codex' && identity?.plan), 60);
     if (!email) return numbered(fallback, agent, kind);
     return org && list(agent).some(account => account.identity?.email === email) ? text(`${email} (${org})`, 60) : email;
   };
@@ -335,7 +336,7 @@ export function createAgentAccounts({ file, legacyFile = null, sealer = null, ho
       const back = returning('codex', identity);
       if (back) { await comeBack('codex', back, { home, identity }); if (link) back.link = link; await save(); return publicAccount('codex', back); }
       if (identity?.accountKey && list('codex').some(account => account.identity?.accountKey === identity.accountKey)) throw fault('ACCOUNT_EXISTS', '이미 등록된 ChatGPT 계정입니다.', 409);
-      const clean = cleanAccount('codex', { id, kind: 'codex-login', label: text(label, 60) || text(identity?.email, 60) || numbered('ChatGPT 계정', 'codex', 'codex-login'), hint: text(identity?.email || identity?.plan, 80), addedAt: now(), identity, home, link });
+      const clean = cleanAccount('codex', { id, kind: 'codex-login', label: text(label, 60) || autoLabel('codex', 'codex-login', identity, 'ChatGPT 계정'), hint: text(identity?.email || identity?.plan, 80), addedAt: now(), identity, home, link });
       register('codex', clean);
       await save();
       return publicAccount('codex', clean);

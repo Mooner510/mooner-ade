@@ -181,10 +181,13 @@ export async function terminalSessionShell(directory, id, shell) {
   const subcommands = CLAUDE_SUBCOMMANDS;
   const functions = windows
     ? [claude, codex].map(command => {
-      const agent = command.split(' ')[0], source = `(Get-Command ${agent} -CommandType Application -ErrorAction Stop).Source`, flags = command.slice(agent.length + 1);
+      // Several files can carry the name (npm installs `codex.cmd` next to an extensionless sh script), and `.Source` of that list is one
+      // unrunnable joined string. Take the first one Windows can run, in PATH order; elsewhere the first hit.
+      const agent = command.split(' ')[0], flags = command.slice(agent.length + 1);
+      const find = `$found = @(Get-Command ${agent} -CommandType Application -ErrorAction Stop); $cli = (@($found | Where-Object { '.exe', '.cmd', '.bat', '.com' -contains $_.Extension }) + $found)[0].Source;`;
       return agent === 'claude'
-        ? `function global:claude { if ($args.Count -gt 0 -and $args[0] -in @(${subcommands.map(item => `'${item}'`).join(',')})) { & ${source} @args } else { & ${source} ${flags} @args } }`
-        : `function global:${agent} { & ${source} ${flags} @args }`;
+        ? `function global:claude { ${find} if ($args.Count -gt 0 -and $args[0] -in @(${subcommands.map(item => `'${item}'`).join(',')})) { & $cli @args } else { & $cli ${flags} @args } }`
+        : `function global:${agent} { ${find} & $cli ${flags} @args }`;
     }).join('\n')
     : [claude, codex].map(command => {
       const agent = command.split(' ')[0], plain = agent === 'claude';

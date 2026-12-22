@@ -47,6 +47,14 @@ export function resolveShell(preferred, shells = shellsNow(), { platform = proce
   return shells.find(item => item.path === env.SHELL) || shells[0];
 }
 
+// The shell a workflow node names ("bash", "pwsh", …): the listed one of that id or file name, else (not on Windows) that file on PATH.
+// On Windows bash and sh are Git Bash. null when this computer has none: a script written for one shell never runs in another.
+export function namedShell(name, shells = shellsNow(), { platform = process.platform, env = process.env, find = onPath } = {}) {
+  if (platform === 'win32') return shells.find(item => item.id === (name === 'bash' || name === 'sh' ? 'gitbash' : name)) ?? null;
+  const listed = shells.find(item => item.id === name || path.basename(item.path) === name), file = listed ? null : find([name], env);
+  return listed ?? (file ? { id: name, label: name, path: file } : null);
+}
+
 // Launcher agents and the command each one runs (apps/web/src/Panes.tsx).
 const agentCommands = { claude: 'claude', codex: 'codex', grok: 'grok' };
 

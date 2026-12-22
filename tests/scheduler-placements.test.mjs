@@ -13,7 +13,7 @@ function setup(t) {
   t.after(() => rmSync(root, { recursive: true, force: true }));
   let n = 0; const newId = () => `id-${String(++n).padStart(6, '0')}`;
   const store = createSchedulerStore({ root, newId }), changes = [];
-  const route = createSchedRoutes({ store, executor: { summary: async () => ({}), stop: async () => ({}), procs: () => [], stopProc: async () => {} }, host: { changed: change => changes.push(change) } });
+  const route = createSchedRoutes({ store, executor: { summary: async () => ({}), stop: async () => ({}), procs: () => [], stopProc: async () => {} }, host: { shell: () => ({ id: 'pwsh', label: 'PowerShell 7', path: 'pwsh.exe' }), changed: change => changes.push(change) } });
   return { root, store, route, changes, newId };
 }
 const flow = name => ({ name, scope: { type: 'global' }, nodes: [{ id: 's', type: 'start' }], edges: [] });
@@ -80,5 +80,8 @@ test('an agent\'s workflow list leaves out nodes and edges (sched_workflow_get h
   assert.deepEqual([forAgent.id, forAgent.name, forAgent.nodeCount, forAgent.edgeCount, 'nodes' in forAgent, 'edges' in forAgent], [saved.id, 'big', 2, 1, false, false]);
   assert.equal((await route('sched/list', {})).workflows[0].nodes.length, 2, 'the window keeps the whole workflow');
   assert.equal((await route('sched/list', {}, 'some-plugin')).workflows[0].nodes.length, 2);
+  // The agent is told which shell a node with no shell of its own runs in (feedback #71).
+  assert.deepEqual((await route('sched/list', {}, 'scheduler')).shell, { id: 'pwsh', label: 'PowerShell 7' });
+  assert.equal((await route('sched/list', {})).shell, undefined);
   assert.equal((await route('sched/workflow/get', { id: saved.id }, 'scheduler')).nodes.length, 2, 'an agent reads the nodes from sched_workflow_get');
 });

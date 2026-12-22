@@ -39,6 +39,7 @@
 .ap-choices i[data-more] { border-style: dashed; }
 .ap-choices em { font-size: 11px; font-style: normal; color: var(--muted); }
 .ap-card .tp-qcard { border-radius: 8px; }
+.ap-queued { margin: 0 2px; font-size: 11.5px; color: var(--muted); }
 .ap-later { margin: 6px 2px 0; font-size: 11.5px; font-weight: 600; color: var(--muted); }
 .ap-empty { margin: auto; display: grid; justify-items: center; gap: 6px; padding: 24px 12px; text-align: center; color: var(--muted); font-size: 12px; }
 .ap-empty > .icon { color: var(--done); }
