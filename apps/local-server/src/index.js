@@ -123,7 +123,7 @@ import { createApiSpend } from './api-spend.js';
 import { createAccountResolver, createUsage, readClaudeLogin } from './usage.js';
 import { createUsageLedger } from './usage-ledger.js';
 import { buildSessionReport } from './usage-report.js';
-import { detectShells, resolveShell, checkAgents } from './shells.js';
+import { detectShells, resolveShell, namedShell, checkAgents } from './shells.js';
 import { chooseFolder } from './folder-dialog.js';
 import { createFeedbackStore, issueTitle } from './feedback-store.js';
 import { EFFORTS } from './chat-claude.js';
@@ -1181,7 +1181,12 @@ const readingSchedulerChat = (projectId, chatId) => schedReaders.has(projectId +
 const schedExecutor = createExecutor({ store: schedStore, host: {
   reading: readingSchedulerChat,
   home: () => os.homedir(),
-  shell: id => resolveShell(id || terminalShell),
+  shell: id => {
+    if (!id) return resolveShell(terminalShell);
+    const shell = namedShell(id);
+    if (!shell) throw fault('NOT_FOUND', `이 컴퓨터에 ${id} 셸이 없어요.`, 404);
+    return shell;
+  },
   env: () => ({ ...process.env, ...pluginEnv() }),
   // Processes shell nodes leave running are in the pty-host so a server restart (an update, a dev reload) does not end them; the app's quit does (shutdown).
   spawnProc: (file, args, options) => chatProcHost && !ptyHostLost ? ptyHost.spawnProc(file, args, options) : null,
@@ -1247,7 +1252,7 @@ const schedChatReading = {
     return {};
   }
 };
-const schedRoute = createSchedRoutes({ store: schedStore, executor: schedExecutor, engine: schedEngine, site: schedSites, issues: schedIssues, host: { changed: schedChanged, tools: schedTools, chatArtifacts: chatArtifactsOf, ...schedChatReading } });
+const schedRoute = createSchedRoutes({ store: schedStore, executor: schedExecutor, engine: schedEngine, site: schedSites, issues: schedIssues, host: { shell: () => resolveShell(terminalShell), changed: schedChanged, tools: schedTools, chatArtifacts: chatArtifactsOf, ...schedChatReading } });
 // A runner that works without any output is reported to its orchestrator (runners.js tick), and the spending rules are looked at again (limits.js tick:
 // only for orchestrators with live runners or a stop). The queue keeps its own timer.
 // None of them while Orchestrator V1 is off (setOrchOn).
@@ -3219,9 +3224,10 @@ async function pluginApi(client, action, input, { confirmed = false } = {}) {
   // The built-in agent bus also reaches the chat worktree routes (app-internal, see chat-worktree-routes.js); answered in full, not in the contract's shape.
   const internal = builtinWorkspaceRequest(plugin, action, input);
   const request = internal ?? workspaceContract.request(action, input);
-  if (!request) throw fault('NOT_FOUND', '이 플러그인 API 버전에서는 지원하지 않는 작업입니다.', 404);
+  // The action and the version are named so the person and the agent can tell which side has to be updated (feedback #71).
+  if (!request) throw fault('NOT_FOUND', `이 플러그인 API 버전(v${client.apiVersion ?? 1})에서는 지원하지 않는 작업입니다: ${action.slice(0, 60)}`, 404);
   // The scheduler is the remote plugin's on any version (its own allow-list decides what a device may do), another plugin's from API v4 on.
-  if (action.startsWith('sched/') && plugin !== 'mooner-remote' && !(client.apiVersion >= 4) && !internal) throw fault('NOT_FOUND', '이 플러그인 API 버전에서는 지원하지 않는 작업입니다.', 404);
+  if (action.startsWith('sched/') && plugin !== 'mooner-remote' && !(client.apiVersion >= 4) && !internal) throw fault('NOT_FOUND', `이 플러그인 API 버전(v${client.apiVersion ?? 1})에서는 지원하지 않는 작업입니다: ${action.slice(0, 60)}. 스케줄러는 v4부터 써요.`, 404);
   // The remote plugin opens what a person asks for on a phone or another PC: it has the PC's own limits (per project, in all), not a plugin's.
   const max = workspaceContract.limits.terminals;
   if (action === 'terminal/open' && plugin !== 'mooner-remote' && pluginTerminals(plugin) >= max) throw fault('TERMINAL_LIMIT', `플러그인은 터미널을 최대 ${max}개까지 열 수 있습니다.`);
