@@ -14,7 +14,7 @@ const until = async (predicate, ms = 8000) => { for (let i = 0; i < ms / 20; i++
 const script = fileURLToPath(new URL('./fixtures/fake-claude-idle.mjs', import.meta.url));
 const compacts = events => events.filter(event => event.kind === 'user' && event.text === '/compact');
 
-async function open(t, { env = {}, global = { enabled: true, minK: 200 }, settings } = {}) {
+async function open(t, { env = {}, global = {}, settings } = {}) {
   const directory = await mkdtemp(path.join(os.tmpdir(), 'ade-idle-compact-')), config = path.join(directory, 'claude-config');
   if (settings) { await mkdir(config, { recursive: true }); await writeFile(path.join(config, 'settings.json'), JSON.stringify(settings)); }
   const events = [], setting = { ...global }, options = { directory, id: 'idle', cwd: directory, executable: process.execPath, executableArgs: [script], env: { CLAUDE_CONFIG_DIR: config, ...env },
@@ -65,7 +65,7 @@ test('the per-chat choice overrides the global setting, is kept, and follows a c
   const chat = await open(t, { global: { enabled: false, minK: 200 } }), { events, setting } = chat;
   assert.deepEqual(chat.session.state().idleCompact, { chat: null, on: false, minK: 200 });
   await chat.session.send('hello'); await until(() => chat.session.state().cache && chat.session.state().status === 'idle');
-  assert.equal(armed(chat), undefined, 'off by default');
+  assert.equal(armed(chat), undefined, 'off in the global settings');
   assert.deepEqual(await chat.session.setIdleCompact(true), { chat: true, on: true, minK: 200 });
   assert.ok(armed(chat), 'turning it on arms the window at hand');
   assert.deepEqual(await chat.session.setIdleCompact(null), { chat: null, on: false, minK: 200 });
@@ -82,7 +82,7 @@ test('the per-chat choice overrides the global setting, is kept, and follows a c
 
 // Each case: the setup that makes the compact wrong at the moment it is due, and the wait long enough to see it did not run.
 const skips = {
-  'off (the default)': { global: { enabled: false } },
+  'off in the global settings': { global: { enabled: false } },
   'a 5-minute cache': { env: { FAKE_TTL: '300' } },
   'a context below the threshold': { env: { FAKE_TOKENS: '150000' } },
   'a cache that already expired': { env: { FAKE_AGE_SEC: '3700' } },

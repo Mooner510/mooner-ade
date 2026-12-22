@@ -12,7 +12,7 @@ export const FEATURED_SLASH: { name: string; description: string; agents?: strin
   { name: 'usage', description: '컨텍스트·비용·사용 한도를 카드로 보기' },
   { name: 'stats', description: '이 세션의 토큰·비용·도구 통계', agents: ['claude'] },
   { name: 'limit', description: '이 채팅의 비용·사용량 제한 정하기' },
-  { name: 'idlecompact', description: '캐시가 식기 전에 자동 압축 (기본 꺼짐)', agents: ['claude'] },
+  { name: 'idlecompact', description: '캐시가 식기 전에 자동 압축 (기본 켜짐)', agents: ['claude'] },
   { name: 'retry', description: '마지막 요청을 같은 세션으로 다시 보내기' },
 ];
 export const RECENT_SLASH_SHOWN = 5;

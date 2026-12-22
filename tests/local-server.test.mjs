@@ -255,9 +255,17 @@ test('a new chat starts with the mode last picked in the project, and with the m
   assert.equal((await call('chat/open', { id: 'd', agent: 'codex', defaults })).state.permissionMode, 'plan', 'per agent');
 });
 
-test('a new chat also starts in the bypass mode, sandbox and network last set in the project, but a default sent by the caller never starts bypass', async t => {
+test('a new chat also starts in the bypass mode, sandbox and network last set in the project, and Bypass defaults require a saved setting', async t => {
   const { call } = await boot(t);
-  assert.notEqual((await call('chat/open', { id: 'x', agent: 'claude', defaults: { permissionMode: 'bypassPermissions' } })).state.permissionMode, 'bypassPermissions', 'a sent default is never bypass');
+  const bypass = { permissionMode: 'bypassPermissions' };
+  assert.notEqual((await call('chat/open', { id: 'x', agent: 'claude', defaults: bypass })).state.permissionMode, 'bypassPermissions', 'a request alone cannot select Bypass');
+  const appState = await call('app/state');
+  await call('app/state', { state: { ...appState, settings: { ...appState.settings, chatDefaultPermission: 'bypassPermissions' } } });
+  for (const agent of ['claude', 'codex']) {
+    assert.equal((await call('chat/open', { id: `saved-${agent}`, agent, defaults: bypass })).state.permissionMode, 'bypassPermissions');
+  }
+  assert.notEqual((await call('chat/open', { id: 'x', agent: 'claude', defaults: bypass })).state.permissionMode, 'bypassPermissions', 'an open chat keeps its mode');
+  await call('app/state', { state: appState });
   await call('chat/set', { id: 'x', permissionMode: 'bypassPermissions' });
   assert.equal((await call('chat/open', { id: 'y', agent: 'claude', defaults: { permissionMode: 'auto' } })).state.permissionMode, 'bypassPermissions', 'the last pick was bypass');
   assert.equal((await call('chat/open', { id: 'y2', agent: 'codex', defaults: { permissionMode: 'auto' } })).state.permissionMode, 'auto', 'per agent');
