@@ -57,6 +57,7 @@ export function activeTaskEvents(list, before, liveTasks) {
   for (let at = list.length - 1; at >= 0 && (calls.size || starts.size); at--) {
     const event = list[at];
     if (event.kind === 'divider') break;
+    if (event.kind === 'task' && event.phase === 'background' && starts.has(event.toolUseId) && event.seq < before) context.push(event);
     if (event.kind === 'task' && event.phase === 'start' && starts.delete(event.toolUseId) && event.seq < before) context.push(event);
     if (event.kind !== 'message' || !Array.isArray(event.blocks)) continue;
     const blocks = event.blocks.filter(block => block?.type === 'tool_use' && calls.delete(block.id));

@@ -12,7 +12,7 @@ import type { Artifact, FileSource, IssueFile, Preview, Run } from './store';
 
 const KIND_ICON_NAME: Record<Artifact['kind'], IconName> = { image: 'image', markdown: 'file', html: 'code', zip: 'archive', text: 'file', other: 'file', dir: 'folder' };
 const size = (bytes: number) => bytes < 1024 ? `${bytes}B` : bytes < 1024 * 1024 ? `${Math.round(bytes / 1024)}KB` : `${(bytes / 1024 / 1024).toFixed(1)}MB`;
-const sourceKey = (source: FileSource) => 'db' in source ? `${source.db}/${source.issue}` : `${source.id}/${source.runId}`;
+const sourceKey = (source: FileSource) => 'chat' in source ? `${source.chat}/${source.messages.join()}` : 'db' in source ? `${source.db}/${source.issue}` : `${source.id}/${source.runId}`;
 // Shows a kept file (or a file in a kept folder) in the Finder, or opens it with its program (server sched/artifact/reveal).
 export const revealFile = (source: FileSource, index: number, how: 'files' | 'open', entry?: string) => void api('sched/artifact/reveal', { ...source, index, how, ...(entry !== undefined && { entry }) }).catch(schedReport);
 

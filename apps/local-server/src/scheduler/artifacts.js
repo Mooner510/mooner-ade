@@ -33,6 +33,18 @@ export function artifactMarks(text) {
   }
   return found;
 }
+// The files a chat's answers name (the ADE_ARTIFACT lines outside code blocks), for the window to list under them. `found`: the lines that named one.
+export async function chatArtifacts(messages, { home, cwd }) {
+  const text = messages.flatMap(message => message.blocks ?? []).filter(block => block?.type === 'text').map(block => String(block.text ?? '')).join('\n');
+  const artifacts = [], found = [];
+  for (const mark of artifactMarks(text.replace(/^[ \t]*(`{3,}|~{3,})[^\n]*\n[\s\S]*?(?:^[ \t]*\1[ \t]*$|(?![\s\S]))/gm, '')).slice(0, ARTIFACT_LIMITS.count)) {
+    const [file] = await collectArtifacts([mark], { home, cwd });
+    if (!file) continue;
+    found.push(mark);
+    if (!artifacts.some(item => item.path === file.path)) artifacts.push(file);
+  }
+  return { artifacts, found };
+}
 const inside = (root, target) => target === root || target.startsWith(root.endsWith(path.sep) ? root : root + path.sep);
 // A path below `root` that no folder or file starting with a dot is on the way to (.ssh, .env, .claude).
 const plain = (root, target) => path.relative(root, target).split(path.sep).every(part => !part.startsWith('.'));
