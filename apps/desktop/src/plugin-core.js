@@ -331,6 +331,7 @@ export function grantsFor(manifest) {
     manifest.ui?.page && `스케줄러에 화면(${manifest.ui.page.name})을 더합니다. 이 화면은 격리된 창에서 돌며 네트워크와 파일에 닿지 못하고, 아래에 선언한 스케줄러 데이터만 다룹니다.`,
     // API v7: panels in the workspace, in the same closed frame.
     manifest.ui?.panels && `작업 화면에 탭이나 분할 칸으로 여는 패널(${manifest.ui.panels.map(panel => panel.name).join(', ')})을 더합니다. 패널은 격리된 창에서 돌며 네트워크와 파일에 닿지 못합니다.`,
+    manifest.read && `패널이 ${[manifest.read.includes('projects') && '프로젝트 이름과 경로', manifest.read.includes('chats') && '열린 채팅의 제목과 상태'].filter(Boolean).join(', ')}를 읽습니다. 대화 내용은 읽지 않습니다.`,
     manifest.scheduler?.dbs.length && `스케줄러 DB(${manifest.scheduler.dbs.join(', ')})의 레코드를 읽고 쓰고, 그 초안과 질문을 사용자 대신 다룹니다. 초안을 보낼 때는 MoonerADE가 먼저 확인 창을 띄웁니다.`,
     manifest.scheduler?.workflows.length && `스케줄러 워크플로(${manifest.scheduler.workflows.join(', ')})를 실행하고 기록을 읽습니다.`,
     manifest.terminal && `새로 여는 MoonerADE 터미널에 명령${manifest.terminal.bin ? `(${manifest.terminal.bin} 폴더)` : ''}과 환경 변수${manifest.terminal.envPrefix ? `(${manifest.terminal.envPrefix}*)` : ''}를 추가합니다.`,
@@ -847,7 +848,7 @@ export function createPluginManager({ dir, builtinDir = null, dataRoot, stagingR
         return panels.map(panel => ({ id: item.manifest.id, panel: panel.id, dir: item.dir, hash: item.hash, entry: panel.entry, name: panel.name, skip: entries.filter(entry => entry !== panel.entry) }));
       }),
       grants: Object.fromEntries(list.filter(item => !item.builtin && item.manifest?.apiVersion >= 6 && eligible(item))
-        .map(item => [item.manifest.id, { dbs: item.manifest.scheduler?.dbs ?? [], workflows: item.manifest.scheduler?.workflows ?? [], workspace: item.manifest.workspace === true, apiVersion: item.manifest.apiVersion }])) });
+        .map(item => [item.manifest.id, { dbs: item.manifest.scheduler?.dbs ?? [], workflows: item.manifest.scheduler?.workflows ?? [], workspace: item.manifest.workspace === true, apiVersion: item.manifest.apiVersion, ...(item.manifest.read && { read: item.manifest.read }) }])) });
   }
   // Runs the plugin's MCP server once, as the agents would get it, to list its tools. Again only when what would run changes.
   function discoverTools(host, force = false) {

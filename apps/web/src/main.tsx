@@ -982,10 +982,14 @@ function Shell() {
     const onOpen = (event: Event) => {
       const { kind, id } = (event as CustomEvent<{ kind: string; id: string }>).detail;
       if (kind === 'db' || kind === 'workflow') { selectSched(`${kind === 'db' ? 'db' : 'wf'}:${id}`); setMode('scheduler'); }
+      else if (kind === 'chat') {
+        for (const { root } of entriesRef.current) if (handles.current.get(root)?.openPane(id)) { setActiveRoot(root); setMode('ade'); return; }
+        toast('info', '이 채팅은 열린 탭이 없습니다');
+      } else if (kind === 'project') void api<Recent[]>('recent').then(list => { const root = list.find(item => item.id === id)?.root; if (root) return addProject(root); toast('info', '프로젝트를 찾지 못했습니다'); }).catch(report);
     };
     window.addEventListener('ade:plugin-open', onOpen);
     return () => window.removeEventListener('ade:plugin-open', onOpen);
-  }, [setMode]);
+  }, [setMode, addProject]);
   useEffect(() => onPluginNotice(notice => {
     for (const root of paneOwner(notice)) handles.current.get(root)?.flagPane(notice.chat);
   }), [paneOwner]);

@@ -53,6 +53,7 @@ import { STAGE_FRAME_CSP, STAGE_FRAME_HTML } from './orch-stage-frame.js';
 import { PAGE_FRAME_CSP, PAGE_FRAME_HTML } from './plugin-page-frame.js';
 import { createPluginUi } from './plugin-ui.js';
 import { createPanelState } from './plugin-panel-state.js';
+import { createReadWatch, NotedMap, readChats, readProjects, READS } from './plugin-read.js';
 import { createRemoteMedia } from './remote-media.js';
 import { createRemoteUi, listFolders, gzipReply, cachedReply, CACHED_ACTIONS } from './remote-ui.js';
 import { createLazyOutput, filledMessage, head, MAX_REPLY } from './lazy-output.js';
@@ -190,7 +191,7 @@ const recordClientError = createClientErrorLog({ file: path.join(dataRoot, 'clie
 // Chat agents (not terminals) commit through a git hooks dir that strips agent signatures from commit messages.
 const signatureEnv = await signatureGuard(dataRoot);
 const installationUUID = await deviceUUID(dataRoot);
-const projects = new Map();
+const projects = new NotedMap(() => { readWatch.touch('projects'); readWatch.touch('chats'); });
 // The feedback inbox (feedback-store.js). Every screen is told when an item changes and fetches the list again.
 const feedback = createFeedbackStore({ root: path.join(dataRoot, 'feedback'), onChange: id => { for (const socket of clients) send(socket, { type: 'feedback/changed', ...(id && { id }) }); } });
 const pluginUi = createPluginUi();
@@ -204,6 +205,13 @@ const pluginScreen = (id, panel) => panel === undefined ? pluginPages.list().som
 // What each approved plugin of API v6 declared it uses of the scheduler (`scheduler: { dbs, workflows }`) and whether it may use the workspace
 // beyond it (`workspace`): every scheduler request of its process or its page is checked against this (scheduler/routes.js checkGrant).
 let pluginGrants = new Map();
+// The lists panels read (API v7 `read`), and the news that one changed, for the windows' panels of the plugins that declared it.
+const readList = async kind => kind === 'projects' ? readProjects(projects, await readJson(path.join(dataRoot, 'recent.json'), [])) : readChats(projects);
+const readWatch = createReadWatch({
+  wanted: kind => [...pluginGrants.values()].some(grant => grant.read.includes(kind)),
+  read: readList,
+  tell: kind => { for (const [id, grant] of pluginGrants) if (grant.read.includes(kind)) for (const socket of clients) if (!socket.workspaceContract) send(socket, { type: 'plugin/page', plugin: id, op: 'changed', value: { read: kind } }); }
+});
 const remoteUi = createRemoteUi({ webRoot, frame: { csp: UI_FRAME_CSP, html: UI_FRAME_HTML }, stageFrame: { csp: STAGE_FRAME_CSP, html: STAGE_FRAME_HTML }, feedbackFile: (id, name) => feedback.filePath(id, name) });
 const feedbackIncoming = feedback.incomingDir;
 await fs.mkdir(feedbackIncoming, { recursive: true, mode: 0o700 });
@@ -540,7 +548,7 @@ async function openProject(requested, { internal = false, headless = false } = {
         worktreePath: path.join(directory, 'worktrees', repo.id),
         branch: `ade/repo-${repo.id}`
       }));
-      const project = { id, root, directory, lockFile, runtime, state, ...(internal && { internal: true }), ...(headless && !internal && { headless: true }), multiRepo: discovered.multiRepo, repositories, terminals: new Map(), openingTerminals: 0, chats: new Map(), openingChats: 0, chatOpen: serial(), mutation: serial(), persist: serial(), fsVersion: 0, gitStats: new Map(), gitStatus: new Map() };
+      const project = { id, root, directory, lockFile, runtime, state, ...(internal && { internal: true }), ...(headless && !internal && { headless: true }), multiRepo: discovered.multiRepo, repositories, terminals: new Map(), openingTerminals: 0, chats: new NotedMap(() => readWatch.touch('chats')), openingChats: 0, chatOpen: serial(), mutation: serial(), persist: serial(), fsVersion: 0, gitStats: new Map(), gitStatus: new Map() };
       project.save = () => project.persist(() => writeJson(path.join(directory, 'state.json'), state));
       for (const repo of repositories) if (repo.worktreeEnabled) await repoWorktree(project, repo);
       await project.save();
@@ -561,6 +569,7 @@ async function surfaceProject(project) {
     const recent = await readJson(path.join(dataRoot, 'recent.json'), []);
     const previous = recent.find(item => item.id === project.id);
     await writeJson(path.join(dataRoot, 'recent.json'), trimRecent([{ id: project.id, root: project.root, openedAt: Date.now(), ...(previous?.pinned ? { pinned: true } : {}) }, ...recent.filter(item => item.id !== project.id)]));
+    readWatch.touch('projects');
   });
   project.watcher = watchProject(project);
   await syncGitWatch(project);
@@ -690,7 +699,7 @@ async function openChat(project, id, { cwd, agent, defaults }) {
       const chat = project.chats.get(id), dir = chat?.usageDir?.();
       return verifyUsage?.(provider) ?? usage.status(provider, { ...options, project, account: chat?.accountId?.() ?? undefined, ...(dir && { dir }) });
     }, acpModels: agent === 'grok' ? dir => grokModels.bind(grokModels.key(dir, agentKeys.signature(agent))) : null,
-    onEvent: event => { if (event.kind === 'tool_result' || event.kind === 'result') wakatime.markAiActivity(); chatEventOut(project, id, event); orchRunners.onChatEvent(project.id, id, event); schedExecutor.onChatEvent(project.id, id, event); orchInbox.onChatEvent(project.id, id, event); orchAutopost.onChatEvent(project.id, id, event); orchArtifacts.onChatEvent(project.id, id, event); if (!project.internal) orchClaims.onChatEvent(project.id, id, event); }, onState: (state, patch) => { broadcast(project, { type: 'chat/state', id, state }, patch && { type: 'chat/state', id, state: patch, patch: true }); taskQueue?.poke(); if ((state.role === 'runner' || state.role === 'orchestrator') && state.orch) orchGroup.touch(state.orch); if (state.role === 'orchestrator' && state.orch) void orchAutoName.touch(state.orch, { chatTitle: project.chats.get(id)?.ownTitle?.() ?? state.chatTitle }); },
+    onEvent: event => { if (event.kind === 'tool_result' || event.kind === 'result') wakatime.markAiActivity(); chatEventOut(project, id, event); orchRunners.onChatEvent(project.id, id, event); schedExecutor.onChatEvent(project.id, id, event); orchInbox.onChatEvent(project.id, id, event); orchAutopost.onChatEvent(project.id, id, event); orchArtifacts.onChatEvent(project.id, id, event); if (!project.internal) orchClaims.onChatEvent(project.id, id, event); }, onState: (state, patch) => { broadcast(project, { type: 'chat/state', id, state }, patch && { type: 'chat/state', id, state: patch, patch: true }); readWatch.touch('chats'); taskQueue?.poke(); if ((state.role === 'runner' || state.role === 'orchestrator') && state.orch) orchGroup.touch(state.orch); if (state.role === 'orchestrator' && state.orch) void orchAutoName.touch(state.orch, { chatTitle: project.chats.get(id)?.ownTitle?.() ?? state.chatTitle }); },
     // A runner takes no message while a spending rule of its orchestrator covers it (orchestration/limits.js).
     guard: () => { const chat = project.chats.get(id); return chat?.role?.() === 'runner' ? orchLimits.guard(chat.orch(), id) : undefined; },
     prepare: chatLaunchFiles(dataRoot, { syncedOff: () => !claudeSyncedPlugins, preload: context => schedExecutor.preload(context.projectId, context.chatId) }), recover: () => checkAgents({ force: true }), defaults, chatText, onPlanHandoff: input => handOffPlan(project, id, input),
@@ -1419,7 +1428,7 @@ function configurePlugins(config) {
   const pagesChanged = pluginPages.configure(config?.pages), panelsChanged = pluginPanels.configure(config?.panels);
   const names = value => Array.isArray(value) ? value.filter(item => typeof item === 'string' && item.length <= 60).slice(0, 32) : [];
   const grants = new Map(Object.entries(config?.grants && typeof config.grants === 'object' ? config.grants : {}).filter(([id, grant]) => PLUGIN_ID.test(id) && grant && typeof grant === 'object')
-    .map(([id, grant]) => [id, { dbs: names(grant.dbs), workflows: names(grant.workflows), workspace: grant.workspace === true, apiVersion: Number.isSafeInteger(grant.apiVersion) ? grant.apiVersion : 6 }]));
+    .map(([id, grant]) => [id, { dbs: names(grant.dbs), workflows: names(grant.workflows), workspace: grant.workspace === true, apiVersion: Number.isSafeInteger(grant.apiVersion) ? grant.apiVersion : 6, read: READS.filter(kind => Array.isArray(grant.read) && grant.read.includes(kind)) }]));
   const grantsChanged = JSON.stringify([...grants]) !== JSON.stringify([...pluginGrants]);
   pluginGrants = grants;
   if (pagesChanged || grantsChanged) for (const socket of clients) if (!socket.workspaceContract) send(socket, { type: 'plugins/pages-changed' });
@@ -2056,7 +2065,7 @@ async function route(action, input, project, plugin = null) {
     return registryWrite(async () => {
       const file = path.join(dataRoot, 'recent.json'), recent = await readJson(file, []);
       const next = recent.filter(item => item.root !== root);
-      await writeJson(file, next);
+      await writeJson(file, next); readWatch.touch('projects');
       return next;
     });
   }
@@ -2064,7 +2073,7 @@ async function route(action, input, project, plugin = null) {
     return registryWrite(async () => {
       const file = path.join(dataRoot, 'recent.json'), recent = await readJson(file, []);
       const next = trimRecent(recent.map(item => item.root === input.root ? (input.pinned ? { ...item, pinned: true } : { id: item.id, root: item.root, ...(item.openedAt && { openedAt: item.openedAt }) }) : item));
-      await writeJson(file, next);
+      await writeJson(file, next); readWatch.touch('projects');
       return next;
     });
   }
@@ -2145,6 +2154,13 @@ async function route(action, input, project, plugin = null) {
   // The panels (API v7): the list for the launchers and open tabs, one panel's files, and what it keeps for a project. Its requests and messages are the page's above.
   if (action === 'plugins/panels') return { panels: pluginPanels.list() };
   if (action === 'plugins/panel-files') return pluginPanels.files({ id: input.id, panel: String(input.panel ?? '') });
+  if (action === 'plugins/panel-read') {
+    const id = String(input.id ?? ''), kind = String(input.kind ?? '');
+    if (!pluginScreen(id, String(input.panel ?? ''))) throw fault('PLUGIN_UI_UNAVAILABLE', '이 화면을 쓸 수 있는 플러그인이 없습니다.', 404);
+    if (!READS.includes(kind)) throw fault('NOT_FOUND', '플러그인 패널에서 읽을 수 없는 목록입니다.', 404);
+    if (!pluginGrants.get(id)?.read.includes(kind)) throw fault('FORBIDDEN', `플러그인이 plugin.json의 read에 ${kind}를 선언하지 않았습니다.`, 403);
+    return { list: await readList(kind) };
+  }
   if (action === 'plugins/panel-state') {
     const id = String(input.id ?? ''), panel = String(input.panel ?? '');
     if (!project || !pluginScreen(id, panel)) throw fault('PLUGIN_UI_UNAVAILABLE', '이 화면을 쓸 수 있는 플러그인이 없습니다.', 404);

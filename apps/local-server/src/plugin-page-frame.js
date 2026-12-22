@@ -6,10 +6,12 @@
 //   ade.sched(action, input)  a scheduler request, answered with the plugin's grants (local-server `plugins/page-api`, scheduler/routes.js checkGrant)
 //   ade.run(workflow, input?, { wait? })  sugar for sched/run
 //   ade.send(data)            a message to the plugin's own process (it hears { type: 'page', op: 'message', data })
-//   ade.open(kind, id)        shows a DB ('db', id) or a workflow ('workflow', id) in the scheduler, or opens a link ('link', an http(s), mailto: or msteams: address)
+//   ade.open(kind, id)        shows a DB ('db', id) or a workflow ('workflow', id) in the scheduler, or opens a link ('link', an http(s), mailto: or msteams: address);
+//                             a panel also a chat ('chat', id) or a project ('project', id)
 //   ade.copy(text)            puts text on the clipboard (the frame's own clipboard is closed to it)
 //   ade.on('message' | 'changed' | 'theme' | 'visible', fn)   what the plugin's process sent, a change of its declared data, the theme, whether it is shown
 //   ade.asset(path)           a file of the page's folder
+//   ade.read(kind)            a panel's list of 'projects' or 'chats', if its plugin declared it (`plugins/panel-read`)
 //   ade.panel, ade.projectId  a panel's id and the project whose workspace shows it (null on a page)
 //   ade.state, ade.setState(value)   a panel's own JSON, given back when its frame loads again (its pane moved, the app restarted)
 // The base look is the chat's interactive UI's (ui-frame.js UI_BASE_CSS), so a page reads as part of ADE without a stylesheet of its own.
@@ -31,12 +33,14 @@ function runtime(bridgeVersion) {
     calls.set(id, { resolve, reject });
     post({ type: 'call', id, action: String(action), input: input ?? {} });
   });
+  const read = kind => new Promise((resolve, reject) => { const id = ++sequence; calls.set(id, { resolve, reject }); post({ type: 'read', id, kind: String(kind) }); });
   window.ade = Object.freeze({
     bridge: bridgeVersion,
     get panel() { return panel; },
     get projectId() { return projectId; },
     get state() { return state; },
     setState(value) { state = value === undefined ? null : JSON.parse(JSON.stringify(value)); post({ type: 'state', value: state }); },
+    read,
     sched,
     run: (workflow, input, options = {}) => sched('sched/run', { id: String(workflow), ...(input !== undefined && { input }), ...(options.wait !== undefined && { wait: options.wait }), ...(options.issue && { issue: options.issue }), ...(options.note && { note: String(options.note) }) }),
     send(data) { post({ type: 'post', data }); },
