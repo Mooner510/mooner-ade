@@ -18,7 +18,7 @@ import { recentJobNotices } from './job-notice.js';
 import { alwaysSuggestions, ARTIFACT_FLAG_SETTINGS, sessionRuleStrings, toolAllowable, toolSuggestions, ASK_SKIPPED, askUserInput, approvalLine, buildClaudeArgs, claudePeerMessage, cliPermissionMode, controlLine, EFFORTS, normalizeClaude, isPickedModel, PERMISSION_MODES, worktreeMove, planRevision, refusalWith, transcriptEvents, uiPermissionMode, userLine, validMessageUuid, wantsArtifact } from './chat-claude.js';
 import { claudeMcp, isTrusted } from './mcp-trust.js';
 import { chatAgents, chatCapabilities, createChatProtocol, isAcpAgent, isRetiredAgent } from './chat-rpc.js';
-import { isOwnMemoryFile, isOwnPlanFile, plansFolders, projectsFolders } from './cli-own-files.js';
+import { accountFolders, isOwnMemoryFile, isOwnPlanFile, plansFolders, projectsFolders } from './cli-own-files.js';
 import { cleanPlanHandoff, handoffMode, handoffPrompt, isPlanRequest, planDigest, planFlowAgent, PLAN_HANDED_OFF, validPlanHandoff } from './chat-plan.js';
 import { acpSurface } from './acp-model-cache.js';
 import { cleanChatTitle, resolveChatTitle, segmentUserEvents } from './chat-title.js';
@@ -949,7 +949,8 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
         // The CLI's own files (cli-own-files.js): Plan mode's plan file, and its memory in any mode. The CLI allows them itself, so asking the user is only noise.
         if (agent === 'claude' && !protocol && event.phase === 'request') {
           // The CLI runs in the account's own folder (accountHome) when the chat has a subscription account, and that folder may differ from meta.configDir.
-          const dirs = [...new Set([accountHome, configDirOf()].filter(Boolean))], base = meta.worktreePath ?? cwd;
+          // A chat that took over a running CLI after a restart never ran readyAccount(), so `accountHome` is empty there: the account's folder is asked of the accounts then.
+          const dirs = [...new Set([...accountFolders(accountHome ?? accounts?.homeOf?.(meta.account) ?? null), configDirOf()].filter(Boolean))], base = meta.worktreePath ?? cwd;
           if ((state.permissionMode === 'plan' && isOwnPlanFile(event, base, dirs.flatMap(plansFolders))) || isOwnMemoryFile(event, base, dirs.flatMap(projectsFolders))) {
             void write(approvalLine(event.requestId, { allow: true, input: event.input })).catch(() => {});
             return;
@@ -2621,13 +2622,30 @@ export async function claudeOrgOf(configDir, home = os.homedir()) {
   }
   return kept.org;
 }
-// The catalog files that belong to `scope` ({ configDir, org }): the account's own cache folder first, then the default one. With a known organization only its files count
-// (none at all is an honest "no list yet", never another account's); an unknown organization, or a CLI that no longer names its files by organization, keeps every file.
-async function scopedCatalogFiles(home, { configDir, org } = {}) {
+// The catalog files that belong to `scope`: the account's own cache folder first, then the default one. A file is one account's, never another's:
+//   { none: true }               an API key: the CLI keeps no catalog for it (the Models API answers), so no file applies;
+//   { tokenOnly: true, org }     a subscription token (`tok-*-cc.json`, written for sessions without a login), the one of `org` when it is known;
+//   { configDir, org }           a sign-in: the files of its organization, never a token's. An unknown organization gets only files that name none (a CLI that
+//                                does not name them by organization), because a file of some organization would be another account's list.
+// Nothing matching is an honest "no list yet", never another account's.
+const TOKEN_FILE = /^tok-/i;
+async function scopedCatalogFiles(home, { configDir, org, tokenOnly, none } = {}) {
+  if (none) return [];
   const dirs = [...new Set([configDir && path.join(configDir, 'cache', 'model-catalog'), path.join(home, '.claude', 'cache', 'model-catalog')].filter(Boolean))];
   const files = (await Promise.all(dirs.map(dir => readCatalogFiles(dir)))).flat();
-  if (!org || !files.some(file => ORG_PREFIX.test(catalogNames.get(file) ?? ''))) return files;
-  return files.filter(file => String(file.organizationUuid ?? '').toLowerCase() === org || (catalogNames.get(file) ?? '').toLowerCase().startsWith(`${org}-`));
+  const name = file => catalogNames.get(file) ?? '', isToken = file => TOKEN_FILE.test(name(file));
+  const ownerOf = file => String(file.organizationUuid ?? '').toLowerCase() || (ORG_PREFIX.test(name(file)) ? name(file).slice(0, 36).toLowerCase() : '');
+  if (tokenOnly) return files.filter(file => isToken(file) && (!org || ownerOf(file) === org));
+  const logins = files.filter(file => !isToken(file));
+  if (!org) return logins.filter(file => !ownerOf(file));
+  return logins.some(file => ownerOf(file)) ? logins.filter(file => ownerOf(file) === org) : logins;
+}
+// The catalog scope of one launch environment (`merged`: the process environment under the account's own): an API key and a subscription token have no sign-in
+// folder of their own, so the default folder's sign-in (another account, maybe another organization) must not answer for them. `tokenOrg`: the token's organization, when known.
+export async function claudeCatalogScope(merged, home = os.homedir(), tokenOrg = null) {
+  if (merged.ANTHROPIC_API_KEY) return { none: true };
+  if (merged.CLAUDE_CODE_OAUTH_TOKEN) return { tokenOnly: true, org: tokenOrg ? String(tokenOrg).toLowerCase() : null };
+  return readClaudeOrgScope(merged.CLAUDE_CONFIG_DIR, home);
 }
 export async function readAliasTargets(home = os.homedir(), scope) {
   let best = null;
@@ -2652,9 +2670,9 @@ const claudeListPrices = (env, settingsEnv) => {
 // { '': default model, opus, sonnet, haiku }, one way for everything and no helper child for the aliases: an ANTHROPIC_DEFAULT_*_MODEL override wins,
 // then the catalog entry for the provider in use. The default is the `model` setting (alias or id); only when none is set does `init()` (one CLI start,
 // the same answer the command menu uses) name the account's default. An alias nothing resolves is left out; the picker then shows its plain name.
-export async function resolveModels({ env = {}, cwd = os.tmpdir(), home = os.homedir(), init } = {}) {
+export async function resolveModels({ env = {}, cwd = os.tmpdir(), home = os.homedir(), init, tokenOrg = null } = {}) {
   const merged = { ...process.env, ...(typeof env === 'function' ? env() : env) };
-  const [targets, layers] = await Promise.all([readClaudeOrgScope(merged.CLAUDE_CONFIG_DIR, home).then(scope => readAliasTargets(home, scope)), readClaudeSettingsLayers(merged.CLAUDE_CONFIG_DIR || path.join(home, '.claude'), cwd)]);
+  const [targets, layers] = await Promise.all([claudeCatalogScope(merged, home, tokenOrg).then(scope => readAliasTargets(home, scope)), readClaudeSettingsLayers(merged.CLAUDE_CONFIG_DIR || path.join(home, '.claude'), cwd)]);
   const get = key => merged[key] ?? layers.env[key];
   const provider = claudeProvider(get);
   const target = alias => (provider && targets[alias]?.perProvider[provider]) || targets[alias]?.default;
@@ -2712,11 +2730,13 @@ export async function catalogClock(home = os.homedir(), scope) {
 // terminal happens to start the CLI. This starts the same helper child as probeInit (`-p /cost`: no model call) when the newest catalog is stale, waits until the file
 // is rewritten (or the child ends, or `waitMs` is up) and stops it. Nothing is done when the file is still fresh, or when there is none (no CLI has run yet, so nothing
 // to refresh). Resolves { status: 'fresh' | 'missing' | 'refreshed' | 'unchanged' | 'failed' }; never throws.
-export async function refreshModelCatalog({ home = os.homedir(), env = {}, cwd = os.tmpdir(), executable = 'claude', spawnProcess = spawnAgent, now = Date.now, waitMs = 30_000, pollMs = 500 } = {}) {
+export async function refreshModelCatalog({ home = os.homedir(), env = {}, cwd = os.tmpdir(), executable = 'claude', spawnProcess = spawnAgent, now = Date.now, waitMs = 30_000, pollMs = 500, tokenOrg = null } = {}) {
   try {
-    const scope = await readClaudeOrgScope((typeof env === 'function' ? env() : env)?.CLAUDE_CONFIG_DIR, home);
-    // An account with a known organization but no file of its own yet (its first start, or a login that never ran here) is exactly the one that needs the CLI to write it.
-    const before = await catalogClock(home, scope) ?? (scope.org ? { fetchedAt: 0, staleAt: 0 } : null);
+    const scope = await claudeCatalogScope({ ...process.env, ...(typeof env === 'function' ? env() : env) }, home, tokenOrg);
+    if (scope.none) return { status: 'missing' }; // an API key: the Models API is the list, the CLI writes no catalog for it
+    // An account with a known organization but no file of its own yet (its first start, or a login that never ran here) is exactly the one that needs the CLI to write it;
+    // so is a token's, which has no sign-in folder to name its organization.
+    const before = await catalogClock(home, scope) ?? (scope.org || scope.tokenOnly ? { fetchedAt: 0, staleAt: 0 } : null);
     if (!before) return { status: 'missing' };
     if (before.staleAt > now()) return { status: 'fresh' };
     let proc, ended = false;

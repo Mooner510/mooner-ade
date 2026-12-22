@@ -4,7 +4,7 @@ import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { EventEmitter } from 'node:events';
-import { readAliasTargets, readClaudeOrgScope, readModelCatalog, refreshModelCatalog } from '../apps/local-server/src/chat.js';
+import { claudeCatalogScope, readAliasTargets, readClaudeOrgScope, readModelCatalog, refreshModelCatalog } from '../apps/local-server/src/chat.js';
 
 test('the model catalog is read from the newest file and read again when a file changes', async t => {
   const home = await mkdtemp(path.join(tmpdir(), 'ade-catalog-')), dir = path.join(home, '.claude', 'cache', 'model-catalog');
@@ -54,8 +54,45 @@ test('each account reads the catalog of its own organization, never the newest f
   const ids = async configDir => (await readModelCatalog(home, await readClaudeOrgScope(configDir, home))).map(item => item.id);
   assert.deepEqual(await ids(undefined), ['claude-opus-5-5'], 'the default folder has no Mythos');
   assert.deepEqual(await ids(other), ['claude-opus-5-5', 'claude-mythos-5-2'], 'the account of the other organization does');
-  assert.deepEqual((await readModelCatalog(home)).map(item => item.id), ['claude-opus-5-5'], 'no organization known: the newest file, as before');
+  assert.deepEqual((await readModelCatalog(home)).map(item => item.id), [], 'no organization known: no list, never the newest file of some account');
   await writeFile(path.join(other, '.claude.json'), JSON.stringify({ oauthAccount: { organizationUuid: '11111111-2222-3333-4444-555555555555' } }));
   assert.deepEqual(await ids(other), [], 'an organization with no file yet gets no list, not another one');
   assert.deepEqual(await readClaudeOrgScope(path.join(home, 'missing'), home), { configDir: path.join(home, 'missing'), org: null });
+});
+
+// An API key and a subscription token have no sign-in folder of their own: the default folder's sign-in is another account, and must never answer for them.
+test('a token or an API key never gets the list of the sign-in it does not belong to', async t => {
+  const home = await mkdtemp(path.join(tmpdir(), 'ade-catalog-')), dir = path.join(home, '.claude', 'cache', 'model-catalog');
+  t.after(() => rm(home, { recursive: true, force: true }));
+  await mkdir(dir, { recursive: true });
+  const login = '73694f8a-394b-4992-b060-8d60e8452716', tokenOrg = '07b8492a-1ba9-4652-94b9-f5317af9e02e', otherTokenOrg = '11111111-2222-3333-4444-555555555555';
+  const write = (name, org, at, ids) => writeFile(path.join(dir, name), JSON.stringify({ fetchedAt: at, staleAt: 9e15, ...(org && { organizationUuid: org }), catalog: { config: { models: ids.map(id => ({ id, name: id, section: 'main' })) } } }));
+  await write(`${login}-aaaaaaaaaaaa-cc.json`, null, 3, ['claude-opus-5-5', 'claude-mythos-5-2']); // the default sign-in: Mythos, and the newest
+  await write('tok-aaaaaaaaaaaa-cc.json', tokenOrg, 2, ['claude-opus-5-5']);
+  await write('tok-bbbbbbbbbbbb-cc.json', otherTokenOrg, 1, ['claude-sonnet-5-5']);
+  await writeFile(path.join(home, '.claude.json'), JSON.stringify({ oauthAccount: { organizationUuid: login } }));
+  const ids = async merged => (await readModelCatalog(home, await claudeCatalogScope(merged, home, merged.org))).map(item => item.id);
+  assert.deepEqual(await ids({}), ['claude-opus-5-5', 'claude-mythos-5-2'], 'the default sign-in has Mythos');
+  assert.deepEqual(await ids({ CLAUDE_CODE_OAUTH_TOKEN: 'sk-ant-oat-x', org: tokenOrg }), ['claude-opus-5-5'], 'a token reads its own organization\'s token file, not the sign-in');
+  assert.deepEqual(await ids({ CLAUDE_CODE_OAUTH_TOKEN: 'sk-ant-oat-x', org: otherTokenOrg.toUpperCase() }), ['claude-sonnet-5-5'], 'the organization is compared without case');
+  assert.deepEqual(await ids({ CLAUDE_CODE_OAUTH_TOKEN: 'sk-ant-oat-x', org: '99999999-2222-3333-4444-555555555555' }), [], 'a token whose file is not there yet has no list, not the sign-in\'s');
+  assert.equal((await ids({ CLAUDE_CODE_OAUTH_TOKEN: 'sk-ant-oat-x' })).length > 0, true, 'a token of an unknown organization still reads only token files');
+  assert.deepEqual(await ids({ ANTHROPIC_API_KEY: 'sk-ant-api-x' }), [], 'an API key has no CLI catalog at all (the Models API is its list)');
+  assert.deepEqual((await readAliasTargets(home, await claudeCatalogScope({ ANTHROPIC_API_KEY: 'sk-ant-api-x' }, home))), {});
+  // A token file never answers for a sign-in, even when it is newer and of the same organization.
+  await write('tok-cccccccccccc-cc.json', login, 9, ['claude-opus-5-5']);
+  assert.deepEqual(await ids({}), ['claude-opus-5-5', 'claude-mythos-5-2'], 'the sign-in keeps its own list however new a token file is');
+});
+
+test('a token with no file yet is refreshed by one CLI start, and an API key never is', async t => {
+  const home = await mkdtemp(path.join(tmpdir(), 'ade-catalog-')), dir = path.join(home, '.claude', 'cache', 'model-catalog');
+  t.after(() => rm(home, { recursive: true, force: true }));
+  await mkdir(dir, { recursive: true });
+  const started = [];
+  const cli = (command, args) => { const proc = new EventEmitter(); started.push([command, args]); setTimeout(() => void writeFile(path.join(dir, 'tok-aaaaaaaaaaaa-cc.json'), JSON.stringify({ fetchedAt: 2000, staleAt: 9e15, organizationUuid: '07b8492a-1ba9-4652-94b9-f5317af9e02e', catalog: { config: { models: [{ id: 'claude-opus-5-5', name: 'Opus 5.5', section: 'main' }] } } })), 20); return proc; };
+  const run = options => refreshModelCatalog({ home, now: () => 5000, pollMs: 10, waitMs: 400, spawnProcess: cli, ...options });
+  assert.deepEqual(await run({ env: { ANTHROPIC_API_KEY: 'sk-ant-api-x' } }), { status: 'missing' });
+  assert.equal(started.length, 0, 'no CLI start for an API key');
+  assert.deepEqual(await run({ env: { CLAUDE_CODE_OAUTH_TOKEN: 'sk-ant-oat-x' }, tokenOrg: '07b8492a-1ba9-4652-94b9-f5317af9e02e' }), { status: 'refreshed' });
+  assert.equal(started.length, 1);
 });

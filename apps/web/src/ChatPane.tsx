@@ -239,7 +239,7 @@ function ModelsModal({ current, agent, fallback, aliases, settings, onSettingsCh
           const inQuick = defaultQuick.has(row.value) || pinned.has(row.value);
           return <button type="button" role="option" key={row.value} className="models-row" aria-selected={current === row.value} title={row.id} onClick={() => onPick(row.value)}>
             <span className="models-check" aria-hidden="true">{current === row.value && <Icon name="check" size={14} />}</span>
-            <span className="models-name" style={{ color: modelAppearance(`${row.family} ${row.id} ${row.label}`, agent).color }}><ModelLabel text={row.label} />{row.cvp && <small className="cvp-tag" title="Cyber Verification Program: 사이버 보안 작업용 완화 안전장치가 적용되는 모델">CVP</small>}</span>
+            <span className="models-name" style={{ color: modelAppearance(`${row.family} ${row.id} ${row.label}`, agent).color }}><ModelLabel text={row.label} />{row.cvp && <small className="cvp-tag" title="Cyber Verification Program 대상 모델 (Mythos가 열린 계정 기준 추정)">CVP</small>}</span>
             {!isAcpAgent(agent) && <span className="models-id">{row.id}{row.oneM ? '[1m]' : ''}</span>}
             <label className="models-pin" title={defaultQuick.has(row.value) ? '기본으로 고정된 모델' : '빠른 메뉴에 표시'} onClick={event => event.stopPropagation()} onPointerDown={event => event.stopPropagation()}>
               <input type="checkbox" role="switch" aria-label={`${row.label} 빠른 메뉴에 표시`} checked={inQuick} disabled={defaultQuick.has(row.value)} onChange={event => togglePin(row.value, event.target.checked)} />
