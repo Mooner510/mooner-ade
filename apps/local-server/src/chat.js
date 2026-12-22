@@ -1318,7 +1318,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
     // A lean chat (claude-lean.js) on Windows with Git Bash starts without the PowerShell tool, unless the user set that choice themselves.
     const lean = agent === 'claude' && meta.leanContext ? await leanClaudeEnv({ env: { ...process.env, ...envNow() }, shells: shellsNow(), configDir: meta.configDir, cwd: meta.worktreePath ?? cwd }) : {};
     const args = [...argsOf(executableArgs, accountArg()), ...(agent === 'claude' ? buildClaudeArgs({ sessionId: meta.sessionId, model: meta.model, effort: meta.effort, worktree: meta.worktree, addDirs: meta.addDirs, permissionMode: meta.permissionMode, resumeAt: meta.resumeAt, fork: meta.fork, chrome: meta.chrome === true, ...extra }) : agent === 'codex' ? ['app-server'] : agent === 'grok' ? ['agent', 'stdio'] : [...(meta.sandbox ? ['--sandbox', meta.sandbox] : []), 'acp'])];
-    if (agent !== 'claude') protocol = createChatProtocol(agent, { write, emit: handleEvent, trusted,
+    if (agent !== 'claude') protocol = createChatProtocol(agent, { write, emit: handleEvent, trusted, mediaDir,
       // Grok Build reads the instructions with each message, so the bus rules and a runner's role go there too. Seen without them: a runner
       // answered its orchestrator over the bus twice (both failed), a rule only the runner prompt gives.
       ...(acp && { acpInstructions: () => chatPrompt(meta.interactiveUi !== false, true, agent, true, true, false,
@@ -1572,7 +1572,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
       if (saved.turnOpen || saved.approvals?.length) { state.error = '이전 서버에서 응답을 이어받지 못했습니다. 세션 복구를 시도하거나 다시 보내세요.'; emit({ kind: 'error', message: state.error, recoverable: canRetryTurn() }); publish(); }
       return;
     }
-    if (agent !== 'claude') { protocol = createChatProtocol(agent, { write, emit: handleEvent, trusted }); protocol.restore(saved.protocol ?? {}); }
+    if (agent !== 'claude') { protocol = createChatProtocol(agent, { write, emit: handleEvent, trusted, mediaDir }); protocol.restore(saved.protocol ?? {}); }
     liveCost?.attach(Boolean(listPrices), saved.liveCost);
     attach(proc, saved.procCost);
     launchKey = typeof saved.launchKey === 'string' ? saved.launchKey : null;

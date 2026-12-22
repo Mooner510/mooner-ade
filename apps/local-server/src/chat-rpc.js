@@ -2,6 +2,8 @@ import { fault } from './files.js';
 import { acpMcp, isTrusted } from './mcp-trust.js';
 import { randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
 import { cleanChatTitle } from './chat-title.js';
 import { acpPromptText } from './chat-prompt.js';
 import { mergeAcpCommands } from './slash-commands.js';
@@ -112,7 +114,23 @@ export function elicitationContent(params, answers) {
 }
 
 // JSON-RPC transport is shared; the agents retain ownership of authentication, tools and model calls.
-export function createChatProtocol(agent, { write, emit, fail, trusted = () => [], acpInstructions } = {}) {
+// Codex's generated picture as a file in the chat's media folder, which /chat-media can read. Its base64 in the log was megabytes per picture.
+const IMAGE_TYPES = [['\x89PNG', 'png'], ['\xff\xd8\xff', 'jpg'], ['RIFF', 'webp']];
+export function keepGeneratedImage(item, mediaDir) {
+  if (!mediaDir || typeof item.id !== 'string' || !/^[\w.-]+$/.test(item.id)) return null;
+  try {
+    const bytes = typeof item.result === 'string' && item.result ? Buffer.from(item.result, 'base64')
+      : typeof item.savedPath === 'string' && /\.(png|jpe?g|webp)$/i.test(item.savedPath) ? readFileSync(item.savedPath) : null;
+    if (!bytes?.length) return null;
+    const head = bytes.subarray(0, 4).toString('latin1'), ext = IMAGE_TYPES.find(([magic]) => head.startsWith(magic))?.[1];
+    if (!ext) return null;
+    const file = path.join(mediaDir, `${item.id}.${ext}`);
+    if (!existsSync(file)) writeFileSync(file, bytes, { mode: 0o600 });
+    return file;
+  } catch { return null; }
+}
+
+export function createChatProtocol(agent, { write, emit, fail, trusted = () => [], acpInstructions, mediaDir } = {}) {
   let acpTokens = { input: 0, output: 0, cacheRead: 0, cacheCreate: 0 };
   // Grok Build names each model's context window in session/new (`_meta.totalContextTokens`); the model in use decides the ring's size.
   const modelWindows = new Map(); let acpModel = null;
@@ -199,6 +217,14 @@ export function createChatProtocol(agent, { write, emit, fail, trusted = () => [
       if (completed) emit({ kind: 'codex_user_echo', clientId: item.clientId,
         text: (item.content ?? []).filter(part => part.type === 'text').map(part => part.text).join('\n'),
         images: (item.content ?? []).filter(part => /image/i.test(part.type)).length });
+    } else if (item.type === 'imageGeneration') {
+      const input = typeof item.revisedPrompt === 'string' && item.revisedPrompt ? { prompt: item.revisedPrompt } : {};
+      if (!completed) { emit({ kind: 'delta', phase: 'tool', messageId: item.id, index: 0, id: item.id, name: 'imageGeneration', input }); return; }
+      message(item.id, [{ type: 'tool_use', id: item.id, name: 'imageGeneration', input }]);
+      const failed = item.status === 'failed' || item.status === 'declined' || Boolean(item.failure);
+      const content = failed ? (item.failure?.type === 'usageLimitExceeded' ? '이미지 생성 한도를 넘었습니다.' : '이미지를 만들지 못했습니다.')
+        : keepGeneratedImage(item, mediaDir) ?? (item.result || item.savedPath || '완료');
+      emit({ kind: 'tool_result', toolUseId: item.id, isError: failed, content });
     } else {
       const name = item.type === 'commandExecution' ? 'Bash' : item.type === 'fileChange' ? 'Patch' : item.tool ?? item.type;
       const input = item.type === 'commandExecution' ? { command: item.command, cwd: item.cwd } : item.type === 'fileChange' ? { changes: item.changes }

@@ -47,6 +47,19 @@ test('a single local picture path is a file and the whole output is the payload'
   assert.equal(found.media[0].spec.type, 'image');
 });
 
+test('a picture in the chat media folder is a file even when its path has spaces', () => {
+  const src = '/Users/a/Library/Application Support/mooner-ade/chat/c1/media/ig_1.png';
+  const found = toolMedia('imageGeneration', src);
+  assert.equal(found.payload, true);
+  assert.equal(found.media[0].spec.src, src);
+});
+
+test('a sentence that ends in a picture path is not taken for a path', () => {
+  assert.equal(toolMedia('image_edit', 'Edited image saved to /Users/a/x.png'), null);
+  assert.equal(toolMedia('image_gen', 'C:\\Users\\a b\\out.png').media[0].spec.src, 'C:\\Users\\a b\\out.png');
+  assert.equal(toolMedia('image_gen', './out dir/cat.png').media[0].spec.src, './out dir/cat.png');
+});
+
 test('a link that is not a media file is not picked up', () => {
   assert.equal(toolMedia('image_gen', 'https://example.com/archive.png.zip'), null);
 });
