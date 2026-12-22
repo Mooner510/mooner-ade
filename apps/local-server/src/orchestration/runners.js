@@ -34,7 +34,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { fault } from '../files.js';
 import { EFFORTS, chatOptions } from '../../../desktop/builtin-plugins/agent-options.mjs';
-import { chatGit, digestEvents, finishLine, finishPolicy, hasRemotes, judge, stallOf, transcriptTail } from '../orchestrator.js';
+import { awaitsUser, chatGit, digestEvents, finishLine, finishPolicy, hasRemotes, judge, stallOf, transcriptTail } from '../orchestrator.js';
 import { refreshUserToken, sharedPushLogin } from '../git-auth.js';
 import { LIMITS, effective } from './settings.js';
 import { extraFolder, projectFolder } from './access.js';
@@ -115,6 +115,8 @@ const NEW_TOPIC = 'A new topic: write its one-line definition now (topic_write, 
 // The topic's "## Done" grew past what the user reads at a glance (topics.js TOPIC.doneMerge): the orchestrator merges it.
 const doneMergeLine = count => count > TOPIC.doneMerge ? ` Its topic's "## Done" has ${count} lines: merge the ones that say the same or are steps of one result into fewer lines that each say what is in place (topic_read, then topic_write).` : '';
 // Steps a task closed with that nobody started (ledger.js report skips them): the orchestrator decides whether that work is still to do.
+// A follow-up on a task that closed before, answered without task_done: what that result left unverified must not drop off the card unread (feedback #70).
+const unsureLine = task => { const left = task.results?.at(-1)?.unverified ?? []; return left.length ? ` Its earlier result listed as not verified: ${left.map(item => `"${clip(item, 80).replaceAll('"', "'")}"`).join(', ')}. When you close it, give in "unverified" only what still holds, or [] when nothing does.` : ''; };
 const unmarkedLine = task => { const left = (task?.steps ?? []).filter(step => step.unmarked && step.state === 'skipped').map(step => `"${clip(step.text, 60).replaceAll('"', "'")}"`); return left.length ? ` Its steps ${left.slice(0, 3).join(', ')}${left.length > 3 ? ` and ${left.length - 3} more` : ''} were never started, so the board shows them skipped, not done: if that work is still to do, give it to a runner (runner_send task_id with steps); if it was done, there is nothing to do.` : ''; };
 const TRAILING = new Set(['"', "'", ')', ']', '」', '』', ' ']);
 const endsWithQuestion = text => { const flat = String(text ?? '').trim(); let end = flat.length; while (end > 0 && TRAILING.has(flat[end - 1])) end--; return flat[end - 1] === '?' || flat[end - 1] === '？'; };
@@ -333,7 +335,7 @@ export function createRunners({ store, host, now = Date.now, newId = randomUUID,
       // told, so the board does not keep an answered task "active".
       const silent = !report && !runner.report && event.status === 'success' && Boolean(last);
       const task = (report || silent) && runner.taskId ? (await store.ledger(mine.orchId)).tasks.find(item => item.id === runner.taskId) : null;
-      const taskLine = silent ? (task?.status === 'active' ? ` It sent no task_done and its task "${clip(task.title, 60).replaceAll('"', "'")}" is still open: if its last words finish it, close it with task_upsert (status done, a summary); if not, tell it what is left.${stepsLine(openSteps(task))}` : '')
+      const taskLine = silent ? (task?.status === 'active' ? ` It sent no task_done and its task "${clip(task.title, 60).replaceAll('"', "'")}" is still open: if its last words finish it, close it with task_upsert (status done, a summary); if not, tell it what is left.${unsureLine(task)}${stepsLine(openSteps(task))}` : '')
         : task?.status === 'waiting' && task.blockedOn ? waitLine(task)
         : task?.status === 'active' && task.heldWait?.runner === runner.id ? heldLine(task)
         : task?.status === 'active' ? ` Its task "${clip(task.title, 60).replaceAll('"', "'")}" is still open on the user's board: close it with task_upsert when nothing is left, or keep its steps current.`
@@ -1379,8 +1381,8 @@ export function createRunners({ store, host, now = Date.now, newId = randomUUID,
       await store.mutate(orchId, draft => { draft.runners = [...draft.runners.filter(item => item.id !== chatId), runner]; });
       byChat.set(key(projectId, chatId), { orchId, runnerId: chatId });
       // A chat at rest whose last turn ended well and asks nothing has done what it was asked: its task is put on the board as done (seen with a real
-      // run: the answered chat's task stayed "active" and the orchestrator left it so). One still at work, asking, failed or stopped stays open.
-      const answered = !working(chat) && digest.turn?.state === 'done' && Boolean(digest.lastAnswer) && judge({ status: state.status, digest, git: null, approvals: chat.replay?.().approvals?.length ?? 0 }).length === 0;
+      // run: the answered chat's task stayed "active" and the orchestrator left it so). One still at work, asking or telling the user to do something, failed or stopped stays open.
+      const answered = !working(chat) && digest.turn?.state === 'done' && Boolean(digest.lastAnswer) && !awaitsUser(digest.lastAnswer.text) && judge({ status: state.status, digest, git: null, approvals: chat.replay?.().approvals?.length ?? 0 }).length === 0;
       const task = (await host.createTask(orchId, { title: name, status: answered ? 'done' : 'active', ...(answered && { summary: clip(digest.lastAnswer.text.split('\n').find(line => line.trim()) ?? '', 300) }) }, { quiet: true })).task;
       await host.linkTask(orchId, task, chatId, { reopen: false });
       await store.journal(orchId, { kind: 'runner_adopt', runner: chatId, project: project.root, agent: chat.agent });

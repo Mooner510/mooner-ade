@@ -52,15 +52,18 @@ test('handing a chat over makes an orchestrator for its project, the chat and th
 
 test('a chat at rest that answered its request goes on the board as a done task, quietly; one asking or at work stays open', async t => {
   const r = await orchRig(t);
-  const { project, chats } = await tabs(r, 3);
+  const { project, chats } = await tabs(r, 5);
   const reply = (chat, text) => chat.storedEvents().push({ kind: 'message', role: 'assistant', blocks: [{ type: 'text', text }], at: r.now() }, { kind: 'result', status: 'success', at: r.now() });
   reply(chats[0], '오타를 고쳤습니다.\n자세한 내용은 아래와 같습니다.');
   reply(chats[1], '어느 파일을 고칠까요?');
   chats[2].work();
+  // Feedback #62: an answer that tells the user to check something is their turn; a closing offer is not.
+  reply(chats[3], '고쳤습니다.\n에디터에서 화면을 확인해 주세요.');
+  reply(chats[4], '고쳤습니다.\n더 필요하면 말씀해 주세요.');
   const before = r.changes.length;
-  const done = await r.route('orch/promote', { projectId: project.id, chatId: 'chat-0', attach: ['chat-1', 'chat-2'] });
+  const done = await r.route('orch/promote', { projectId: project.id, chatId: 'chat-0', attach: ['chat-1', 'chat-2', 'chat-3', 'chat-4'] });
   const ledger = await r.store.ledger(done.orchId);
-  assert.deepEqual(ledger.tasks.map(item => [item.title, item.status, item.summary ?? null]), [['탭 0', 'done', '오타를 고쳤습니다.'], ['탭 1', 'active', null], ['탭 2', 'active', null]]);
+  assert.deepEqual(ledger.tasks.map(item => [item.title, item.status, item.summary ?? null]), [['탭 0', 'done', '오타를 고쳤습니다.'], ['탭 1', 'active', null], ['탭 2', 'active', null], ['탭 3', 'active', null], ['탭 4', 'done', '고쳤습니다.']]);
   assert.ok(!r.changes.slice(before).flat().some(alert => alert.kind === 'done'), 'no "task done" alert for a hand-over');
   const told = r.projects.get('home').chats.get((await r.store.get(done.orchId)).chatId).sent.at(-1).text;
   assert.match(told, /runner chat-0 "탭 0" \(idle, its last request answered: ADE put its task on the board as done\)/);

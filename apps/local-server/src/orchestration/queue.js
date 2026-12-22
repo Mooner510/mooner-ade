@@ -216,7 +216,8 @@ export function createQueue({ root, store, host, now = Date.now, newId = randomU
     },
     async runByUser(orchId, id) {
       const item = await mine(orchId, id);
-      if (item.status !== 'waiting') throw fault('NOT_FOUND', '이미 실행했거나 취소한 예약입니다.', 404);
+      // A failed one can be run again by hand (feedback #69); a failed recheck went to the user as a card instead.
+      if (item.status !== 'waiting' && !(item.status === 'failed' && item.action.tool !== 'task_recheck')) throw fault('NOT_FOUND', '이미 실행했거나 취소한 예약입니다.', 404);
       await run(item, { byUser: true });
       await arm();
       return {};

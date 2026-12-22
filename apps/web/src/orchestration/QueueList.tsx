@@ -47,6 +47,7 @@ export const QueueList = memo(function QueueList({ board, report }: { board: Boa
           <IconButton icon="play" label="지금 실행" disabled={busy === job.id} onClick={() => act('orch/queue/run', job)} />
           <IconButton icon="trash" label="예약 취소" disabled={busy === job.id} onClick={() => act('orch/queue/cancel', job)} />
         </span>}
+        {job.status === 'failed' && !recheck && can('orch/queue/run') && <span className="orch-job-actions"><IconButton icon="play" label="다시 실행" disabled={busy === job.id} onClick={() => act('orch/queue/run', job)} /></span>}
       </li>;
     })}</ul>
   </section>;
