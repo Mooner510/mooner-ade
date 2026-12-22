@@ -1,8 +1,8 @@
 // A new chat's worktree on a remote device (CHAT_MODE_FEATURES.md §20, docs/REMOTE_UI.md), in a tab of the verify Chrome, without a phone: this script is the app
 // and the remote-access plugin, as t-remote-ui.mjs is (every request of the page passes the plugin's real allowlist, remote/lib/dispatch.js in
-// mooner-ade-plugins, and every event passes the workspace contract, before it reaches the page). It puts `.ade/worktree.json` and `.worktreeinclude`
-// into the session's repo, then checks with control: the project's choice is read and set, a first message starts in a worktree, the setup question reaches
-// the device as the thread's approval card (without it the chat would wait for a yes nobody can give), the setup runs, the panel shows its ports,
+// mooner-ade-plugins; the events come straight from the server's socket, so the workspace contract's field filter is checked by tests/remote-contract-gaps.test.mjs instead). It puts `.ade/worktree.json` and `.worktreeinclude`
+// into the session's repo, then checks with control: the project's choice is read and set, a first message starts in a worktree, the setup question shows
+// as the thread's approval card and is answered over chat/approve, the setup runs, the panel shows its ports,
 // result and the three-way choice; with view: the choice is shown but cannot be changed. It puts the repo and the choice back as it found them.
 // Usage: VERIFY_OUT=<session> node scripts/verify/t-worktree-remote.mjs [--plugins <mooner-ade-plugins>]
 import { execFileSync } from 'node:child_process';
