@@ -42,7 +42,7 @@ async function boot(t, data, env = {}) {
     call.messages = () => messages.filter(message => message.type === 'plugin/workspace' && message.op === 'message' && message.plugin === name && message.session === session).map(message => JSON.parse(message.text));
     return call;
   };
-  return { origin, cookie, api, plugin, stop };
+  return { origin, cookie, api, plugin, stop, send: message => child.send(message) };
 }
 // A chat's key as the server signs it (orchestration/keys.js), from the secret in the data folder.
 const keyOf = async (data, projectId, chatId) => createHmac('sha256', (await readFile(join(data, 'orchestration', 'key'), 'utf8')).trim()).update(`${projectId}\0${chatId}`).digest('hex');
@@ -305,4 +305,32 @@ test('the user\'s standing rules: the window edits them, an orchestrator reads t
   assert.deepEqual((await second.api('orch/rules')).rules.map(rule => rule.text), ['haiku 는 high 로', 'sonnet 은 xhigh 로'], 'kept on disk');
   const undone = await second.api('orch/rules/revert', { entry: now.history[0].id });
   assert.deepEqual(undone.rules.map(rule => rule.text), ['haiku 는 high 로']);
+});
+
+// Orchestrator V1 (docs/ORCHESTRATOR.md "V1 동결"): the app says at start (ADE_ORCHESTRATOR) and then in the plugin config (`builtins`) whether its
+// built-in plugin is on. Off, the mode answers only `off` and refuses the rest, and nothing is lost: turned on, the same orchestrators are there.
+test('with Orchestrator V1 off the mode answers only `off`, keeps its data, and comes back when the plugin is turned on', { timeout: 120_000 }, async t => {
+  const data = await dataDir(t);
+  const first = await boot(t, data, { ADE_ORCHESTRATOR: 'on' });
+  const made = await first.api('orch/create', { title: '그대로', defaults: { permissionMode: 'auto' } });
+  await first.stop();
+  const index = await readFile(join(data, 'orchestration', 'index.json'), 'utf8');
+
+  const second = await boot(t, data, { ADE_ORCHESTRATOR: 'off' });
+  assert.deepEqual(await second.api('orch/state'), { off: true, homeId: '', orchestrators: [], settings: (await second.api('orch/state')).settings });
+  for (const action of ['orch/create', 'orch/board', 'orch/settings/set', 'orch/promote', 'orch/dev-folders']) assert.equal((await second.api(action, { id: made.id }, 409)).error.code, 'ORCH_OFF', action);
+  const remote = second.plugin('mooner-remote');
+  assert.equal((await remote('orch/state')).value.off, true, 'the phone and other PCs read the same');
+  assert.equal(await readFile(join(data, 'orchestration', 'index.json'), 'utf8'), index, 'nothing of it is changed');
+
+  // The plugin turned on: the config says it, and the same orchestrator is back.
+  second.send({ type: 'plugins/terminal', config: { plugins: [], builtins: ['orchestrator'] } });
+  let state;
+  for (let tries = 0; tries < 100; tries++) { state = await second.api('orch/state'); if (!state.off) break; await new Promise(resolve => setTimeout(resolve, 20)); }
+  assert.equal(state.off, undefined);
+  assert.deepEqual(state.orchestrators.map(item => [item.id, item.title]), [[made.id, '그대로']]);
+  // …and off again.
+  second.send({ type: 'plugins/terminal', config: { plugins: [], builtins: [] } });
+  for (let tries = 0; tries < 100 && !state.off; tries++) { state = await second.api('orch/state'); await new Promise(resolve => setTimeout(resolve, 20)); }
+  assert.equal(state.off, true);
 });

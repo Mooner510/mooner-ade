@@ -8,13 +8,13 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { readSystemClipboard, writeSystemClipboard } from './clipboard-share.js';
 import { createClipboardSync, watchClipboard } from './clipboard-sync.js';
-import { createDevWatchers, createPluginManager, createPluginStore, createZipExtractor, probeMcpHttp, probeMcpTools, scanPlugins } from './plugin-core.js';
+import { createDevWatchers, createPluginManager, createPluginStore, createZipExtractor, orchestratorMade, probeMcpHttp, probeMcpTools, scanPlugins } from './plugin-core.js';
 import { createBuiltinUpdates } from './builtin-updates.js';
 import { pluginApi } from '../../plugin-api/active.js';
 import { createSharedHost } from './builtin-host.js';
 import { createHubClient } from './hub-client.js';
 import { createCredentialCache, createGithub, githubClientId, machineAccounts, machineToken } from './plugin-updates.js';
-import { localServerEnv } from './server-env.js';
+import { localServerEnv, serverDataRoot } from './server-env.js';
 
 // `terminalNode` runs what plugins add to terminals (their CLIs, agents' MCP servers). Terminals outlive the app across an update, so
 // it is the pty-host's copy of Node in the data folder: one in the install folder would be locked while the update replaces it.
@@ -152,6 +152,8 @@ export function setupPlugins({ userData, nodeBinary, terminalNode = nodeBinary, 
   }) : null;
   const manager = createPluginManager({
     dir, builtinDir, builtinUpdates, dataRoot: path.join(userData, 'plugin-data'), stagingRoot, store, spawnHost, ask, nodeBinary, terminalNode, appVersion: version,
+    // Orchestrator V1 (docs/ORCHESTRATOR.md "V1 동결"): on at first only on a device that ever made an orchestrator.
+    builtinFirst: { orchestrator: () => orchestratorMade(serverDataRoot()) },
     // A console tab's output goes to the window, never to the local server. A remote device with a console tab open gets it from the remote-access
     // plugin (plugin-core.js toRemoteConsole), never through the server either.
     onConsole: event => { const window = getWindow(); if (window && !window.isDestroyed()) window.webContents.send('ade:plugins-console', event); },
@@ -302,6 +304,8 @@ export function setupPlugins({ userData, nodeBinary, terminalNode = nodeBinary, 
   return {
     // Called for every server process the app starts, once it is listening: a new server has none of the old sessions.
     push: () => { push(); manager.serverReset(); },
+    // Whether the built-in Orchestrator V1 is on, for a server about to start (main.js startServer: it starts the mode's work only then).
+    orchestratorOn: () => manager.snapshot().plugins.some(plugin => plugin.id === 'orchestrator' && plugin.builtin && plugin.builtinEnabled),
     // The agent bus across PCs (plugin-core.js): what a connected PC asks of this one, and the set of connected PCs having changed.
     peerIn: (peer, action, input) => manager.peerIn(peer, action, input),
     linksChanged: () => manager.linksChanged(),

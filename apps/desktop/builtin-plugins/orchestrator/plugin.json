@@ -1,10 +1,10 @@
 {
   "id": "orchestrator",
-  "name": "오케스트레이터",
-  "version": "0.2.1",
+  "name": "오케스트레이터 V1",
+  "version": "0.2.2",
   "apiVersion": 1,
   "hostContract": 1,
-  "description": "오케스트레이션 모드의 오케스트레이터와 러너가 쓰는 도구를 연결합니다. 끄면 오케스트레이션 모드를 쓸 수 없습니다.",
+  "description": "자리를 비운 동안 AI가 일을 이어 시키게 하는 오케스트레이션 모드입니다. 새 기능은 더해지지 않습니다.",
   "main": "host.mjs",
   "icon": "icon.svg",
   "mcp": {

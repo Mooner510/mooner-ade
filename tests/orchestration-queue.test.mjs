@@ -322,3 +322,19 @@ test('raising the number of runners in the app-wide settings starts the starts t
   assert.equal(await count(), 2);
   await r.settled();
 });
+
+test('while Orchestrator V1 is off (host.paused) a due job waits untouched and runs at the next tick once it is on', async t => {
+  const r = await orchRig(t);
+  let paused = true;
+  r.queueOptions.host.paused = () => paused;
+  const made = await r.call('queue_add', start(r, { in_minutes: 5 }));
+  r.tick(10 * MINUTE);
+  const timers = r.queueTimers.length;
+  await r.queue.tick();
+  assert.equal((await runnersOf(r)).length, 0, 'nothing starts');
+  assert.equal(r.queueTimers.length, timers, 'and no new timer is set');
+  assert.deepEqual((await saved(r)).map(item => [item.id, item.status]), [[made.job, 'waiting']], 'the job is kept as it was');
+  paused = false;
+  await r.queue.tick();
+  assert.equal((await runnersOf(r)).length, 1, 'turned on: what came due runs');
+});

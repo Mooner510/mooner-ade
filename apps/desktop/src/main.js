@@ -205,7 +205,9 @@ async function releasePtyHost() {
 function startServer() {
   return new Promise((resolve, reject) => {
     // Anonymous feedback to the Hub leaves from here, so this child gets the OS-certificate switch. Plugin children and this process do too.
-    const child = server = spawn(nodeBinary, [serverEntry], { env: localServerEnv(process.env, systemCaEnabled()), stdio: ['ignore', 'pipe', 'pipe', 'ipc'], windowsHide: true });
+    // Whether Orchestrator V1 is on goes with it, so a server never reopens that mode's work before the plugin config arrives (docs/ORCHESTRATOR.md "V1 동결").
+    const orchestrator = plugins ? { ADE_ORCHESTRATOR: plugins.orchestratorOn() ? 'on' : 'off' } : {};
+    const child = server = spawn(nodeBinary, [serverEntry], { env: { ...localServerEnv(process.env, systemCaEnabled()), ...orchestrator }, stdio: ['ignore', 'pipe', 'pipe', 'ipc'], windowsHide: true });
     let output = '';
     child.stdout.on('data', chunk => {
       process.stdout.write(chunk);

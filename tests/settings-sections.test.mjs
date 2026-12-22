@@ -14,3 +14,10 @@ test('the phone app lists only the sections it can use; every other window lists
   assert.deepEqual(visibleSections(false, true, true), sections);
   assert.ok(visibleSections(true, true, true).some(item => item.id === 'orchestration'));
 });
+
+test('with the PC\'s Orchestrator V1 off its section is listed nowhere, on the PC or elsewhere', () => {
+  const ids = list => list.map(item => item.id);
+  assert.deepEqual(ids(visibleSections(false, false, false, false)), ids(sections).filter(id => id !== 'orchestration'));
+  assert.ok(!ids(visibleSections(true, true, true, false)).includes('orchestration'));
+  assert.ok(ids(visibleSections(false, false, false, true)).includes('orchestration'));
+});

@@ -359,7 +359,7 @@ test('the cards are decision cards inside their topic\'s card, and each kind of 
   assert.match(board, /<TurnList \{\.\.\.deck\} turns=\{topic\.turns\}/, 'a topic\'s card shows its decisions inside it');
   assert.doesNotMatch(board, /오케스트레이터가 묻는 것/, 'no section of its own for the orchestrator\'s questions');
   assert.match(shell, /if \(!settings\.orchestration\.notify\[event\.kind\]\) return;/);
-  assert.match(shell, /if \(!orchHere\) return;\n    return onOrchEvent/, 'wherever the mode is offered (a remote device too, docs/ORCHESTRATOR.md "원격과 폰")');
+  assert.match(shell, /if \(!orchShown\) return;\n    return onOrchEvent/, 'wherever the mode is offered (a remote device too, docs/ORCHESTRATOR.md "원격과 폰")');
 });
 
 test('a question is a one-line title with its detail in fields: a long title is refused, links and the task it is about are kept', async t => {

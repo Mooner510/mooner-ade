@@ -18,7 +18,8 @@ test('the local server trusts the OS certificate store only when the switch is o
 
 test('only the local server spawn receives that environment', () => {
   const main = readFileSync(new URL('../apps/desktop/src/main.js', import.meta.url), 'utf8');
-  assert.match(main, /spawn\(nodeBinary, \[serverEntry\], \{ env: localServerEnv\(process\.env, systemCaEnabled\(\)\)/);
+  // The spawn may add its own variables (ADE_ORCHESTRATOR) around the same call.
+  assert.match(main, /spawn\(nodeBinary, \[serverEntry\], \{ env: (?:\{ \.\.\.)?localServerEnv\(process\.env, systemCaEnabled\(\)\)/);
   assert.equal(main.includes('NODE_USE_SYSTEM_CA'), false);
   const plugins = readFileSync(new URL('../apps/desktop/src/plugins.js', import.meta.url), 'utf8');
   assert.match(plugins, /localServerEnv\(process\.env, systemCa\(\)\)/);
