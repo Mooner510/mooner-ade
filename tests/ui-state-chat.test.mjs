@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { validateAppState, validateUi, withoutRetiredAgent } from '../apps/local-server/src/ui-state.js';
+import { validateAppState, validateLayout, validateUi, withoutRetiredAgent } from '../apps/local-server/src/ui-state.js';
 
 const app = settings => ({ openProjects: [], activeProjectId: '', settings });
 const ui = pane => ({ gitRepositoryId: '', focus: '', activeTab: 't', rightVisible: false, paneTabs: [{ id: 't', pane }] });
@@ -44,4 +44,11 @@ test('what a saved app state still holds for the retired Cursor is dropped, not 
   assert.deepEqual(settings, { ...kept, usageShown: {}, chatModesOff: {} });
   assert.ok(!('cursorArgs' in settings));
   assert.deepEqual(withoutRetiredAgent(old).agentsOff, ['codex']);
+});
+
+test('a plugin panel is a pane of the layout: it names its plugin and panel, and no other kind may', () => {
+  const save = pane => validateLayout([{ id: 't', pane }])[0].pane, panel = { id: 'a', kind: 'panel', plugin: 'desk', panel: 'chats' };
+  assert.deepEqual(save(panel), panel);
+  assert.deepEqual(save({ direction: 'row', sizes: [1, 2], children: [panel, { id: 'b', kind: 'console', plugin: 'shell' }] }).children[0], panel);
+  for (const bad of [{ ...panel, panel: undefined }, { ...panel, plugin: undefined }, { ...panel, panel: '../x' }, { id: 'b', kind: 'console', plugin: 'shell', panel: 'x' }, { id: 'c', panel: 'x' }]) assert.throws(() => save(bad), undefined, JSON.stringify(bad));
 });

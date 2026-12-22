@@ -953,7 +953,7 @@ test('a page plugin of API v6 is offered with its grants, relays its page messag
   assert.doesNotMatch(detail, /프로젝트와 터미널을 열고/, 'no workspace grant it did not declare');
   assert.deepEqual(approved.plugins[0].page, { name: '내 일감' });
   assert.deepEqual(terminals.at(-1).pages, [{ id: 'flow', dir: folder, hash: approved.plugins[0].hash, entry: 'ui/page.js', name: '내 일감' }]);
-  assert.deepEqual(terminals.at(-1).grants, { flow: { dbs: ['할 일'], workflows: ['초안 만들기'], workspace: false } });
+  assert.deepEqual(terminals.at(-1).grants, { flow: { dbs: ['할 일'], workflows: ['초안 만들기'], workspace: false, apiVersion: 6 } });
   const { child } = hosts.at(-1);
   child.emit('message', { type: 'ready' });
   // Its process talks to its pages through the server, and hears what they send.
@@ -1006,4 +1006,29 @@ test('API v6 entry points: palette commands while it runs, a notice pushed to th
   child.emit('message', { type: 'terminal', autoApprove: true });
   manager.setMcp('flow', { autoApprove: false });
   assert.equal(flowMcp().autoApprove, undefined, 'a plugin of the user cannot ask for it itself');
+});
+
+test('a panel plugin of API v7 offers each panel with the entries to leave out, and its messages name the panel', async t => {
+  const server = [];
+  const { dir, manager, hosts, asked, terminals } = setup(t, { answers: [0, 0], toServer: message => { server.push(message); return true; } });
+  const panels = [{ id: 'projects', name: '프로젝트', entry: 'ui/projects.js' }, { id: 'chats', name: '채팅', entry: 'ui/chats.js' }];
+  const folder = plugin(dir, 'desk', { id: 'desk', name: '작업판', version: '0.1.0', apiVersion: 7, main: 'host.js', ui: { panels } });
+  fs.mkdirSync(path.join(folder, 'ui'));
+  for (const panel of panels) fs.writeFileSync(path.join(folder, panel.entry), '// panel');
+  await manager.setEnabled(true);
+  const approved = await manager.approve('desk');
+  assert.match(asked.at(-1).detail, /패널\(프로젝트, 채팅\)/);
+  assert.deepEqual(approved.plugins[0].panels, panels.map(({ id, name }) => ({ id, name })));
+  assert.deepEqual(terminals.at(-1).panels.map(item => [item.id, item.panel, item.entry, item.skip]), [['desk', 'projects', 'ui/projects.js', ['ui/chats.js']], ['desk', 'chats', 'ui/chats.js', ['ui/projects.js']]]);
+  assert.deepEqual(terminals.at(-1).pages, []);
+  const { child } = hosts.at(-1);
+  child.emit('message', { type: 'ready' });
+  child.emit('message', { type: 'page', panel: 'chats', data: 1 });
+  assert.deepEqual(server.at(-1), { type: 'plugin/page', plugin: 'desk', panel: 'chats', data: 1 });
+  manager.fromServer({ type: 'plugin/page', plugin: 'desk', panel: 'chats', projectId: 'p1', op: 'message', data: 2 });
+  assert.deepEqual(child.sent.at(-1), { type: 'page', op: 'message', panel: 'chats', projectId: 'p1', data: 2 });
+  const count = child.sent.length;
+  manager.fromServer({ type: 'plugin/page', plugin: 'desk', panel: 'gone', op: 'message', data: 3 });
+  manager.fromServer({ type: 'plugin/page', plugin: 'desk', op: 'message', data: 4 });
+  assert.equal(child.sent.length, count, 'no such panel, and it has no page');
 });

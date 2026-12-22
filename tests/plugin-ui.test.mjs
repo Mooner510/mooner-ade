@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { createPluginUi } from '../apps/local-server/src/plugin-ui.js';
+import { createPanelState, MAX_ENTRIES, MAX_STATE } from '../apps/local-server/src/plugin-panel-state.js';
 import { STAGE_FRAME_CSP, STAGE_FRAME_HTML, STAGE_BRIDGE } from '../apps/local-server/src/orch-stage-frame.js';
 import { createRemoteUi } from '../apps/local-server/src/remote-ui.js';
 
@@ -77,4 +78,30 @@ test('a window of another PC loads the stage frame page from the PC too', async 
   const page = await ui.file({ path: '/orch-stage-frame.html' });
   assert.equal(Buffer.from(page.data, 'base64').toString(), STAGE_FRAME_HTML);
   assert.match(page.csp, /font-src data: %ORIGIN%/);
+});
+
+test('a plugin has several panels: each is read by its own id, without the entries of the others in its folder', async t => {
+  const root = temp(t), dir = screen(root), ui = createPluginUi({ max: 128 }), hash = 'a'.repeat(64);
+  const panel = (name, entry, skip) => ({ id: 'stage', panel: name, dir, entry, name, hash, skip });
+  ui.configure([panel('one', 'ui/stage.js', ['ui/layout.js', 'other/x.js']), panel('two', 'ui/layout.js', ['ui/stage.js']), panel('Bad', 'ui/stage.js', [])]);
+  assert.deepEqual(ui.list().map(item => [item.id, item.panel]), [['stage', 'one'], ['stage', 'two']]);
+  const scripts = async name => (await ui.files({ id: 'stage', panel: name })).files.filter(file => file.path.endsWith('.js')).map(file => file.path);
+  assert.deepEqual([await scripts('one'), await scripts('two')], [['stage.js'], ['layout.js']]);
+  await assert.rejects(ui.files({ id: 'stage' }), error => error.code === 'PLUGIN_UI_UNAVAILABLE');
+  await assert.rejects(ui.files({ id: 'stage', panel: 'three' }), error => error.code === 'PLUGIN_UI_UNAVAILABLE');
+});
+
+test('what a panel keeps is held per plugin, panel and project, limited in size and number, and survives a restart', async () => {
+  let file = null;
+  const make = () => createPanelState({ read: async () => file && JSON.parse(file), write: async value => { file = JSON.stringify(value); } });
+  const state = make();
+  await Promise.all([state.set('desk', 'a', 'p1', { text: '쓰던 글' }), state.set('desk', 'a', 'p2', 2), state.set('desk', 'b', 'p1', 3)]);
+  const again = make();
+  assert.deepEqual([await again.get('desk', 'a', 'p1'), await again.get('desk', 'a', 'p2'), await again.get('desk', 'b', 'p1'), await again.get('desk', 'b', 'p2')], [{ text: '쓰던 글' }, 2, 3, null]);
+  assert.throws(() => again.set('desk', 'a', 'p1', 'x'.repeat(MAX_STATE)), error => error.code === 'PAYLOAD_TOO_LARGE');
+  await again.set('desk', 'a', 'p2', null);
+  assert.equal(await again.get('desk', 'a', 'p2'), null);
+  for (let i = 0; i < MAX_ENTRIES; i++) await again.set('desk', 'c', `p${i}`, i);
+  assert.equal(Object.keys(JSON.parse(file).entries).length, MAX_ENTRIES);
+  assert.equal(await again.get('desk', 'a', 'p1'), null, 'the oldest write goes first');
 });
