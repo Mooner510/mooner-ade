@@ -91,6 +91,8 @@ export type PluginInfo = {
   // The view it adds to the orchestration screen (API v5 `ui.orchestration`), while it is approved and on.
   orchestration?: { name: string } | null;
   page?: { name: string } | null;
+  // The panels it adds to the workspace (API v7 `ui.panels`), the same way.
+  panels?: { id: string; name: string }[];
   // Its command palette entries while it runs (API v6 `commands`); one picked is sent to it as an action.
   palette?: { id: string; label: string }[];
   commands?: string[]; slash?: string[]; envPrefix?: string | null; env?: string[]; tools?: PluginTools | null;

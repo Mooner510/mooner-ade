@@ -107,7 +107,7 @@ test('the packaging stage excludes an inactive API directory and checks bundled 
 test('v2 adds the console tab: manifest, init features, events to the window and requests to the plugin', async t => {
   const real = pluginApi.get(2);
   assert.ok(real, 'v2 is supported');
-  assert.deepEqual(pluginApi.versions, [1, 2, 3, 4, 5, 6]);
+  assert.deepEqual(pluginApi.versions, [1, 2, 3, 4, 5, 6, 7]);
   assert.equal(validManifest({ ...manifest(2), console: true }).console, true);
   assert.equal(validManifest({ ...manifest(1), console: true }).console, undefined, 'v1 never had a console');
   assert.throws(() => validManifest({ ...manifest(2), console: 'yes' }), { code: 'PLUGIN_INVALID' });
@@ -340,4 +340,28 @@ test('remote scheduler requests retain their required fields while plugin v4 sta
     assert.equal(v4.workspace.request(action, { id: 'c' }), null, action);
   }
   for (const gone of ['sched/command/upsert', 'sched/jobs', 'sched/confirm', 'sched/inline/list']) assert.equal(remote.request(gone, {}), null, `${gone} is gone`);
+});
+
+test('v7 adds panels: ui.panels [{ id, name, entry }], messages to and from one of them, everything else as v6', () => {
+  const v7 = pluginApi.get(7), v6 = pluginApi.get(6), id = { id: 'desk', name: '작업판', version: '0.1.0', apiVersion: 7 };
+  const panels = [{ id: 'projects', name: '프로젝트', entry: 'ui/projects.js' }, { id: 'chats', name: '채팅', entry: 'ui/chats.js' }], page = { entry: 'ui/page.js', name: '화면' };
+  assert.deepEqual(v7.host.validManifest({ ui: { panels } }, id), { ...id, ui: { panels } }, 'panels alone need no process');
+  assert.deepEqual(v7.host.validManifest({ main: 'host.js', workspace: true, ui: { page, panels } }, id).ui, { page, panels });
+  assert.deepEqual(v7.host.validManifest({ ui: { page } }, id), v6.host.validManifest({ ui: { page } }, id), 'a page as in v6');
+  const one = panels[0];
+  for (const bad of [[], {}, [one, one], [{ ...one, id: 'Bad' }], [{ ...one, entry: 'x.js' }], [{ ...one, entry: '../ui/x.js' }], [{ ...one, name: '' }], [{ ...one, name: ' ' }], [{ ...one, extra: 1 }], [null],
+    Array.from({ length: 9 }, (_, i) => ({ ...one, id: `p${i}` }))]) assert.throws(() => v7.host.validManifest({ ui: { panels: bad } }, id), undefined, JSON.stringify(bad));
+  assert.throws(() => v7.host.validManifest({}, id));
+  assert.throws(() => v7.host.validManifest({ ui: { panels, other: {} } }, id));
+  assert.throws(() => v6.host.validManifest({ ui: { panels } }, { ...id, apiVersion: 6 }), 'v6 has none');
+  assert.equal(v7.host.encode({ type: 'init' }, { apiVersions: [7] }).features.at(-1), 'ui.panels');
+  const sent = [], context = { relayPage: (_, data, panel) => sent.push([data, panel]) }, host = { item: { manifest: { ui: { panels } } } };
+  v7.host.onMessage(host, { type: 'page', data: 1 }, context);
+  v7.host.onMessage(host, { type: 'page', data: 2, panel: 'chats' }, context);
+  v7.host.onMessage(host, { type: 'page', data: 3, panel: 'gone' }, context);
+  v7.host.onMessage({ item: { manifest: {} } }, { type: 'page', data: 4 }, context);
+  assert.deepEqual(sent, [[1, undefined], [2, 'chats']]);
+  // A device that saves the tabs keeps which panel a pane shows.
+  const pane = { id: 'a', kind: 'panel', plugin: 'desk', panel: 'chats' };
+  assert.deepEqual(v1.workspace.request('ui/layout', { paneTabs: [{ id: 't', pane }] }).paneTabs[0].pane, pane);
 });

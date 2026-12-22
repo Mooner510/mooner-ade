@@ -14,9 +14,9 @@ const gitOps = new Set(requests.gitOps);
 const mcpOps = new Set(['status', 'reconnect', 'toggle', 'auth', 'clearAuth', 'callback']);
 const actionFields = new Map(Object.entries(requests.actions).map(([action, names]) => [action, ['projectId', ...keys(names)]]));
 // `plugin` (a console tab) and `pinned` (editor tabs) belong to the layout too: without them a device saving the tabs would be refused
-// a layout with a console tab, and would unpin editor tabs on every window. ui-state.js validates both.
+// a layout with a console tab, and would unpin editor tabs on every window. `panel` (a plugin's panel, API v7) is the same case. ui-state.js validates both.
 const pane = value => {
-  const out = pick(value, 'id kind cwd agent tabs active pinned plugin direction children sizes');
+  const out = pick(value, 'id kind cwd agent tabs active pinned plugin panel direction children sizes');
   if (out?.children) out.children = map(out.children, pane);
   return out;
 };

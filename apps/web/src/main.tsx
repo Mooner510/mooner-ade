@@ -74,7 +74,7 @@ import { needsCount, onOrchEvent, orchAvailable, refreshOrchestration, tellOrchE
 import { useNeeds } from './orchestration/topic-nav';
 import { orchNotice } from './orchestration/notify';
 import { readScreens } from './orchestration/stage-screens';
-import { pageEvent, readPages } from './scheduler/plugin-pages';
+import { pageEvent, readPages, readPanels } from './plugin-screens';
 import { goResult } from './orchestration/topic-nav';
 import { saveSettingsHere, settingsToSave, sharedSettings } from './remote-settings';
 import { deviceView, keepDeviceView, orchBack, orchHere, orchSettingsHere, orchSettingsOf, sameOrchSettings } from './orchestration/remote';
@@ -178,6 +178,7 @@ function useHub(enabled: boolean, onSettings: (changed: Partial<Settings>) => vo
       if (message.type === 'plugins/ui-changed') { readScreens(); return; }
       // …and the pages plugins add to the scheduler (API v6): the list, and what the server relays to an open one.
       if (message.type === 'plugins/pages-changed') { readPages(); return; }
+      if (message.type === 'plugins/panels-changed') { readPanels(); return; }
       if (message.type === 'plugin/page') { pageEvent(message); return; }
       // The PC's own update (a remote device draws its countdown and restart from this; the PC's window has its own bridge).
       if (message.type === 'app/update') { if (isRemote) setRemoteUpdate(message.state); return; }
@@ -386,7 +387,7 @@ function TabMenu({ target, tabs, handle, onClose }: { target: TabMenuTarget; tab
     <div ref={ref} className="menu tab-menu" role="menu" aria-label={`${pane?.label ?? tab.label} 메뉴`} onKeyDown={onKey}>
       {pane && <>
         {item('externalLink', '새 탭으로 분리', () => handle.movePane(tab.id, pane.id, undefined, 'after'))}
-        {item('x', pane.kind === 'chat' ? '이 채팅 닫기' : pane.kind === 'editor' ? '이 편집기 닫기' : '이 터미널 닫기', () => handle.closePane(pane.id), 'Del')}
+        {item('x', pane.kind === 'chat' ? '이 채팅 닫기' : pane.kind === 'editor' ? '이 편집기 닫기' : pane.kind === 'panel' ? '이 패널 닫기' : '이 터미널 닫기', () => handle.closePane(pane.id), 'Del')}
         {item('copy', pane.kind === 'chat' ? '채팅 ID 복사' : '분할 ID 복사', () => copyText(pane.id))}
         <hr />
       </>}
@@ -937,8 +938,8 @@ function Shell() {
   const pluginsNow = usePluginsState(), pluginsRef = useRef(pluginsNow); pluginsRef.current = pluginsNow;
   paletteEntries.current = () => {
     const state = (pane: { asking: boolean; attention: boolean; working: boolean }) => pane.asking ? '응답 필요' : pane.attention ? '확인 필요' : pane.working ? '작업 중' : '';
-    const kind = (pane: { kind?: string; agent?: keyof typeof agentNames }) => pane.kind === 'chat' ? `${agentNames[pane.agent ?? 'claude']} 채팅` : pane.kind === 'editor' ? '편집기' : pane.kind === 'launcher' ? '새 창' : pane.agent ? `${agentNames[pane.agent]} CLI` : '터미널';
-    const icon = (pane: { kind?: string; agent?: keyof typeof agentNames }): IconName => pane.kind === 'launcher' ? 'plus' : pane.kind === 'editor' ? 'code' : pane.kind === 'chat' ? 'chat' : pane.agent ?? 'terminal';
+    const kind = (pane: { kind?: string; agent?: keyof typeof agentNames }) => pane.kind === 'chat' ? `${agentNames[pane.agent ?? 'claude']} 채팅` : pane.kind === 'editor' ? '편집기' : pane.kind === 'launcher' ? '새 창' : pane.kind === 'panel' ? '플러그인 패널' : pane.agent ? `${agentNames[pane.agent]} CLI` : '터미널';
+    const icon = (pane: { kind?: string; agent?: keyof typeof agentNames }): IconName => pane.kind === 'launcher' ? 'plus' : pane.kind === 'panel' ? 'plugin' : pane.kind === 'editor' ? 'code' : pane.kind === 'chat' ? 'chat' : pane.agent ?? 'terminal';
     const list: PaletteEntry[] = [];
     for (const entry of entriesRef.current) {
       const item = statusRef.current[entry.root], project = item?.name || shortName(entry.root);
@@ -976,6 +977,15 @@ function Shell() {
   useEffect(() => onPluginChatOpen(notice => {
     for (const root of paneOwner(notice)) if (handles.current.get(root)?.openPane(notice.chat)) { setActiveRoot(root); setMode('ade'); return; }
   }), [paneOwner, setMode]);
+  // A panel's `ade.open` (PluginPanelPane.tsx).
+  useEffect(() => {
+    const onOpen = (event: Event) => {
+      const { kind, id } = (event as CustomEvent<{ kind: string; id: string }>).detail;
+      if (kind === 'db' || kind === 'workflow') { selectSched(`${kind === 'db' ? 'db' : 'wf'}:${id}`); setMode('scheduler'); }
+    };
+    window.addEventListener('ade:plugin-open', onOpen);
+    return () => window.removeEventListener('ade:plugin-open', onOpen);
+  }, [setMode]);
   useEffect(() => onPluginNotice(notice => {
     for (const root of paneOwner(notice)) handles.current.get(root)?.flagPane(notice.chat);
   }), [paneOwner]);
@@ -1260,7 +1270,7 @@ function Shell() {
                   <div role="treeitem" aria-selected={on} {...treeItem(`t:${entry.root}\t${tab.id}`, 2)} className={`folder-tab ${on ? 'active' : ''}`} data-kind={tab.kind} data-agent={tab.agent} data-agent-state={state(tab)}
                     onClick={select} onKeyDown={event => rowKeys(event, select, () => { if (!event.repeat) closeTab(event); })} onContextMenu={event => openMenu(event)}
                     onDoubleClick={() => owner()?.renameTab(tab.id)} onAuxClick={event => { if (event.button === 1) closeTab(event); }}>
-                    <span className="folder-tab-mark" aria-hidden="true"><Icon name={tab.kind === 'launcher' ? 'plus' : tab.agent || (tab.kind === 'chat' ? 'claude' : 'terminal')} size={13} />{tab.kind === 'chat' && <span className="mark-chat"><Icon name="chat" size={9} /></span>}</span><span className="folder-tab-label" data-tip-overflow="">{tab.label}</span>{on && trail(tab)}{tab.worktree && <WorktreeRowMark mark={tab.worktree} />}
+                    <span className="folder-tab-mark" aria-hidden="true"><Icon name={tab.kind === 'launcher' ? 'plus' : tab.kind === 'panel' ? 'plugin' : tab.agent || (tab.kind === 'chat' ? 'claude' : 'terminal')} size={13} />{tab.kind === 'chat' && <span className="mark-chat"><Icon name="chat" size={9} /></span>}</span><span className="folder-tab-label" data-tip-overflow="">{tab.label}</span>{on && trail(tab)}{tab.worktree && <WorktreeRowMark mark={tab.worktree} />}
                     {!on && settings.cacheTimer && tab.cache && <CacheTimer cache={tab.cache} working={tab.working} warn={settings.cacheWarn} quiet />}
                     {alert(tab)}{close}
                   </div>{dropHint}</li>;
@@ -1275,7 +1285,7 @@ function Shell() {
                     {tab.panes.map(pane => { const focus = () => { setActiveRoot(entry.root); owner()?.selectPane(tab.id, pane.id); }; return <li key={pane.id} role="treeitem" aria-selected={on && pane.focused} {...treeItem(`q:${entry.root}\t${tab.id}\t${pane.id}`, 3)} className={`group-pane ${on && pane.focused ? 'focused' : ''} ${drag?.pane === pane.id ? 'dragging' : ''}`} data-kind={pane.kind === 'chat' ? 'chat' : undefined} data-agent={pane.agent} data-agent-state={state(pane)} data-pane-id={pane.id}
                       draggable onPointerDownCapture={notePress} onDragStart={event => startDrag(event, pane.id)} onDragEnd={endTabDrag}
                       onClick={focus} onKeyDown={event => rowKeys(event, focus, () => owner()?.closePane(pane.id, true), pane.id)} onContextMenu={event => openMenu(event, pane.id)}>
-                      <span className="folder-tab-mark" aria-hidden="true"><Icon name={pane.kind === 'launcher' ? 'plus' : pane.kind === 'editor' ? 'code' : pane.agent || (pane.kind === 'chat' ? 'claude' : 'terminal')} size={13} />{pane.kind === 'chat' && <span className="mark-chat"><Icon name="chat" size={9} /></span>}</span><span className="folder-tab-label" data-tip-overflow="">{pane.label}</span>{on && pane.focused && trail(pane)}{pane.worktree && <WorktreeRowMark mark={pane.worktree} />}
+                      <span className="folder-tab-mark" aria-hidden="true"><Icon name={pane.kind === 'launcher' ? 'plus' : pane.kind === 'panel' ? 'plugin' : pane.kind === 'editor' ? 'code' : pane.agent || (pane.kind === 'chat' ? 'claude' : 'terminal')} size={13} />{pane.kind === 'chat' && <span className="mark-chat"><Icon name="chat" size={9} /></span>}</span><span className="folder-tab-label" data-tip-overflow="">{pane.label}</span>{on && pane.focused && trail(pane)}{pane.worktree && <WorktreeRowMark mark={pane.worktree} />}
                       {!(on && pane.focused) && pane.cache && <CacheTimer cache={pane.cache} working={pane.working} quiet />}
                       {alert(pane)}
                       <button className="ptab-close" tabIndex={-1} aria-label={`${pane.label} 닫기`} onClick={event => { event.stopPropagation(); owner()?.closePane(pane.id, true); }}><Icon name="x" size={12} /></button>

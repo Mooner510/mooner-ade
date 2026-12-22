@@ -1,6 +1,7 @@
-// The page inside a plugin's screen of the scheduler (GET /plugin-page-frame.html, plugin API v6 `ui.page`, docs/PLUGINS.md "플러그인 페이지").
+// The page inside a plugin's screen: its page of the scheduler (GET /plugin-page-frame.html, plugin API v6 `ui.page`, docs/PLUGINS.md "플러그인 페이지") or a
+// panel of the workspace (API v7 `ui.panels`, "플러그인 패널").
 // Like the orchestration stage (orch-stage-frame.js) it is code from outside the app: the CSP allows inline script, inline style and data: pictures and
-// nothing else (no network, no frames, no forms), and `sandbox` keeps it on an opaque origin. The window (web/src/scheduler/PluginPage.tsx) fetches the
+// nothing else (no network, no frames, no forms), and `sandbox` keeps it on an opaque origin. The window (web/src/PluginFrame.tsx) fetches the
 // plugin's files (`plugins/page-files`), hands them over in `init`, and is the frame's only way out:
 //   ade.sched(action, input)  a scheduler request, answered with the plugin's grants (local-server `plugins/page-api`, scheduler/routes.js checkGrant)
 //   ade.run(workflow, input?, { wait? })  sugar for sched/run
@@ -9,6 +10,8 @@
 //   ade.copy(text)            puts text on the clipboard (the frame's own clipboard is closed to it)
 //   ade.on('message' | 'changed' | 'theme' | 'visible', fn)   what the plugin's process sent, a change of its declared data, the theme, whether it is shown
 //   ade.asset(path)           a file of the page's folder
+//   ade.panel, ade.projectId  a panel's id and the project whose workspace shows it (null on a page)
+//   ade.state, ade.setState(value)   a panel's own JSON, given back when its frame loads again (its pane moved, the app restarted)
 // The base look is the chat's interactive UI's (ui-frame.js UI_BASE_CSS), so a page reads as part of ADE without a stylesheet of its own.
 import { UI_BASE_CSS } from './ui-frame.js';
 
@@ -21,7 +24,7 @@ function runtime(bridgeVersion) {
   // nosemgrep: javascript.browser.security.wildcard-postmessage-configuration.wildcard-postmessage-configuration -- the frame is sandboxed (opaque origin), so "*" is the only possible target; the receiving parent checks the source window
   const post = message => parent.postMessage({ ade: 1, page: 1, ...message }, '*');
   const listeners = new Map(), last = new Map(), calls = new Map();
-  let files = new Map(), started = false, sequence = 0;
+  let files = new Map(), started = false, sequence = 0, panel = null, projectId = null, state = null;
   const emit = (type, data) => { if (type !== 'message' && type !== 'changed') last.set(type, data); for (const fn of listeners.get(type) ?? []) { try { fn(data); } catch (error) { console.error(error); } } };
   const sched = (action, input = {}) => new Promise((resolve, reject) => {
     const id = ++sequence;
@@ -30,6 +33,10 @@ function runtime(bridgeVersion) {
   });
   window.ade = Object.freeze({
     bridge: bridgeVersion,
+    get panel() { return panel; },
+    get projectId() { return projectId; },
+    get state() { return state; },
+    setState(value) { state = value === undefined ? null : JSON.parse(JSON.stringify(value)); post({ type: 'state', value: state }); },
     sched,
     run: (workflow, input, options = {}) => sched('sched/run', { id: String(workflow), ...(input !== undefined && { input }), ...(options.wait !== undefined && { wait: options.wait }), ...(options.issue && { issue: options.issue }), ...(options.note && { note: String(options.note) }) }),
     send(data) { post({ type: 'post', data }); },
@@ -60,6 +67,8 @@ function runtime(bridgeVersion) {
     if (data.type === 'init') {
       if (started || !Array.isArray(data.files) || typeof data.entry !== 'string') return;
       started = true;
+      panel = typeof data.panel === 'string' ? data.panel : null; projectId = typeof data.projectId === 'string' ? data.projectId : null; state = data.state ?? null;
+      if (panel) document.documentElement.style.background = 'var(--surface)';
       files = new Map(data.files.filter(file => file && typeof file.path === 'string').map(file => [file.path, file]));
       applyTheme(data.theme);
       const fonts = document.createElement('style');
@@ -79,6 +88,11 @@ function runtime(bridgeVersion) {
       else call.reject(Object.assign(new Error(String(data.error?.message ?? '요청이 실패했습니다.')), { code: String(data.error?.code ?? 'FAILED') }));
     } else if (data.type === 'theme') applyTheme(data.theme);
     else if (['message', 'changed', 'visible'].includes(data.type)) emit(data.type, data.value);
+  });
+  // The app hears nothing typed or clicked in here: it is told which pane is in use, and the keys that may be its own shortcuts.
+  for (const type of ['pointerdown', 'focus']) addEventListener(type, () => post({ type: 'active' }), true);
+  addEventListener('keydown', event => {
+    if (event.isTrusted && !event.isComposing && (event.ctrlKey || event.metaKey || event.altKey || event.key === 'F1')) post({ type: 'key', key: { key: event.key, code: event.code, ctrlKey: event.ctrlKey, metaKey: event.metaKey, altKey: event.altKey, shiftKey: event.shiftKey } });
   });
   post({ type: 'boot', bridge: bridgeVersion });
 }

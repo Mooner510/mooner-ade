@@ -19,8 +19,8 @@ import { ChatReader, ReaderEnvContext, type ReaderEnv } from './ChatReader';
 import { HomeFailuresSection } from './HomeFailures';
 import { InboxList, useInbox } from './HomeInbox';
 import { DbPage, IssueDetail, NewDbDialog } from './IssueDb';
-import { usePluginPages } from './plugin-pages';
-const PluginPage = lazy(() => import('./PluginPage').then(module => ({ default: module.PluginPage })));
+import { usePluginPages } from '../plugin-screens';
+const PluginFrame = lazy(() => import('../PluginFrame').then(module => ({ default: module.PluginFrame })));
 import { ButtonBoard, Placements } from './QuickRun';
 import { askConfirm, RunControl, schedReport, useNow } from './RunControl';
 import { ScheduleEditor } from './ScheduleEditor';
@@ -385,7 +385,7 @@ export function SchedulerView({ active, state, error, selected, onSelect, projec
     {!mobile && <header className="tabbar sched-topbar" data-feedback-region="상단 바">{heading}<span className="drag-space" />{headerTools}</header>}
     {!live && state && <p className="sched-offline" role="status"><Icon name="wifi" size={13} />서버와 연결이 끊겨 화면이 최신이 아닐 수 있습니다. 다시 연결되면 저절로 맞춥니다.<button type="button" onClick={schedResync}>지금 다시 읽기</button></p>}
     {state && openedPages.length > 0 && <Suspense fallback={null}>{pages.filter(item => openedPages.includes(item.id)).map(item => <div key={item.id} className="sched-plugin-slot" hidden={pluginPage?.id !== item.id}>
-      <PluginPage page={item} active={active && pluginPage?.id === item.id} onOpen={(kind, id) => onSelect(`${kind === 'db' ? 'db' : 'wf'}:${id}`)} />
+      <PluginFrame screen={item} active={active && pluginPage?.id === item.id} onOpen={(kind, id) => onSelect(`${kind === 'db' ? 'db' : 'wf'}:${id}`)} />
     </div>)}</Suspense>}
     {!state ? <div className="sched-welcome">{error ? <p className="setting-note orch-set-error">{error}</p> : <p>불러오는 중…</p>}</div>
       : pluginPage ? null
