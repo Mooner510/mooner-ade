@@ -40,7 +40,8 @@ import { evaluateLimit, limitOptions, limitView, normalizeLimit, POLL_MS } from 
 import { interactiveHint, pendingShellRuns, runShell, SHELL_MAX_COMMAND, SHELL_TIMEOUT_MS, shellContext, wantsTerminal } from './chat-shell.js';
 import { createTurnSnapshots, isTurnShell, turnFileActivity } from './chat-snapshots.js';
 import { noteBusy, soloTurn } from './usage-turns.js';
-import { createChatWorktree, detectWorktree, moveClaudeSession, moveNote, readOwnWorktree, samePath, worktreeStatus, writeOwnWorktree } from './chat-worktree.js';
+import { createChatWorktree, detectWorktree, moveClaudeSession, moveNote, readOwnWorktree, samePath, updateSidecar, worktreePortEnv, worktreeRoot, worktreeStatus, writeOwnWorktree } from './chat-worktree.js';
+import { approveSetup, readSetupConfig, SETUP_FILE, SETUP_LIMITS, setupApproval } from './worktree-setup.js';
 // The mooner server's handoff_wait tool, whatever the MCP server is named in the chat (chat-model.ts isHandoffWait).
 const HANDOFF_WAIT = /^(?:mcp__)?[^\s]+__handoff_wait$/;
 
@@ -163,6 +164,8 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
     if (defaults.auth === 'login' || defaults.auth === 'key') meta.auth = defaults.auth;
     // The account Settings named for new chats at this moment (or the one asked for), copied: later changes of that setting never reach this chat.
     if (accounts && typeof defaults.account === 'string' && accounts.get(defaults.account)) meta.account = defaults.account;
+    // "Start in a worktree" already ticked: the project's "always" (index.js chat/open), or a caller that asked for it. Nothing is made until the first message.
+    if (defaults.worktree === true && chatCapabilities(agent).worktree) meta.worktree = true;
   }
   if (saved !== null && (meta.agent ?? 'claude') !== agent) throw fault('INVALID_INPUT', '저장된 대화의 에이전트가 다릅니다.');
   // This chat's secret for the agent bus header (chat-prompt.js busPrompt). Made with the chat, before its first message (the agent bus may write to it
@@ -541,9 +544,10 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
   };
   const snapFault = error => { throw error?.reason ? fault(`SNAPSHOT_${String(error.reason).toUpperCase().replace(/-/g, '_')}`, error.message, 409) : error; };
   const answerOf = uuid => ({ uuid, messageId: events.find(event => event.kind === 'message' && event.uuid === uuid)?.id });
+  let setupGate = null, setupAsk = null, setupRun = null; // a worktree's setup: what the agent's start waits for, the open question, the running command (runWorktreeSetup)
   const setStatus = () => {
     noteTurnEdge();
-    state.status = closed ? 'closed' : approvals.size ? 'attention' : turnOpen ? 'working' : 'idle';
+    state.status = closed ? 'closed' : approvals.size || setupAsk ? 'attention' : turnOpen ? 'working' : 'idle';
     state.turnStartedAt = state.status === 'working' || state.status === 'attention' ? state.turnStartedAt ?? Date.now() : null;
     state.pending = approvals.size; syncLimitPoll(); publish();
     noteBusy(agent, `${projectId}:${id}`, turnOpen && !closed);
@@ -742,24 +746,28 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
     emit({ kind: 'shell', phase: 'sent', ids: runs.map(run => run.id) });
     return shellContext(runs);
   };
-  function startShell(command, { timeoutMs = shellTimeoutMs } = {}) {
+  // `setup`: a worktree's setup command (runWorktreeSetup), run in that worktree (`folder`) with its variables (`extraEnv`); the user approved it as written,
+  // so it is not judged for needing a terminal, and its card says it is ADE's run, not the user's `!`.
+  function startShell(command, { timeoutMs = shellTimeoutMs, setup = false, folder, extraEnv = {}, outputLimit } = {}) {
     live();
     const text = typeof command === 'string' ? command.trim() : '';
     if (!text) throw fault('INVALID_INPUT', '실행할 명령을 입력하세요. 예: !git status', 400);
     if (text.length > SHELL_MAX_COMMAND || text.includes('\0')) throw fault('INVALID_INPUT', '명령을 확인하세요.', 400);
-    const hint = interactiveHint(text);
+    const hint = setup ? '' : interactiveHint(text);
     if (hint) throw fault('SHELL_INTERACTIVE', hint, 409);
     if (shellRuns.size >= 4) throw fault('CHAT_BUSY', '실행 중인 셸 명령이 너무 많습니다. 하나가 끝난 뒤 다시 실행하세요.', 409);
-    const runId = randomUUID(), controller = new AbortController(), where = state.cwd || cwd;
+    const runId = randomUUID(), controller = new AbortController(), where = folder || state.cwd || cwd;
     const picked = typeof shell === 'function' ? shell() : shell ?? { id: 'sh', label: 'sh', path: process.platform === 'win32' ? 'powershell.exe' : '/bin/sh' };
     const accountEnv = meta.configDir ? { [agent === 'codex' ? 'CODEX_HOME' : agent === 'grok' ? 'GROK_HOME' : 'CLAUDE_CONFIG_DIR']: meta.configDir } : {};
-    const launchEnv = withUtf8Ctype({ ...process.env, ...(typeof shellEnv === 'function' ? shellEnv() : shellEnv ?? {}), ...accountEnv });
-    emit({ kind: 'shell', phase: 'start', id: runId, command: text, cwd: where, shell: picked.label ?? picked.id });
+    // A `!` command in the chat's worktree sees its ports too (as its agent and terminals do).
+    const ports = state.worktreeInfo?.inside && state.worktreeInfo.ports ? { ADE_PORT: String(state.worktreeInfo.ports.port), ADE_PORT_COUNT: String(state.worktreeInfo.ports.count) } : {};
+    const launchEnv = withUtf8Ctype({ ...process.env, ...(typeof shellEnv === 'function' ? shellEnv() : shellEnv ?? {}), ...accountEnv, ...ports, ...extraEnv });
+    emit({ kind: 'shell', phase: 'start', id: runId, command: text, cwd: where, shell: picked.label ?? picked.id, ...(setup && { setup: true }) });
     // Live output goes out in batches (a chatty command would otherwise send an event per chunk).
     let batch = { stdout: '', stderr: '' }, flushTimer = null;
     const sofar = { stdout: '', stderr: '' }; // everything sent so far (its tail), for a device that starts watching this run
     const flush = () => { clearTimeout(flushTimer); flushTimer = null; for (const stream of ['stdout', 'stderr']) if (batch[stream]) { emit({ kind: 'shell', phase: 'output', id: runId, stream, text: batch[stream] }, { store: false }); sofar[stream] = (sofar[stream] + batch[stream]).slice(-SHELL_SOFAR); batch[stream] = ''; } };
-    const done = runShell({ command: text, cwd: where, env: launchEnv, shell: picked, timeoutMs, signal: controller.signal,
+    const done = runShell({ command: text, cwd: where, env: launchEnv, shell: picked, timeoutMs, signal: controller.signal, ...(outputLimit && { outputLimit }),
       onOutput: (stream, chunk) => { batch[stream] += chunk; flushTimer ??= setTimeout(flush, 80); } })
       .then(result => {
         flush();
@@ -1240,12 +1248,56 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
         own = { path: made.path, cwd: made.cwd, originCwd: made.originCwd, branch: made.branch, base: made.base };
         await writeOwnWorktree(root, own); created = true;
         // Made and entered in one go: the thread gets one line ("entered"), not a "created" and an "enter" line right after each other.
-        emit({ kind: 'worktree', phase: 'create', path: made.path, branch: made.branch, base: made.base, by: 'user', ...(!samePath(cwd, own.cwd) && { entered: true }) });
+        emit({ kind: 'worktree', phase: 'create', path: made.path, branch: made.branch, base: made.base, by: 'user', ...(!samePath(cwd, own.cwd) && { entered: true }),
+          ...(made.copy && { copied: made.copy.copied, copySkipped: made.copy.skipped.length, ...(made.copy.skipped.length && { skippedFiles: made.copy.skipped.slice(0, 20) }), ...(made.copy.error && { copyError: made.copy.error }) }) });
+        // The repository's setup command runs now, alongside the move; the agent is started only after it (startNow awaits the gate). A runner has no one to
+        // approve it (orchestration is frozen): it gets the copied files only.
+        if (meta.role !== 'runner') { const gate = runWorktreeSetup(made).catch(() => {}); setupGate = gate; void gate.finally(() => { if (setupGate === gate) setupGate = null; }); }
       }
       if (samePath(cwd, own.cwd)) return refreshWorktree();
       // A chat with nothing said yet just changes folder: there is no session to carry over and no child worth keeping.
       return await relocate(own.cwd, { phase: 'enter', worktreePath: own.path, branch: own.branch, starting, announce: !created });
     } finally { if (starting) { state.worktreeStarting = false; publish(); } }
+  }
+  // ---- the repository's worktree setup (`.ade/worktree.json`, worktree-setup.js) ----
+  // A content the user has not approved yet (or that changed) is asked in the thread (a `worktree` setup-ask event, answered through chat/approve with its
+  // requestId: run and remember, run once, skip). The commands run one after another in the worktree as shell cards (`setup: true`), within one time cap;
+  // the first that fails ends it. Nothing here stops the chat: failing, skipping, timing out or a bad file are told on the card, the line and the worktree's
+  // sidecar (the badge and panel). `setupGate` is what the agent's start waits for.
+  function askSetup(config, changed) {
+    return new Promise(resolve => {
+      const requestId = `worktree-setup-${randomUUID()}`;
+      setupAsk = { requestId, answer(choice) { if (setupAsk?.requestId !== requestId) return; setupAsk = null; emit({ kind: 'worktree', phase: 'setup-answer', requestId, choice }); setStatus(); resolve(choice); } };
+      emit({ kind: 'worktree', phase: 'setup-ask', requestId, commands: config.setup, file: SETUP_FILE, ...(changed && { changed: true }) });
+      setStatus();
+    });
+  }
+  async function runWorktreeSetup(made) {
+    const config = await readSetupConfig(made.origin).catch(error => ({ error: error.message }));
+    if (!config || (!config.error && !config.setup.length)) return;
+    const record = async (result, line = false) => {
+      if (line) emit({ kind: 'worktree', phase: 'setup', branch: made.branch, ...result });
+      await updateSidecar(made.path, { setup: { ...result, at: Date.now() } }).catch(() => {});
+      if (!closed) void refreshWorktree();
+    };
+    if (config.error) return record({ status: 'invalid', error: config.error }, true);
+    const known = await setupApproval(directory, config.hash);
+    const choice = known.approved ? 'remembered' : await askSetup(config, known.changed);
+    if (choice === 'skip' || closed) return record({ status: 'skipped', hash: config.hash }, true);
+    if (choice === 'remember') await approveSetup(directory, config.hash).catch(() => {});
+    const extraEnv = { ADE_WORKTREE_PATH: made.path, ADE_ORIGIN_PATH: made.origin, ADE_BRANCH: made.branch, ...(made.ports && { ADE_PORT: String(made.ports.port), ADE_PORT_COUNT: String(made.ports.count) }) };
+    const deadline = Date.now() + SETUP_LIMITS.timeoutMs;
+    let status = 'done', exitCode = null;
+    for (const command of config.setup) {
+      const left = deadline - Date.now();
+      if (left <= 0) { status = 'timeout'; break; }
+      let result;
+      try { setupRun = startShell(command, { setup: true, folder: made.path, extraEnv, timeoutMs: left, outputLimit: SETUP_LIMITS.outputBytes }); result = await setupRun.done; }
+      catch (error) { result = { status: 'error', exitCode: null, error: error.message }; }
+      finally { setupRun = null; }
+      if (result.status !== 'done') { status = result.status; exitCode = result.exitCode ?? null; break; }
+    }
+    return record({ status, hash: config.hash, ...(exitCode !== null && { exitCode }) }, status === 'timeout');
   }
   let lastMainModel, lastLimit; // the model the last main-thread reply came from; the last plan-limit report shown
   let ownMode; // ponytail: cleared when the report arrives or the request ends; a report that never comes could hide one later change to the same mode
@@ -1310,6 +1362,9 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
     // "Start in a worktree" picked before the first message: ADE makes it for every agent (Claude too, instead of its own --worktree, whose folder
     // ADE would not know), so the folder, branch and origin are known. The request is used up: the next start must not ask the CLI for another.
     if (meta.worktree && !meta.worktreePath && !meta.sessionId) { meta.worktree = state.worktree = false; await enterWorktreeNow({ starting: true }); }
+    // A worktree's setup (asked, running) comes first: the agent and the message it is started for wait until it finished, failed, was skipped or timed out.
+    if (setupGate) await setupGate;
+    if (closed) throw fault('NOT_FOUND', '닫힌 채팅입니다.', 404);
     // Without a pick the CLI would follow ~/.claude/settings.json at every (re)start, so a change made in another project (or a terminal `/model`) would silently
     // switch this conversation on its next resume. The model and Effort it is running with are pinned to the chat instead.
     if (agent === 'claude') { let pinned = false; if (!meta.model && state.model) { meta.model = state.model; pinned = true; } if (meta.effort === undefined && state.effort && state.capabilities.efforts.includes(state.effort)) { meta.effort = state.effort; pinned = true; } if (pinned) await saveMeta(); }
@@ -1332,9 +1387,11 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
       const compactNow = compactFor(model, layers);
       if (JSON.stringify(state.autoCompact) !== JSON.stringify(compactNow)) { state.autoCompact = compactNow; publish(); }
     }
+    // A chat in one of its project's worktrees runs with that worktree's ports (a worktree from before ports existed gets its block now).
+    const portEnv = await worktreePortEnv(meta.worktreePath ?? cwd, worktreeRoot(directory)).catch(() => ({}));
     // shell:false and argv only: the message text never reaches a shell.
     const run = () => {
-      const launchEnv = withLoopbackNoProxy(withUtf8Ctype({ ...process.env, ...envNow(), NO_COLOR: '1', ADE_MEDIA_DIR: mediaDir }));
+      const launchEnv = withLoopbackNoProxy(withUtf8Ctype({ ...process.env, ...envNow(), NO_COLOR: '1', ADE_MEDIA_DIR: mediaDir, ...portEnv }));
       if (liveCost) liveCost.attach(claudeListPrices(launchEnv, claudeEnv));
       state.apiKey = usesApiKey(launchEnv);
       if (agent === 'codex') { meta.configDir ??= launchEnv.CODEX_HOME || path.join(os.homedir(), '.codex'); launchEnv.CODEX_HOME = accountHome || meta.configDir; }
@@ -1556,6 +1613,8 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
 
   // A command that was running when the last server stopped never reported its end: it did not survive, and its card must not spin.
   for (const orphan of retainedEvents().filter(event => event.kind === 'shell' && event.phase === 'start' && !events.some(item => item.kind === 'shell' && item.phase === 'end' && item.id === event.id))) emit({ kind: 'shell', phase: 'end', id: orphan.id, status: 'interrupted', exitCode: null, signal: null, ms: null, stdout: '', stderr: '' });
+  // Likewise a worktree setup question nobody answered before the server stopped: it can no longer be answered (the chat went on without the setup).
+  for (const orphan of retainedEvents().filter(event => event.kind === 'worktree' && event.phase === 'setup-ask' && !events.some(item => item.kind === 'worktree' && item.phase === 'setup-answer' && item.requestId === event.requestId))) emit({ kind: 'worktree', phase: 'setup-answer', requestId: orphan.requestId, choice: 'expired' });
   await saveMeta(); setStatus(); syncHeldPoll();
   if (handed) await takeOver(handed);
   await refreshCache();
@@ -1613,6 +1672,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
     // Everything is taken in the same tick as the last line handled, so nothing is read twice or lost. Without the host it is a plain close.
     async detach() {
       if (closed) return;
+      if (setupAsk) setupAsk.answer('skip');
       await endShells();
       const proc = child;
       if (!proc?.detach || !proc.pid) return this.close();
@@ -1972,6 +2032,8 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
     },
     async approve(requestId, answer) {
       live();
+      // The worktree setup question (askSetup): allow and always = run and remember, allow = run once, else skip.
+      if (setupAsk && requestId === setupAsk.requestId) { setupAsk.answer(answer.allow !== true ? 'skip' : answer.always === true ? 'remember' : 'once'); return; }
       const pending = approvals.get(requestId);
       if (!pending || !child) throw fault('NOT_FOUND', '이미 처리된 승인입니다.', 404);
       if (pending.questions && answer.allow) {
@@ -2036,6 +2098,9 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
     // `sendSteers` (Esc while steering messages wait): stop the work, then send those messages right away as the next turn instead of handing them back to the input box.
     async interrupt({ sendSteers = false } = {}) {
       live();
+      // Stopping while a worktree's setup asks or runs ends the setup (as skipped or stopped); the message then goes to the agent as it would after a failure.
+      if (setupAsk) setupAsk.answer('skip');
+      if (setupRun) shellRuns.get(setupRun.id)?.abort();
       if (!child) return;
       if (protocol) { await protocol.interrupt(); return; }
       const held = [];

@@ -5,7 +5,10 @@ import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { Icon, SettingGlyph } from './Icon';
 import { Modal } from './views';
 import { copyText } from './toast';
-import { defaultCommitMessage, worktreeBadge, worktreeHelpPrompt, worktreeOf, type WorktreeInfo, type WorktreeMark } from './chat-worktree.ts';
+import { CodeBlock } from './Markdown';
+import { usePlayedEntrance } from './QuestionCard';
+import type { Item } from './chat-model';
+import { defaultCommitMessage, portRange, setupWords, worktreeBadge, worktreeHelpPrompt, worktreeOf, type WorktreeInfo, type WorktreeMark } from './chat-worktree.ts';
 import './chat-worktree.css';
 
 type Call = <T = any>(action: string, input?: object) => Promise<T>;
@@ -50,9 +53,70 @@ export function WorktreeBadge({ info, compact = false, onClick }: { info: Worktr
     : <span className="wt-badge" data-tone={badge.tone} data-out={info.inside ? undefined : ''} data-compact={compact || undefined} title={badge.title}>{body}</span>;
 }
 
+// The repository's setup command for a new worktree (.ade/worktree.json), asked in the thread the first time its content is seen or after it changed. The
+// answer goes back as an approval (chat/approve), so a remote window answers it the same way. It is the thread's approval card (ChatPane ApprovalCard:
+// same classes, buttons in the same order, the yes last and primary). Answered, it goes like an approval does: the run's own cards (ShellCard) or the
+// "건너뛰었습니다" line tell what happened.
+export type SetupChoice = 'remember' | 'once' | 'skip';
+// The status row's words while the first message waits for the setup (the agent has not started, so "생각하는 중" would be wrong). Both are near the end.
+export function setupActivity(items: readonly Item[]) {
+  for (let index = items.length - 1; index >= Math.max(0, items.length - 30); index--) {
+    const item = items[index];
+    if (item.kind === 'worktree_setup' && !item.answer) return '준비 명령 승인을 기다리는 중';
+    if (item.kind === 'shell' && item.setup && item.status === 'running') return '준비 명령 실행 중';
+  }
+  return '';
+}
+export function WorktreeSetupCard({ item, onAnswer }: { item: Extract<Item, { kind: 'worktree_setup' }>; onAnswer(choice: SetupChoice): void }) {
+  const played = usePlayedEntrance(), [sent, setSent] = useState(false);
+  // An answer that did not reach the server (the error is shown by the pane) can be given again.
+  useEffect(() => { if (!sent) return; const timer = window.setTimeout(() => setSent(false), 4000); return () => window.clearTimeout(timer); }, [sent]);
+  if (item.answer) return null;
+  const answer = (choice: SetupChoice) => { setSent(true); onAnswer(choice); };
+  return <div className="chat-approval" {...played} role="alertdialog" aria-label="worktree 준비 명령 실행 승인">
+    <header className="chat-approval-head"><Icon name="alert" size={15} /><strong className="chat-approval-tool">worktree 준비 명령</strong><span className="chat-approval-note">{item.file}</span></header>
+    <div className="chat-approval-body">
+      <p className="chat-approval-desc">{item.changed ? '이전에 허용한 명령과 다릅니다. 새 worktree에서 실행할까요?' : '새 worktree에서 실행할까요?'}</p>
+      <CodeBlock code={item.commands.join('\n')} lang="bash" />
+    </div>
+    <footer>
+      <button type="button" disabled={sent} onClick={() => answer('skip')}>건너뛰기</button>
+      <button type="button" disabled={sent} onClick={() => answer('once')}>이번만 실행</button>
+      <button type="button" className="primary" disabled={sent} onClick={() => answer('remember')}>실행하고 기억</button>
+    </footer>
+  </div>;
+}
+
 // The sidebar's mark for a tab or pane whose chat holds a worktree (main.tsx): only the icon (its colour is the state), the counts are in the tooltip.
 export function WorktreeRowMark({ mark }: { mark: WorktreeMark }) {
   return <span className="wt-badge" data-tone={mark.tone} data-out={mark.inside ? undefined : ''} title={mark.title} aria-label={`worktree ${mark.label}`}><SettingGlyph icon="account_tree" size={11} /></span>;
+}
+
+// Whether a new chat of the project starts in a worktree: 'always', 'ask' (the start screen's checkbox), 'never' (no checkbox). undefined: being asked;
+// null: not known (not asked, or this window cannot ask). `load`: ask the server now.
+export type WorktreeDefault = 'always' | 'ask' | 'never';
+function useWorktreeDefault(call: Call, load: boolean) {
+  const [value, setValue] = useState<WorktreeDefault | null | undefined>(load ? undefined : null);
+  useEffect(() => {
+    if (!load) { setValue(null); return; }
+    let live = true;
+    setValue(current => current ?? undefined);
+    void call<{ value: WorktreeDefault }>('chat/worktree/default').then(answer => { if (live) setValue(answer.value); }, () => { if (live) setValue(null); });
+    return () => { live = false; };
+  }, [call, load]);
+  const change = useCallback(async (next: WorktreeDefault) => {
+    try { const answer = await call<{ value: WorktreeDefault }>('chat/worktree/default', { value: next }); setValue(answer.value); } catch { /* the choice stays as it was */ }
+  }, [call]);
+  return [value, change] as const;
+}
+const DEFAULT_CHOICES: [WorktreeDefault, string][] = [['always', '항상'], ['ask', '매번 고름'], ['never', '쓰지 않음']];
+// The three-way choice, in the worktree panel and the list of chat worktrees.
+function WorktreeDefaultChoice({ call }: { call: Call }) {
+  const [value, change] = useWorktreeDefault(call, true);
+  if (!value) return null;
+  return <div className="wt-default" role="radiogroup" aria-label="새 채팅을 worktree에서 시작">
+    {DEFAULT_CHOICES.map(([key, label]) => <button key={key} type="button" role="radio" aria-checked={value === key} onClick={() => void change(key)}>{label}</button>)}
+  </div>;
 }
 
 type WorktreeView = 'panel' | 'merge' | 'release';
@@ -77,7 +141,10 @@ export function useChatWorktree({ id, state, call, busy, fresh, title, fail, pre
   const enter = () => void act('chat/worktree/enter');
   // Picked on the start screen, the worktree is not made yet: the first message makes it (the server's `worktree` setting), so nothing waits here.
   const flags = state as { worktree?: boolean; worktreeStarting?: boolean } | null, picked = flags?.worktree === true;
-  const startChoice = fresh && !info
+  // The project's choice for new chats (chat/worktree/default, kept on this PC; changed in the panel and the list of chat worktrees): "never" hides the
+  // checkbox, "always" has it arrive ticked (the server's chat/open). Not shown until known, so "never" does not flash it; a window that cannot ask keeps it.
+  const [projectDefault] = useWorktreeDefault(call, fresh && !info);
+  const startChoice = fresh && !info && projectDefault !== undefined && projectDefault !== 'never'
     ? <button type="button" className="wt-start" aria-pressed={picked} disabled={working || busy} title="첫 메시지를 보낼 때 이 채팅만의 브랜치와 폴더에서 시작합니다"
       onClick={() => void act('chat/set', { worktree: !picked })}>
       <SettingGlyph icon={picked ? 'check_box' : 'check_box_outline_blank'} size={16} />worktree에서 시작</button>
@@ -110,7 +177,8 @@ type PanelProps = {
 };
 
 function WorktreePanel({ info, view, title, busy, working, actionError, ready, request, onMerge, call, id, act, onView, onClose, onPrefill, onEnter }: PanelProps) {
-  const status = info.status, badge = worktreeBadge(info);
+  // 상태 is the git state: the setup's result has its own row (준비 명령), so it is left out here.
+  const status = info.status, badge = worktreeBadge({ ...info, setup: undefined });
   const [preview, setPreview] = useState<Preview | null>(null), [message, setMessage] = useState(''), [result, setResult] = useState<MergeResult | null>(request?.result ?? null);
   const [previewError, setPreviewError] = useState(false), [previewAttempt, setPreviewAttempt] = useState(0);
   const [deleteBranch, setDeleteBranch] = useState(true), [discard, setDiscard] = useState(false), [confirm, setConfirm] = useState('');
@@ -154,6 +222,9 @@ function WorktreePanel({ info, view, title, busy, working, actionError, ready, r
     <dt>경로</dt><dd className="wt-path"><code title={info.path}>{info.path}</code><button type="button" className="wt-icon" aria-label="경로 복사" title="경로 복사" onClick={() => copyText(info.path)}><Icon name="copy" size={13} /></button></dd>
     <dt>원본</dt><dd className="wt-path"><code title={info.origin}>{info.origin}</code>{status?.originBranch && <span className="wt-tag">{status.originBranch}</span>}</dd>
     <dt>상태</dt><dd>{status?.exists === false ? '폴더가 없습니다' : badge.title.split('\n').at(-1)}</dd>
+    {info.ports && <><dt>포트</dt><dd><code>{portRange(info.ports)}</code><span className="wt-hint">ADE_PORT</span></dd></>}
+    {info.setup && <><dt>준비 명령</dt><dd data-tone={setupWords(info.setup).failed ? 'warn' : undefined}>{setupWords(info.setup).text}{info.setup.error && <span className="wt-hint">{info.setup.error}</span>}</dd></>}
+    {view === 'panel' && <><dt>새 채팅</dt><dd><WorktreeDefaultChoice call={call} /></dd></>}
   </dl>;
 
   if (view === 'merge') return <Modal className={`models-modal wt-modal${request?.closeAfter && !request.result ? ' wt-from-close' : ''}`} labelledBy="wt-title" region="worktree 합치기" onClose={dismiss} animateExit={false}>
@@ -256,6 +327,7 @@ export function WorktreeManager({ call, onClose, onOpenChat, fail }: { call: Cal
     <header><h2 id="wt-manager-title"><SettingGlyph icon="account_tree" size={17} /> 채팅 worktree</h2><button type="button" className="models-close" aria-label="닫기" onClick={onClose}><Icon name="x" size={16} /></button></header>
     <div className="wt-body">
       <p className="wt-hint">채팅이 쓰는 worktree와, 채팅을 잊어 남은 worktree입니다. 열린 채팅의 worktree는 그 채팅의 worktree 표시를 눌러 합치거나 해제하세요.</p>
+      <dl className="wt-facts"><dt>새 채팅</dt><dd><WorktreeDefaultChoice call={call} /></dd></dl>
       {items === null && <p className="wt-hint" role="status">불러오는 중…</p>}
       {items?.length === 0 && <p className="wt-callout">이 프로젝트에 채팅 worktree가 없습니다.</p>}
       <ul className="wt-list">{items?.map(item => <li key={item.path} data-orphan={item.orphan || undefined}>

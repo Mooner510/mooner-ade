@@ -7,6 +7,7 @@ import { chatFolder } from './chat.js';
 import { fault } from './files.js';
 import { commitWorktree, conflictPrompt, detectWorktree, integrateBranches, listChatWorktrees, mergePreview, mergeWorktree, predictConflicts, readOwnWorktree, removeWorktree, samePath, unpushedCount, worktreeDiff, worktreeStatus, writeOwnWorktree } from './chat-worktree.js';
 import { worktreeVerdict } from './orchestration/lifecycle.js';
+import { setWorktreeDefault, worktreeDefault } from './worktree-setup.js';
 
 // A refused merge is an answer, not a failure: the screen shows why and what to do (and the agent bus passes it on).
 const BLOCKED = new Set(['MERGE_CONFLICT', 'ORIGIN_DIRTY', 'ORIGIN_BUSY', 'ORIGIN_DETACHED', 'ORIGIN_SAME_BRANCH', 'WORKTREE_DIRTY', 'WORKTREE_BUSY', 'WORKTREE_DETACHED', 'MERGE_FAILED']);
@@ -146,6 +147,8 @@ export async function chatWorktreeRoute(action, input, project) {
       });
     }
     case 'chat/worktree/diff': { const chat = chatOf(project, input); return worktreeDiff(await infoOf(chat), { file: input.file }); }
+    // Whether a new chat of this project starts in a worktree (worktree-setup.js): read, or set with `value`. Window-only: not in the plugin contract.
+    case 'chat/worktree/default': return { value: input.value === undefined ? await worktreeDefault(project.directory) : await setWorktreeDefault(project.directory, input.value) };
     case 'chat/worktree/list': return { items: await listChatWorktrees({ directory: project.directory, repos: repositories(project), owners: await owners(project) }) };
     // A worktree no open chat holds: one left behind by a chat that was forgotten, or a closed chat's (which then forgets it).
     case 'chat/worktree/cleanup': return project.mutation(async () => {

@@ -39,7 +39,9 @@ function LazyStreams({ item, fetch }: { item: ShellItem; fetch: LazyFetch }) {
 }
 
 export const ShellCard = memo(function ShellCard({ item, onStop, onSkip, onWatch, onFetch, enter, note }: { item: ShellItem; onStop(id: string): void; onSkip(id: string, on: boolean): void; onWatch?: ((id: string, on: boolean) => void) | null; onFetch?: LazyFetch; enter?: true; note?: { pending: number } }) {
-  const [open, setOpen] = useState(true), running = item.status === 'running';
+  const [open, setOpen] = useState(!(item.setup && item.status === 'done')), running = item.status === 'running';
+  // A worktree's setup step that went fine folds to its one line once done: its output is there on a click, the thread stays short.
+  useEffect(() => { if (item.setup && item.status === 'done') setOpen(false); }, [item.setup, item.status]);
   // A remote device gets a running command's output only while this card is open.
   useEffect(() => { if (!running || !open || !onWatch) return; onWatch(item.id, true); return () => onWatch(item.id, false); }, [running, open, onWatch, item.id]);
   // Elapsed time and the "waiting for input?" hint need a clock only while the run is open.
@@ -48,10 +50,11 @@ export const ShellCard = memo(function ShellCard({ item, onStop, onSkip, onWatch
   const verdict = shellVerdict(item), stalled = shellStalled(item, now), advice = terminalAdvice(item, stalled);
   const state = running ? 'running' : item.status === 'done' ? 'done' : item.status === 'stopped' || item.status === 'interrupted' ? 'refused' : 'error';
   const ms = running ? now - item.startedAt : item.ms, empty = !item.lazy && !item.stdout.trim() && !item.stderr.trim();
-  return <div className={`chat-tool chat-shell ${state}`} data-tool="UserShell" data-shell-status={item.status} data-enter={enter}>
+  // A worktree's setup command (`.ade/worktree.json`) is ADE's run in that worktree: titled as such, and never handed to the agent.
+  return <div className={`chat-tool chat-shell ${state}`} data-tool={item.setup ? 'WorktreeSetup' : 'UserShell'} data-shell-status={item.status} data-enter={enter}>
     <button type="button" className="chat-tool-head" aria-expanded={open} onClick={() => setOpen(value => !value)}>
       <span className="icon material-symbols-outlined" style={{ fontSize: 16 }} aria-hidden="true">terminal</span>
-      <strong>!</strong><span className="chat-tool-summary" title={item.command}>{item.command.split('\n')[0]}</span>
+      <strong>{item.setup ? '준비 명령' : '!'}</strong><span className="chat-tool-summary" title={item.command}>{item.command.split('\n')[0]}</span>
       <span className={`chat-shell-verdict ${verdict.tone}`}>{verdict.text}</span>
       {verdict.detail && <span className="chat-shell-meta">{verdict.detail}</span>}
       {ms != null && <span className="chat-shell-meta">{shellDuration(ms)}</span>}
@@ -71,7 +74,7 @@ export const ShellCard = memo(function ShellCard({ item, onStop, onSkip, onWatch
       {!running && empty && item.status !== 'error' && <p className="chat-tool-note">(출력 없음)</p>}
       {item.error && <p className="chat-tool-note">{item.error}</p>}
       {advice && <p className="chat-tool-note chat-shell-advice"><Icon name="terminal" size={13} />{advice}</p>}
-      {!running && item.status !== 'error' && (item.sent ? note && <p className="chat-tool-note chat-shell-sent">다음 메시지와 함께 에이전트에게 전달했습니다.</p>
+      {item.setup ? null : !running && item.status !== 'error' && (item.sent ? note && <p className="chat-tool-note chat-shell-sent">다음 메시지와 함께 에이전트에게 전달했습니다.</p>
         : <p className="chat-tool-note chat-shell-sent">{item.skipped ? '이 실행 결과는 에이전트에게 전달하지 않습니다.' : !note ? '' : note.pending > 1 ? `위 실행 결과 ${note.pending}건이 다음에 보내는 메시지와 함께 에이전트에게 전달됩니다.` : '다음에 보내는 메시지와 함께 에이전트에게 전달됩니다.'} <button type="button" className="chat-command-more" onClick={() => onSkip(item.id, !item.skipped)}>{item.skipped ? '다시 포함하기' : '이 메시지는 제외하기'}</button></p>)}
     </div></Collapse>
   </div>;
