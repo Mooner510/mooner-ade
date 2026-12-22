@@ -147,8 +147,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
   }
   // Last catalog and per-model options, so the bar is filled before grok answers. `null` in tests and for other agents.
   const acpModelCache = agent === 'grok' && typeof acpModels === 'function' ? acpModels(grokDirOf()) : null;
-  // Settings' defaults for a brand-new chat; a saved chat keeps what it has. Only modes this agent can apply, and bypassPermissions only when the project's
-  // last pick was it (`allowBypass`, set by the server from last-picks.json): Settings, a plugin or a remote device cannot start a chat in it.
+  // A saved chat keeps its mode. A new chat uses supported defaults, with Bypass allowed only when the server supplies allowBypass.
   if (saved === null && defaults) {
     const caps = chatCapabilities(agent);
     if (caps.permissionModes.includes(defaults.permissionMode) && (defaults.permissionMode !== 'bypassPermissions' || defaults.allowBypass === true)) meta.permissionMode = defaults.permissionMode;

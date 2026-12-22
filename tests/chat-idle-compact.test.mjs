@@ -15,7 +15,7 @@ test('the lead is the one the terminal timer uses', () => assert.equal(IDLE_LEAD
 test('the per-chat choice wins over the global setting; unset follows it', () => {
   assert.equal(idleCompactOn(undefined, { enabled: true }), true);
   assert.equal(idleCompactOn(undefined, { enabled: false }), false);
-  assert.equal(idleCompactOn(undefined, null), false);
+  assert.equal(idleCompactOn(undefined, null), true);
   assert.equal(idleCompactOn(false, { enabled: true }), false);
   assert.equal(idleCompactOn(true, { enabled: false }), true);
   assert.equal(idleCompactOn(false, { enabled: false }, 'orchestrator'), true, 'an orchestrator ignores every setting');

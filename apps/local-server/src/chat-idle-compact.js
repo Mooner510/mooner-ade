@@ -1,6 +1,6 @@
 import { IDLE_LEAD } from './claude-cache.js';
 
-// Idle auto-compact for a chat (opt-in): a long conversation on the 1-hour prompt cache is summarized (/compact) just before the cache goes cold,
+// Idle auto-compact for a chat (on by default): a long conversation on the 1-hour prompt cache is summarized (/compact) just before the cache goes cold,
 // so the next message after a break writes the short summary instead of the whole conversation. A chat's child stops after ~10 idle minutes, so the
 // CLI's own idle compaction can never run there; ADE does it from the server. The cost: a summary loses detail, and it spends usage even if the user
 // never comes back. 5-minute caches are left out (compacting at every pause would only degrade the conversation).
@@ -13,7 +13,7 @@ export const minTokens = minK => (validMinK(minK) ? minK : DEFAULT_K) * 1000;
 
 // Whether this chat compacts on its own: its own choice wins over the global setting.
 // An orchestrator chat is always on: it is used continuously, so neither the global setting nor its own choice can turn it off.
-export const idleCompactOn = (chat, global, role) => role === 'orchestrator' || (typeof chat === 'boolean' ? chat : global?.enabled === true);
+export const idleCompactOn = (chat, global, role) => role === 'orchestrator' || (typeof chat === 'boolean' ? chat : global?.enabled !== false);
 
 // When the compact is due (ms since the epoch), or undefined when this cache window gets none: off, not the 1h cache, already compacted, or a small context.
 export function idleCompactDue({ on, minK, cache, lead = IDLE_LEAD }) {

@@ -389,12 +389,14 @@ const ledger = createUsageLedger({ root: path.join(dataRoot, 'usage-ledger'), de
 // The window's active project (app-state.json), for what runs with no project of its own (a global Command's terminal, its tool list and `ade` steps).
 // chatConcurrency: 설정 › 채팅 › 동시에 일하는 채팅 수, the cap of the queue of tasks sent with 새 작업 보내기 (task-queue.js), made just below the chats.
 let chatConcurrency = taskCap(undefined), taskQueue = null;
+let defaultChatBypass = false;
 let activeProjectId = '', terminalShell = '', feedbackAgentTool = true, claudeSyncedPlugins = true, mcpTrust = {};
 // The orchestration mode's app-wide defaults (docs/ORCHESTRATOR.md), as saved in the app settings.
 let orchSettings = orchestrationSettings();
 // How much run history the scheduler keeps (docs/SCHEDULER.md "보관"): the store reads this object on each write, so a change applies at once.
 const schedRetention = { ...RETENTION };
 function applyAppState(state) {
+  defaultChatBypass = state?.settings?.chatDefaultPermission === 'bypassPermissions';
   activeProjectId = typeof state?.activeProjectId === 'string' ? state.activeProjectId : '';
   if (feedbackAgentTool !== (state?.settings?.feedbackAgentTool !== false)) { feedbackAgentTool = !feedbackAgentTool; applyMcpServers(); }
   claudeSyncedPlugins = state?.settings?.claudeSyncedPlugins !== false; // read at every start of a Claude child (chatLaunchFiles `syncedOff`)
@@ -1544,7 +1546,7 @@ function accountsChanged() {
   for (const socket of clients) send(socket, { type: 'agent-accounts/changed' });
 }
 // A setting the CLIs share changed, here or in the CLI: the settings page and every chat show it, and a chat that has not started yet starts with it.
-const idleCompactSetting = () => { const { idleCompact, idleCompactMinK } = agentSettings.values('claude'); return { enabled: idleCompact === true, minK: idleCompactMinK }; };
+const idleCompactSetting = () => { const { idleCompact, idleCompactMinK } = agentSettings.values('claude'); return { enabled: idleCompact !== false, minK: idleCompactMinK }; };
 function agentSettingsChanged(agent) {
   if (agent === 'claude') { initProbes.clear(); modelsProbe = null; } else agentModelProbes.clear(); // what they answer includes the default model
   for (const project of projects.values()) for (const chat of project.chats.values()) if (chat.agent === agent) { chat.resyncDefaults?.(); chat.resyncIdleCompact?.(); }
@@ -2440,15 +2442,17 @@ async function route(action, input, project, plugin = null) {
           if (input.model !== undefined && (typeof input.model !== 'string' || !(agent === 'grok' ? /^[\w.\[\],=:-]{1,200}$/ : /^[\w.\[\]-]{1,100}$/).test(input.model))) throw fault('INVALID_INPUT', '잘못된 모델입니다.');
           if (input.effort !== undefined && (agent === 'grok' || !EFFORTS.includes(input.effort))) throw fault('INVALID_INPUT', '잘못된 Effort입니다.');
           const asked = { ...(input.model !== undefined && { model: input.model }), ...(input.effort !== undefined && { effort: input.effort }) };
-          // Only the project's own last pick may start a chat in bypassPermissions: a mode the caller sent as a default cannot.
+          // A Bypass default needs a saved app setting or the project's last pick.
           const { modeAt, ...kept } = last && typeof last === 'object' ? last : {}, { permissionMode: sent, ...rest } = defaults, picked = { ...kept };
           if (agent !== 'grok') { delete picked.model; delete picked.effort; }
           if (agent === 'claude') { await agentSettings.refresh('claude'); if (!agentSettings.pickStands(modeAt)) delete picked.permissionMode; } // what the CLI saved a moment ago counts already
-          const start = agent === 'claude' && sent === undefined ? { permissionMode: agentSettings.startMode(), modeFollows: picked.permissionMode === undefined } : {};
+          const requestedMode = sent === 'bypassPermissions' && !defaultChatBypass ? undefined : sent;
+          const start = agent === 'claude' && requestedMode === undefined ? { permissionMode: agentSettings.startMode(), modeFollows: picked.permissionMode === undefined } : {};
           // The project's "always start in a worktree" (worktree-setup.js), for every new chat opened here, a plugin's or a remote device's too, unless the
           // caller named `defaults.worktree` itself. A folder that is not a git repository just starts there.
           if (rest.worktree === undefined && await worktreeDefault(project.directory) === 'always' && await isRepository(cwd)) rest.worktree = true;
-          chat = await openChat(project, id, { cwd, agent, defaults: { ...start, ...rest, ...(sent !== undefined && sent !== 'bypassPermissions' && { permissionMode: sent }), ...picked, ...(picked.permissionMode === 'bypassPermissions' && { allowBypass: true }), ...asked, auth, account } });
+          const permissionMode = picked.permissionMode ?? requestedMode ?? start.permissionMode;
+          chat = await openChat(project, id, { cwd, agent, defaults: { ...start, ...rest, ...picked, permissionMode, allowBypass: permissionMode === 'bypassPermissions', ...asked, auth, account } });
           // A plugin asks for the chat to be shown: windows with this project open add it as a tab (`background`: without moving to it).
           if (input.show === true) broadcast(project, { type: 'plugin/chat', id, agent, cwd, ...(input.background === true && { background: true }) });
         } finally { project.openingChats--; }

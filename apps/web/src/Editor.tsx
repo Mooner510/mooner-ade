@@ -64,7 +64,7 @@ export type Settings = {
   chatPasteRefs: boolean;
   // A slash command typed with the Korean layout on (`/칟`) is read as the keys (`/cle`) and completed by Tab (설정 › 채팅 › 입력).
   chatKoreanSlash: boolean;
-  chatFontSize: number; chatWidth: 'narrow' | 'default' | 'wide' | 'full'; chatComposerMax: number; chatModelPins: Partial<Record<ChatAgent, string[]>>; chatModesOff: Partial<Record<ChatAgent, string[]>>; chatDefaultPermission: 'default' | 'acceptEdits' | 'plan' | 'auto'; chatPermissionAutoSet: boolean;
+  chatFontSize: number; chatWidth: 'narrow' | 'default' | 'wide' | 'full'; chatComposerMax: number; chatModelPins: Partial<Record<ChatAgent, string[]>>; chatModesOff: Partial<Record<ChatAgent, string[]>>; chatDefaultPermission: 'default' | 'acceptEdits' | 'plan' | 'auto' | 'bypassPermissions'; chatPermissionAutoSet: boolean;
   // Width of the subagent / background-job drawer. It floats over the thread; dragging its left edge changes this and does not resize the thread.
   agentDrawerWidth: number;
   // App-wide look: uiZoom in percent, diffFont '' = same as the terminal font, sidebarCompact = the icon-only rail.

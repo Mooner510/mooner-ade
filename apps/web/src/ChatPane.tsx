@@ -1465,7 +1465,7 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
       opening = true;
       const fresh = !viewRef.current.ready;
       // Saving data, a fresh pane gets the newest turns only (`outline`); the older ones come with `chat/history` as the reader scrolls up.
-      return ctxRef.current.call('chat/open', { id, agent, ...(leaf.cwd ? { path: leaf.cwd } : {}), ...(agent !== 'claude' && { defaults: { permissionMode: ctxRef.current.settings.chatDefaultPermission } }), since: fresh ? 0 : viewRef.current.seq, ...(isRemote && { slim: true }), ...(dataSaver && fresh && { outline: true }) }).then(replay => {
+      return ctxRef.current.call('chat/open', { id, agent, ...(leaf.cwd ? { path: leaf.cwd } : {}), ...((agent !== 'claude' || ctxRef.current.settings.chatDefaultPermission === 'bypassPermissions') && { defaults: { permissionMode: ctxRef.current.settings.chatDefaultPermission } }), since: fresh ? 0 : viewRef.current.seq, ...(isRemote && { slim: true }), ...(dataSaver && fresh && { outline: true }) }).then(replay => {
       if (!alive) return; setProviderSwap(false); setOpenError(''); if (typeof replay.user === 'string') setUser(replay.user);
       attached.watching = true;
       if (dataSaver && !visibleRef.current) { attached.watching = false; void ctxRef.current.call('chat/unwatch', { id }).catch(() => {}); }
