@@ -217,7 +217,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
 
   const state = { agent, capabilities: chatCapabilities(agent), status: 'idle', model: meta.model ?? null, effort: meta.effort ?? null, worktree: meta.worktree === true, addDirs: meta.addDirs, permissionMode: meta.permissionMode ?? 'default', sandbox: meta.sandbox ?? null, network: meta.network === true, runEverything: meta.runEverything === true, autoPlan: meta.autoPlan === true, planHandoff: cleanPlanHandoff(meta.planHandoff), chrome: agent === 'claude' && meta.chrome === true, sessionId: meta.sessionId ?? null, costUsd: claudeUsage ? Math.max(meta.costBase, claudeUsage.segmentCost()) : null, turns: 0, durationMs: 0,
     contextTokens: 0, contextWindow: null, autoCompact: null, tokens: zero(), slashCommands: [], commandInfo: [], tools: [], pending: 0, error: null, startedAt: Date.now(),
-    segmentTitles: { custom: '', ai: '', agent: '' }, chatTitle: '', turnStartedAt: null, liveTasks: [], ...(meta.role && { role: meta.role, orch: meta.orch, ...(meta.adopted && { adopted: true }) }) }; // liveTasks: subagents (Agent call ids) running in the current child
+    segmentTitles: { ...NO_TITLES }, chatTitle: '', turnStartedAt: null, liveTasks: [], ...(meta.role && { role: meta.role, orch: meta.orch, ...(meta.adopted && { adopted: true }) }) }; // liveTasks: subagents (Agent call ids) running in the current child
   // apiKey: this chat's CLI runs on an API key (Settings > AI 툴, or the user's own environment), not a login. The UI then shows "API Usage"
   // instead of a share of the plan's limits. Read from what the child is launched with, so it follows the setting from the next start on.
   state.cwd = meta.worktreePath ?? cwd; // the folder the CLI runs in: the UI shows file paths under it as relative paths
@@ -446,7 +446,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
   // A name kept elsewhere (an orchestrator's, in the orchestration store) wins over the chat's own titles while it is set: setName.
   let fixedName = '';
   let titles = NO_TITLES;
-  const setTitles = next => { titles = next; state.segmentTitles = { custom: next.custom, ai: next.ai, agent: next.agent }; };
+  const setTitles = next => { titles = next; state.segmentTitles = { ...next }; }; // the page works its title out from these (chat-model.ts)
   const ownChatTitle = () => {
     const kept = retainedEvents();
     const since = kept.findLastIndex(event => event.kind === 'divider');

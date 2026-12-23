@@ -14,7 +14,7 @@ import { CODEX_KEY_ENV } from '../apps/local-server/src/agent-accounts.js';
 import { listCommands } from '../apps/local-server/src/slash-commands.js';
 import { chatCapabilities, codexPermissions, createChatProtocol, keepGeneratedImage, sandboxOf, elicitationContent, elicitationQuestions } from '../apps/local-server/src/chat-rpc.js';
 import { chatLaunchFiles } from '../apps/local-server/src/chat-launch-files.js';
-import { agentsOf, contextGauge, contextReported, fromReplay, pendingAsyncQuestions } from '../apps/web/src/chat-model.ts';
+import { agentsOf, contextGauge, contextReported, fromReplay, pendingAsyncQuestions, reduce } from '../apps/web/src/chat-model.ts';
 
 test('Claude peer input is shown before its reply from either stream or transcript, once after reopen', { timeout: 20_000 }, async t => {
   const directory = await mkdtemp(path.join(os.tmpdir(), 'ade-chat-peer-'));
@@ -2010,6 +2010,9 @@ test('a long chat saved before names were kept in meta gets its name back from t
     await writeFile(metaFile, JSON.stringify({ ...old, title: '중간 메시지 500' }));
     await writeFile(path.join(root, 'events.jsonl'), [{ kind: 'user', text: '첫 질문', seq: 1, at: 1 }, ...(named ? [{ kind: 'title', source: 'custom', text: '내 이름', seq: 2, at: 1 }] : [])].map(event => JSON.stringify(event) + '\n').join('') + longLog(4500));
     assert.equal((await ctx.reopen()).state().chatTitle, named ? '내 이름' : '첫 질문');
+    // What the user sees while the talk goes on: the page has only the newest events, and names the chat anew at every message.
+    const page = reduce(fromReplay(ctx.session.replay()), { kind: 'user', text: '이어서 하는 말', seq: 1e6 });
+    assert.equal(page.state.chatTitle, named ? '내 이름' : '첫 질문', 'the page keeps it');
   }
 });
 

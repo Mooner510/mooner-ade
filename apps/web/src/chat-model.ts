@@ -12,7 +12,7 @@ export type ModelConfigOption = { id: string; name: string; description?: string
 export type ChatCapabilities = { configOptions?: ModelConfigOption[]; images: boolean; steer: boolean; cancelSteer: boolean; branch: boolean; rewind: boolean; worktree: boolean; addDirs: boolean; terminal: boolean; terminalToChat: boolean; cost: boolean; tokens: boolean; context: boolean; permissionModes: string[]; planFlow?: boolean; sandboxes?: string[]; runEverything?: boolean; efforts: string[]; catalog: CatalogModel[]; limitations: Record<string, string> };
 export type IdleCompactInfo = { chat: boolean | null; on: boolean; forced?: boolean; scheduler?: boolean; minK?: number };
 export type AutoCompact = { window: number; maxWindow: number; auto: boolean; source?: string };
-export type ChatSegmentTitles = { custom?: string; ai?: string; agent?: string };
+export type ChatSegmentTitles = { custom?: string; ai?: string; agent?: string; first?: string }; // first: the conversation's first real prompt, which a long chat's page no longer holds
 /** This chat's limit (the status line's 제한 button, server chat-limit.js): the rules, the rule that stopped the chat (null: not stopped) and the last numbers. */
 export type LimitWindow = 'session' | 'weekly';
 export type ChatLimit = { cost?: number; share?: { window: LimitWindow; percent: number }; usage?: { window: LimitWindow; percent: number }; compact: boolean; stop: string | null; now: { cost?: number; share?: number; usage?: number } };
@@ -157,7 +157,7 @@ const titleUsersFromItems = (items: Item[]) => {
   return items.slice(since + 1).filter((item): item is Extract<Item, { kind: 'user' }> => item.kind === 'user').map(item => ({ kind: 'user' as const, text: item.text }));
 };
 export const resolveChatTitle = (titles: ChatSegmentTitles = {}, users: { kind: 'user'; text: string }[] = []): string => {
-  for (const source of ['custom', 'ai', 'agent'] as const) {
+  for (const source of ['custom', 'ai', 'agent', 'first'] as const) {
     const value = cleanChatTitle(titles[source] ?? '');
     if (value) return value.slice(0, 80);
   }
