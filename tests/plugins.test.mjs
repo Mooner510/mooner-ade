@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
-import { binCommands, createDevWatchers, createPluginManager, createPluginStore, pluginTerminal, probeMcpTools, readIcon, scanPlugins, treeHash, updateReview, validBadge, validManifest, validPluginState, validTools, validView } from '../apps/desktop/src/plugin-core.js';
+import { binCommands, createDevWatchers, createPluginManager, createPluginStore, pluginTerminal, probeMcpTools, readIcon, scanPlugins, remotePluginList, treeHash, updateReview, validBadge, validManifest, validPluginState, validTools, validView } from '../apps/desktop/src/plugin-core.js';
 import { deniedMcpTools, setAgentMcpServers, terminalAgentCommand } from '../apps/local-server/src/terminal-sessions.js';
 
 const sealer = (available = true) => ({
@@ -576,6 +576,31 @@ test('plugins/list answers a phone with one read-only row per plugin and nothing
   assert.equal(row.self, true);
   assert.deepEqual(Object.keys(row).sort(), ['builtin', 'description', 'enabled', 'error', 'id', 'name', 'self', 'state', 'update', 'version'], 'no folder, hash, env, tools or sign-in state');
   assert.deepEqual(server, [], 'never reaches the local server');
+});
+
+test('plugins/list with detail carries what the PC draws on its plugin page, but nothing of a plugin’s own settings, folders or env', async t => {
+  const { child } = await workspaceHost(t, manifest({ workspace: true, setup: [{ id: 'account', label: '계정 연결', detail: '계정을 연결하세요.' }] }));
+  child.emit('message', { type: 'view', view: { status: { tone: 'ok', text: 'secret-status' }, info: [{ label: '계정', value: 'secret-account' }], fields: [{ key: 'token', label: '토큰', value: 'secret-token' }], actions: [{ id: 'pair', label: 'secret-action' }],
+    qr: { label: '페어링', value: 'secret-link' }, setup: [{ id: 'account', status: 'done', detail: 'secret-detail', fields: ['token'] }] } });
+  child.emit('message', { type: 'workspace', op: 'api', session: 's1', id: 1, action: 'plugins/list', input: { detail: true } });
+  for (let i = 0; i < 50 && !child.sent.some(message => message.id === 1); i++) await new Promise(resolve => setTimeout(resolve, 5));
+  const { value } = child.sent.find(message => message.id === 1), row = value.plugins.find(item => item.id === 'example');
+  assert.equal(value.enabled, true);
+  assert.deepEqual(row.steps, [{ id: 'account', status: 'done', label: undefined, optional: undefined }]);
+  assert.equal(row.settings, true);
+  assert.equal(row.setup[0].label, '계정 연결');
+  assert.equal(row.workspace, true);
+  for (const key of ['folder', 'devDir', 'hash', 'env', 'envPrefix', 'view', 'badge']) assert.ok(!(key in row), key);
+  assert.doesNotMatch(JSON.stringify(value), /secret-/);
+});
+
+test('plugins/list with detail names no folder of a development plugin and leaves out one that cannot be read', () => {
+  const item = { folder: '/Users/me/dev', devDir: '/Users/me/dev', dev: true, id: 'dev', name: '개발', state: 'running', builtin: false, view: null, setup: [], notes: [], commands: [], slash: [], env: ['MY_TOKEN'] };
+  const { plugins } = remotePluginList({ enabled: true, plugins: [item, { ...item, id: null }] }, 'mooner-remote', true);
+  assert.equal(plugins.length, 1);
+  assert.equal(plugins[0].dev, true);
+  assert.equal(plugins[0].settings, false);
+  assert.doesNotMatch(JSON.stringify(plugins), /Users|MY_TOKEN/);
 });
 
 test('workspace requests and answers are relayed under the plugin id, and end with the host', async t => {

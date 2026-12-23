@@ -7,7 +7,7 @@ import { briefText, clipSummary, clipTargets, validClip, type Clip, type ClipRea
 import { Icon } from './Icon';
 import { usePluginsState, type PluginInfo } from './PluginSettings';
 import { toast } from './toast';
-import { call, clipboardPull, clipboardShare, hello, remoteReadClipboard } from './transport';
+import { call, clipboardPull, clipboardShare, hello, isRemote, remoteReadClipboard } from './transport';
 import { placeAbove } from './Usage';
 
 type Read = { state: 'loading' } | { state: 'empty' } | { state: 'big' } | { state: 'error'; text: string } | { state: 'ready'; clip: Clip };
@@ -195,7 +195,9 @@ export function RemoteClipButton({ connection }: { connection: string }) {
 // Plugin badges, with the remote-access one opening the clipboard menu instead of the plugins page.
 export function PluginBadges({ onOpen }: { onOpen(): void }) {
   const state = usePluginsState();
-  const badges = (state?.plugins ?? []).filter((plugin): plugin is PluginInfo & { badge: NonNullable<PluginInfo['badge']> } => plugin.state === 'running' && Boolean(plugin.badge));
+  const badges = (state?.plugins ?? []).filter((plugin): plugin is PluginInfo & { badge: NonNullable<PluginInfo['badge']> } => plugin.state === 'running' && Boolean(plugin.badge)
+    // Its menu sends the PC's own clipboard; a device has its own button for that (RemoteClipButton).
+    && !(isRemote && plugin.id === 'mooner-remote'));
   return <>{badges.map(plugin => plugin.id === 'mooner-remote'
     ? <RemoteBadge key={plugin.folder} plugin={plugin} onOpen={onOpen} />
     : <button key={plugin.folder} type="button" className={`plugin-badge ${plugin.badge.tone}`} title={`플러그인: ${plugin.name}`} onClick={onOpen}><Icon name="plugin" size={13} />{plugin.badge.text}</button>)}</>;
@@ -227,7 +229,7 @@ export function useClipboardInbox() {
 export function WelcomeClipBar({ connection, onOpen }: { connection: string; onOpen(): void }) {
   const state = usePluginsState();
   const remote = clipboardShare && connection === '연결됨';
-  const badge = !clipboardShare && (state?.plugins ?? []).some(plugin => plugin.id === 'mooner-remote' && plugin.state === 'running' && plugin.badge);
+  const badge = !isRemote && (state?.plugins ?? []).some(plugin => plugin.id === 'mooner-remote' && plugin.state === 'running' && plugin.badge);
   if (!remote && !badge) return null;
   return <footer className="statusbar welcome-clip">{remote ? <RemoteClipButton connection={connection} /> : <PluginBadges onOpen={onOpen} />}</footer>;
 }

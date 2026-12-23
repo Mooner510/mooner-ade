@@ -207,14 +207,16 @@ const pluginScreen = (id, panel) => panel === undefined ? pluginPages.list().som
 // What each approved plugin of API v6 declared it uses of the scheduler (`scheduler: { dbs, workflows }`) and whether it may use the workspace
 // beyond it (`workspace`): every scheduler request of its process or its page is checked against this (scheduler/routes.js checkGrant).
 let pluginGrants = new Map();
+// Whoever draws the app's own screens: this PC's windows, and a device's page through the remote-access plugin (docs/REMOTE_UI.md).
+const tellScreens = message => { for (const socket of clients) if (!socket.workspaceContract || socket.plugin === 'mooner-remote') send(socket, message); };
 // The lists panels read (API v7 `read`), and the news that one changed, for the windows' panels of the plugins that declared it.
 const readList = async kind => kind === 'projects' ? readProjects(projects, await readJson(path.join(dataRoot, 'recent.json'), [])) : readChats(projects);
 const readWatch = createReadWatch({
   wanted: kind => [...pluginGrants.values()].some(grant => grant.read.includes(kind)),
   read: readList,
-  tell: kind => { for (const [id, grant] of pluginGrants) if (grant.read.includes(kind)) for (const socket of clients) if (!socket.workspaceContract) send(socket, { type: 'plugin/page', plugin: id, op: 'changed', value: { read: kind } }); }
+  tell: kind => { for (const [id, grant] of pluginGrants) if (grant.read.includes(kind)) tellScreens({ type: 'plugin/page', plugin: id, op: 'changed', value: { read: kind } }); }
 });
-const remoteUi = createRemoteUi({ webRoot, frame: { csp: UI_FRAME_CSP, html: UI_FRAME_HTML }, stageFrame: { csp: STAGE_FRAME_CSP, html: STAGE_FRAME_HTML }, feedbackFile: (id, name) => feedback.filePath(id, name) });
+const remoteUi = createRemoteUi({ webRoot, frame: { csp: UI_FRAME_CSP, html: UI_FRAME_HTML }, stageFrame: { csp: STAGE_FRAME_CSP, html: STAGE_FRAME_HTML }, pageFrame: { csp: PAGE_FRAME_CSP, html: PAGE_FRAME_HTML }, feedbackFile: (id, name) => feedback.filePath(id, name) });
 const feedbackIncoming = feedback.incomingDir;
 await fs.mkdir(feedbackIncoming, { recursive: true, mode: 0o700 });
 // Whether a plugin can submit for a signed-in account (pushed by the app as `feedback/status`). Without one, feedback goes to
@@ -1137,7 +1139,7 @@ function schedChanged(event = {}) {
       || (event.removed && event.workflowId && grant.workflows.includes(event.workflowId)));
     const value = { ...(event.workflowId && { workflowId: event.workflowId }), ...(event.db && { db: event.db }), ...(event.issueId && { issueId: event.issueId }), ...(event.removed && { removed: true }) };
     for (const socket of clients) if (socket.workspaceContract && socket.apiVersion >= 6 && socket.plugin !== 'mooner-remote' && sees(pluginGrants.get(socket.plugin))) send(socket, message);
-    for (const id of new Set([...pluginPages.list(), ...pluginPanels.list()].map(item => item.id))) if (sees(pluginGrants.get(id))) for (const socket of clients) if (!socket.workspaceContract) send(socket, { type: 'plugin/page', plugin: id, op: 'changed', value });
+    for (const id of new Set([...pluginPages.list(), ...pluginPanels.list()].map(item => item.id))) if (sees(pluginGrants.get(id))) tellScreens({ type: 'plugin/page', plugin: id, op: 'changed', value });
   })();
 }
 // An OS notification on this PC (the app shows it), and the same news for a phone.
@@ -1444,16 +1446,16 @@ function configurePlugins(config) {
   pluginTerminal = { node: typeof config?.node === 'string' ? config.node : null, plugins };
   // A config without the list (a sender that does not know it) leaves the mode on.
   setOrchOn(!Array.isArray(config?.builtins) || config.builtins.includes('orchestrator'));
-  // The PC's own windows ask for the screens again when they change: the plugin state they hear of may come before this list (a remote window asks on focus).
-  if (pluginUi.configure(config?.ui)) for (const socket of clients) if (!socket.workspaceContract) send(socket, { type: 'plugins/ui-changed' });
+  // The windows ask for the screens again when they change: the plugin state they hear of may come before this list.
+  if (pluginUi.configure(config?.ui)) tellScreens({ type: 'plugins/ui-changed' });
   const pagesChanged = pluginPages.configure(config?.pages), panelsChanged = pluginPanels.configure(config?.panels);
   const names = value => Array.isArray(value) ? value.filter(item => typeof item === 'string' && item.length <= 60).slice(0, 32) : [];
   const grants = new Map(Object.entries(config?.grants && typeof config.grants === 'object' ? config.grants : {}).filter(([id, grant]) => PLUGIN_ID.test(id) && grant && typeof grant === 'object')
     .map(([id, grant]) => [id, { dbs: names(grant.dbs), workflows: names(grant.workflows), workspace: grant.workspace === true, apiVersion: Number.isSafeInteger(grant.apiVersion) ? grant.apiVersion : 6, read: READS.filter(kind => Array.isArray(grant.read) && grant.read.includes(kind)) }]));
   const grantsChanged = JSON.stringify([...grants]) !== JSON.stringify([...pluginGrants]);
   pluginGrants = grants;
-  if (pagesChanged || grantsChanged) for (const socket of clients) if (!socket.workspaceContract) send(socket, { type: 'plugins/pages-changed' });
-  if (panelsChanged) for (const socket of clients) if (!socket.workspaceContract) send(socket, { type: 'plugins/panels-changed' });
+  if (pagesChanged || grantsChanged) tellScreens({ type: 'plugins/pages-changed' });
+  if (panelsChanged) tellScreens({ type: 'plugins/panels-changed' });
   pluginSlash = (Array.isArray(config?.slash) ? config.slash : []).filter(item => item && /^[a-z0-9][a-z0-9-]{1,39}$/.test(item.plugin ?? '') && SLASH_NAME.test(item.name ?? '') && typeof item.description === 'string' && typeof item.prompt === 'string' && item.prompt.length <= 16384 && (item.hint === undefined || typeof item.hint === 'string'))
     .slice(0, 64).map(({ plugin, name, description, hint, prompt }) => ({ name, description: description.slice(0, 200), ...(hint && { hint: hint.slice(0, 60) }), prompt, plugin }));
   applyMcpServers();
@@ -2162,7 +2164,7 @@ async function route(action, input, project, plugin = null) {
   if (action === 'plugins/ui') return { screens: pluginUi.list() };
   if (action === 'plugins/ui-files') return pluginUi.files(input);
   // The pages plugins add to the scheduler (API v6, plugin-page-frame.js): the list for its sidebar, one page's files, what the page asks of the
-  // scheduler (only what its plugin declared) and what it sends its plugin's process. Only a window of this PC gets here: a page's frame has no network.
+  // scheduler (only what its plugin declared) and what it sends its plugin's process. A window of this PC, or a person's device (pluginApi): a page's frame has no network.
   if (action === 'plugins/pages') return { pages: pluginPages.list() };
   if (action === 'plugins/page-files') return pluginPages.files(input);
   if (action === 'plugins/page-api') return pageApi(input);
@@ -3292,6 +3294,8 @@ async function pluginApi(client, action, input, { confirmed = false } = {}) {
   if (!request) throw fault('NOT_FOUND', `이 플러그인 API 버전(v${client.apiVersion ?? 1})에서는 지원하지 않는 작업입니다: ${action.slice(0, 60)}`, 404);
   // The scheduler is the remote plugin's on any version (its own allow-list decides what a device may do), another plugin's from API v4 on.
   if (action.startsWith('sched/') && plugin !== 'mooner-remote' && !(client.apiVersion >= 4) && !internal) throw fault('NOT_FOUND', `이 플러그인 API 버전(v${client.apiVersion ?? 1})에서는 지원하지 않는 작업입니다: ${action.slice(0, 60)}. 스케줄러는 v4부터 써요.`, 404);
+  // The pages and panels of plugins are the app's own screens: a person's device asks for them, never another plugin (a page may act as its plugin).
+  if (/^plugins\/(page|panel)/.test(action) && plugin !== 'mooner-remote') throw fault('FORBIDDEN', '원격 접속 플러그인만 쓸 수 있는 요청입니다.', 403);
   // The remote plugin opens what a person asks for on a phone or another PC: it has the PC's own limits (per project, in all), not a plugin's.
   const max = workspaceContract.limits.terminals;
   if (action === 'terminal/open' && plugin !== 'mooner-remote' && pluginTerminals(plugin) >= max) throw fault('TERMINAL_LIMIT', `플러그인은 터미널을 최대 ${max}개까지 열 수 있습니다.`);
@@ -3677,8 +3681,10 @@ function fromApp(message) {
   // What a plugin's process sends its open pages (API v6 `{ type: 'page', data }`).
   else if (message?.type === 'plugin/page' && PLUGIN_ID.test(message.plugin ?? '')
     && (message.panel !== undefined ? pluginScreen(message.plugin, message.panel) : [...pluginPages.list(), ...pluginPanels.list()].some(item => item.id === message.plugin))) {
-    for (const socket of clients) if (!socket.workspaceContract) send(socket, { type: 'plugin/page', plugin: message.plugin, ...(message.panel !== undefined && { panel: message.panel }), op: 'message', value: message.data ?? null });
+    tellScreens({ type: 'plugin/page', plugin: message.plugin, ...(message.panel !== undefined && { panel: message.panel }), op: 'message', value: message.data ?? null });
   }
+  // The plugins page of a remote device (desktop plugin-remote.js): what it shows changed, so it asks again. Never the state itself.
+  else if (message?.type === 'plugins/changed') { for (const socket of clients) if (socket.plugin === 'mooner-remote') send(socket, { type: 'plugins/changed' }); }
   // The app's own update (updater.js): its progress, the countdown and the restart reach every window and remote device.
   else if (message?.type === 'app/update-state') tellAppUpdate(message.state && typeof message.state === 'object' ? message.state : null);
 }

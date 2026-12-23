@@ -2,7 +2,9 @@
 // and the remote-access plugin. It injects the app's `AdeRemoteNative` (main frame only, like the app's web message listener), loads
 // the page with a hello of the chosen scope, and answers the page's requests through the real allowlist of the plugin
 // (remote/lib/dispatch.js in mooner-ade-plugins) before they reach this session's server, the way a paired phone's would.
-// Usage: VERIFY_TAB=<이름> node scripts/verify/t-remote-ui.mjs [control|view] [--plugins <mooner-ade-plugins>] [--seconds 600] [--csp] [--console]
+// Usage: VERIFY_TAB=<이름> node scripts/verify/t-remote-ui.mjs [control|view] [--plugins <mooner-ade-plugins>] [--seconds 600] [--csp] [--console] [--client desktop]
+//   --client desktop: the window of another PC instead of a phone.
+//   --update <plugin id>: pretend that plugin has an update (and answer its install); --self <plugin id>: which one stands in for the remote-access plugin.
 //   --console: a pretend console plugin on the PC ("관리자 셸"), answered here the way MoonerADE and the remote plugin would (console tabs on a remote device).
 //   Keeps answering for --seconds (default 600), then leaves the tab as it is. Every request and refusal is logged.
 import { join, resolve } from 'node:path';
@@ -23,7 +25,7 @@ const summary = scopeSummary(scope);
 const hello = { ...summary, host: { name: 'Test PC', platform: process.platform } };
 const encoded = Buffer.from(JSON.stringify(hello)).toString('base64url');
 await c.send('Runtime.addBinding', { name: '__adeHarness' });
-await c.send('Page.addScriptToEvaluateOnNewDocument', { source: `if (window === top) { const listeners = []; window.AdeRemoteNative = { postMessage: text => window.__adeHarness(String(text)), addEventListener: (type, fn) => { if (type === 'message') listeners.push(fn); } }; window.__harnessDeliver = text => listeners.forEach(fn => fn({ data: text })); }` });
+await c.send('Page.addScriptToEvaluateOnNewDocument', { source: `if (window === top) { const listeners = []; window.AdeRemoteNative = { ${opt('--client', 'phone') === 'desktop' ? "client: 'desktop', " : ''}postMessage: text => window.__adeHarness(String(text)), addEventListener: (type, fn) => { if (type === 'message') listeners.push(fn); } }; window.__harnessDeliver = text => listeners.forEach(fn => fn({ data: text })); }` });
 // --csp: the page gets the CSP the phone app would give it (REMOTE_PAGE_CSP, which the real manifest carries) instead of the server's own,
 // so a blocked blob: picture or video shows up here the way it would on a phone.
 if (argv.includes('--csp')) {
@@ -84,6 +86,23 @@ function shellLocal(action, input) {
   return { ok: true };
 }
 
+// MoonerADE's main process answers these for a real device (plugin-core.js appAction): the session's own plugins, in the shape it would send.
+const { remotePluginList } = await import('../../apps/desktop/src/plugin-core.js');
+const self = opt('--self', 'mooner-remote');
+let pretend = opt('--update', null);
+// Whole: the page and its steps go to the session's plugin manager, which asks this device (not the PC's test dialog) what a step has to confirm.
+const session = `harness-${process.pid}`;
+let changes = null;
+setInterval(() => void api('verify/plugins/remote', { action: 'changes' }).then(value => { if (changes !== null && value.changes !== changes) deliver({ k: 'message', text: '{"type":"plugins/changed"}' }); changes = value.changes; }, () => {}), 500).unref();
+async function pluginAction(action, input) {
+  if (action === 'plugins/state' || action === 'plugins/manage') return api('verify/plugins/remote', { action, session, input });
+  if (action === 'plugins/update') { await new Promise(done => setTimeout(done, 800)); pretend = null; return { message: '업데이트했습니다.' }; }
+  const state = await api('verify/plugins/state', {}), row = state.plugins.find(item => item.id === pretend);
+  if (row) row.update = { source: { kind: 'hub' }, status: 'available', available: true, latest: '9.9.9' };
+  if (action === 'plugins/list') return remotePluginList(state, self, input.detail === true);
+  return { plugins: state.plugins.filter(item => !item.builtin && item.id && item.update?.source).map(item => ({ id: item.id, name: item.name, version: item.version, latest: item.update.latest, available: item.update.available, status: item.update.status, error: item.update.error, expected: {}, self: item.id === self })) };
+}
+
 let socket = null;
 async function api(action, input) {
   const response = await fetch(`${origin}/api/${action}`, { method: 'POST', headers: { 'Content-Type': 'application/json', Origin: origin, Cookie: cookie }, body: JSON.stringify(input ?? {}) });
@@ -98,7 +117,7 @@ c.ws.on('message', async raw => {
   if (message.k === 'call') {
     try {
       const request = remoteApi(message.action, message.input, scope);
-      const value = fakeConsole && (request.action === 'plugins/list' || request.action.startsWith('console/')) ? shellLocal(request.action, request.input) : await api(request.action, request.input);
+      const value = fakeConsole && (request.action === 'plugins/list' || request.action.startsWith('console/')) ? shellLocal(request.action, request.input) : ['plugins/list', 'plugins/update-status', 'plugins/update', 'plugins/state', 'plugins/manage'].includes(request.action) ? await pluginAction(request.action, request.input) : await api(request.action, request.input);
       log('api ok  ', message.action); deliver({ k: 'result', id: message.id, ok: true, value });
     } catch (error) {
       log('api FAIL', message.action, error.code, error.message); deliver({ k: 'result', id: message.id, ok: false, error: { code: error.code, message: error.message } });
