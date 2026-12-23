@@ -8,7 +8,7 @@ import path from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
 import { fault } from './files.js';
 import { agentExitMessage, hideIdleExitErrors } from './chat-exit.js';
-import { spawnAgent } from './agent-spawn.js';
+import { agentStartError, spawnAgent } from './agent-spawn.js';
 import { killAgentTree } from './agent-tree.js';
 import { withLoopbackNoProxy } from './agent-env.js';
 import { runBtw } from './chat-btw.js';
@@ -1458,11 +1458,10 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
     };
     let proc = run();
     // The app may have been started before `claude` was installed or before its PATH was known: let the caller refresh PATH once.
-    const spawned = await new Promise(resolve => { proc.once('spawn', () => resolve(true)); proc.once('error', error => resolve(error)); });
-    if (spawned !== true) {
-      if (spawned.code === 'ENOENT' && recover && await recover().then(() => true, () => false)) { proc = run(); const again = await new Promise(resolve => { proc.once('spawn', () => resolve(true)); proc.once('error', error => resolve(error)); }); if (again !== true) throw fault('AGENT_UNAVAILABLE', `${executable} 명령을 시작하지 못했습니다. 설치와 로그인을 확인하세요.`, 503); }
-      else throw fault('AGENT_UNAVAILABLE', `${executable} 명령을 시작하지 못했습니다. 설치와 로그인을 확인하세요.`, 503);
-    }
+    const started = () => new Promise(resolve => { proc.once('spawn', () => resolve(true)); proc.once('error', error => resolve(error)); });
+    let spawned = await started();
+    if (spawned.code === 'ENOENT' && recover && await recover().then(() => true, () => false)) { proc = run(); spawned = await started(); }
+    if (spawned !== true) throw fault('AGENT_UNAVAILABLE', agentStartError(executable, spawned, { cwd }), 503);
     attach(proc);
     if (agent === 'claude' && meta.sessionAllow?.length) await applySessionAllow(meta.sessionAllow);
     if (protocol) {
