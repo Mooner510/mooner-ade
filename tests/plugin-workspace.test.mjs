@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { mkdtemp, realpath, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { agentsOf, fromReplay, prependPage } from '../apps/web/src/chat-model.ts';
@@ -352,4 +352,36 @@ test('a plugin of API v6 that declared only the scheduler: its DBs, nothing else
   assert.ok(Object.keys(event).every(key => ['type', 'db', 'issueId', 'commandId', 'removed'].includes(key)), JSON.stringify(event));
   assert.equal((await api('sched/issue/find', { db })).value.issues[0].fields.kind, '메일');
   assert.equal((await api('sched/workflow/upsert', { workflow: { name: 'x' } })).error.code, 'NOT_FOUND');
+});
+
+test('the pages and panels of plugins, and the news about them, reach a device through the remote plugin and no other plugin', async t => {
+  const { child, folder, until, received, api } = await boot(t, {}, 'mooner-remote');
+  const say = (plugin, op, extra = {}) => child.send({ type: 'plugin/workspace', plugin, apiVersion: 1, generation: 'generation-one', op, ...extra });
+  say('mooner-remote', 'open', { session: 'phone' }); say('example', 'open', { session: 'other' });
+  await mkdir(join(folder, 'ui')); await writeFile(join(folder, 'ui', 'a.js'), 'export {}');
+  const panel = { id: 'desk', panel: 'a', dir: folder, entry: 'ui/a.js', name: '작업판', hash: 'h1' };
+  child.send({ type: 'plugins/terminal', config: { plugins: [], panels: [panel], grants: { desk: { dbs: [], workflows: [], read: ['projects'], apiVersion: 7 } } } });
+  await received('phone', message => message.type === 'plugins/panels-changed');
+  const project = (await api('phone', 'project/open', { path: folder })).value.id, at = { id: 'desk', panel: 'a', projectId: project };
+  assert.deepEqual((await api('phone', 'plugins/panels')).value.panels.map(item => [item.id, item.panel, item.name]), [['desk', 'a', '작업판']]);
+  assert.equal((await api('phone', 'plugins/panel-files', at)).value.files[0].text, 'export {}');
+  assert.equal((await api('phone', 'plugins/panel-state', { ...at, state: { open: 1 } })).ok, true);
+  assert.deepEqual((await api('phone', 'plugins/panel-state', at)).value, { state: { open: 1 } });
+  assert.equal((await api('phone', 'plugins/panel-read', { ...at, kind: 'projects' })).ok, true);
+  assert.equal((await api('phone', 'plugins/panel-read', { ...at, kind: 'chats' })).error.code, 'FORBIDDEN');
+  // What the panel sends goes to its plugin; what the plugin sends its panel, and that the plugins page changed, comes to the device.
+  assert.equal((await api('phone', 'plugins/page-post', { ...at, data: { hi: 1 } })).ok, true);
+  assert.deepEqual((await until(message => message.type === 'plugin/page')).data, { hi: 1 });
+  child.send({ type: 'plugin/page', plugin: 'desk', panel: 'a', data: { yo: 2 } });
+  assert.deepEqual((await received('phone', message => message.type === 'plugin/page')).op, 'message');
+  child.send({ type: 'plugins/changed' });
+  await received('phone', message => message.type === 'plugins/changed');
+  // Another plugin of the same API gets none of it.
+  let id = 1000;
+  for (const action of ['plugins/panels', 'plugins/page-api', 'plugins/panel-state', 'plugins/page-post']) {
+    say('example', 'api', { session: 'other', id: ++id, action, input: at });
+    const mine = id;
+    assert.equal((await until(message => message.op === 'api-result' && message.id === mine)).error.code, 'FORBIDDEN', action);
+  }
+  await assert.rejects(until(message => message.plugin === 'example' && message.op === 'message' && /plugin/.test(JSON.parse(message.text).type), 300));
 });

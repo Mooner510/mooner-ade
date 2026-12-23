@@ -148,6 +148,13 @@ const events = new Map(Object.entries({
   // The orchestration mode changed (its list, a board, what waits on the user); `events` are what a device may notify about.
   'orch/changed': 'events',
   'plugin/chat': 'id agent cwd',
+  // The plugins page and the plugins' own pages and panels on a remote device (the server sends these to the remote plugin alone): something the page shows
+  // changed (asked again with plugins/state), the lists of pages, panels and screens changed, and what a plugin's process sends an open page or panel.
+  'plugin/page': 'plugin panel op value',
+  'plugins/changed': '',
+  'plugins/pages-changed': '',
+  'plugins/panels-changed': '',
+  'plugins/ui-changed': '',
   // The scheduler changed (docs/SCHEDULER.md): which workflow or schedule, the buttons, an issue DB or one of its issues; `events` are runs a device may notify about.
   // The server sends it to the remote plugin and to API v4 plugins only (v4/workspace.js narrows it further).
   'sched/changed': 'workflowId scheduleId removed placements db issueId events',

@@ -1113,6 +1113,8 @@ body:has(dialog.settings-modal.bar-live) .app > .statusbar { color: var(--fg); b
 .plugin-list-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 28px; margin: 22px 0 8px; }
 .plugin-tabbar { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px; border-bottom: 1px solid var(--border); }
 .plugin-tabs { display: flex; gap: 14px; }
+/* A phone: the tabs keep one line each and the buttons go under them. */
+@media (max-width: 640px) { .plugin-tabbar { flex-wrap: wrap; } .plugin-tabs button { white-space: nowrap; } }
 .plugin-tabs button { position: relative; display: inline-flex; align-items: center; gap: 5px; margin-bottom: -1px; padding: 6px 1px; color: var(--muted); background: none; border: 0; border-bottom: 2px solid transparent; border-radius: 0; font-size: 12.5px; font-weight: 600; cursor: pointer; }
 .plugin-tabs button:hover { color: var(--fg); background: none; }
 .plugin-tabs button[aria-selected=true] { color: var(--fg); border-bottom-color: var(--accent); }
@@ -1122,7 +1124,7 @@ body:has(dialog.settings-modal.bar-live) .app > .statusbar { color: var(--fg); b
 /* A plugin update waiting: the same red as the unread marks (.icon-dot). */
 .plugin-new-dot { flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--error); }
 .settings-nav .nav-dot { margin-left: auto; }
-.plugin-row-name .plugin-new-dot { margin-left: 6px; align-self: center; }
+.plugin-row-name .plugin-new-dot { align-self: center; }
 .plugin-tabbar .plugin-toolbar { padding-bottom: 4px; }
 /* The built-in tab's note stays at the bottom of the settings screen: below a short list it sinks to the bottom, over a long one it sticks there while scrolling. -22px cancels .settings-body padding. */
 .settings-body:has(> .plugins .plugin-tab-note) { display: flex; flex-direction: column; }
@@ -1178,7 +1180,8 @@ body:has(dialog.settings-modal.bar-live) .app > .statusbar { color: var(--fg); b
 .plugin-row > .icon:last-child { flex: none; color: var(--faint); transition: translate .18s var(--ease-out), color .12s; }
 .plugin-row:hover > .icon:last-child { color: var(--fg); translate: 2px 0; }
 .plugin-row-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
-.plugin-row-name strong { font-size: 13.5px; font-weight: 600; }
+.plugin-row-name { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 6px; }
+.plugin-row-name strong { min-width: 0; font-size: 13.5px; font-weight: 600; }
 .plugin-row-desc { color: var(--muted); font-size: 12px; line-height: 1.45; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .plugin-title { flex: 1; min-width: 0; }
 .plugin-title strong { font-size: 14px; }
@@ -1232,7 +1235,7 @@ body:has(dialog.settings-modal.bar-live) .app > .statusbar { color: var(--fg); b
 .plugin-tool-name code { font-weight: 600; color: var(--fg); }
 .plugin-tool-name > span:not(.plugin-tag) { color: var(--fg); font-size: 12.5px; }
 .plugin-tag { padding: 0 6px; --tone: var(--muted); border-radius: 999px; font-size: 11px; font-weight: 500; line-height: 17px; color: var(--tone); background: color-mix(in srgb, var(--tone) 13%, transparent); white-space: nowrap; }
-.plugin-row-name .plugin-tag { margin-left: 6px; }
+.plugin-row-name :is(.plugin-tag, .plugin-version, .plugin-new-dot) { margin-left: 0; }
 .plugin-tool-desc { margin: 0; color: var(--muted); font-size: 12px; line-height: 1.5; white-space: pre-line; overflow-wrap: anywhere; }
 .plugin-tool-desc.folded { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; position: relative; padding-right: 52px; }
 .plugin-tool-desc.folded .plugin-link { position: absolute; right: 0; bottom: 0; background: var(--overlay); }

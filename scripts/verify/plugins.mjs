@@ -33,7 +33,7 @@ export function createVerifyPlugins({ dataRoot, verifyOut, appVersion, env = pro
     if (!fs.existsSync(target)) fs.cpSync(source, target, { recursive: true });
   }
   const store = createPluginStore({ file: path.join(root, 'plugins.bin'), crypto }); store.load();
-  let revision = 0, closed = false;
+  let revision = 0, closed = false, remoteChanges = 0;
   // Console tab events wait here until the page polls for them (one test tab at a time).
   let consoleEvents = [];
   const pending = new Map();
@@ -80,7 +80,8 @@ export function createVerifyPlugins({ dataRoot, verifyOut, appVersion, env = pro
     dir, builtinDir, builtinUpdates, dataRoot: path.join(root, 'plugin-data'), store, ask, nodeBinary: process.execPath, appVersion,
     // As in the app: Orchestrator V1 starts on only where the session's server ever made an orchestrator.
     builtinFirst: { orchestrator: () => orchestratorMade(dataRoot) },
-    onChange: () => { revision++; }, onConsole: event => { if (consoleEvents.length < 5000) consoleEvents.push(event); }, onTerminal, onFeedback, toServer, github, hub, clientId: githubClientId(),
+    onChange: () => { revision++; }, onConsole: event => { if (consoleEvents.length < 5000) consoleEvents.push(event); }, onTerminal, onFeedback, github, hub,
+    toServer: message => { if (message.type === 'plugins/changed') remoteChanges++; return toServer?.(message) ?? false; }, clientId: githubClientId(),
     probeCredential: async () => { const accounts = await machineAccounts(); const found = accounts.ghAvailable ? null : await machineToken(); return { ...accounts, via: found?.via ?? null }; },
     // As in the app (plugins.js): the built-ins share one process, a plugin of the user's runs in its own.
     spawnHost({ dir: cwd, main, builtin }) { return builtin ? builtins.spawn({ id: path.basename(cwd), main }) : launch(cwd, main); }
@@ -97,6 +98,8 @@ export function createVerifyPlugins({ dataRoot, verifyOut, appVersion, env = pro
   const handlers = {
     state: () => ({ ...manager.snapshot(), testSession: true }),
     poll: input => ({ revision, ...(input.revision !== revision && { state: handlers.state() }), console: consoleEvents.splice(0), confirmations: [...pending.values()].map(({ id, options, expiresAt }) => ({ id, options, expiresAt })) }),
+    // A device's plugins page (plugin-remote.js), for t-remote-ui.mjs: its two requests, and how often it was told that something changed.
+    remote: input => input.action === 'plugins/state' ? manager.remotePlugins.state(input.session, input.input?.have) : input.action === 'plugins/manage' ? manager.remotePlugins.manage(input.session, String(input.input?.op ?? ''), input.input?.args) : { changes: remoteChanges },
     confirm: input => { const request = pending.get(input.id); if (!request) throw new Error('확인 요청이 만료됐습니다.'); request.finish(input.accept === true ? 0 : request.options.cancelId ?? 1); return {}; },
     setEnabled: input => manager.setEnabled(input.args?.[0] === true),
     setBuiltin: input => manager.setBuiltin(String(input.args?.[0]), input.args?.[1] === true),

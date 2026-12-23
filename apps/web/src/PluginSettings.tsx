@@ -6,6 +6,7 @@ import { copyText } from './toast';
 import { Modal } from './views';
 import { chooseFolder } from './api';
 import { PluginMarket } from './PluginMarket';
+import { canManagePlugins, createManagedBridge } from './plugins-remote';
 import { PluginNotes, versionAfter, type PluginNote } from './PluginNotes';
 
 // Mirrors snapshot() in apps/desktop/src/plugin-core.js. Turning plugins on, approving one and installing a zip are
@@ -99,9 +100,15 @@ export type PluginInfo = {
   setup?: ManifestStep[]; update?: PluginUpdate | null;
   // The plugin's own patch notes (changelog.json in its package), newest first.
   notes?: PluginNote[];
+  // On a remote device (remotePluginsBridge): this is the remote-access plugin the device came through, and whether the plugin has settings on the PC.
+  self?: boolean; settingsOnPc?: boolean;
 };
 export type PluginsState = { available: boolean; problem: 'unavailable' | 'unreadable' | null; error: string | null; enabled: boolean; dir: string; plugins: PluginInfo[]; updateMode: UpdateMode; github?: GithubAccount; hub?: HubState; message?: string | null };
 export type PluginsBridge = {
+  // A device that may only look (or an older remote-access plugin): the PC's plugins as they are, and their updates. Its other controls are shown held.
+  readOnly?: boolean;
+  // A device with control: everything the PC's window can do (plugins-remote.tsx), a zip by its contents (installFile) instead of a path.
+  remote?: boolean; installFile?(file: File): Promise<PluginsState>;
   state(): Promise<PluginsState>; onState(listener: (state: PluginsState) => void): () => void;
   setEnabled(on: boolean): Promise<PluginsState>; setBuiltin(id: string, on: boolean): Promise<PluginsState>; rescan(): Promise<PluginsState>; approve(folder: string): Promise<PluginsState>;
   revoke(id: string, options?: { forget?: boolean }): Promise<PluginsState>; restart(id: string): Promise<PluginsState>; revertBuiltin?(id: string): Promise<PluginsState>;
@@ -129,7 +136,11 @@ export type ConsoleEvent = { plugin: string } & (({ op: 'link' } & ConsoleLink) 
   // Remote devices only (MoonerADE adds them for the remote-access plugin): a command run from anywhere, and a confirmation for the device to answer.
   | { op: 'command'; run: string; command: string } | { op: 'confirm'; id: string; message: string; detail: string; confirmLabel: string } | { op: 'confirmed'; id: string });
 const pathForFile = () => (window as unknown as { adeDesktop?: { pathForFile?(file: File): string } }).adeDesktop?.pathForFile;
-export const pluginsBridge = () => (window as unknown as { adeDesktop?: { plugins?: PluginsBridge } }).adeDesktop?.plugins ?? window.adeVerifyPlugins;
+let managedBridge: PluginsBridge | undefined;
+export const pluginsBridge = () => (window as unknown as { adeDesktop?: { plugins?: PluginsBridge } }).adeDesktop?.plugins ?? window.adeVerifyPlugins
+  ?? (canManagePlugins() ? managedBridge ??= createManagedBridge(REMOTE_PLUGIN) : undefined);
+// The remote-access plugin: over its own link it is only looked at, and updated from a phone.
+export const REMOTE_PLUGIN = 'mooner-remote';
 const errorText = (error: Error) => error.message.replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
 
 // The plugin state for components outside the settings page (status bar, notification clicks).
@@ -350,57 +361,84 @@ function BusyButton({ busy, running, className, onClick, icon, children, title }
   </button>;
 }
 
-// The plugin page on a phone: the PC's plugins, read only, and updating the ones that have an update. Installing, approving and switching one on or off
-// start code with this app's rights and are asked at the PC (plugin-core.js appAction answers only `plugins/list`, `plugins/update-status`, `plugins/update`).
-type RemotePluginRow = { id: string; name: string; version: string | null; description: string; state: State; error: string | null; builtin: boolean; enabled: boolean; self: boolean };
-type RemotePluginUpdate = { id: string; available: boolean; latest: string | null; status: string; error: string | null; expected: object; self: boolean };
+// The plugin page of a remote device that may only look (one with control has plugins-remote.tsx): the same page as the PC's, fed by `plugins/list`. Installing, approving and switching one on
+// or off need control, so here they are held.
+type RemotePluginRow = Omit<PluginInfo, 'folder' | 'hash' | 'view' | 'update'> & {
+  id: string; enabled: boolean; self: boolean; settings: boolean;
+  steps: { id: string; status: SetupStatus; label?: string; optional?: boolean }[] | null;
+  update: { available: boolean; latest: string | null; status: PluginUpdate['status'] | null } | null;
+};
+type RemotePluginUpdate = { id: string; available: boolean; latest: string | null; status: PluginUpdate['status']; error: string | null; expected: { apiVersion?: number | null; sha256?: string | null }; self: boolean };
 export const canListRemotePlugins = () => isRemote && can('plugins/list');
-function RemotePlugins() {
-  const [rows, setRows] = useState<RemotePluginRow[] | null>(null), [updates, setUpdates] = useState<Record<string, RemotePluginUpdate>>({});
-  const [busy, setBusy] = useState(''), [note, setNote] = useState(''), [checking, setChecking] = useState(true);
-  const load = () => {
-    setChecking(true);
-    // The list is instant; the update check asks GitHub and the Hub on the PC, so it fills in afterwards.
-    void call<{ plugins: RemotePluginRow[] }>('plugins/list').then(value => setRows(value.plugins), (error: Error) => { setRows([]); setNote(error.message); });
-    const asked = can('plugins/update-status') ? call<{ plugins: RemotePluginUpdate[] }>('plugins/update-status').then(value => setUpdates(Object.fromEntries(value.plugins.map(item => [item.id, item]))), () => setNote(previous => previous || '업데이트를 확인하지 못했습니다.')) : Promise.resolve();
-    void asked.finally(() => setChecking(false));
+// The remote-access plugin itself is updated from a phone only: it restarts, and the PC goes back to the old one unless the new one reaches the Hub.
+const phoneOnly = (plugin: Pick<PluginInfo, 'self'>) => plugin.self === true && remoteClient !== 'phone';
+function createRemoteBridge(): PluginsBridge {
+  const subs = new Set<(state: PluginsState) => void>();
+  let listed: { enabled: boolean; plugins: RemotePluginRow[] } | null = null, updates: Record<string, RemotePluginUpdate> = {}, again: ReturnType<typeof setTimeout> | undefined;
+  const mayUpdate = can('plugins/update');
+  const toInfo = ({ steps, settings, update: known, ...row }: RemotePluginRow): PluginInfo => {
+    const asked = updates[row.id];
+    return {
+      ...row, folder: row.id, hash: null, builtinEnabled: row.enabled, settingsOnPc: settings,
+      view: steps && { status: null, info: [], fields: [], actions: [], setup: steps.map(step => ({ ...step, fields: [], info: [], actions: [] })) },
+      // Without a source the row only says that there is an update.
+      update: known && {
+        available: asked?.available ?? known.available, latest: asked?.latest ?? known.latest, status: asked?.status ?? known.status ?? undefined, error: asked?.error,
+        apiVersion: asked?.expected.apiVersion, sha256: asked?.expected.sha256, source: asked && mayUpdate && !phoneOnly(row) ? { kind: 'hub' } : null
+      }
+    };
   };
-  useEffect(load, []);
-  const update = (item: RemotePluginUpdate) => {
-    setBusy(item.id); setNote('');
-    void call<{ message: string | null }>('plugins/update', { id: item.id, expected: item.expected }).then(result => { setNote(result.message ?? '업데이트를 마쳤습니다.'); load(); }, (error: Error) => {
-      // The remote-access plugin restarts to update itself, so the link drops: that is the update going ahead, not a failure.
-      setNote(item.self && (error as ApiError).code === 'REMOTE_DISCONNECTED' ? '원격 접속을 다시 시작합니다. 잠시 뒤 다시 연결됩니다.' : error.message);
-    }).finally(() => setBusy(''));
+  const current = (message: string | null = null): PluginsState => ({ available: true, problem: null, error: null, enabled: listed!.enabled, dir: '', updateMode: 'notify', plugins: listed!.plugins.map(toInfo), message });
+  const publish = (message?: string | null) => { const state = current(message); for (const sub of subs) sub(state); return state; };
+  const list = async () => {
+    listed = await call<{ enabled: boolean; plugins: RemotePluginRow[] }>('plugins/list', { detail: true });
+    // One coming up is asked about again until it settled: the PC does not send its plugin state to a device.
+    clearTimeout(again);
+    if (subs.size && listed.plugins.some(row => row.state === 'starting')) again = setTimeout(refresh, 2000);
   };
-  if (!rows) return <p className="setting-note">불러오는 중…</p>;
-  // The remote-access plugin itself is updated from a phone only (plugin-core.js appAction): it restarts, and the PC goes back to the old one unless the new one reaches the Hub.
-  const mayUpdate = (row: RemotePluginRow) => !row.builtin && (!row.self || remoteClient === 'phone');
-  const available = rows.filter(row => updates[row.id]?.available && mayUpdate(row));
-  return <div className="plugins">
-    <div className="plugin-list-head"><h4 className="setting-group">설치된 플러그인 {rows.length}개</h4>
-      <button type="button" className="plugin-button" disabled={checking || Boolean(busy)} onClick={load}><Icon name="refresh" />{checking ? '확인 중…' : '업데이트 확인'}</button></div>
-    {note && <p className="setting-note" role="status">{note}</p>}
-    {!rows.length && <p className="setting-note">설치된 플러그인이 없습니다.</p>}
-    <ul className="plugin-list">{rows.map(row => {
-      const next = updates[row.id], updatable = next?.available && mayUpdate(row), state: State = row.builtin && !row.enabled ? 'off' : row.state;
-      return <li key={row.id} className="plugin-row" data-tone={stateTone(state)} style={{ cursor: 'default' }}>
-        <span className="plugin-row-text">
-          <span className="plugin-row-name"><strong>{row.name}</strong>{row.version && <span className="plugin-version">v{row.version}</span>}
-            {next?.available && !updatable && <span className="plugin-tag" data-tone="info">{row.self ? '폰에서 업데이트할 수 있습니다' : `업데이트 v${next.latest}`}</span>}</span>
-          {row.description && <span className="plugin-row-desc">{row.description}</span>}
-          {row.error && <span className="plugin-row-desc" style={{ color: 'var(--error)', whiteSpace: 'normal' }}>{row.error}</span>}
-          {/* A check that did not happen is not "nothing new": the PC says why (e.g. its Hub list could not be read). */}
-          {!row.error && next?.status === 'error' && next.error && <span className="plugin-row-desc" style={{ color: 'var(--warn)', whiteSpace: 'normal' }}>{next.error}</span>}
-        </span>
-        {updatable && <BusyButton className="primary" busy={Boolean(busy)} running={busy === row.id} icon="download" onClick={() => update(next)}>업데이트 v{next.latest}</BusyButton>}
-        <StatePill state={state} />
-      </li>;
-    })}</ul>
-    {available.length > 1 && <p className="setting-note">업데이트 {available.length}개를 하나씩 설치합니다.</p>}
-    <p className="setting-note">설치, 승인, 켜기와 끄기는 PC에서 합니다.</p>
-  </div>;
+  const refresh = () => { void list().then(() => publish(), () => {}); };
+  // The list is instant; this asks GitHub and the Hub on the PC.
+  const check = async () => {
+    const value = await call<{ plugins: RemotePluginUpdate[] }>('plugins/update-status');
+    updates = Object.fromEntries(value.plugins.map(item => [item.id, item]));
+    return value.plugins;
+  };
+  const atPc = () => Promise.reject(new Error('PC의 MoonerADE에서 할 수 있습니다.'));
+  return {
+    readOnly: true,
+    state: async () => { await list(); return current(); },
+    onState: listener => {
+      subs.add(listener);
+      if (subs.size === 1) {
+        window.addEventListener('focus', refresh);
+        if (mayUpdate) void check().then(() => { if (listed) publish(); }, () => {});
+      }
+      return () => { subs.delete(listener); if (!subs.size) { window.removeEventListener('focus', refresh); clearTimeout(again); } };
+    },
+    ...(mayUpdate && {
+      checkUpdates: async () => {
+        const [found] = await Promise.all([check(), list()]), fresh = found.filter(item => item.available), failed = found.filter(item => !item.available && item.status === 'error');
+        // A check that did not happen is not "nothing new": the PC says why (e.g. its Hub list could not be read).
+        return publish(`${fresh.length ? `업데이트 ${fresh.length}개가 있습니다` : failed.length ? '새 업데이트를 찾지 못했습니다' : '모두 최신입니다'}${failed.length ? `, ${failed.length}개는 확인하지 못했습니다${failed[0].error ? ` (${failed[0].error})` : ''}` : ''}.`);
+      },
+      installUpdate: async (id: string) => {
+        const item = updates[id];
+        try {
+          const { message } = await call<{ message: string | null }>('plugins/update', { id, expected: item?.expected });
+          await Promise.all([list(), check().catch(() => {})]);
+          return publish(message ?? '업데이트를 마쳤습니다.');
+        } catch (error) {
+          // The remote-access plugin restarts to update itself, so the link drops: that is the update going ahead, not a failure.
+          if (item?.self && (error as ApiError).code === 'REMOTE_DISCONNECTED') return current('원격 접속을 다시 시작합니다. 잠시 뒤 다시 연결됩니다.');
+          throw error;
+        }
+      }
+    }),
+    setEnabled: atPc, setBuiltin: atPc, rescan: atPc, approve: atPc, revoke: atPc, restart: atPc, action: atPc, openFolder: atPc, setMcp: atPc, refreshTools: atPc, pickZip: atPc, installZip: atPc
+  };
 }
+let remoteBridge: PluginsBridge | undefined;
+const remotePluginsBridge = () => canListRemotePlugins() ? remoteBridge ??= createRemoteBridge() : undefined;
 
 function Row({ title, hint, query = '', children }: { title: ReactNode; hint?: ReactNode; query?: string; children?: ReactNode }) {
   const text = `${typeof title === 'string' ? title : ''} ${typeof hint === 'string' ? hint : ''}`;
@@ -409,21 +447,21 @@ function Row({ title, hint, query = '', children }: { title: ReactNode; hint?: R
 }
 
 export function PluginSettings({ query = '' }: { query?: string }) {
-  const bridge = pluginsBridge();
+  const bridge = pluginsBridge() ?? remotePluginsBridge(), readOnly = bridge?.readOnly === true;
   // The last state any part of the app received, so reopening the page does not flash "불러오는 중…".
   const [state, setState] = useState<PluginsState | null>(pluginsShared);
   const [busy, setBusy] = useState(''), [notice, setNotice] = useState<(Notice & { where: string }) | null>(null);
-  const [dropOver, setDropOver] = useState(false);
+  const [dropOver, setDropOver] = useState(false), [failed, setFailed] = useState('');
   // Which list the tabs show; null until the user picks one (then installed plugins if there are any, else built-in ones).
   const [tab, setTab] = useState<'installed' | 'builtin' | 'market' | null>(null);
   // The plugin whose detail page is open (its folder); null shows the list.
   const [selected, setSelected] = useState<string | null>(null);
-  const rootRef = useRef<HTMLDivElement>(null);
+  const rootRef = useRef<HTMLDivElement>(null), zipInput = useRef<HTMLInputElement>(null);
   const matches = (text: string) => !query.trim() || text.toLowerCase().includes(query.trim().toLowerCase());
   useEffect(() => {
     if (!bridge) return;
     let live = true;
-    void bridge.state().then(value => { if (live) setState(value); }, () => {});
+    void bridge.state().then(value => { if (live) setState(value); }, (error: Error) => { if (live && bridge.readOnly) setFailed(error.message); });
     const off = bridge.onState(value => setState(value));
     return () => { live = false; off(); };
   }, [bridge]);
@@ -444,13 +482,11 @@ export function PluginSettings({ query = '' }: { query?: string }) {
     scroller?.scrollTo({ top: 0 });
   }, [selected]);
   if (!bridge) {
-    // A phone runs this page without the desktop shell that installs and switches plugins; that stays on the PC, the list and the updates come over the link.
-    if (canListRemotePlugins()) return <RemotePlugins />;
     const text = isRemote ? '플러그인 설치와 설정은 PC의 무너에이드에서 합니다.' : '플러그인은 데스크톱 앱 또는 start-ui.mjs의 격리 브라우저 테스트 세션에서 쓸 수 있습니다.';
     return matches(text) ? <p className="setting-note setting-hit">{text}</p> : null;
   }
   if (!state) {
-    const text = '불러오는 중…';
+    const text = failed || '불러오는 중…';
     return matches(text) ? <p className="setting-note setting-hit">{text}</p> : null;
   }
   if (!state.available) {
@@ -477,7 +513,10 @@ export function PluginSettings({ query = '' }: { query?: string }) {
   const shown = state.plugins.filter(plugin => matches([plugin.name, plugin.description, ...(plugin.commands ?? []), ...(plugin.slash ?? []), plugin.mcp ?? '', ...(plugin.tools?.list ?? []).map(tool => `${tool.name} ${tool.title}`)].join(' ')));
   const filtering = query.trim() !== '';
   const working = Boolean(busy);
-  const canDrop = Boolean(pathForFile());
+  const canDrop = Boolean(pathForFile() || bridge.installFile);
+  // A phone has nothing to drag a file from: it picks one.
+  const picksZip = Boolean(bridge.installFile) && remoteClient === 'phone';
+  const installFiles = (files: File[]) => files.reduce((chain, file) => chain.then(() => bridge.installFile!(file)), Promise.resolve(state!) as Promise<PluginsState>);
   const installPaths = (paths: string[]) => {
     if (!paths.length) return Promise.resolve(state!);
     return paths.reduce((chain, file) => chain.then(() => bridge.installZip(file)), Promise.resolve(state!) as Promise<PluginsState>);
@@ -495,16 +534,18 @@ export function PluginSettings({ query = '' }: { query?: string }) {
     setDropOver(false);
     if (!canDrop || working) return;
     event.preventDefault(); event.stopPropagation();
-    const resolve = pathForFile()!;
     const zips = Array.from(event.dataTransfer.files).filter(file => /\.zip$/i.test(file.name));
     if (!zips.length) { setNotice({ where: 'global', text: '플러그인 zip 파일만 놓을 수 있습니다.', error: true }); return; }
-    const paths = zips.map(file => resolve(file)).filter(Boolean);
+    if (bridge.installFile) { setTab('installed'); run('global:zip', () => installFiles(zips)); return; }
+    const resolve = pathForFile()!, paths = zips.map(file => resolve(file)).filter(Boolean);
     if (!paths.length) return;
     setTab('installed');
     run('global:zip', () => installPaths(paths));
   };
 
   const builtins = shown.filter(plugin => plugin.builtin), installed = shown.filter(plugin => !plugin.builtin);
+  // The remote-access plugin last: updating it drops the link this device asks over.
+  const updatable = installed.filter(plugin => hasUpdate(plugin) && !phoneOnly(plugin)).sort((a, b) => Number(a.self === true) - Number(b.self === true));
   // The market tab is there when this app knows MoonerADE Hub; an update waiting in it is flagged like one needing attention.
   const hub = bridge.hubCatalog && state.hub?.available && state.hub.signedIn ? state.hub : null, marketUpdates = hub?.catalog?.plugins.filter(plugin => plugin.updateAvailable).length ?? 0;
   const shownTab = tab === 'market' && !hub ? 'installed' : tab ?? (installed.length || !builtins.length ? 'installed' : 'builtin');
@@ -512,7 +553,7 @@ export function PluginSettings({ query = '' }: { query?: string }) {
     const result = noticeFor(plugin.folder);
     const updated = result?.step === 'update' && !result.error;
     return <li key={plugin.folder}>
-      <PluginRow plugin={plugin} busy={busy} updated={updated} onOpen={() => setSelected(plugin.folder)} onSwitch={next => switchPlugin(plugin, state.enabled, bridge, run, next)} onUpdate={() => run(`${plugin.folder}:update`, () => bridge.installUpdate!(plugin.id!, plugin.update?.sha256 && plugin.update.latest ? { version: plugin.update.latest, apiVersion: plugin.update.apiVersion, sha256: plugin.update.sha256 } : undefined))} />
+      <PluginRow plugin={plugin} busy={busy} readOnly={readOnly || plugin.self === true} updated={updated} onOpen={() => setSelected(plugin.folder)} onSwitch={next => switchPlugin(plugin, state.enabled, bridge, run, next)} onUpdate={() => run(`${plugin.folder}:update`, () => bridge.installUpdate!(plugin.id!, plugin.update?.sha256 && plugin.update.latest ? { version: plugin.update.latest, apiVersion: plugin.update.apiVersion, sha256: plugin.update.sha256 } : undefined))} />
       {(result?.step === 'update' || result?.step === 'switch') && result.error && <Callout tone="error">{result.text}</Callout>}
     </li>;
   })}</ul>;
@@ -534,20 +575,24 @@ export function PluginSettings({ query = '' }: { query?: string }) {
       </div>
       <div className="plugin-toolbar">
         {shownTab === 'installed' && <>
-          {bridge.installUpdate && <BusyButton busy={working || !installed.some(hasUpdate)} running={busy === 'global:update-all'} icon="download" onClick={() => run('global:update-all', async () => {
+          {bridge.installUpdate && <BusyButton busy={working || !updatable.length} running={busy === 'global:update-all'} icon="download" onClick={() => run('global:update-all', async () => {
             // One at a time: each install may ask for approval, and a failure of one must not stop the rest.
             let latest: PluginsState = state!; const failed: string[] = [];
-            for (const plugin of installed.filter(hasUpdate)) {
+            for (const plugin of updatable) {
               try { latest = await bridge.installUpdate!(plugin.id!, plugin.update?.sha256 && plugin.update.latest ? { version: plugin.update.latest, apiVersion: plugin.update.apiVersion, sha256: plugin.update.sha256 } : undefined); }
               catch (error) { failed.push(`${plugin.name}: ${errorText(error as Error)}`); }
             }
             if (failed.length) throw new Error(failed.join('\n'));
             return latest;
-          })}>모두 업데이트{installed.some(hasUpdate) ? ` (${installed.filter(hasUpdate).length})` : ''}</BusyButton>}
-          {bridge.checkUpdates && installed.some(plugin => plugin.update?.source) && <BusyButton busy={working} running={busy === 'global:updates'} icon="update" onClick={() => run('global:updates', () => bridge.checkUpdates!())}>업데이트 확인</BusyButton>}
-          <IconButton icon="refresh" label="폴더 다시 읽기" disabled={working} onClick={() => run('global:rescan', bridge.rescan)} />
+          })}>모두 업데이트{updatable.length ? ` (${updatable.length})` : ''}</BusyButton>}
+          {bridge.checkUpdates && (readOnly || installed.some(plugin => plugin.update?.source)) && <BusyButton busy={working} running={busy === 'global:updates'} icon="update" onClick={() => run('global:updates', () => bridge.checkUpdates!())}>업데이트 확인</BusyButton>}
+          {!readOnly && <IconButton icon="refresh" label="폴더 다시 읽기" disabled={working} onClick={() => run('global:rescan', bridge.rescan)} />}
           {bridge.addDev && <IconButton icon="code" label="개발 폴더 추가" disabled={working} onClick={() => run('global:dev', async () => { if (!state!.enabled) { const next = await bridge.setEnabled(true); if (!next.enabled) return next; } return bridge.addDev!(); })} />}
-          <IconButton icon="folder" label="플러그인 폴더 열기" disabled={working} onClick={() => run('global:folder', bridge.openFolder)} />
+          {picksZip && <>
+            <IconButton icon="plus" label="플러그인 zip 설치" disabled={working} onClick={() => zipInput.current?.click()} />
+            <input ref={zipInput} type="file" hidden accept=".zip,application/zip" onChange={event => { const files = Array.from(event.target.files ?? []); event.target.value = ''; if (files.length) run('global:zip', () => installFiles(files)); }} />
+          </>}
+          {!readOnly && !bridge.remote && <IconButton icon="folder" label="플러그인 폴더 열기" disabled={working} onClick={() => run('global:folder', bridge.openFolder)} />}
         </>}
         {bridge.setUpdateMode && <UpdatePolicyMenu mode={state.updateMode} busy={working} onChange={mode => run('global:update-mode', () => bridge.setUpdateMode!(mode))} />}
       </div>
@@ -558,23 +603,24 @@ export function PluginSettings({ query = '' }: { query?: string }) {
     {(filtering ? builtins.length > 0 : shownTab === 'builtin') && <>
       {filtering && <div className="plugin-list-head"><h4 className="setting-group">내장 플러그인</h4></div>}
       {list(builtins)}
-      {!filtering && <p className="setting-note plugin-tab-note">MoonerADE에 포함된 플러그인입니다. 승인 없이 실행되고, 각자 켜고 끌 수 있습니다.</p>}
+      {!filtering && <p className="setting-note plugin-tab-note">MoonerADE에 포함된 플러그인입니다. {readOnly ? '켜고 끄려면 제어 권한이 필요합니다.' : '승인 없이 실행되고, 각자 켜고 끌 수 있습니다.'}</p>}
     </>}
 
     {(filtering || shownTab === 'installed') && <>
     {filtering && installed.length > 0 && <div className="plugin-list-head"><h4 className="setting-group">설치한 플러그인</h4></div>}
-    <Row query={query} title="설치한 플러그인 실행" hint="MoonerADE와 같은 권한으로 실행됩니다. 믿을 수 있는 것만 설치하세요.">
-      <input type="checkbox" role="switch" aria-label="설치한 플러그인 실행" checked={state.enabled} disabled={working} onChange={event => { const on = event.target.checked; run('global:enable', () => bridge.setEnabled(on)); }} />
+    {/* Off would stop the remote-access plugin too, and with it this link: that is done at the PC. */}
+    <Row query={query} title="설치한 플러그인 실행" hint={bridge.remote && state.enabled ? 'MoonerADE와 같은 권한으로 실행됩니다. 끄면 이 연결도 끊기므로 PC에서만 끌 수 있습니다.' : 'MoonerADE와 같은 권한으로 실행됩니다. 믿을 수 있는 것만 설치하세요.'}>
+      <input type="checkbox" role="switch" aria-label="설치한 플러그인 실행" checked={state.enabled} disabled={working || readOnly || (bridge.remote && state.enabled)} onChange={event => { const on = event.target.checked; run('global:enable', () => bridge.setEnabled(on)); }} />
     </Row>
     {installed.length === 0
       ? !filtering && <div className="plugin-empty">
           <Icon name="plugin" size={24} />
-          <p>플러그인 zip을 여기로 끌어다 놓으세요.</p>
+          <p>{readOnly ? '설치된 플러그인이 없습니다.' : picksZip ? '마켓이나 zip 파일로 설치할 수 있습니다.' : '플러그인 zip을 여기로 끌어다 놓으세요.'}</p>
         </div>
       : list(installed)}
     </>}
 
-    {!filtering && shownTab === 'installed' && <p className="setting-note plugin-tab-note">플러그인 zip을 끌어다 놓으면 설치 확인 창이 뜹니다. 승인은 파일 내용에 묶여, 파일이 바뀌면 다시 승인해야 실행됩니다.</p>}
+    {!filtering && shownTab === 'installed' && <p className="setting-note plugin-tab-note">{readOnly ? '제어 권한이 있어야 설치하고 바꿀 수 있습니다.' : `${picksZip ? '플러그인 zip을 고르면' : '플러그인 zip을 끌어다 놓으면'} 설치 확인 창이 뜹니다. 승인은 파일 내용에 묶여, 파일이 바뀌면 다시 승인해야 실행됩니다.`}</p>}
   </div>;
 }
 
@@ -604,7 +650,7 @@ function switchPlugin(plugin: PluginInfo, enabled: boolean, bridge: PluginsBridg
 
 // One line per plugin in the list: what it is, what it adds and whether it runs. Everything else is on its detail page.
 // The switch turns it on or off without opening the page; an off plugin is drawn dimmer.
-function PluginRow({ plugin, busy, updated, onOpen, onUpdate, onSwitch }: { plugin: PluginInfo; busy: string; updated: boolean; onOpen(): void; onUpdate(): void; onSwitch(next: boolean): void }) {
+function PluginRow({ plugin, busy, readOnly, updated, onOpen, onUpdate, onSwitch }: { plugin: PluginInfo; busy: string; readOnly: boolean; updated: boolean; onOpen(): void; onUpdate(): void; onSwitch(next: boolean): void }) {
   const on = pluginOn(plugin), switchable = Boolean(plugin.id) && !['invalid', 'incompatible'].includes(plugin.state);
   const left = plugin.state === 'incompatible' ? 0 : setupLeft(plugin), canUpdate = hasUpdate(plugin) && Boolean(plugin.id) && Boolean(plugin.update!.source) && plugin.update!.status !== 'needs-login';
   const updateStatus = plugin.update?.status;
@@ -614,13 +660,12 @@ function PluginRow({ plugin, busy, updated, onOpen, onUpdate, onSwitch }: { plug
     onKeyDown={event => { if (event.target === event.currentTarget && (event.key === 'Enter' || event.key === ' ')) { event.preventDefault(); onOpen(); } }}>
     <PluginMark plugin={plugin} />
     <span className="plugin-row-text">
-      {/* <wbr>: a name ending in Latin ("오케스트레이터 V1") breaks before its version on a phone, not inside the name. */}
-      <span className="plugin-row-name"><strong>{plugin.name}</strong><wbr />{plugin.version && <span className="plugin-version">v{plugin.version}</span>}
+      <span className="plugin-row-name"><strong>{plugin.name}</strong>{plugin.version && <span className="plugin-version">v{plugin.version}</span>}
         {plugin.apiVersion != null && <span className="plugin-tag">API v{plugin.apiVersion}</span>}
         {plugin.apiStatus === 'deprecated' && <span className="plugin-tag" data-tone="warn">{apiStatusLabel(plugin.apiStatus)}</span>}
         {plugin.dev && <span className="plugin-tag" data-tone="info">개발 중</span>}
         {left > 0 && <span className="plugin-tag" data-tone="warn">설정 {left}단계 남음</span>}
-        {hasUpdate(plugin) && !canUpdate && <span className="plugin-tag" data-tone="info">업데이트 v{plugin.update!.latest}</span>}
+        {hasUpdate(plugin) && !canUpdate && <span className="plugin-tag" data-tone="info">{phoneOnly(plugin) ? '폰에서 업데이트할 수 있습니다' : `업데이트 v${plugin.update!.latest}`}</span>}
         {hasUpdate(plugin) && !canUpdate && <i className="plugin-new-dot" title="업데이트 있음" aria-label="업데이트 있음" />}</span>
       {plugin.description && <span className="plugin-row-desc">{plugin.description}</span>}
     </span>
@@ -629,7 +674,7 @@ function PluginRow({ plugin, busy, updated, onOpen, onUpdate, onSwitch }: { plug
     </span>}
     {updated && <span className="plugin-row-updated" role="status"><Icon name="check" size={14} />업데이트 완료</span>}
     <StatePill state={plugin.state} label={plugin.state === 'incompatible' ? apiStatusLabel(plugin.apiStatus) : undefined} />
-    {switchable && <input type="checkbox" role="switch" className="plugin-row-switch" aria-label={`${plugin.name} 사용`} checked={on} disabled={Boolean(busy)}
+    {switchable && <input type="checkbox" role="switch" className="plugin-row-switch" aria-label={`${plugin.name} 사용`} checked={on} disabled={Boolean(busy) || readOnly}
       onClick={event => event.stopPropagation()} onChange={event => onSwitch(event.target.checked)} />}
     <Icon name="chevronRight" size={16} />
   </div>;
@@ -642,7 +687,9 @@ function Section({ title, hint, action, children }: { title: string; hint?: Reac
   </section>;
 }
 
-function PluginDetail({ plugin, marketNotes, enabled, busy, notice, run, bridge, onBack }: { plugin: PluginInfo; marketNotes?: PluginNote[]; enabled: boolean; busy: string; notice: Notice | null; run: Run; bridge: PluginsBridge; onBack(): void }) {
+function PluginDetail({ plugin, marketNotes, enabled, busy, notice, run, bridge: given, onBack }: { plugin: PluginInfo; marketNotes?: PluginNote[]; enabled: boolean; busy: string; notice: Notice | null; run: Run; bridge: PluginsBridge; onBack(): void }) {
+  // The remote-access plugin over its own link is only looked at.
+  const bridge = plugin.self ? { ...given, readOnly: true } : given;
   const id = plugin.id, tone = stateTone(plugin.state);
   const backRef = useRef<HTMLButtonElement>(null);
   useEffect(() => { backRef.current?.focus(); }, []);
@@ -661,6 +708,7 @@ function PluginDetail({ plugin, marketNotes, enabled, busy, notice, run, bridge,
   // What MoonerADE's own steps do, as buttons inside the guide.
   const adeButton = (step: AdeStep) => {
     if (!id) return null;
+    if (bridge.readOnly) return <span className="plugin-muted">{plugin.self ? 'PC의 MoonerADE에서 할 수 있습니다.' : '제어 권한이 필요합니다.'}</span>;
     if (step === 'approve') return button('approve', plugin.state === 'changed' ? (enabled ? '다시 승인' : '켜고 다시 승인') : (enabled ? '승인하고 실행' : '켜고 승인'), approve, { primary: true, icon: 'check' });
     if (step === 'enable') return button('enable', '플러그인 사용 켜기', () => bridge.setEnabled(true), { primary: true, icon: 'check' });
     if (step === 'builtin') return button('builtin', '켜기', () => bridge.setBuiltin(id, true), { primary: true, icon: 'check' });
@@ -723,7 +771,7 @@ function PluginDetail({ plugin, marketNotes, enabled, busy, notice, run, bridge,
         </div>
         {plugin.description && <p>{plugin.description}</p>}
       </div>
-      {id && !blocked && <input type="checkbox" role="switch" className="plugin-master" aria-label={`${plugin.name} 사용`} checked={on} disabled={Boolean(busy)} onChange={event => toggle(event.target.checked)} />}
+      {id && !blocked && <input type="checkbox" role="switch" className="plugin-master" aria-label={`${plugin.name} 사용`} checked={on} disabled={Boolean(busy) || bridge.readOnly} onChange={event => toggle(event.target.checked)} />}
     </header>
     {plugin.state === 'invalid' && <Callout tone="error">{plugin.error ?? '플러그인을 읽을 수 없습니다.'}<small>plugin.json과 폴더 구성을 고친 뒤 목록의 다시 읽기를 누르세요.</small></Callout>}
     {plugin.state === 'incompatible' && <Callout tone="error">{plugin.error}</Callout>}
@@ -738,12 +786,15 @@ function PluginDetail({ plugin, marketNotes, enabled, busy, notice, run, bridge,
     {view?.status && <StatusLine status={view.status} />}
 
     <ResultSlot.Provider value={slot}>
-      {steps.length > 0 && <SetupGuide key={plugin.folder} steps={steps} complete={complete} adeButton={adeButton}
+      {steps.length > 0 && <SetupGuide key={plugin.folder} steps={steps} complete={complete} readOnly={bridge.readOnly === true} adeButton={adeButton}
         content={step => step.view && view ? <ViewParts view={view} parts={step.view} values={values} setValue={setValue} busy={held} where={plugin.folder} act={act} /> : null} />}
 
       {view && id && <SettingsSection view={view} hide={inSteps} values={values} setValue={setValue} busy={held} where={plugin.folder} act={act} />}
     </ResultSlot.Provider>
-    {!view && id && ['off', 'stopped', 'error'].includes(plugin.state) && <Section title="설정">
+    {plugin.settingsOnPc && <Section title="설정">
+      <p className="plugin-muted">{plugin.self ? '원격 접속의 설정은 PC의 MoonerADE에서만 바꿉니다. 여기서 바꾸면 이 연결이 끊길 수 있습니다.' : '이 플러그인의 설정을 보고 바꾸려면 제어 권한이 필요합니다.'}</p>
+    </Section>}
+    {!view && id && !plugin.settingsOnPc && ['off', 'stopped', 'error'].includes(plugin.state) && <Section title="설정">
       <p className="plugin-muted">플러그인이 실행 중일 때 바꿀 수 있는 설정이 여기에 나옵니다.</p>
     </Section>}
 
@@ -803,7 +854,7 @@ function useFieldValues(view: PluginView | null): [Record<string, string>, (key:
 
 // "시작하기": every step from installing to the plugin's own setup, the one to do now open. Once done it folds into one
 // line that can be opened again.
-function SetupGuide({ steps, complete, adeButton, content }: { steps: GuideStep[]; complete: boolean; adeButton(step: AdeStep): ReactNode; content(step: GuideStep): ReactNode }) {
+function SetupGuide({ steps, complete, readOnly, adeButton, content }: { steps: GuideStep[]; complete: boolean; readOnly: boolean; adeButton(step: AdeStep): ReactNode; content(step: GuideStep): ReactNode }) {
   const current = currentStep(steps);
   const [open, setOpen] = useState<string | null>(null);
   const [shown, setShown] = useState(false);
@@ -817,7 +868,7 @@ function SetupGuide({ steps, complete, adeButton, content }: { steps: GuideStep[
   const again = Boolean(current && current.status === 'todo' && steps.slice(steps.indexOf(current) + 1).some(step => !step.optional && step.status === 'done'));
   if (complete && !shown) return <div className="plugin-guide-done">
     <span className="plugin-step-mark" data-status="done"><Icon name="check" size={14} /></span>
-    <span><strong>설정을 마쳤습니다</strong><small>{own.length}개 단계 완료, 아래에서 설정을 바꿀 수 있습니다</small></span>
+    <span><strong>설정을 마쳤습니다</strong><small>{own.length}개 단계 완료{!readOnly && ', 아래에서 설정을 바꿀 수 있습니다'}</small></span>
     <button type="button" className="plugin-link" onClick={() => setShown(true)}>단계 보기</button>
   </div>;
   return <section className="plugin-guide" aria-label="시작하기">
@@ -973,7 +1024,7 @@ export function HubSignIn({ hub, bridge }: { hub: HubState | null | undefined; b
     </Row>
     {!hub.signedIn && hub.device && <Callout tone="info">{hub.device.userCode
       ? <>브라우저에서 MoonerADE Hub에 로그인하고 코드 <b className="mono">{hub.device.userCode}</b>를 입력해 승인하세요. <button type="button" className="plugin-link" onClick={() => copyText(hub.device!.userCode!)}>코드 복사</button></>
-      : '브라우저에서 MoonerADE Hub에 로그인하고 승인하세요.'}</Callout>}
+      : '브라우저에서 MoonerADE Hub에 로그인하고 승인하세요.'}{bridge.remote && hub.device.userCode && <> <button type="button" className="plugin-link" onClick={() => window.open(hub.device!.verifyUrl, '_blank', 'noopener')}>로그인 페이지 열기</button></>}</Callout>}
     {(error || (hub.error && !hub.locked)) && <Callout tone="error">{error ?? hub.error}</Callout>}
   </>;
 }
@@ -1015,7 +1066,7 @@ function McpTools({ plugin, busy, run, bridge }: { plugin: PluginInfo; busy: str
   const id = plugin.id!, tools = plugin.tools;
   const serverOn = tools?.enabled !== false;
   const list = tools?.list ?? null;
-  const working = Boolean(busy);
+  const working = Boolean(busy) || bridge.readOnly === true;
   const set = (change: { tool?: string; enabled: boolean } | { autoApprove: boolean }, step: string) => run(`${plugin.folder}:${step}`, () => bridge.setMcp(id, change));
   const onCount = list ? list.filter(tool => tool.enabled).length : 0;
   const running = plugin.state === 'running';
@@ -1051,7 +1102,7 @@ function McpTools({ plugin, busy, run, bridge }: { plugin: PluginInfo; busy: str
           <p>{plugin.mcpChatOnly ? '채팅' : '터미널과 채팅'}의 AI 에이전트에 <code>{plugin.mcp}</code> 서버를 줍니다. 새로 시작하는 에이전트부터 적용됩니다.</p>
         </div>
         <div className="plugin-cap-controls">
-          {running && tools?.offered && <IconButton icon="refresh" label="도구 목록 다시 불러오기" disabled={working || tools.status === 'loading'} onClick={() => run(`${plugin.folder}:tools`, () => bridge.refreshTools(id))} />}
+          {running && tools?.offered && !bridge.readOnly && <IconButton icon="refresh" label="도구 목록 다시 불러오기" disabled={working || tools.status === 'loading'} onClick={() => run(`${plugin.folder}:tools`, () => bridge.refreshTools(id))} />}
           <input type="checkbox" role="switch" aria-label="MCP 서버 사용" checked={serverOn} disabled={working} onChange={event => set({ enabled: event.target.checked }, 'mcp')} />
         </div>
       </div>
@@ -1085,7 +1136,8 @@ function PluginFacts({ plugin }: { plugin: PluginInfo }) {
     { label: 'id', value: plugin.id ?? '—' },
     { label: '버전', value: plugin.version ?? '—' },
     ...(plugin.apiVersion != null ? [{ label: '플러그인 API', value: `v${plugin.apiVersion}` }] : []),
-    { label: '폴더', value: plugin.builtin ? 'MoonerADE에 포함됨' : plugin.devDir ?? plugin.folder },
+    // A remote device is not told where the PC keeps it.
+    ...(plugin.builtin || plugin.self === undefined ? [{ label: '폴더', value: plugin.builtin ? 'MoonerADE에 포함됨' : plugin.devDir ?? plugin.folder }] : []),
     ...(plugin.hash ? [{ label: 'SHA-256', value: plugin.hash, copy: true }] : [])
   ];
   return <dl className="plugin-info">{rows.map(row => <div key={row.label}>
