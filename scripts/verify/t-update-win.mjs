@@ -19,7 +19,7 @@
 // restart the new app's own start-up is watched: its notes (changelog window) open once, alone, before the one-time Git card, and a second start of the same copy shows no notice again.
 // Checks: the app is replaced by the next version and starts again under the same isolated profile with a window, no console window is visible at any moment
 // of the update (console-watch.ps1), the restarted app is not on any console (console-tool.ps1), closing the console it would have shared does not
-// end it, the scratch folder is gone, and the real MoonerADE processes were not touched. The 9.9.9 copy gets its isolation written into its main.js
+// end it, its parent is the Explorer of the desktop (start-app-windows.js), the scratch folder is gone, and the real MoonerADE processes were not touched. The 9.9.9 copy gets its isolation written into its main.js
 // because the updater starts it from WMI, which hands over no environment.
 // With an older build as --installed-from, that build's own helper still flashes its console for a moment: the "no console window" line fails then,
 // and the lines about the restarted app show whether it copes (it hands over to a copy that is off the console).
@@ -361,6 +361,9 @@ try {
   const version = (() => { try { return JSON.parse(readFileSync(join(installed, 'resources/app/package.json'), 'utf8')).version; } catch { return null; } })();
   record(`설치 폴더의 앱이 ${nextVersion}로 교체`, version === nextVersion, version ?? '읽기 실패');
   record('새 앱이 계속 실행(곧 종료되지 않음)', Boolean(finalMain), finalMain ? `pid ${finalMain.ProcessId}` : '10초 안에 사라짐');
+  // Not the helper, which is gone by now, and not a temporary Explorer (`/factory,…`), which soon will be (start-app-windows.js).
+  const parent = processes().find(item => item.ProcessId === finalMain?.ParentProcessId);
+  record('새 앱의 부모가 바탕 화면의 탐색기', /^explorer\.exe$/i.test(parent?.Name ?? '') && !/\/factory/i.test(parent.CommandLine ?? ''), parent ? `${parent.Name} ${parent.ProcessId}` : '부모가 이미 끝남');
   record('재실행이 격리 프로필을 사용', ours().some(item => lower(item.CommandLine).includes(lower(`--user-data-dir=${dirs.user}`)) || lower(item.CommandLine).includes(lower(`--user-data-dir="${dirs.user}"`))), dirs.user);
   const tree = new Set(ours().filter(item => lower(item.ExecutablePath).startsWith(`${lower(installed)}\\`)).map(item => item.ProcessId));
   const windows = finalMain ? JSON.parse(visibleWindows([...tree]) || '[]') : [];

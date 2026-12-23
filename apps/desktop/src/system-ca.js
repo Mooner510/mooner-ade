@@ -4,7 +4,7 @@
 // Node's bundle). Children read the flag from their environment at spawn, and this process reads it once here, so a
 // change needs an app restart. When a plugin cannot connect, `offer` checks that this is the cause and that the setting
 // fixes it, and only then asks once per run.
-import { app, dialog, ipcMain } from 'electron';
+import { dialog, ipcMain } from 'electron';
 import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -15,7 +15,7 @@ const CERT_ERRORS = /^(SELF_SIGNED_CERT_IN_CHAIN|DEPTH_ZERO_SELF_SIGNED_CERT|UNA
 const PROBE_URLS = ['https://ade-hub.mooner510.kr', 'https://api.github.com'];
 const SCRIPT = 'fetch(process.argv[1],{signal:AbortSignal.timeout(8000)}).then(()=>console.log("ok"),e=>console.log(e.cause?.code||"fail"))';
 
-export function setupSystemCa({ userData, nodeBinary, getWindow, trusted }) {
+export function setupSystemCa({ userData, nodeBinary, getWindow, trusted, restart }) {
   const file = path.join(userData, 'system-ca.json');
   const enabled = () => { try { return JSON.parse(fs.readFileSync(file, 'utf8')).enabled === true; } catch { return false; } };
   try {
@@ -39,7 +39,7 @@ export function setupSystemCa({ userData, nodeBinary, getWindow, trusted }) {
     const window = getWindow();
     const options = { type: 'question', buttons: ['지금 재시작', '나중에'], defaultId: 0, cancelId: 1, noLink: true, message, detail };
     const { response } = window && !window.isDestroyed() ? await dialog.showMessageBox(window, options) : await dialog.showMessageBox(options);
-    if (response === 0) { app.relaunch(); app.quit(); }
+    if (response === 0) restart();
   }
   function set(on) {
     fs.writeFileSync(file, JSON.stringify({ enabled: on === true }));
@@ -74,7 +74,7 @@ export function setupSystemCa({ userData, nodeBinary, getWindow, trusted }) {
     const options = { type: 'question', buttons: ['켜고 재시작', '그대로 두기'], defaultId: 0, cancelId: 1, noLink: true, message: '네트워크의 보안 인증서 때문에 Hub에 연결하지 못했습니다.',
       detail: '회사 등 네트워크가 HTTPS 통신을 검사하면서 쓰는 인증서를 Node가 신뢰하지 않습니다. 운영체제가 신뢰하는 인증서를 Hub로 가는 모든 연결도 신뢰하도록 켜고 앱을 다시 시작할까요?\n설정 > 정보에서 언제든 끌 수 있습니다.' };
     const { response } = window && !window.isDestroyed() ? await dialog.showMessageBox(window, options) : await dialog.showMessageBox(options);
-    if (response === 0) { set(true); app.relaunch(); app.quit(); }
+    if (response === 0) { set(true); restart(); }
     return true;
   });
   return { enabled };

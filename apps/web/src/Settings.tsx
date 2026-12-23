@@ -179,7 +179,7 @@ function AboutSettings() {
     {prefs && <Row title="업데이트 카운트다운 위치" hint="업데이트로 다시 시작하기 전 카운트다운을 표시할 위치입니다.">
       <Dropdown label="업데이트 카운트다운 위치" value={prefs.countdownPosition} options={countdownPositionOptions} locked={!editable ? 'PC에서 바꿀 수 있습니다' : saving ? '저장 중…' : undefined} onChange={value => change({ countdownPosition: value as CountdownPosition })} />
     </Row>}
-    {loginStart !== null && <Row title="PC 시작 시 자동 실행" hint="이 PC에 로그인하면 무너에이드가 저절로 켜집니다. 로그인하기 전에는 켜지지 않으며, 관리자 권한이나 비밀번호는 필요 없습니다.">
+    {loginStart !== null && <Row title="PC 시작 시 자동 실행" hint={`이 PC에 로그인하면 무너에이드가 저절로 켜집니다. ${/Windows/.test(navigator.userAgent) ? '직접 종료하지 않았는데 꺼졌을 때도 다시 켭니다. ' : ''}로그인하기 전에는 켜지지 않으며, 관리자 권한이나 비밀번호는 필요 없습니다.`}>
       <input type="checkbox" role="switch" aria-label="PC 시작 시 자동 실행" checked={loginStart} onChange={event => { const next = event.target.checked; setLoginStart(next); void desktop()!.setLoginStart!(next).then(setLoginStart, () => setLoginStart(!next)); }} />
     </Row>}
     {systemCa !== null && <Row title="시스템 인증서 신뢰" hint="회사 등 HTTPS를 검사하는 네트워크에서 Hub에 연결하지 못할 때(‘fetch failed’) 켭니다. Hub로 가는 모든 연결(로그인, 마켓, 플러그인, 피드백)이 운영체제가 신뢰하는 인증서를 함께 신뢰하며, 바꾸면 앱을 다시 시작해야 적용됩니다.">
