@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { resolveChatTitle } from '../apps/local-server/src/chat-title.js';
+import { NO_TITLES, foldTitles, resolveChatTitle } from '../apps/local-server/src/chat-title.js';
 import { resolveChatTitle as resolveUi, cleanChatTitle } from '../apps/web/src/chat-model.ts';
 
 test('chat titles prefer rename, then AI, then agent, then the first non-slash prompt', () => {
@@ -21,4 +21,9 @@ test('a chat started by another agent is named after what it was asked, not the 
     assert.equal(resolve({}, [{ kind: 'user', text }]), 'Create notes.txt with a hello line.');
     assert.equal(resolve({}, [{ kind: 'user', text: batch }]), 'Create notes.txt with a hello line.');
   }
+});
+
+test('the first prompt that names a chat skips commands and the job notices older logs kept as user messages', () => {
+  const titles = ['/model opus', '<task-notification>\n<task-id>a1</task-id>\n</task-notification>', '첫 질문', '다음 질문'].reduce((all, text) => foldTitles(all, { kind: 'user', text }), NO_TITLES);
+  assert.equal(resolveChatTitle(titles), '첫 질문');
 });

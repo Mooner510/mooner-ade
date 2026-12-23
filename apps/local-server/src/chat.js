@@ -21,7 +21,7 @@ import { chatAgents, chatCapabilities, createChatProtocol, isAcpAgent, isRetired
 import { accountFolders, isOwnMemoryFile, isOwnPlanFile, plansFolders, projectsFolders } from './cli-own-files.js';
 import { cleanPlanHandoff, handoffMode, handoffPrompt, isPlanRequest, planDigest, planFlowAgent, PLAN_HANDED_OFF, validPlanHandoff } from './chat-plan.js';
 import { acpSurface } from './acp-model-cache.js';
-import { cleanChatTitle, resolveChatTitle, segmentUserEvents } from './chat-title.js';
+import { cleanChatTitle, foldTitles, NO_TITLES, resolveChatTitle, savedTitles, segmentUserEvents, titlesFromLog } from './chat-title.js';
 import { autoCompactDisabled, chatCompactSettings, compactFromContextUsage, readClaudeSettingsLayers, resolveAutoCompact, writeAutoCompact } from './claude-auto-compact.js';
 import { IDLE_LEAD, idleCompactDue, idleCompactOn, idleCompactSkip } from './chat-idle-compact.js';
 import { readSessionCache, transcriptOf } from './claude-cache.js';
@@ -211,10 +211,13 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
     for (const line of await readLastLines(logFile, KEEP_EVENTS)) { if (!line) continue; try { const event = JSON.parse(line); events.push(event); seq = Math.max(seq, event.seq); } catch { /* torn last line after a crash */ } }
   } catch (error) { if (error.code !== 'ENOENT') throw error; }
   events = hideIdleExitErrors(events.slice(-KEEP_EVENTS), agent); // older versions stored the idle stop's exit code as an error (chat-exit.js); the log keeps it, the chat does not show it
+  // The chat's own titles are kept in meta too: the events that set them leave the kept tail in a long chat, or go with a rewind, and the name the user gave
+  // would be gone after a restart. A chat saved before that is read from its whole log once.
+  const keptTitles = saved === null ? null : savedTitles(meta.titles) ?? await titlesFromLog(logFile);
 
   const state = { agent, capabilities: chatCapabilities(agent), status: 'idle', model: meta.model ?? null, effort: meta.effort ?? null, worktree: meta.worktree === true, addDirs: meta.addDirs, permissionMode: meta.permissionMode ?? 'default', sandbox: meta.sandbox ?? null, network: meta.network === true, runEverything: meta.runEverything === true, autoPlan: meta.autoPlan === true, planHandoff: cleanPlanHandoff(meta.planHandoff), chrome: agent === 'claude' && meta.chrome === true, sessionId: meta.sessionId ?? null, costUsd: claudeUsage ? Math.max(meta.costBase, claudeUsage.segmentCost()) : null, turns: 0, durationMs: 0,
     contextTokens: 0, contextWindow: null, autoCompact: null, tokens: zero(), slashCommands: [], commandInfo: [], tools: [], pending: 0, error: null, startedAt: Date.now(),
-    segmentTitles: { custom: '', ai: '', agent: '' }, chatTitle: '', turnStartedAt: null, liveTasks: [], ...(meta.role && { role: meta.role, orch: meta.orch, ...(meta.adopted && { adopted: true }) }) }; // liveTasks: subagents (Agent call ids) running in the current child
+    segmentTitles: { ...NO_TITLES }, chatTitle: '', turnStartedAt: null, liveTasks: [], ...(meta.role && { role: meta.role, orch: meta.orch, ...(meta.adopted && { adopted: true }) }) }; // liveTasks: subagents (Agent call ids) running in the current child
   // apiKey: this chat's CLI runs on an API key (Settings > AI 툴, or the user's own environment), not a login. The UI then shows "API Usage"
   // instead of a share of the plan's limits. Read from what the child is launched with, so it follows the setting from the next start on.
   state.cwd = meta.worktreePath ?? cwd; // the folder the CLI runs in: the UI shows file paths under it as relative paths
@@ -442,13 +445,15 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
   const subTools = new Set(); // tool calls a subagent made; their results are not this conversation's turn
   // A name kept elsewhere (an orchestrator's, in the orchestration store) wins over the chat's own titles while it is set: setName.
   let fixedName = '';
+  let titles = NO_TITLES;
+  const setTitles = next => { titles = next; state.segmentTitles = { ...next }; }; // the page works its title out from these (chat-model.ts)
   const ownChatTitle = () => {
     const kept = retainedEvents();
     const since = kept.findLastIndex(event => event.kind === 'divider');
-    return resolveChatTitle(state.segmentTitles, segmentUserEvents(kept, since));
+    return resolveChatTitle(titles, segmentUserEvents(kept, since));
   };
   const refreshChatTitle = () => { state.chatTitle = fixedName || ownChatTitle(); };
-  const snapshotMeta = () => ({ configValues: meta.configValues, agent, cwd, worktreePath: meta.worktreePath, configDir: meta.configDir, resumeAt: meta.resumeAt, fork: meta.fork || undefined, sessionId: state.sessionId ?? undefined, model: meta.model, lastModel: state.model ?? undefined, effort: meta.effort, worktree: meta.worktree, addDirs: meta.addDirs, permissionMode: meta.permissionMode, prePlanMode: meta.prePlanMode, sandbox: meta.sandbox ?? undefined, network: meta.network || undefined, runEverything: meta.runEverything || undefined, autoPlan: meta.autoPlan || undefined, planHandoff: meta.planHandoff || undefined, interactiveUi: meta.interactiveUi, fileLinks: meta.fileLinks || undefined, mediaBlocks: meta.mediaBlocks || undefined, colorChips: meta.colorChips || undefined, worktreeGuide: meta.worktreeGuide || undefined, leanContext: meta.leanContext || undefined, sessionAllow: meta.sessionAllow?.length ? meta.sessionAllow : undefined, allowTools: meta.allowTools?.length ? meta.allowTools : undefined, apiCostAdopted: meta.apiCostAdopted || undefined, artifact: meta.artifact || undefined, chrome: meta.chrome || undefined, costBase: typeof state.costUsd === 'number' ? state.costUsd : meta.costBase, auth: meta.auth, lastAuth: meta.lastAuth, account: meta.account, lastAccount: meta.lastAccount, apiCostUsd: meta.apiCostUsd || undefined, limit: meta.limit, limitHeld: meta.limitHeld, limitWait: meta.limitWait || undefined, todos: meta.todos, limitTries: meta.limitTries || undefined, idleCompact: typeof meta.idleCompact === 'boolean' ? meta.idleCompact : undefined, compactWindow: Number.isFinite(meta.compactWindow) ? meta.compactWindow : undefined, cliCompact: meta.cliCompact || undefined, writeGuard: Array.isArray(meta.writeGuard) && meta.writeGuard.length ? meta.writeGuard : undefined, worktreeBase: meta.worktreeBase || undefined, busTag: meta.busTag, role: meta.role, orch: meta.orch, adopted: meta.adopted || undefined, tagIn: meta.tagIn, tagSent: meta.tagSent || undefined, packPrompt: meta.packPrompt || undefined, primerDue: meta.primerDue || undefined, title: state.chatTitle }); // the file keeps the running total, so a crash or kill keeps the cost
+  const snapshotMeta = () => ({ configValues: meta.configValues, agent, cwd, worktreePath: meta.worktreePath, configDir: meta.configDir, resumeAt: meta.resumeAt, fork: meta.fork || undefined, sessionId: state.sessionId ?? undefined, model: meta.model, lastModel: state.model ?? undefined, effort: meta.effort, worktree: meta.worktree, addDirs: meta.addDirs, permissionMode: meta.permissionMode, prePlanMode: meta.prePlanMode, sandbox: meta.sandbox ?? undefined, network: meta.network || undefined, runEverything: meta.runEverything || undefined, autoPlan: meta.autoPlan || undefined, planHandoff: meta.planHandoff || undefined, interactiveUi: meta.interactiveUi, fileLinks: meta.fileLinks || undefined, mediaBlocks: meta.mediaBlocks || undefined, colorChips: meta.colorChips || undefined, worktreeGuide: meta.worktreeGuide || undefined, leanContext: meta.leanContext || undefined, sessionAllow: meta.sessionAllow?.length ? meta.sessionAllow : undefined, allowTools: meta.allowTools?.length ? meta.allowTools : undefined, apiCostAdopted: meta.apiCostAdopted || undefined, artifact: meta.artifact || undefined, chrome: meta.chrome || undefined, costBase: typeof state.costUsd === 'number' ? state.costUsd : meta.costBase, auth: meta.auth, lastAuth: meta.lastAuth, account: meta.account, lastAccount: meta.lastAccount, apiCostUsd: meta.apiCostUsd || undefined, limit: meta.limit, limitHeld: meta.limitHeld, limitWait: meta.limitWait || undefined, todos: meta.todos, limitTries: meta.limitTries || undefined, idleCompact: typeof meta.idleCompact === 'boolean' ? meta.idleCompact : undefined, compactWindow: Number.isFinite(meta.compactWindow) ? meta.compactWindow : undefined, cliCompact: meta.cliCompact || undefined, writeGuard: Array.isArray(meta.writeGuard) && meta.writeGuard.length ? meta.writeGuard : undefined, worktreeBase: meta.worktreeBase || undefined, busTag: meta.busTag, role: meta.role, orch: meta.orch, adopted: meta.adopted || undefined, tagIn: meta.tagIn, tagSent: meta.tagSent || undefined, packPrompt: meta.packPrompt || undefined, primerDue: meta.primerDue || undefined, title: state.chatTitle, titles }); // the file keeps the running total, so a crash or kill keeps the cost
   // Most calls (every send, every child close) find nothing changed: identical content is not written again. A failed write is forgotten so the next call retries.
   let lastMeta = null;
   const saveMeta = () => {
@@ -648,17 +653,16 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
     } else if (event.kind === 'divider') {
       subLive.clear();
       state.tokens = zero(); state.turns = 0; state.durationMs = 0; state.contextTokens = 0; resetLive(); state.cache = null; cacheReading = null; stopIdleCompact(); idleCompactTried = 0;
-      state.segmentTitles = { custom: '', ai: '', agent: '' }; refreshChatTitle();
+      setTitles(foldTitles(titles, event)); refreshChatTitle();
       if (!replay) void refreshAutoCompact();
     } else if (event.kind === 'title') {
-      const source = event.source === 'custom' || event.source === 'ai' ? event.source : 'agent';
-      const text = cleanChatTitle(event.text);
-      if (text) state.segmentTitles = { ...state.segmentTitles, [source]: text };
-      refreshChatTitle();
-    } else if (event.kind === 'user') refreshChatTitle();
+      setTitles(foldTitles(titles, event)); refreshChatTitle();
+      if (!replay) void saveMeta().catch(() => {}); // saveMeta reports its own failure
+    } else if (event.kind === 'user') { setTitles(foldTitles(titles, event)); refreshChatTitle(); }
     else if (event.kind === 'error') state.error = event.message;
   }
   for (const event of retainedEvents()) fold(event, true);
+  if (keptTitles) setTitles(keptTitles);
   // A rewind marker is absent from the retained transcript; consult the log so a missing reading also stays pending on reopen.
   const lastClaudeRewind = agent === 'claude' && events.findLast(event => event.kind === 'rewind');
   if (lastClaudeRewind) state.contextTokens = rewoundClaudeContext(retainedEvents(), lastClaudeRewind);
@@ -2418,7 +2422,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
       const at = events.findIndex(event => event.kind === 'message' && event.uuid === uuid);
       const kept = retainedEvents(), selected = kept.findIndex(event => event.kind === 'message' && event.uuid === uuid);
       if ((agent === 'claude' && !validMessageUuid(uuid)) || !meta.sessionId || at < 0 || selected < 0 || (agent === 'codex' && (!events[at].turnId || kept.slice(selected + 1).some(event => event.kind === 'message' && event.turnId === events[at].turnId)))) throw fault('INVALID_INPUT', '이 지점에서는 분기할 수 없습니다.');
-      return { events: through(kept, selected), meta: { agent, cwd, worktree: meta.worktree, worktreePath: meta.worktreePath, configDir: meta.configDir, sessionId: meta.sessionId, resumeAt: agent === 'codex' ? events[at].turnId : uuid, fork: true, model: meta.model, effort: meta.effort, addDirs: meta.addDirs, permissionMode: meta.permissionMode, mediaBlocks: meta.mediaBlocks || undefined, colorChips: meta.colorChips || undefined, leanContext: meta.leanContext || undefined } };
+      return { events: through(kept, selected), meta: { agent, cwd, worktree: meta.worktree, worktreePath: meta.worktreePath, configDir: meta.configDir, sessionId: meta.sessionId, resumeAt: agent === 'codex' ? events[at].turnId : uuid, fork: true, model: meta.model, effort: meta.effort, addDirs: meta.addDirs, permissionMode: meta.permissionMode, mediaBlocks: meta.mediaBlocks || undefined, colorChips: meta.colorChips || undefined, leanContext: meta.leanContext || undefined, titles } };
     },
     // Rewind: drop everything after one assistant message. The next message starts a fork of the session at that point. With `files`, the work folder's files
     // first go back to the end of that turn (chat-snapshots.js); without it, files the agent already changed stay.
