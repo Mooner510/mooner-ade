@@ -33,6 +33,7 @@ import { readClaudeDefaults } from './claude-defaults.js';
 import { leanClaudeEnv } from './claude-lean.js';
 import { shellsNow } from './shells.js';
 import { chatMcpServers } from './terminal-sessions.js';
+import { cleanTodos, isTodoTool, TODO_PROMPT, TODO_SERVER, todosDone } from './chat-todos.js';
 import { chatPrompt } from './chat-prompt.js';
 import { createChatTextStore } from './chat-text.js';
 import { readLastLines, renameRetry } from './file-util.js';
@@ -447,7 +448,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
     return resolveChatTitle(state.segmentTitles, segmentUserEvents(kept, since));
   };
   const refreshChatTitle = () => { state.chatTitle = fixedName || ownChatTitle(); };
-  const snapshotMeta = () => ({ configValues: meta.configValues, agent, cwd, worktreePath: meta.worktreePath, configDir: meta.configDir, resumeAt: meta.resumeAt, fork: meta.fork || undefined, sessionId: state.sessionId ?? undefined, model: meta.model, lastModel: state.model ?? undefined, effort: meta.effort, worktree: meta.worktree, addDirs: meta.addDirs, permissionMode: meta.permissionMode, prePlanMode: meta.prePlanMode, sandbox: meta.sandbox ?? undefined, network: meta.network || undefined, runEverything: meta.runEverything || undefined, autoPlan: meta.autoPlan || undefined, planHandoff: meta.planHandoff || undefined, interactiveUi: meta.interactiveUi, fileLinks: meta.fileLinks || undefined, mediaBlocks: meta.mediaBlocks || undefined, colorChips: meta.colorChips || undefined, worktreeGuide: meta.worktreeGuide || undefined, leanContext: meta.leanContext || undefined, sessionAllow: meta.sessionAllow?.length ? meta.sessionAllow : undefined, allowTools: meta.allowTools?.length ? meta.allowTools : undefined, apiCostAdopted: meta.apiCostAdopted || undefined, artifact: meta.artifact || undefined, chrome: meta.chrome || undefined, costBase: typeof state.costUsd === 'number' ? state.costUsd : meta.costBase, auth: meta.auth, lastAuth: meta.lastAuth, account: meta.account, lastAccount: meta.lastAccount, apiCostUsd: meta.apiCostUsd || undefined, limit: meta.limit, limitHeld: meta.limitHeld, limitWait: meta.limitWait || undefined, limitTries: meta.limitTries || undefined, idleCompact: typeof meta.idleCompact === 'boolean' ? meta.idleCompact : undefined, compactWindow: Number.isFinite(meta.compactWindow) ? meta.compactWindow : undefined, cliCompact: meta.cliCompact || undefined, writeGuard: Array.isArray(meta.writeGuard) && meta.writeGuard.length ? meta.writeGuard : undefined, worktreeBase: meta.worktreeBase || undefined, busTag: meta.busTag, role: meta.role, orch: meta.orch, adopted: meta.adopted || undefined, tagIn: meta.tagIn, tagSent: meta.tagSent || undefined, packPrompt: meta.packPrompt || undefined, primerDue: meta.primerDue || undefined, title: state.chatTitle }); // the file keeps the running total, so a crash or kill keeps the cost
+  const snapshotMeta = () => ({ configValues: meta.configValues, agent, cwd, worktreePath: meta.worktreePath, configDir: meta.configDir, resumeAt: meta.resumeAt, fork: meta.fork || undefined, sessionId: state.sessionId ?? undefined, model: meta.model, lastModel: state.model ?? undefined, effort: meta.effort, worktree: meta.worktree, addDirs: meta.addDirs, permissionMode: meta.permissionMode, prePlanMode: meta.prePlanMode, sandbox: meta.sandbox ?? undefined, network: meta.network || undefined, runEverything: meta.runEverything || undefined, autoPlan: meta.autoPlan || undefined, planHandoff: meta.planHandoff || undefined, interactiveUi: meta.interactiveUi, fileLinks: meta.fileLinks || undefined, mediaBlocks: meta.mediaBlocks || undefined, colorChips: meta.colorChips || undefined, worktreeGuide: meta.worktreeGuide || undefined, leanContext: meta.leanContext || undefined, sessionAllow: meta.sessionAllow?.length ? meta.sessionAllow : undefined, allowTools: meta.allowTools?.length ? meta.allowTools : undefined, apiCostAdopted: meta.apiCostAdopted || undefined, artifact: meta.artifact || undefined, chrome: meta.chrome || undefined, costBase: typeof state.costUsd === 'number' ? state.costUsd : meta.costBase, auth: meta.auth, lastAuth: meta.lastAuth, account: meta.account, lastAccount: meta.lastAccount, apiCostUsd: meta.apiCostUsd || undefined, limit: meta.limit, limitHeld: meta.limitHeld, limitWait: meta.limitWait || undefined, todos: meta.todos, limitTries: meta.limitTries || undefined, idleCompact: typeof meta.idleCompact === 'boolean' ? meta.idleCompact : undefined, compactWindow: Number.isFinite(meta.compactWindow) ? meta.compactWindow : undefined, cliCompact: meta.cliCompact || undefined, writeGuard: Array.isArray(meta.writeGuard) && meta.writeGuard.length ? meta.writeGuard : undefined, worktreeBase: meta.worktreeBase || undefined, busTag: meta.busTag, role: meta.role, orch: meta.orch, adopted: meta.adopted || undefined, tagIn: meta.tagIn, tagSent: meta.tagSent || undefined, packPrompt: meta.packPrompt || undefined, primerDue: meta.primerDue || undefined, title: state.chatTitle }); // the file keeps the running total, so a crash or kill keeps the cost
   // Most calls (every send, every child close) find nothing changed: identical content is not written again. A failed write is forgotten so the next call retries.
   let lastMeta = null;
   const saveMeta = () => {
@@ -474,6 +475,8 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
   meta.limitWait = cleanLimitWait(meta.limitWait) ?? undefined;
   let refused = null, resumeTimer = null, resuming = false;
   state.suggestion = ''; // the next message the agent proposes (the composer shows it, Tab takes it); live only
+  meta.todos = cleanTodos(meta.todos) ?? undefined;
+  let todosTouched = true; // whether the request in hand said anything about the list; a chat just opened has not had its chance yet
   let groupView = null;
   const hasWindowRule = () => Boolean(meta.limit?.share || meta.limit?.usage);
   const tokensShown = () => {
@@ -492,7 +495,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
     const mcpServers = chatMcpServers({ chatId: id, projectId, agent, role: meta.role }).map(server => ({ name: server.name, disabledTools: [...(server.disabledTools ?? [])], autoApprove: server.autoApprove === true }));
     const liveCostUsd = liveCost?.estimate() ?? 0;
     return { ...state, ...(meta.role === 'orchestrator' && { capabilities: { ...state.capabilities, permissionModes: state.capabilities.permissionModes.filter(mode => ORCHESTRATOR_MODES.includes(mode)) } }), tokens, costUsd, ...(groupView && meta.role === 'orchestrator' && { group: groupView }), ...(liveCost && { liveCostUsd }), apiCostUsd: state.apiKey ? keyTotal() : state.apiCostUsd, pending: approvals.size, recoverable: canRetryTurn(), mcpServers,
-      limitWait: meta.limitWait ?? null,
+      limitWait: meta.limitWait ?? null, todos: meta.todos ?? null,
       limit: meta.limit ? limitView(meta.limit, { ...limitNow, ...(typeof limitedCost === 'number' && { cost: limitedCost }) }) : null, limitOptions: limitOptions({ agent, cost: state.capabilities.cost, apiKey: state.apiKey }),
       ...(agent === 'claude' && { idleCompact: { chat: schedulerCompact || meta.role === 'orchestrator' ? true : typeof meta.idleCompact === 'boolean' ? meta.idleCompact : null, on: idleSetting().on, ...(idleSetting().minK !== undefined && { minK: idleSetting().minK }), ...(meta.role === 'orchestrator' && { forced: true }), ...(schedulerCompact && { forced: true, scheduler: true }) } }) };
   };
@@ -563,7 +566,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
     noteTurnEdge();
     state.status = closed ? 'closed' : approvals.size || setupAsk ? 'attention' : turnOpen ? 'working' : 'idle';
     state.turnStartedAt = state.status === 'working' || state.status === 'attention' ? state.turnStartedAt ?? Date.now() : null;
-    if (turnOpen) state.suggestion = '';
+    if (turnOpen) state.suggestion = ''; else if (todosDone(meta.todos)) setTodos(undefined);
     state.pending = approvals.size; syncLimitPoll(); publish();
     noteBusy(agent, `${projectId}:${id}`, turnOpen && !closed);
     // An idle Claude or Codex child holds a few hundred MB; the conversation resumes from its session id, so it can go.
@@ -830,6 +833,17 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
     for (const requestId of approvals.keys()) emit({ kind: 'approval', phase: 'cancel', requestId });
     approvals.clear();
   }
+  // The steps of the work in hand (chat-todos.js): the last list the main conversation gave. It outlives a restart and an interrupted turn, so the user sees where
+  // the work stopped. It goes when everything on it is done and the turn is over, at /clear and a rewind, and when a whole request passed without a word about it.
+  function noteTodos(list) {
+    const next = cleanTodos(list);
+    if (!next) return;
+    todosTouched = true; setTodos(next.length ? next : undefined);
+  }
+  function setTodos(next) {
+    if (JSON.stringify(next) === JSON.stringify(meta.todos)) return;
+    meta.todos = next; void saveMeta().catch(reportStorage); publishSoon();
+  }
   function noteSuggestion(text) {
     if (closed || turnOpen || typeof text !== 'string') return;
     state.suggestion = text.trim().slice(0, 500); publish();
@@ -920,6 +934,8 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
         return;
       }
       if (event.kind === 'suggestion') { noteSuggestion(event.text); return; }
+      if (event.kind === 'todos') { noteTodos(event.list); return; }
+      if (event.kind === 'message' && !event.parentToolUseId) for (const block of event.blocks ?? []) if (block.type === 'tool_use' && isTodoTool(block.name)) noteTodos(block.input?.todos);
       if (event.kind === 'limit') { const hit = limitRefusal(event); if (hit) refused = { ...hit, turn: turnSeq }; }
       if (event.kind === 'peer_message') { recordPeerMessage(event); return; }
       if (event.kind === 'steer_echo') {
@@ -1364,10 +1380,16 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
     } else {
       const servers = chatMcpServers({ chatId: id, projectId, agent, cwd: meta.worktreePath ?? cwd, role: meta.role });
       // Grok Build reads the instructions with every message (acpInstructions): only its servers are fixed at the start.
-      const instructions = agent === 'codex' ? chatPrompt(meta.interactiveUi === true, meta.fileLinks === true, agent, meta.mediaBlocks === true, meta.colorChips === true, meta.worktreeGuide === true, servers.some(server => server.name === 'agent_bus') ? meta.busTag : undefined, meta.role, meta.adopted === true) : null;
+      const instructions = agent === 'codex' ? codexInstructions(servers) : null;
       parts = { instructions, servers: servers.map(server => ({ name: server.name, command: server.command, args: server.args, http: server.http?.url, disabled: [...(server.disabledTools ?? [])] })), stamp };
     }
     return createHash('sha256').update(JSON.stringify(parts)).digest('hex').slice(0, 16);
+  }
+  // Codex gets no MCP server's instructions into its prompt, so the rules of the step list (chat-todos.js) join the chat's own.
+  function codexInstructions(servers) {
+    const has = name => servers.some(server => server.name === name);
+    const own = chatPrompt(meta.interactiveUi === true, meta.fileLinks === true, agent, meta.mediaBlocks === true, meta.colorChips === true, meta.worktreeGuide === true, has('agent_bus') ? meta.busTag : undefined, meta.role, meta.adopted === true);
+    return [own, has(TODO_SERVER) && TODO_PROMPT].filter(Boolean).join('\n\n') || undefined;
   }
   // Whether the running process started from other inputs than a start now would use. One taken over from a server older than this check has no key: stale.
   async function launchStale() {
@@ -1446,7 +1468,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
     if (protocol) {
       try {
         const servers = chatMcpServers({ chatId: id, projectId, agent, cwd: meta.worktreePath ?? cwd, role: meta.role });
-        const instructions = agent === 'codex' ? chatPrompt(meta.interactiveUi === true, meta.fileLinks === true, agent, meta.mediaBlocks === true, meta.colorChips === true, meta.worktreeGuide === true, servers.some(server => server.name === 'agent_bus') ? meta.busTag : undefined, meta.role, meta.adopted === true) : undefined;
+        const instructions = agent === 'codex' ? codexInstructions(servers) : undefined;
         const ready = await protocol.initialize({ ...meta, tokens: state.tokens }, cwd, servers, instructions);
         if (acp) acpAppliedModel = ready?.modelApplied ?? null;
         // Live only: who started this chat (an orchestrator, runners.js) learns that the model it named runs on the agent's default instead.
@@ -2093,6 +2115,8 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
       if (turnOpen) throw fault('CHAT_BUSY', '이전 응답이 끝난 뒤 보내세요.', 409);
       if (meta.modelSwap) await chatApi.settleModel();
       state.error = null; turnOpen = true; reopened = false; turnSeq += 1; sawHeaders = false; stopIdleCompact(); dropLimitWait();
+      if (!todosTouched) setTodos(undefined);
+      todosTouched = false;
       if (!by) meta.limitTries = undefined;
       // What the user ran with `!` since their last message goes ahead of this one (the thread still shows only what they typed).
       const lead = await takePrimer(), sendText = takeShellContext(text) + takeWorktreeNote() + takeTagNote(agentText) + lead + agentText, shells = shellTaken;
@@ -2408,7 +2432,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
       const restored = files ? await turnSnaps.rewindFiles(answerOf(uuid)).catch(snapFault) : null;
       restart();
       meta.resumeAt = snapshot.meta.resumeAt; meta.fork = true;
-      emit({ kind: 'rewind', uuid, ...(restored && { files: true }) }); if (restored) emit({ kind: 'file_rewind', uuid, ...restored }); await saveMeta(); setStatus();
+      setTodos(undefined); emit({ kind: 'rewind', uuid, ...(restored && { files: true }) }); if (restored) emit({ kind: 'file_rewind', uuid, ...restored }); await saveMeta(); setStatus();
       return restored;
     },
     // Rewind's dialog: whether that point's files can come back, and which files that writes and removes (nothing is changed).
@@ -2544,10 +2568,10 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
       if (turnOpen || approvals.size) throw fault('CHAT_BUSY', '응답이 끝난 뒤 새 대화를 시작할 수 있습니다.', 409);
       if (state.liveTasks.length && !force) throw fault('CHAT_BACKGROUND', '백그라운드 작업이 실행 중입니다. 새 대화를 시작하면 종료됩니다.', 409);
       const previousCostUsd = state.costUsd;
-      if (state.sessionId && !swap) await seedChat({ directory, id: randomUUID(), events: retainedEvents(), meta: { ...snapshotMeta(), limit: undefined, limitHeld: undefined, limitWait: undefined, limitTries: undefined, busTag: undefined, tagIn: undefined, tagSent: undefined, packPrompt: undefined, primerDue: undefined, role: undefined, orch: undefined }, preserveCost: Boolean(claudeUsage) });
+      if (state.sessionId && !swap) await seedChat({ directory, id: randomUUID(), events: retainedEvents(), meta: { ...snapshotMeta(), limit: undefined, limitHeld: undefined, limitWait: undefined, todos: undefined, limitTries: undefined, busTag: undefined, tagIn: undefined, tagSent: undefined, packPrompt: undefined, primerDue: undefined, role: undefined, orch: undefined }, preserveCost: Boolean(claudeUsage) });
       restart();
       meta.resumeAt = undefined; meta.fork = false;
-      clearApprovals(); dropSteers(false); dropCompactHeld(false); turnOpen = false; dropLimitWait(); state.suggestion = ''; meta.sessionId = undefined; meta.tagSent = undefined; meta.sessionAllow = undefined; meta.allowTools = undefined; meta.costBase = 0; if (meta.limit?.stop) delete meta.limit.stop; state.sessionId = null; state.costUsd = agent === 'claude' ? 0 : null; state.contextTokens = 0; state.tokens = zero(); resetLive(); state.turns = 0; state.durationMs = 0;
+      clearApprovals(); dropSteers(false); dropCompactHeld(false); turnOpen = false; dropLimitWait(); setTodos(undefined); state.suggestion = ''; meta.sessionId = undefined; meta.tagSent = undefined; meta.sessionAllow = undefined; meta.allowTools = undefined; meta.costBase = 0; if (meta.limit?.stop) delete meta.limit.stop; state.sessionId = null; state.costUsd = agent === 'claude' ? 0 : null; state.contextTokens = 0; state.tokens = zero(); resetLive(); state.turns = 0; state.durationMs = 0;
       mirroredName = '';
       lastCliCost = 0;
       lastModelTokens = null;

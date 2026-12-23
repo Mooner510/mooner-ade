@@ -137,6 +137,26 @@ if (!stream) {
       say(`## 정리 ${tag}\n\n` + Array.from({ length: 8 }, (_, i) => `${i + 1}. 바뀐 점 ${i + 1}: 계산을 한곳으로 모으고 테스트를 고쳤습니다.`).join('\n'));
       result('heavy'); return;
     }
+    // `todo-demo [ms] [stop]`: work in steps, told with ADE's todo_write tool (chat-todos.js), a tool call per step `ms` apart (default 1500). `stop` ends the turn with two steps left.
+    // `crew` starts two subagents and a background shell beside it, `crewfail` the same with one of them failing.
+    if (text.includes('todo-demo')) {
+      const [, gap, stop] = /todo-demo(?:\s+(\d+))?(?:\s+(stop))?/.exec(text) ?? [], every = Math.min(Number(gap ?? 1500), 60000), n = Date.now();
+      const steps = ['로그인 흐름 읽기', '세션 만료 처리 위치 찾기', '만료 5분 전 자동 갱신 추가', '갱신 실패 시 안내 문구 넣기', '단위 테스트 작성', '전체 테스트 실행', '변경 내용 정리'];
+      const tell = at => { const id = `toolu_todo${n}_${at}`; asst([{ type: 'tool_use', id, name: 'mcp__ade_todo__todo_write', input: { todos: steps.map((content, i) => ({ content, status: i < at ? 'completed' : i === at ? 'in_progress' : 'pending' })) } }]); toolResult(id, 'Shown.'); };
+      say('로그인 세션이 만료되기 전에 자동으로 갱신되도록 고치겠습니다.');
+      if (text.includes('crew')) {
+        const crew = [['a', 'Explore', '만료 처리하는 화면 조사'], ['b', 'general-purpose', '기존 테스트 정리'], ['c', '', '개발 서버 실행']];
+        asst(crew.map(([key, type, description]) => ({ type: 'tool_use', id: `toolu_crew${n}${key}`, name: type ? 'Agent' : 'Bash', input: type ? { description, prompt: description, subagent_type: type, run_in_background: true } : { command: 'pnpm dev', description, run_in_background: true } })));
+        for (const [key, type, description] of crew) { const id = `toolu_crew${n}${key}`; task('task_started', id, { task_id: `task-crew-${n}${key}`, description, subagent_type: type, is_backgrounded: true }); toolResult(id, 'launched'); if (type) task('task_progress', id, { description: 'Running grep', last_tool_name: 'Grep', usage: { total_tokens: 1200, tool_uses: 2, duration_ms: 800 } }); }
+        const end = (key, status, after) => setTimeout(() => task('task_notification', `toolu_crew${n}${key}`, { task_id: `task-crew-${n}${key}`, status, handback_report: { text: '끝' } }), after);
+        end('b', text.includes('crewfail') ? 'failed' : 'completed', every * (text.includes('crewfail') ? 2 : 5)); end('a', 'completed', every * 6); end('c', 'completed', every * 9);
+      }
+      for (let i = 0; i < steps.length; i++) {
+        tell(i); if (stop && i === steps.length - 2) { say('테스트 실행 전에 멈췄습니다.'); result('stopped'); return; }
+        const id = `toolu_step${n}_${i}`; asst([{ type: 'tool_use', id, name: 'Bash', input: { command: 'pnpm test session', description: steps[i] } }]); await wait(every); toolResult(id, 'ok');
+      }
+      tell(steps.length); await wait(every); say('세션이 만료되기 5분 전에 자동으로 갱신됩니다. 테스트 42개가 모두 통과했습니다.'); result('todo'); return;
+    }
     if (text.includes('e2e-echo')) { say('echo: ' + text); result(); return; }
     // Turn change card and file Rewind (chat-snapshots.js): `fsedit write <path> <text>; delete <path>` changes files in the working folder the way
     // a Bash tool would, after the turn's start snapshot (ctl.json {"fsms":N}, default 1.5 s), and answers with a uuid so Rewind can pick that answer.

@@ -59,7 +59,7 @@ import { busAgentName, busPreview, noticeLabel, noticeLines, noticePreview, pars
 import { filePaths } from './upload';
 import { focusEnd, useChatPasteFocus, useChatPasteRefs, useChatSendTarget } from './chat-send-ui';
 import { joinDraft, joinPath, mention as formatMention, pastedTextFile } from './chat-send';
-import { isMobile, noKeyboard } from './mobile';
+import { isMobile, noKeyboard, useMobile } from './mobile';
 import { PaneQuickBar } from './scheduler/QuickRun';
 import { FilePlanDialog, FileRewindRow, rewindChanges, TurnChangesCard, turnChangesIn, TurnFilesContext } from './TurnChanges';
 import { cached, cachedCall, can, dataSaver, isRemote, readOnly, remoteClient, remoteReadClipboard, onRemoteImage } from './transport';
@@ -67,7 +67,7 @@ import { chatImageFile, clipImageFromApp, clipImageFromBrowser } from './clipboa
 import { LAZY_HEAD, LazyMore, useLazyOutput, type LazyFetch, type LazyOutput } from './lazy-output';
 import { setupActivity, useChatWorktree, WorktreeSetupCard, type SetupChoice, type StartWorktreeMerge, type WorktreeMergeRequest } from './ChatWorktree';
 import { clearWorktreeQuestion, worktreeOf } from './chat-worktree';
-import { askedAnswers, isAcpAgent, pendingAsyncQuestions, compactLabel, idleCompactNote, type IdleCompactInfo } from './chat-model';
+import { askedAnswers, isAcpAgent, isTodoTool, todoLine, workLine, pendingAsyncQuestions, compactLabel, idleCompactNote, type IdleCompactInfo } from './chat-model';
 import { costPart, costSplit, type CostKind } from './cost-split';
 import { CardKey, GuideTextView, useCardBinding, useCardLabels, useKeyName, usePaneKeys, type CardActions, type CardKeyBinding, type CardKeyLabels } from './ChatKeys';
 import { ChatFind } from './ChatFind';
@@ -79,6 +79,7 @@ import type { MutableRefObject } from 'react';
 import type { ChatAgent } from './api';
 import './chat-retired.css';
 import { LimitWaitCard } from './ChatLimitWait';
+import { WorkCard, WorkStrip } from './ChatWork';
 import { ChatQuote } from './ChatQuote';
 import { ArtifactLink, ExternalLink } from './ExternalLink';
 
@@ -615,15 +616,14 @@ function AgentEnd({ id, enter }: { id: string; enter?: boolean }) {
   </div>;
 }
 
-// Above the composer while subagents run (and, once they are all over, until the next message): how many, and what each is doing now.
+// The one line of what runs now (ChatWork.tsx): the steps of the work, and while subagents and jobs run (and, once they are all over, until the next message) those too.
 // A finished entry nobody has opened for this long fades out of the tracker.
+const NO_TRACKED: SubAgent[] = [];
 const TRACKER_IDLE_MS = 60_000, TRACKER_FADE_MS = 500;
 const agentKindIcon = (agent: SubAgent): IconName => agent.type === 'Monitor' ? 'chart' : agent.job ? 'terminal' : 'bot';
-function AgentTracker({ list: all, colors, opened, waiting, onOpen, onHide }: { list: SubAgent[]; colors: Map<string, string>; opened: string | null; waiting: ReadonlySet<string>; onOpen(id: string): void; onHide(): void }) {
-  const [expanded, setExpanded] = useState(true), [fading, setFading] = useState<ReadonlySet<string>>(new Set()), [gone, setGone] = useState<ReadonlySet<string>>(new Set());
+function WorkStatus({ mobile, state, list: all, colors, opened, waiting, onOpen, onHide }: { mobile: boolean; state: ChatState; list: SubAgent[]; colors: Map<string, string>; opened: string | null; waiting: ReadonlySet<string>; onOpen(id: string): void; onHide(): void }) {
+  const [fading, setFading] = useState<ReadonlySet<string>>(new Set()), [gone, setGone] = useState<ReadonlySet<string>>(new Set()), [seen, setSeen] = useState<ReadonlySet<string>>(new Set());
   const idleSince = useRef(new Map<string, number>()), list = all.filter(agent => !gone.has(agent.id));
-  const count = (status: AgentStatus) => list.filter(agent => agent.status === status).length, running = count('running');
-  const asking = list.filter(agent => agent.status === 'running' && waiting.has(agent.id)).length;
   const now = useTick(list.length > 0);
   useEffect(() => {
     const at = Date.now();
@@ -636,25 +636,15 @@ function AgentTracker({ list: all, colors, opened, waiting, onOpen, onHide }: { 
       setTimeout(() => setGone(prev => new Set(prev).add(agent.id)), TRACKER_FADE_MS);
     }
   }, [now, all, opened, fading, gone]);
-  if (!list.length) return null;
-  const done = count('done'), tally = running || done !== list.length
-    ? [asking && `승인 대기 ${asking}`, running - asking && `실행 중 ${running - asking}`, done && `완료 ${done}`, count('error') && `오류 ${count('error')}`, count('stopped') && `중단 ${count('stopped')}`].filter(Boolean).join(', ')
-    : '모두 완료';
-  // One row: [state] 서브에이전트 N개 · tally ... [dots when folded] [fold] [close]. Fold and close are separate, same-size buttons on the right edge.
-  return <div className="chat-agents" data-running={running > 0 || undefined} data-fading={list.every(agent => fading.has(agent.id)) || undefined} role="region" aria-label="서브에이전트">
-    <div className="chat-agents-head">
-      <button type="button" className="chat-agents-toggle" aria-expanded={expanded} onClick={() => setExpanded(value => !value)}>
-        {running && asking === running ? <span className="chat-agents-done" data-outcome="approval"><Icon name="alert" size={13} /></span> : running ? <i className="chat-spin" /> : <span className="chat-agents-done" data-outcome={count('error') ? 'error' : done !== list.length ? 'stopped' : undefined}><Icon name={count('error') ? 'x' : done !== list.length ? 'stop' : 'check'} size={13} /></span>}
-        <strong>{list.every(agent => agent.job) ? '백그라운드 작업' : list.some(agent => agent.job) ? '백그라운드' : '서브에이전트'} {list.length}개</strong><span className="chat-agents-tally">{tally}</span>
-        {!expanded && <span className="chat-agents-dots" aria-hidden="true">{list.map(agent => <i key={agent.id} className="chat-agent-dot" data-status={agent.status} style={dotStyle(colors.get(agent.id))} />)}</span>}
-        <span className="chat-agents-fold"><Icon name={expanded ? 'chevronDown' : 'chevronRight'} size={14} /></span>
-      </button>
-      {!running && <IconButton icon="x" label="서브에이전트 목록 닫기" size={13} onClick={onHide} />}
-    </div>
-    <Collapse open={expanded}><ul>{list.map(agent => <li key={agent.id} data-fading={fading.has(agent.id) || undefined}><button type="button" data-status={agent.status} aria-pressed={opened === agent.id} style={dotStyle(colors.get(agent.id))} onClick={() => onOpen(agent.id)}>
-      <i className="chat-agent-dot" /><span className="chat-agent-kind" title={agent.type} role="img" aria-label={agent.type}><Icon name={agentKindIcon(agent)} size={14} /></span><strong>{agent.description || '서브에이전트'}</strong>
-      <span className="chat-agent-now">{agent.now}</span><small>{agentMeta(agent, now)}</small><AgentState id={agent.id} status={agent.status} waiting={waiting.has(agent.id)} /></button></li>)}</ul></Collapse>
-  </div>;
+  const todos = state.todos ?? [], line = workLine(todoLine(todos, state.status, state.liveTasks?.length), list, waiting, seen);
+  if (!line) return null;
+  const rows = list.length > 0 && <ul>{list.map(agent => <li key={agent.id} data-fading={fading.has(agent.id) || undefined}><button type="button" data-status={agent.status} aria-pressed={opened === agent.id} style={dotStyle(colors.get(agent.id))} onClick={() => onOpen(agent.id)}>
+    <i className="chat-agent-dot" /><span className="chat-agent-kind" title={agent.type} role="img" aria-label={agent.type}><Icon name={agentKindIcon(agent)} size={14} /></span><strong>{agent.description || '서브에이전트'}</strong>
+    <span className="chat-agent-now">{agent.now}</span><small>{agentMeta(agent, now)}</small><AgentState id={agent.id} status={agent.status} waiting={waiting.has(agent.id)} /></button></li>)}</ul>;
+  // A failure takes the line until the list was opened once; after that the step in hand has it again.
+  const onOpened = () => setSeen(prev => { const failed = list.filter(agent => agent.status === 'error' && !prev.has(agent.id)); return failed.length ? new Set([...prev, ...failed.map(agent => agent.id)]) : prev; });
+  const shared = { line, todos, agents: rows, onOpened, fading: !line.steps && list.length > 0 && list.every(agent => fading.has(agent.id)) };
+  return mobile ? <WorkStrip {...shared} covered={opened !== null} /> : <WorkCard {...shared} onHide={!line.steps && !list.some(agent => agent.status === 'running') ? onHide : undefined} />;
 }
 
 // One subagent's whole run: its prompt, every step it took (the ordinary cards), and its report. It follows the end while it runs, until you scroll up.
@@ -796,7 +786,7 @@ function ToolBundle({ parts, results, settings, running, plainThinking, flat }: 
 
 // Up to this many tools, a finished run is listed straight inside its "과정" box; a longer one folds to one "도구 n개 호출 완료" line.
 const FLAT_RUN_MAX = 6;
-const shownBlock = (block: Block) => block.type === 'tool_use' || isStub(block) || ((block.type === 'text' || block.type === 'thinking') && Boolean(block.text.trim()));
+const shownBlock = (block: Block) => block.type === 'tool_use' ? !isTodoTool(block.name) : isStub(block) || ((block.type === 'text' || block.type === 'thinking') && Boolean(block.text.trim()));
 function LazyThinking({ messageId }: { messageId?: string }) {
   const { fill } = useContext(LocalCardsContext);
   return <details className="chat-thinking" onToggle={event => { if ((event.currentTarget as HTMLDetailsElement).open && messageId) fill([messageId]); }}><summary>생각</summary><p className="chat-tool-note">불러오는 중…</p></details>;
@@ -2431,6 +2421,8 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
   const lastTurnKey = lastTurn?.[0]?.key ?? '';
   const tracked = useMemo(() => { const own = new Set(toolIds(lastTurn ?? [])); return agentList.filter(item => item.status === 'running' || own.has(item.id)); }, [agentList, lastTurn]);
   const showTracker = tracked.length > 0 && (runningAgents > 0 || trackerHidden !== lastTurnKey);
+  const mobile = useMobile();
+  const workStatus = <WorkStatus mobile={mobile} state={state} list={showTracker ? tracked : NO_TRACKED} colors={agentColors} opened={openedAgent?.id ?? null} waiting={waitingAgents} onOpen={key => setAgentOpen(current => current === key ? null : key)} onHide={() => setTrackerHidden(lastTurnKey)} />;
   // Pane width is read only while the drawer is open, so a split growing in does not re-render the thread. The width lives on the drawer, not on the pane root.
   const [paneWidth, setPaneWidth] = useState(0), paneRef = useRef<HTMLElement>(null), drawerOpen = useRef(false); drawerOpen.current = Boolean(drawerAgent);
   const drawerDrag = useRef(false), drawerLive = useRef(ctx.settings.agentDrawerWidth || DRAWER_DEFAULT), [drawerPick, setDrawerPick] = useState<number | null>(null);
@@ -2593,6 +2585,7 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
         <IconButton icon={zoomed ? 'minimize' : 'maximize'} tip="header" label={zoomed ? '원래 크기로' : '최대화'} action="zoom" onClick={() => onZoom(id)} />
         <IconButton icon="x" label="채팅 닫기" onClick={() => ctx.onClose(id)} /></span></div>
     {/* 둘러보기(projectId 'tour')는 연습 화면이라 실제 CLI 업데이트 안내·실행 버튼을 띄우지 않는다. */}
+    {mobile && workStatus}
     <div className="chat-scroll" ref={scroller} onScroll={onScroll} onWheel={event => { windowBlurred.current = false; readingTool.current = false; if (event.deltaY < 0) release(); }} onTouchStart={event => { touchFrom.current = event.touches[0]?.clientY ?? null; }} onTouchMove={event => { windowBlurred.current = false; onTouchMove(event); }} onTouchEnd={settleAtBottom} onTouchCancel={settleAtBottom}
       onClick={event => { if ((event.target as HTMLElement).closest('.chat-tool-head[aria-expanded="false"], .chat-bundle-head[aria-expanded="false"]')) { readingTool.current = true; release(); } }}
       onKeyDown={event => { if (['PageUp', 'PageDown', 'ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key)) { windowBlurred.current = false; readingTool.current = false; } if (['PageUp', 'ArrowUp', 'Home'].includes(event.key)) release(); }} onPointerDown={event => { if (event.pointerType === 'mouse' && event.target === event.currentTarget) { windowBlurred.current = false; readingTool.current = false; release(); } }}>
@@ -2624,7 +2617,7 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
     <div className="chat-dock">
       {away && <button type="button" className="chat-jump" aria-label="맨 아래로 이동" title={`맨 아래로 (${keyName('threadBottom')})`} onClick={() => { jumpToEnd(); setPicked('keyturn'); }}><Icon name="arrowDown" size={16} /></button>}
       {dockTop}
-      {showTracker && <AgentTracker list={tracked} colors={agentColors} opened={openedAgent?.id ?? null} waiting={waitingAgents} onOpen={key => setAgentOpen(current => current === key ? null : key)} onHide={() => setTrackerHidden(lastTurnKey)} />}
+      {!mobile && workStatus}
       {view.approvals.map((approval, index) => <ApprovalCard key={approval.requestId} handoff={state.planHandoff ? handoffLabel(state.planHandoff) : undefined} keys={index === 0 && focused ? cardBinding : undefined} order={view.approvals.length > 1 ? `${index + 1}/${view.approvals.length}` : undefined} approval={approval} modes={modes} settings={ctx.settings} claude={agent === 'claude'} autoMode={modes.includes('auto') && state.permissionMode !== 'auto' ? agent === 'claude' ? 'now' : agent === 'codex' ? 'nextTurn' : undefined : undefined} trust={agent === 'codex' ? undefined : entry => agent === 'claude' && agentSettingsHere() ? void ctx.call('agent-settings/trust', { ...entry, on: true }).catch(ctx.fail) : ctx.onSettingsChange({ ...ctx.settings, mcpTrust: { ...ctx.settings.mcpTrust, [agent]: addTrust(ctx.settings.mcpTrust[agent] ?? [], entry) } })} asker={agentsValue.agents.get(askingAgents.get(approval.requestId) ?? '')} askerColor={agentColors.get(askingAgents.get(approval.requestId) ?? '')} onAnswer={(allow, always, answers, extra) => answer(approval, allow, always, answers, extra)} onInterrupt={() => interrupt()} />)}
       {!view.approvals.length && asyncQuestions.length > 0 && <QuestionCard key={asyncQuestions[0].id} questions={asyncQuestions} submitting={sendingQuestion} onAnswer={answerAsyncQuestion} />}
       {agent === 'claude' && view.approvals.length === 0 && view.blocked && <BlockedCard items={Object.values(view.blocked).filter(item => !dismissedBlocked.has(item.toolUseId))} onAllow={allowBlocked} onDismiss={ids => setDismissedBlocked(current => new Set([...current, ...ids]))} />}
