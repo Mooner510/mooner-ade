@@ -167,7 +167,9 @@ MoonerADE 안드로이드 앱(`mooner-webapps/apps/ade`)은 PC가 이 화면을 
 
 - PC 창 자체에 작용하는 것: 프로젝트 닫기, 창의 서랍·포커스·열린 목록(`ui`, `app/state`의 `state`), 시스템 폴더 선택 창, IDE 열기(`ide/open`).
 - AI 계정의 로그인과 키(`agent-accounts/*`의 로그인·추가·가져오기)와 계정 편집(`default`, `update`, `remove`, `refresh`, `discover`). 설정의 AI 툴은 계정 목록을 읽기 전용으로 보이고(편집 줄은 `can()`이 거짓이면 숨는다) 채팅마다 쓰는 계정만 채팅 상태바에서 바꾼다. 프롬프트 캐시 유지 시간(`agent-accounts/cache-ttl`)은 바꿀 수 있다.
-- 플러그인 설치·승인·비밀값, PC 창이 Hub와 맞추는 사용량 장부(`usage/ledger/*`), 검증용 요청.
+- 원격 접속 플러그인(`mooner-remote`) 자신을 바꾸는 것: 켜기와 끄기, 승인, 재시작, 설정, 설치, 전체 "설치한 플러그인 실행" 끄기. 이 연결이 그 플러그인으로 이어져 있어 PC에서만 한다(`plugin-remote.js` `guard`, `REMOTE_SELF`). 상태만 보이고 설정 내용(기기 목록, 페어링 링크)은 보내지 않는다. 자기 업데이트만 폰에서 `plugins/update`로 한다.
+- 플러그인 폴더를 PC의 파일 관리자로 여는 버튼(보는 사람이 PC 앞에 없다).
+- PC 창이 Hub와 맞추는 사용량 장부(`usage/ledger/*`), 검증용 요청.
 - 계약(`apps/plugin-api/v1/workspace.js`, `workspace-requests.json`)에 없는 필드, 이벤트, 상태 키는 조용히 떨어진다. 웹이 새로 쓰는 것은 계약에도 같이 더하고 `tests/remote-contract-gaps.test.mjs` 꼴로 확인한다(턴의 바뀐 파일 카드와 파일 되돌리기, 라이브 비용, 컨텍스트 방식, 스케줄러 결과 조치 등이 이 때문에 폰에서 빠졌었다).
 - 보기 권한 기기의 비밀 파일 경로(`.env`, 키 파일 등). 메시지 전용(`peer`) 기기는 버스만 쓴다.
 

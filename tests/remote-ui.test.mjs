@@ -186,3 +186,14 @@ test('keyboardOpen: the phone strip folds away only when a text field has the fo
   assert.equal(keyboardOpen(800, 800 - KEYBOARD_MIN, true), false, 'a browser bar sliding away is smaller than any keyboard');
   assert.equal(keyboardOpen(800, 800 - KEYBOARD_MIN - 1, true), true);
 });
+
+test('a plugin’s page and panel frame is served like the chat’s, each with its own CSP', async t => {
+  const web = await mkdtemp(path.join(tmpdir(), 'ade-frames-')); t.after(() => rm(web, { recursive: true, force: true }));
+  await writeFile(path.join(web, 'index.html'), '<p></p>');
+  const frame = html => ({ csp: `default-src 'none'; font-src data:; sandbox allow-scripts`, html });
+  const ui = createRemoteUi({ webRoot: web, frame: frame('ui'), stageFrame: frame('stage'), pageFrame: frame('page'), feedbackFile: () => '' });
+  assert.deepEqual((await ui.manifest()).files.map(file => file.path), ['/ade-ui-frame.html', '/index.html', '/orch-stage-frame.html', '/plugin-page-frame.html']);
+  const page = await ui.file({ path: '/plugin-page-frame.html' });
+  assert.equal(Buffer.from(page.data, 'base64').toString(), 'page');
+  assert.match(page.csp, /font-src data: %ORIGIN%; sandbox allow-scripts/);
+});

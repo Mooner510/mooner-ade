@@ -14,6 +14,7 @@ import { pluginApi } from '../../plugin-api/active.js';
 import { fail, ID, plainText, pluginIdentity, pluginSource, str } from '../../plugin-api/metadata.js';
 import { validClip } from './clipboard-share.js';
 import { readChangelog } from './release-notes.js';
+import { createPluginRemote, pluginOps, REMOTE_PLUGIN } from './plugin-remote.js';
 import { CHECK_EVERY_MS, DEFAULT_UPDATE_MODE, FIRST_CHECK_MS, HUB_CHECK_EVERY_MS, UPDATE_MODES, credentialLabel, isNewer, sourceKey, sourceKind, sourceLabel, versionText } from './plugin-updates.js';
 
 // An MCP tool name as the agents see it (Claude: mcp__<server>__<tool>, Codex: disabled_tools). Also safe inside TOML literal strings.
@@ -34,7 +35,7 @@ const RESTARTS = 3, RESTART_WINDOW_MS = 60_000, ACTION_TIMEOUT_MS = 5 * 60_000;
 // Workspace relay: what a host may ask for, and how much output may wait for a host that stops reading before its session is closed.
 const SESSION_ID = /^[\w-]{1,64}$/, WORKSPACE_BACKLOG = 8 * 1024 * 1024;
 // Workspace requests MoonerADE answers itself instead of passing them to the local server (relayWorkspace).
-const APP_ACTIONS = new Set(['app/update-status', 'app/update', 'app/update-prefs', 'app/update-prefs/set', 'app/activity', 'plugins/list', 'plugins/update-status', 'plugins/update']);
+const APP_ACTIONS = new Set(['app/update-status', 'app/update', 'app/update-prefs', 'app/update-prefs/set', 'app/activity', 'plugins/list', 'plugins/update-status', 'plugins/update', 'plugins/state', 'plugins/manage']);
 // Feedback submission (plugins that declared `feedback`): how long an upload may take before MoonerADE gives up on the answer.
 export const FEEDBACK_TIMEOUT_MS = 120_000;
 export const FEEDBACK_STATUS_TIMEOUT_MS = 40_000;
@@ -348,6 +349,29 @@ const sourceLine = manifest => !manifest.source ? '' : sourceKind(manifest.sourc
 // The home folder as `~`: a long absolute path wraps badly in a native dialog and says nothing more.
 const shortPath = file => { const home = os.homedir(); return file === home || file.startsWith(home + path.sep) ? `~${file.slice(home.length)}` : file; };
 const pluginDetail = (manifest, hash, place) => `${manifest.description ? `${manifest.description}\n\n` : ''}요청하는 권한\n${grantsFor(manifest).map(line => `• ${line}`).join('\n')}\n\n정보\nid: ${manifest.id} · 플러그인 API v${manifest.apiVersion ?? pluginApi.defaultContract.version}${sourceLine(manifest)}\n${place}\nSHA-256: ${hash}`;
+// What a remote device's plugin page shows, read only, from the window's snapshot (`self`: the remote-access plugin that asks). `detail`: also what the page
+// draws like the PC's own (icon, tools, how far the setup got, notes). Never a folder, env names, sign-in state or what a plugin's own settings
+// hold (its view can carry accounts, pairing links and field values): only that it has some.
+export function remotePluginList(state, self, detail = false) {
+  return {
+    ...(detail && { enabled: state.enabled }),
+    plugins: state.plugins.filter(item => item.id).map(item => ({
+      id: item.id, name: item.name, version: item.version, description: item.description, state: item.state, error: item.error, builtin: item.builtin,
+      enabled: item.builtin ? item.builtinEnabled !== false : item.state === 'running', self: item.id === self,
+      // A console tab it offers (running, API v2 `console`), with its icon for the tab: a remote device opens it like the window does.
+      ...(item.console && { console: true, icon: item.icon ?? null }),
+      update: item.update ? { available: Boolean(item.update.available), latest: item.update.latest ?? null, status: item.update.status ?? null } : null,
+      ...(detail && {
+        icon: item.icon, apiVersion: item.apiVersion, apiStatus: item.apiStatus, terminal: item.terminal, mcp: item.mcp, mcpChatOnly: item.mcpChatOnly, workspace: item.workspace,
+        commands: item.commands, slash: item.slash, tools: item.tools, setup: item.setup, notes: item.notes,
+        ...(item.dev && { dev: true }), ...(item.builtinUpdate && { builtinUpdate: item.builtinUpdate }),
+        // A step's own text (`detail`) is the plugin's and may name an account; the guide falls back to plugin.json's.
+        steps: item.view?.setup?.map(({ id, status, label, optional }) => ({ id, status, label, optional })) ?? null,
+        settings: Boolean(item.view && (item.view.fields?.length || item.view.actions?.length || item.view.info?.length || item.view.lists?.length || item.view.qr))
+      })
+    }))
+  };
+}
 // What an update asks for that the installed version did not: new grants, or updates from another place (another repository,
 // or the Hub instead of GitHub). An update that asks for more is never installed without the user seeing it, even in automatic mode.
 // `managed`: the update came from the Hub for a plugin the Hub serves to this signed-in account (it is the place updates come from now,
@@ -669,9 +693,22 @@ export async function probeMcpHttp({ url, token, timeoutMs = 15_000, fetchImpl =
 // probeCredential() resolves which login this PC has for GitHub ({ via } or null), for the settings page only.
 // clientId: the GitHub App / OAuth App MoonerADE signs in with (device flow); null offers token connection only.
 // openExternal(url) opens GitHub's sign-in page in the browser.
-export function createPluginManager({ dir, builtinDir = null, dataRoot, stagingRoot = path.join(dataRoot, '..', 'plugin-staging'), store, spawnHost, ask, extractZip = createZipExtractor(), nodeBinary, terminalNode = nodeBinary, appVersion = '0.0.0', onChange = () => {}, onTerminal = () => {}, onFeedback = () => {}, onConsole = () => {}, onClipboard = () => {}, remoteLinks = null, toServer = () => false, notify = () => {}, probeMcp = options => options.http ? probeMcpHttp(options.http) : probeMcpTools({ ...options, clientVersion: appVersion }), github = null, hub = null, probeCredential = async () => null, appActions = async () => { throw fail('이 MoonerADE에서는 쓸 수 없는 요청입니다.', 'UNSUPPORTED'); }, clientId = null, openExternal = () => {}, firstCheckMs = FIRST_CHECK_MS, checkEveryMs = CHECK_EVERY_MS, hubEveryMs = HUB_CHECK_EVERY_MS, selfUpdateWaitMs = 2 * 60_000, log = console, registry = pluginApi, builtinUpdates = null, builtinBadAfterMs = RESTART_WINDOW_MS + 2000, builtinFirst = {} }) {
+export function createPluginManager({ dir, builtinDir = null, dataRoot, stagingRoot = path.join(dataRoot, '..', 'plugin-staging'), store, spawnHost: spawnProcess, ask: askWindow, extractZip = createZipExtractor(), nodeBinary, terminalNode = nodeBinary, appVersion = '0.0.0', onChange = () => {}, onTerminal = () => {}, onFeedback = () => {}, onConsole = () => {}, onClipboard = () => {}, remoteLinks = null, toServer = () => false, notify = () => {}, probeMcp = options => options.http ? probeMcpHttp(options.http) : probeMcpTools({ ...options, clientVersion: appVersion }), github = null, hub = null, probeCredential = async () => null, appActions = async () => { throw fail('이 MoonerADE에서는 쓸 수 없는 요청입니다.', 'UNSUPPORTED'); }, clientId = null, openExternal: openWindow = () => {}, stateError = () => null, onRemoteStep = () => {}, firstCheckMs = FIRST_CHECK_MS, checkEveryMs = CHECK_EVERY_MS, hubEveryMs = HUB_CHECK_EVERY_MS, selfUpdateWaitMs = 2 * 60_000, log = console, registry = pluginApi, builtinUpdates = null, builtinBadAfterMs = RESTART_WINDOW_MS + 2000, builtinFirst = {} }) {
   let list = [], closing = false;
   const hosts = new Map(); // id -> running host
+  // The same steps from a device connected through the remote-access plugin (plugin-remote.js): what they confirm is asked there. `ask` and
+  // `openExternal` go to the device that started the step, or to this PC's window; a process a step started belongs to no device.
+  const remote = createPluginRemote({
+    ops: { ...pluginOps({
+      setEnabled: on => setEnabled(on), setBuiltin: (id, on) => setBuiltin(id, on), rescan: () => { rescan(); return snapshot(); }, approve: folder => approve(folder), revoke: (id, options) => revoke(id, options),
+      restart: id => restart(id), revertBuiltin: id => revertBuiltin(id), action: (id, name, values, item) => action(id, name, values, item), setMcp: (id, change) => setMcp(id, change), refreshTools: id => refreshTools(id),
+      checkUpdates: id => checkUpdates(id), installUpdate: (id, options) => installUpdate(id, options), setUpdateMode: mode => setUpdateMode(mode), connectGithub: token => connectGithub(token), disconnectGithub: () => disconnectGithub(),
+      signInGithub: () => signInGithub(), cancelSignIn: () => cancelSignIn(), probeGithub: () => probeGithub(), selectGithubAccount: login => selectGithubAccount(login), signInHub: () => signInHub(),
+      cancelHubSignIn: () => cancelHubSignIn(), signOutHub: () => signOutHub(), hubCatalog: options => hubCatalog(options), installFromHub: (id, expected) => installFromHub(id, expected), reloadDev: id => reloadDev(id)
+    }), addDev: folder => approveDev(folder), installZip: file => installZip(file, { picked: true, origin: 'device' }) },
+    snapshot: () => ({ ...snapshot(), error: stateError() }), ask: options => askWindow(options), openExternal: url => openWindow(url), tell: () => toServer({ type: 'plugins/changed' }), stagingRoot, maxZip: MAX_BYTES, after: () => onRemoteStep()
+  });
+  const ask = remote.ask, openExternal = remote.openExternal, spawnHost = options => remote.outside(() => spawnProcess(options));
   const crashes = new Map(); // id -> recent crash times, kept across restarts
   // id -> what its MCP server said it has: { key, status: 'loading'|'ok'|'error', list, error, at }. Kept while the plugin is
   // stopped, so its tools can still be looked at and turned off.
@@ -773,6 +810,7 @@ export function createPluginManager({ dir, builtinDir = null, dataRoot, stagingR
   // start that changed something (a throwing clipboard watcher failed every plugin update a phone asked for, and left checks at "checking").
   const changed = () => {
     try { onChange(snapshot()); } catch (error) { log.warn?.(`플러그인 상태를 알리지 못했습니다: ${error?.message ?? error}`); }
+    remote.changed();
     emitFeedback();
   };
   // Whether feedback can be submitted now, and through which plugin's account. Pushed to the server only when it changes.
@@ -884,8 +922,8 @@ export function createPluginManager({ dir, builtinDir = null, dataRoot, stagingR
     try { child = spawnHost({ id: manifest.id, dir: item.dir, main: path.join(item.dir, ...manifest.main.split('/')), builtin: item.builtin === true }); }
     catch (error) { host.status = 'error'; host.error = error.message; return; }
     host.child = child;
-    child.on('message', message => { try { onHostMessage(host, message); } catch (error) { log.warn(`[plugin ${host.id}] 메시지 처리 실패: ${error.message}`); } });
-    child.on('exit', code => onHostExit(host, code));
+    child.on('message', message => { try { remote.asking(host.askFrom ?? null, host.askAt ?? 0, () => onHostMessage(host, message)); } catch (error) { log.warn(`[plugin ${host.id}] 메시지 처리 실패: ${error.message}`); } });
+    child.on('exit', code => remote.outside(() => onHostExit(host, code)));
     child.on('error', error => { host.error = error.message; });
     let storage = null;
     // A built-in never reads the sealed data (that would open the Keychain at every start); it keeps its own file.
@@ -913,7 +951,7 @@ export function createPluginManager({ dir, builtinDir = null, dataRoot, stagingR
     host.feedback = null;
   }
   function onHostExit(host, code) {
-    if (host.id === 'mooner-remote' && hosts.get(host.id) === host) { busDevices.clear(); pushPeers(); remoteConsole.watching = false; dropRemoteConfirms(); }
+    if (host.id === 'mooner-remote' && hosts.get(host.id) === host) { busDevices.clear(); pushPeers(); remoteConsole.watching = false; dropRemoteConfirms(); remote.dropAll(); }
     for (const { reject } of host.pending.values()) reject(fail('플러그인이 종료되었습니다.', 'PLUGIN_STOPPED'));
     host.pending.clear();
     endFeedback(host, '플러그인이 종료되었습니다.');
@@ -1085,6 +1123,7 @@ export function createPluginManager({ dir, builtinDir = null, dataRoot, stagingR
     if (!sessionsOf(manifest) || !SESSION_ID.test(message.session ?? '')) return;
     const { op, session } = message, base = { ...workspaceAddress(host), op, session };
     const reply = value => { if (host.child?.connected) sendHost(host, { type: 'workspace', session, ...value }); };
+    if (op === 'close' && host.id === REMOTE_PLUGIN) remote.drop(session);
     if (op === 'open' || op === 'close') { if (!toServer(op === 'open' ? { ...base, ...(message.quiet === true && { quiet: true }), ...(message.lazyOutput === true && { lazyOutput: true }) } : base) && op === 'open') reply({ op: 'closed' }); }
     else if (op === 'send') { if (message.message && typeof message.message === 'object') toServer({ ...base, message: message.message }); }
     else if (op === 'api') {
@@ -1135,7 +1174,7 @@ export function createPluginManager({ dir, builtinDir = null, dataRoot, stagingR
       if (APP_ACTIONS.has(message.action)) {
         const input = host.contract.workspace?.request?.(message.action, message.input ?? {});
         if (!input) return reply({ op: 'api-result', id: message.id, ok: false, error: { code: 'INVALID_INPUT', message: '잘못된 요청입니다.' } });
-        appAction(host, message.action, input).then(
+        appAction(host, message.action, input, session).then(
           value => reply({ op: 'api-result', id: message.id, ok: true, value: value ?? null }),
           error => reply({ op: 'api-result', id: message.id, ok: false, error: { code: typeof error?.code === 'string' ? error.code : 'FAILED', message: String(error?.message ?? error).slice(0, 300) } }));
         return;
@@ -1156,20 +1195,15 @@ export function createPluginManager({ dir, builtinDir = null, dataRoot, stagingR
     remoteChecking = checkUpdates().then(state => { remoteChecked = Date.now(); return state; }, () => snapshot()).finally(() => { remoteChecking = null; });
     return remoteChecking;
   };
-  async function appAction(host, action, input) {
-    // What a phone's plugin page shows, read only: no folder, no env, no tools, no sign-in state, only what a row needs. Instant (no check): the
-    // update fields are the last known ones, and `plugins/update-status` is what asks the sources.
-    if (action === 'plugins/list') {
-      return {
-        plugins: snapshot().plugins.filter(item => item.id).map(item => ({
-          id: item.id, name: item.name, version: item.version, description: item.description, state: item.state, error: item.error, builtin: item.builtin,
-          enabled: item.builtin ? item.builtinEnabled !== false : item.state === 'running', self: item.id === host.id,
-          // A console tab it offers (running, API v2 `console`), with its icon for the tab: a remote device opens it like the window does.
-          ...(item.console && { console: true, icon: item.icon ?? null }),
-          update: item.update ? { available: Boolean(item.update.available), latest: item.update.latest ?? null, status: item.update.status ?? null } : null
-        }))
-      };
+  async function appAction(host, action, input, session) {
+    // The plugins page of a device with control: the state as the window has it, and its steps. Only the remote-access plugin asks for a person;
+    // any other plugin could approve itself.
+    if (action === 'plugins/state' || action === 'plugins/manage') {
+      if (host.id !== REMOTE_PLUGIN) throw fail('원격 접속 플러그인만 쓸 수 있는 요청입니다.', 'FORBIDDEN');
+      return action === 'plugins/state' ? remote.state(session, input.have) : remote.manage(session, String(input.op ?? ''), input.args);
     }
+    // Instant (no check): the update fields are the last known ones, and `plugins/update-status` is what asks the sources.
+    if (action === 'plugins/list') return remotePluginList(snapshot(), host.id, input.detail === true);
     if (action === 'plugins/update-status') {
       const state = (github || hub) ? await checkForRemote() : snapshot();
       return {
@@ -1185,7 +1219,7 @@ export function createPluginManager({ dir, builtinDir = null, dataRoot, stagingR
       const expected = input.expected && typeof input.expected === 'object' ? input.expected : undefined;
       const keep = self ? keepForRollback(host.id) : null;
       try {
-        const { message } = await installUpdate(String(input.id ?? ''), { auto: true, remote: true, expected });
+        const { message } = await installUpdate(String(input.id ?? ''), { auto: true, asked: true, expected });
         if (keep) watchSelfUpdate(keep);
         return { message: message ?? null };
       } catch (error) {
@@ -1269,7 +1303,7 @@ export function createPluginManager({ dir, builtinDir = null, dataRoot, stagingR
       const size = message.text.length;
       host.backlog += size;
       sendHost(host, { type: 'workspace', op, session, text: message.text }, () => { host.backlog -= size; });
-    } else if (op === 'closed') sendHost(host, { type: 'workspace', op, session });
+    } else if (op === 'closed') { if (host.id === REMOTE_PLUGIN) remote.drop(session); sendHost(host, { type: 'workspace', op, session }); }
     else if (op === 'api-result' && Number.isSafeInteger(message.id)) sendHost(host, { type: 'workspace', op, session, id: message.id, ok: message.ok === true, ...(message.ok === true ? { value: message.value ?? null } : { error: message.error ?? null }) });
   }
   // ---- pages (API v6 `ui.page`) and panels (API v7 `ui.panels`) -------------------------------------------------------------------------------------
@@ -1338,6 +1372,7 @@ export function createPluginManager({ dir, builtinDir = null, dataRoot, stagingR
   }
   // Starts a plugin that kept crashing once more.
   function restart(id) {
+    remote.guard(id);
     const host = hosts.get(id);
     crashes.delete(id);
     builtinUpdates?.apply(id);
@@ -1348,7 +1383,7 @@ export function createPluginManager({ dir, builtinDir = null, dataRoot, stagingR
 
   // ---- steps the settings page can start (each grant goes through `ask`) ------------------------------------------
   async function setEnabled(on) {
-    if (!on) { store.update(state => ({ ...state, enabled: false })); reconcile(); return snapshot(); }
+    if (!on) { remote.guard(REMOTE_PLUGIN); store.update(state => ({ ...state, enabled: false })); reconcile(); return snapshot(); }
     if (store.state.enabled) return snapshot();
     const answer = await ask({
       type: 'warning', title: '플러그인 켜기', message: '플러그인 기능을 켤까요?',
@@ -1369,6 +1404,7 @@ export function createPluginManager({ dir, builtinDir = null, dataRoot, stagingR
     if (item.dev) return approveDev(item.dir);
     if (item.error) throw fail(item.error);
     const { manifest } = item;
+    remote.guard(manifest.id);
     const answer = await ask({
       type: 'warning', title: '플러그인 승인', message: `“${manifest.name}” ${manifest.version} 플러그인을 실행할까요?`,
       detail: `${pluginDetail(manifest, item.hash, `폴더: ${shortPath(item.dir)}`)}\n\n파일이 바뀌면 다시 승인할 때까지 실행되지 않습니다.`,
@@ -1397,6 +1433,7 @@ export function createPluginManager({ dir, builtinDir = null, dataRoot, stagingR
     const item = scanFolder(real, `${DEV_PREFIX}${real}`, { dev: true, seen: builtinIds, registry });
     if (item.error) throw fail(item.error);
     const { manifest } = item;
+    remote.guard(manifest.id);
     const other = store.state.approved[manifest.id];
     const answer = await ask({
       type: 'warning', title: '개발 폴더 추가', message: `“${manifest.name}” 플러그인을 개발 폴더에서 실행할까요?`,
@@ -1411,6 +1448,7 @@ export function createPluginManager({ dir, builtinDir = null, dataRoot, stagingR
   }
   // Starts a development folder's plugin again now (an edit does it by itself; this is for a change the watcher cannot see, like node_modules).
   function reloadDev(id) {
+    remote.guard(id);
     if (!store.state.approved[id]?.dev) throw fail('개발 폴더 플러그인이 아닙니다.', 'NOT_FOUND');
     const host = hosts.get(id);
     crashes.delete(id);
@@ -1420,6 +1458,7 @@ export function createPluginManager({ dir, builtinDir = null, dataRoot, stagingR
   }
   // Keeps the plugin's saved data (its keys and settings) unless `forget` is set.
   function revoke(id, { forget = false } = {}) {
+    remote.guard(id);
     // A development folder leaves the list with its approval, so the list is read again.
     const dev = store.state.approved[id]?.dev === true;
     store.update(state => {
@@ -1434,6 +1473,7 @@ export function createPluginManager({ dir, builtinDir = null, dataRoot, stagingR
   // needs no dialog, and turning back on gives no more than the plugin's approval already did.
   // `autoApprove`: the person lets the agents use this plugin's tools without asking each time (only they can turn it on, in settings).
   function setMcp(id, { tool, enabled, autoApprove } = {}) {
+    remote.guard(id);
     const item = list.find(entry => entry.manifest?.id === id);
     if (!item?.manifest?.mcp) throw fail('MCP 도구를 주는 플러그인이 아닙니다.', 'NOT_FOUND');
     if (tool !== undefined && !TOOL_NAME.test(String(tool))) throw fail('잘못된 도구 이름입니다.');
@@ -1475,7 +1515,7 @@ export function createPluginManager({ dir, builtinDir = null, dataRoot, stagingR
     if (!host || host.status !== 'running' || !host.child?.connected) throw fail('플러그인이 실행 중이 아닙니다.', 'PLUGIN_STOPPED');
     if (!host.item.manifest.console || !host.contract.host.consoleRequest) throw fail('이 플러그인은 콘솔 탭을 쓰지 않습니다.', 'PLUGIN_NO_CONSOLE');
     const message = host.contract.host.consoleRequest(request);
-    host.consoleFrom = from;
+    host.consoleFrom = from; host.askFrom = null;
     sendHost(host, message);
     // A remote device's tab shows the commands run from anywhere (a viewer starts none of its own), so the command line goes to it too.
     if (message.op === 'run') toRemoteConsole({ plugin: id, op: 'command', run: message.run, command: message.command });
@@ -1526,10 +1566,12 @@ export function createPluginManager({ dir, builtinDir = null, dataRoot, stagingR
   function dropRemoteConfirms() { for (const key of [...remoteConsole.confirms.keys()]) settleRemoteConfirm(key, false); }
   // `item` is the id of a view.lists item whose button was pressed.
   async function action(id, actionId, values, item) {
+    remote.guard(id);
     const host = hosts.get(id);
     if (!host || host.status !== 'running' || !host.child?.connected) throw fail('플러그인이 실행 중이 아닙니다.', 'PLUGIN_STOPPED');
     const clean = host.contract.host.actionValues(actionId, values, item);
     host.consoleFrom = 'pc'; // what this sets off is confirmed here, in the window
+    host.askFrom = remote.current(); host.askAt = Date.now(); // …or on the device that asked
     const requestId = randomUUID();
     const message = await new Promise((resolve, reject) => {
       const timer = setTimeout(() => { host.pending.delete(requestId); reject(fail('플러그인이 응답하지 않습니다.', 'PLUGIN_TIMEOUT')); }, ACTION_TIMEOUT_MS);
@@ -1596,6 +1638,7 @@ export function createPluginManager({ dir, builtinDir = null, dataRoot, stagingR
       const root = zipPluginRoot(staging), manifest = readManifest(root, registry);
       checkPluginFiles(root, manifest);
       if (update && (manifest.id !== update.id || versionText(manifest.version) !== update.version || (update.apiVersion !== undefined && manifest.apiVersion !== update.apiVersion))) throw fail(`받은 플러그인(${manifest.id} ${manifest.version}, API v${manifest.apiVersion})이 업데이트 정보(${update.id} ${update.version}${update.apiVersion ? `, API v${update.apiVersion}` : ''})와 다릅니다. 설치하지 않았습니다.`, 'PLUGIN_ZIP');
+      remote.guard(manifest.id);
       const hash = treeHash(root), wasOn = store.state.enabled;
       rescan();
       if (list.some(entry => entry.builtin && identityOf(entry)?.id === manifest.id)) throw fail(`이 id(${manifest.id})는 MoonerADE에 들어 있는 플러그인이 쓰고 있습니다.`, 'PLUGIN_ZIP');
@@ -1606,14 +1649,14 @@ export function createPluginManager({ dir, builtinDir = null, dataRoot, stagingR
       const installedIdentity = installed && identityOf(installed);
       const review = installedIdentity ? updateReview(installedIdentity, manifest, { managed: update?.managed === true }) : [];
       // Automatic: only an approved, running-eligible plugin whose update asks for nothing new goes in without a dialog.
-      // `remote`: a person on a remote device asked for this one update, whatever the background mode; it still installs only without the dialog.
-      if (update?.auto && !update.remote && store.state.updateMode !== 'auto') throw fail('플러그인 업데이트 방식이 바뀌었습니다.', 'UPDATE_MODE_CHANGED');
+      // `asked`: a person on a remote device asked for this one update, whatever the background mode; it still installs only without the dialog.
+      if (update?.auto && !update.asked && store.state.updateMode !== 'auto') throw fail('플러그인 업데이트 방식이 바뀌었습니다.', 'UPDATE_MODE_CHANGED');
       const silent = update?.auto === true && installed && eligible(installed) && review.length === 0;
       if (update?.auto && !silent) throw Object.assign(fail(review.length ? '새 권한을 요청하는 업데이트라 자동으로 설치하지 않았습니다.' : '승인된 플러그인만 자동으로 업데이트합니다.', 'NEEDS_REVIEW'), { review });
       const running = Boolean(hosts.get(manifest.id)?.child && hosts.get(manifest.id).child.exitCode === null);
       if (!silent) {
         const source = installedIdentity?.source ?? manifest.source;
-        const from = origin === 'hub' ? '받은 곳: MoonerADE Hub' : update ? `${source?.github ? `github.com/${source.github}` : ''} 릴리스` : `파일: ${shortPath(zip)}`;
+        const from = origin === 'hub' ? '받은 곳: MoonerADE Hub' : origin === 'device' ? '받은 곳: 접속한 기기에서 고른 파일' : update ? `${source?.github ? `github.com/${source.github}` : ''} 릴리스` : `파일: ${shortPath(zip)}`;
         const answer = await ask({
           type: 'warning', title: current ? '플러그인 업데이트' : '플러그인 설치',
           message: running ? `“${manifest.name}” 플러그인이 실행 중입니다. 중단하고 ${current ? '업데이트' : '설치'}하시겠습니까?` : current ? `“${manifest.name}” 플러그인을 업데이트하고 실행할까요?` : `“${manifest.name}” ${manifest.version} 플러그인을 설치하고 실행할까요?`,
@@ -1784,7 +1827,8 @@ export function createPluginManager({ dir, builtinDir = null, dataRoot, stagingR
     }
   }
 
-  async function installUpdate(id, { auto = false, remote = false, expected } = {}) {
+  async function installUpdate(id, { auto = false, asked = false, expected } = {}) {
+    remote.guard(id);
     const item = sourceItem(id), source = await settledSource(item), entry = updates.get(id), kind = sourceKind(source);
     if (!source) throw fail('이 플러그인은 업데이트 출처(source)를 알려 주지 않아 새 zip으로만 업데이트할 수 있습니다.', 'NO_SOURCE');
     const found = entry?.found && entry.kind === kind && entry.checkedAt > Date.now() - 60_000 && entry.status !== 'error' ? entry.found : await checkUpdate(id);
@@ -1804,7 +1848,7 @@ export function createPluginManager({ dir, builtinDir = null, dataRoot, stagingR
       observeSignature(signature, { kind: 'plugin', id, version: found.version, platform: 'any', variant: 'zip', sha256, size: data.length });
       zip = writeStagingZip(data);
       now.status = 'installing'; changed();
-      const result = await installZip(zip, { picked: true, update: { id, version: found.version, apiVersion: found.apiVersion, auto, remote, ...(kind === 'hub' && { managed: true }) }, ...(kind === 'hub' && { origin: 'hub' }) });
+      const result = await installZip(zip, { picked: true, update: { id, version: found.version, apiVersion: found.apiVersion, auto, asked, ...(kind === 'hub' && { managed: true }) }, ...(kind === 'hub' && { origin: 'hub' }) });
       now.status = 'latest';
       return { ...snapshot(), message: result.message };
     } catch (error) {
@@ -1953,7 +1997,7 @@ export function createPluginManager({ dir, builtinDir = null, dataRoot, stagingR
     const started = await github.deviceStart(clientId), current = { ...started };
     device = current; githubError = null;
     openExternal(current.verifyUrl);
-    void pollDevice(current);
+    remote.outside(() => void pollDevice(current));
     changed();
     return { ...snapshot(), message: `브라우저에서 코드 ${current.userCode}를 입력하고 승인하세요.` };
   }
@@ -2062,6 +2106,7 @@ export function createPluginManager({ dir, builtinDir = null, dataRoot, stagingR
   }
   // Installs the Hub's newest version of a plugin: downloaded, checked against the Hub's checksum, then the zip install dialog.
   async function installFromHub(id, expected) {
+    remote.guard(id);
     needSignIn();
     if (!ID.test(String(id))) throw fail('플러그인 id가 올바르지 않습니다.', 'NOT_FOUND');
     if (list.some(item => item.builtin && identityOf(item)?.id === id)) throw fail(`이 id(${id})는 MoonerADE에 들어 있는 플러그인이 쓰고 있습니다.`, 'PLUGIN_ZIP');
@@ -2088,11 +2133,13 @@ export function createPluginManager({ dir, builtinDir = null, dataRoot, stagingR
     if (!store.available) throw fail('이 컴퓨터에서는 설정을 안전하게 암호화할 수 없어 로그인을 저장할 수 없습니다.', 'ENCRYPTION_UNAVAILABLE');
     if (hubBlocked()) throw fail(HUB_LOCKED, 'ENCRYPTION_UNAVAILABLE');
     if (hubSignedIn()) return snapshot();
-    if (hubDevice && hubDevice.expiresAt > Date.now()) { openExternal(hubDevice.verifyUrl); return snapshot(); }
-    const started = await hub.deviceStart();
+    // A browser on another device cannot come back to this PC (loop): there the code is typed. A sign-in this PC's own browser holds is given up for it.
+    const away = Boolean(remote.current());
+    if (hubDevice && hubDevice.expiresAt > Date.now() && !(away && hubDevice.loop)) { openExternal(hubDevice.verifyUrl); return snapshot(); }
+    const started = await hub.deviceStart({ code: away });
     hubDevice = started; hubError = null;
     openExternal(started.verifyUrl);
-    void pollHub(started);
+    remote.outside(() => void pollHub(started));
     changed();
     return { ...snapshot(), message: started.userCode ? `브라우저에서 로그인하고 코드 ${started.userCode}를 입력해 승인하세요.` : '브라우저에서 로그인하고 승인하세요.' };
   }
@@ -2152,7 +2199,8 @@ export function createPluginManager({ dir, builtinDir = null, dataRoot, stagingR
     for (const host of [...hosts.values()]) stop(host);
   }
 
-  return { snapshot, rescan, refresh: () => changed(), storageRecovered, restart, revertBuiltin, setEnabled, setBuiltin, approve, revoke, action, consoleRequest, setMcp, refreshTools, installZip, droppedZips, close, emitTerminal, fromServer, serverReset, feedbackStatus, submitFeedback, queryFeedbackStatus, sendClipboard, stageClipboard, remoteDevices, peerIn, linksChanged: pushPeers,
+  // `remotePlugins`: the plugins page of a device, for the verification session, whose driver stands in for the remote-access plugin.
+  return { remotePlugins: remote, snapshot, rescan, refresh: () => changed(), storageRecovered, restart, revertBuiltin, setEnabled, setBuiltin, approve, revoke, action, consoleRequest, setMcp, refreshTools, installZip, droppedZips, close, emitTerminal, fromServer, serverReset, feedbackStatus, submitFeedback, queryFeedbackStatus, sendClipboard, stageClipboard, remoteDevices, peerIn, linksChanged: pushPeers,
     startUpdates, checkUpdates, installUpdate: id => installUpdate(id), setUpdateMode, connectGithub, disconnectGithub, signInGithub, cancelSignIn, probeGithub, selectGithubAccount, runUpdateRound: runRound,
     hubCatalog, installFromHub, signInHub, cancelHubSignIn, signOutHub, approveDev, reloadDev, devDirs };
 }

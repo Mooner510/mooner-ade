@@ -6,7 +6,7 @@ import { IconButton } from './Icon';
 import { PluginFrame } from './PluginFrame';
 import { PluginIcon, usePluginsState } from './PluginSettings';
 import { usePluginPanels } from './plugin-screens';
-import { isRemote } from './transport';
+import { can } from './transport';
 
 // What a panel shows outside its pane (`ade.open`) is the app shell's to do (main.tsx).
 const open = (kind: string, id: string) => { window.dispatchEvent(new CustomEvent('ade:plugin-open', { detail: { kind, id } })); };
@@ -16,7 +16,7 @@ export function PluginPanelPane({ leaf, projectId, focused, zoomed, visible, onF
   const plugin = usePluginsState()?.plugins.find(item => item.id === leaf.plugin);
   const [seen, setSeen] = useState(visible);
   useEffect(() => { if (visible) setSeen(true); }, [visible]);
-  const note = isRemote ? '이 패널은 PC의 ADE 창에서만 보입니다.' : panels && !panel ? '플러그인이 꺼져 있거나 없습니다. 켜면 이 자리에 다시 보입니다.' : '';
+  const note = !can('plugins/panels') ? 'PC의 원격 접속 플러그인을 업데이트하면 여기에서도 보입니다.' : panels && !panel ? '플러그인이 꺼져 있거나 없습니다. 켜면 이 자리에 다시 보입니다.' : '';
   return <section className={`terminal-pane plugin-panel-pane ${focused ? 'focused' : ''}`} data-feedback-region="플러그인 패널 pane" onMouseDownCapture={() => onFocus(leaf.id)} onFocus={() => onFocus(leaf.id)}>
     <div className="pane-tools" role="toolbar" aria-label="플러그인 패널">
       <span className="pane-title"><span className="pane-mark">{plugin ? <PluginIcon plugin={plugin} size={12} /> : null}</span><span className="pane-label">{panel?.name ?? plugin?.name ?? '플러그인 패널'}</span></span>

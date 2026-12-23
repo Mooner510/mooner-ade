@@ -207,9 +207,10 @@ export function createHubClient({ store, baseUrl = process.env.ADE_HUB_URL || DE
     // The browser page to open: { enrollId, pollToken, userCode, verifyUrl, interval, expiresAt, loop, verifier }. PKCE with a loopback
     // return first (loopback.js): the browser comes back to this PC, `userCode` is null and nothing is typed. A Hub that does not know
     // it answers 400, and the device code way (pollToken, userCode) goes on as before. `loop` must be closed when the sign-in ends.
-    async deviceStart() {
+    // `code`: the browser is on another device, so the return to this PC cannot be used and the code is typed.
+    async deviceStart({ code = false } = {}) {
       const input = { kind: 'app', name: name(), platform: String(platform).replace(/[^A-Za-z0-9._-]/g, '').slice(0, 32) || 'unknown', key: key() };
-      const loop = await loopback(), secret = pkce();
+      const loop = code ? null : await loopback(), secret = pkce();
       let response = loop && await request('/v1/enroll/start', { method: 'POST', body: { ...input, codeChallenge: secret.challenge, redirect: loop.redirect }, what: '로그인을 시작' }).catch(error => { loop.close(); throw error; });
       if (response?.status === 400) { await response.body?.cancel().catch(() => {}); response = null; }
       if (!response) { loop?.close(); response = await request('/v1/enroll/start', { method: 'POST', body: input, what: '로그인을 시작' }); }

@@ -75,6 +75,7 @@ import { useNeeds } from './orchestration/topic-nav';
 import { orchNotice } from './orchestration/notify';
 import { readScreens } from './orchestration/stage-screens';
 import { pageEvent, readPages, readPanels } from './plugin-screens';
+import { RemotePluginAsks, remotePluginsChanged } from './plugins-remote';
 import { goResult } from './orchestration/topic-nav';
 import { saveSettingsHere, settingsToSave, sharedSettings } from './remote-settings';
 import { deviceView, keepDeviceView, orchBack, orchHere, orchSettingsHere, orchSettingsOf, sameOrchSettings } from './orchestration/remote';
@@ -175,6 +176,8 @@ function useHub(enabled: boolean, onSettings: (changed: Partial<Settings>) => vo
       // …and the scheduler's (its Commands, what runs, the schedules): any window may have a run button somewhere.
       if (message.type === 'sched/changed') { onSchedChanged(message); return; }
       // …and the orchestration screens plugins offer (the stage): the view switch asks again.
+      // …and what the plugins page shows (a remote device asks again; the PC's window has its bridge).
+      if (message.type === 'plugins/changed') { remotePluginsChanged(); return; }
       if (message.type === 'plugins/ui-changed') { readScreens(); return; }
       // …and the pages plugins add to the scheduler (API v6): the list, and what the server relays to an open one.
       if (message.type === 'plugins/pages-changed') { readPages(); return; }
@@ -202,7 +205,7 @@ function useHub(enabled: boolean, onSettings: (changed: Partial<Settings>) => vo
       if (!open) { setConnection('연결 끊김, 재연결 중'); return; }
       setConnection('연결됨');
       remoteUpdateReconnected();
-      remoteConsoleReconnected();
+      remoteConsoleReconnected(); remotePluginsChanged();
       // A session that saves data turns it on before its first subscription (each new session of the link starts with it off).
       void startDataSaver().then(() => {
         if (stopped || opening !== generation || !state.current.events) return;
@@ -1355,7 +1358,7 @@ function Shell() {
     {projectMenu && <ProjectMenu target={projectMenu} tabs={status[projectMenu.root]?.tabs ?? []} handle={handles.current.get(projectMenu.root)} onPickFile={() => { setActiveRoot(projectMenu.root); handles.current.get(projectMenu.root)?.pickFile(); }} onClose={() => setProjectMenu(null)} />}
     {menu && <TabMenu target={menu} tabs={status[menu.root]?.tabs ?? []} handle={handles.current.get(menu.root)} onClose={() => setMenu(null)} />}
     {settingsModal}
-    <ConfirmHost />
+    <ConfirmHost />{isRemote && <RemotePluginAsks />}
     {/* Not over the scheduler screen: its button board shows the same, and its pages are where widgets are placed from. */}
     {!mobile && schedHere && !scheduling && <WidgetLayer state={sched.state} roots={entries.map(entry => entry.root)} />}
     {keyGuideModal}

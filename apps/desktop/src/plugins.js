@@ -9,6 +9,7 @@ import path from 'node:path';
 import { readSystemClipboard, writeSystemClipboard } from './clipboard-share.js';
 import { createClipboardSync, watchClipboard } from './clipboard-sync.js';
 import { createDevWatchers, createPluginManager, createPluginStore, createZipExtractor, orchestratorMade, probeMcpHttp, probeMcpTools, scanPlugins } from './plugin-core.js';
+import { pluginOps } from './plugin-remote.js';
 import { createBuiltinUpdates } from './builtin-updates.js';
 import { pluginApi } from '../../plugin-api/active.js';
 import { createSharedHost } from './builtin-host.js';
@@ -167,7 +168,7 @@ export function setupPlugins({ userData, nodeBinary, terminalNode = nodeBinary, 
       if (window && !window.isDestroyed()) window.webContents.send('ade:clipboard-received', { from, kind: message.clip.kind === 'image' ? 'image' : 'text' });
     },
     toServer, notify, probeMcp, remoteLinks,
-    github, hub, clientId: githubClientId(), openExternal, ...appActions && { appActions },
+    github, hub, clientId: githubClientId(), openExternal, stateError: () => error ?? storageError(), onRemoteStep: () => { error = null; devWatchers.sync(); }, ...appActions && { appActions },
     probeCredential: async () => {
       if (testApi) return null;
       const accounts = await machineAccounts();
@@ -190,40 +191,16 @@ export function setupPlugins({ userData, nodeBinary, terminalNode = nodeBinary, 
   const installPickedZip = file => manager.installZip(String(file), { picked: true });
   const handlers = {
     state: () => ({ ...manager.snapshot(), error }),
-    setEnabled: value => manager.setEnabled(value === true),
-    setBuiltin: (id, on) => manager.setBuiltin(String(id), on === true),
-    rescan: () => manager.rescan(),
-    approve: folder => manager.approve(String(folder)),
-    revoke: (id, options) => manager.revoke(String(id), { forget: options?.forget === true }),
-    restart: id => manager.restart(String(id)),
-    revertBuiltin: id => manager.revertBuiltin(String(id)),
+    ...pluginOps(manager),
     console: (id, request) => { manager.consoleRequest(String(id), request); return {}; },
-    action: (id, action, values, item) => manager.action(String(id), String(action), values, typeof item === 'string' ? item : undefined),
     // The status-bar clipboard menu: what is copied now, and sending it to a connected device (or all of them).
     readClipboard: async () => ({ clip: await readSystemClipboard(clipboard) }),
     sendClipboard: (clip, deviceId) => manager.sendClipboard(clip, deviceId),
     // Auto-detect and send-at-once: the two switches, and what is ready for a device (a preview only, never the clip).
     clipboardSync: () => sync.state(),
     setClipboardSync: patch => sync.setSettings(patch),
-    setMcp: (id, change) => manager.setMcp(String(id), { ...(typeof change?.tool === 'string' && { tool: change.tool }), enabled: change?.enabled === true, ...(typeof change?.autoApprove === 'boolean' && { autoApprove: change.autoApprove }) }),
-    refreshTools: id => manager.refreshTools(String(id)),
     openFolder: async () => { const failure = await shell.openPath(dir); if (failure) throw new Error(failure); return manager.snapshot(); },
     installZip: installPickedZip,
-    checkUpdates: id => manager.checkUpdates(typeof id === 'string' ? id : undefined),
-    installUpdate: (id, expected) => manager.installUpdate(String(id), { expected }),
-    setUpdateMode: mode => manager.setUpdateMode(String(mode)),
-    connectGithub: token => manager.connectGithub(typeof token === 'string' ? token : ''),
-    disconnectGithub: () => manager.disconnectGithub(),
-    signInGithub: () => manager.signInGithub(),
-    cancelSignIn: () => manager.cancelSignIn(),
-    probeGithub: () => manager.probeGithub(),
-    selectGithubAccount: login => manager.selectGithubAccount(typeof login === 'string' ? login : ''),
-    // MoonerADE Hub: sign in with the browser, the market list, installing from it.
-    signInHub: () => manager.signInHub(),
-    cancelHubSignIn: () => manager.cancelHubSignIn(),
-    signOutHub: () => manager.signOutHub(),
-    hubCatalog: options => manager.hubCatalog({ force: options?.force === true }),
-    hubInstall: (id, expected) => manager.installFromHub(String(id), expected),
     // The Hub-only release notes for the changelog window; nothing when signed out or the Hub does not answer (the window just shows the public notes).
     hubNotes: async () => {
       try { return { signedIn: true, notes: await hub.notes(version) }; }
@@ -248,7 +225,6 @@ export function setupPlugins({ userData, nodeBinary, terminalNode = nodeBinary, 
       if (result.canceled || !result.filePaths[0]) return manager.snapshot();
       return manager.approveDev(result.filePaths[0]);
     },
-    reloadDev: id => manager.reloadDev(String(id)),
     pickZip: async () => {
       const window = getWindow(), options = { title: '플러그인 zip 선택', properties: ['openFile'], filters: [{ name: '플러그인 zip', extensions: ['zip'] }] };
       const result = window ? await dialog.showOpenDialog(window, options) : await dialog.showOpenDialog(options);
