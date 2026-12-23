@@ -187,6 +187,18 @@ if (!stream) {
         pair({ before: 'media/cmp-before.png', after: 'media/missing.png' })].join('\n\n')); result(); return;
     }
     // A picture tool that takes a while (ImageGenCard.tsx): `imagegen` waits ctl.json {"imagems":N} (default 6 s), then names media/gen.png (the test puts it there; `imagegenwide`: media/gen-wide.png).
+    // `imagebatch`: ctl.json {"images":N} (default 12) pictures in one turn, ctl.imagepar of them at a time (default 1), each after ctl.imagems (default 400 ms).
+    // Picture i is media/gen-<i>.png (the test puts them there).
+    if (text.includes('imagebatch')) {
+      const total = Number(ctl().images) || 12, par = Number(ctl().imagepar) || 1, run = Date.now();
+      for (let at = 0; at < total; at += par) {
+        const ids = Array.from({ length: Math.min(par, total - at) }, (_, i) => at + i);
+        for (const i of ids) asst([{ type: 'tool_use', id: `toolu_img_${run}_${i}`, name: 'image_gen', input: { prompt: `그림 ${i + 1}` } }]);
+        await wait(Number(ctl().imagems) || 400);
+        for (const i of ids) toolResult(`toolu_img_${run}_${i}`, `media/gen-${i}.png`);
+      }
+      say('그림을 모두 만들었어요.'); result(); return;
+    }
     if (text.includes('imagegen')) {
       const id = 'toolu_img_' + Date.now();
       asst([{ type: 'tool_use', id, name: 'image_gen', input: { prompt: '비 오는 카페에서 자는 고양이' } }]);
