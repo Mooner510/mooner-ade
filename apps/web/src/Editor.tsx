@@ -64,6 +64,8 @@ export type Settings = {
   chatPasteRefs: boolean;
   // A slash command typed with the Korean layout on (`/칟`) is read as the keys (`/cle`) and completed by Tab (설정 › 채팅 › 입력).
   chatKoreanSlash: boolean;
+  // The agent's guess at the next message in an empty composer (설정 › 채팅 › 입력); a chat cut off by the plan limit goes on at its reset; no sleep while an agent works.
+  promptSuggestions: boolean; limitResume: boolean; keepAwake: boolean;
   chatFontSize: number; chatWidth: 'narrow' | 'default' | 'wide' | 'full'; chatComposerMax: number; chatModelPins: Partial<Record<ChatAgent, string[]>>; chatModesOff: Partial<Record<ChatAgent, string[]>>; chatDefaultPermission: 'default' | 'acceptEdits' | 'plan' | 'auto' | 'bypassPermissions'; chatPermissionAutoSet: boolean;
   // Width of the subagent / background-job drawer. It floats over the thread; dragging its left edge changes this and does not resize the thread.
   agentDrawerWidth: number;
@@ -210,7 +212,7 @@ export const defaultSettings: Settings = {
   chatStatusItems: ['tokens', 'cost', 'share'], chatStatusLeft: chatDefaultLeft, chatStatusRight: chatDefaultRight, chatStatusSeparator: '',
   chatSendKey: 'enter', chatToolsOpen: false, chatToolDisplay: 'summary', chatThinkingOpen: 'live', chatAutoScroll: true, chatSmoothStream: true,
   chatFileChipLabel: 'path',
-  chatPasteRefs: true, chatKoreanSlash: true,
+  chatPasteRefs: true, chatKoreanSlash: true, promptSuggestions: true, limitResume: false, keepAwake: true,
   chatFontSize: 13, chatWidth: 'default', chatComposerMax: 220, chatModelPins: {}, chatModesOff: {}, claudeSimpleModes: true, codexSimpleModes: true, chatDefaultPermission: 'auto', chatPermissionAutoSet: true, agentDrawerWidth: 420,
   uiZoom: 100, diffFont: '', sidebarCompact: false, animateInBackground: false,
   terminalBell: 'off', diffComputeMs: 2000, schedKeepRuns: 200, schedKeepOutputKB: 1024, schedQuiet: { on: false, from: '22:00', to: '08:00' }, confirmCloseChat: true, confirmCloseProject: true, treeGitColors: true,

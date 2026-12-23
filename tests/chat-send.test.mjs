@@ -150,3 +150,10 @@ test('clipboard text becomes an attachment at 50 KiB in UTF-8, without trimming 
   assert.equal(file?.size, Buffer.byteLength(text));
   assert.equal(await file?.text(), text);
 });
+
+test('words of the conversation are quoted line by line, as a block of their own', () => {
+  const quote = text => formatForChat({ kind: 'quote', text }, roots, '');
+  assert.equal(quote('한 줄'), '> 한 줄\n');
+  assert.equal(quote('첫 줄\n\n셋째 줄'), '> 첫 줄\n>\n> 셋째 줄\n');
+  assert.equal(joinDraft('이미 쓴 말', quote('한 줄')), '이미 쓴 말\n\n> 한 줄\n\n', 'the answer starts under the quote');
+});

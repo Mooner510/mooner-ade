@@ -40,7 +40,7 @@ async function chatsBySession(directory) {
 // The title `claude --resume` shows: the name from /rename, else the AI-written one (both are lines in the transcript, the newest wins),
 // else the first thing the user typed that is not a slash command. Only the start and the end of a large transcript are read.
 const clean = text => text.replace(/<\/?pasted_content(?:\s[^>]*)?>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 120);
-async function titleOf(file) {
+export async function cliTitleOf(file) {
   const handle = await fs.open(file, 'r');
   try {
     const { size } = await handle.stat(), read = async (position, length) => { const buffer = Buffer.alloc(length), { bytesRead } = await handle.read(buffer, 0, length, position); return buffer.toString('utf8', 0, bytesRead); };
@@ -79,7 +79,7 @@ export async function listCliSessions({ directory, cwd, configDirs }) {
     if (sessions.length === MAX_LISTED && newest < sessions.at(-1).updatedAt) break;
     for (const { file, sessionId, stat, live } of copies) {
       try {
-        const title = await titleOf(file);
+        const title = await cliTitleOf(file);
         if (!title) continue;
         sessions.push({ sessionId, title, updatedAt: stat.mtimeMs, createdAt: stat.birthtimeMs > 0 ? stat.birthtimeMs : stat.mtimeMs, size: stat.size, running: live.has(sessionId), chatId: bySession.get(sessionId) ?? null });
         sessions.sort((a, b) => b.updatedAt - a.updatedAt);

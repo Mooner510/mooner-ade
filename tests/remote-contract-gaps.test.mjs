@@ -60,3 +60,12 @@ test('the project default for new chat worktrees reaches the PC with only its va
   assert.deepEqual(workspace.request('chat/worktree/default', { projectId: 'p', value: 'always', extra: 1 }), { projectId: 'p', value: 'always' });
   assert.deepEqual(workspace.request('chat/worktree/default', { projectId: 'p' }), { projectId: 'p' });
 });
+
+test('the plan limit card, the next-message guess and the search inside conversations work from a device', () => {
+  assert.deepEqual(workspace.request('chat/limit-resume', { id: 'c', on: true, now: false, extra: 1 }), { id: 'c', on: true, now: false });
+  assert.deepEqual(workspace.request('chat/search', { agent: 'claude', query: 'q', exclude: 'c', budgetMs: 9 }), { agent: 'claude', query: 'q', exclude: 'c' });
+  const found = workspace.result('chat/search', { results: [{ id: 'c', sessionId: 's', title: 't', createdAt: 1, updatedAt: 2, model: 'm', by: 'user', snippet: 'x', file: '/secret' }], partial: false, extra: 1 });
+  assert.deepEqual(found, { results: [{ id: 'c', sessionId: 's', title: 't', createdAt: 1, updatedAt: 2, model: 'm', by: 'user', snippet: 'x' }], partial: false });
+  const settings = { promptSuggestions: false, limitResume: true, keepAwake: false };
+  assert.deepEqual(workspace.result('app/state', { version: 1, openProjects: [], settings }).settings, settings);
+});

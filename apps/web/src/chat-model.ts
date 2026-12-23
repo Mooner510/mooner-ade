@@ -34,6 +34,8 @@ export type ChatState = {
   handoff?: boolean; // a handoff_wait call waits for the user to run a server script (local server chat.js fold)
   cwd?: string; // the folder the CLI runs in (file paths under it are shown relative)
   limit?: ChatLimit | null; limitOptions?: { cost: boolean; windows: LimitWindow[] }; // what this chat can be limited by: cost where dollars are reported, plan windows on a plan login
+  suggestion?: string; // the next message the agent proposes, while the chat rests
+  limitWait?: LimitWait | null; // the last turn was cut off by the provider's plan limit (server chat-resume.js)
   idleCompact?: IdleCompactInfo; // Claude: whether ADE compacts this chat before its 1h prompt cache goes cold (chat: this chat's own choice, null = the setting's value)
   apiKey?: boolean; // the CLI runs on an API key, not its login: usage is billed to the API, so there is no plan share to show
   auth?: 'login' | 'key'; // the login this chat starts on: kept by /clear, switched from the usage button
@@ -855,12 +857,14 @@ export function duration(ms: number): string {
 export const briefDuration = (ms: number) => ms < 1000 ? `${Math.max(0, Math.round(ms))}ms` : duration(ms);
 // `seven_day_overage_included` is the CLI's own Fable window (its label table reads "Fable limit"), not the account's weekly one (`seven_day`).
 const limitNames: Record<string, string> = { five_hour: '5시간', seven_day: '주간', seven_day_opus: '주간 Opus', seven_day_sonnet: '주간 Sonnet', seven_day_overage_included: 'Fable', overage: '추가 사용량' };
-const dayClock = (at: Date) => `${at.toDateString() === new Date().toDateString() ? '' : `${at.getMonth() + 1}/${at.getDate()} `}${at.toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit', hour12: false })}`;
+export type LimitWait = { limit: string | null; resetsAt: number; on: boolean };
+export const limitName = (limit?: string | null) => `${limitNames[limit ?? ''] ?? '사용'} 한도`;
+export const dayClock = (at: Date) => `${at.toDateString() === new Date().toDateString() ? '' : `${at.getMonth() + 1}/${at.getDate()} `}${at.toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit', hour12: false })}`;
 // A plan limit the CLI warned about or hit: which one, how far, and when it starts over (a time of day, with the date when it is not today).
 // `utilization` is the CLI's own reading (a 0-1 fraction of the window, from the anthropic-ratelimit-unified-*-utilization header). `threshold` is only the warning line it
 // has passed (0.9, 0.75 ...), so without a reading the line says "at least that much" instead of passing the line off as the usage. `at` is when the CLI reported it.
 export function limitLine(event: { status?: string; limit?: string | null; utilization?: number | null; threshold?: number | null; resetsAt?: number | null; overage?: boolean; at?: number | null }): { text: string; tones: Tone[] } {
-  const name = `${limitNames[event.limit ?? ''] ?? '사용'} 한도`, hit = event.status === 'rejected';
+  const name = limitName(event.limit), hit = event.status === 'rejected';
   const reading = typeof event.utilization === 'number' && Number.isFinite(event.utilization) ? `${Math.round(event.utilization * 100)}%를 사용했습니다` : typeof event.threshold === 'number' && Number.isFinite(event.threshold) ? `${Math.round(event.threshold * 100)}% 이상 사용했습니다` : '대부분을 사용했습니다';
   const seen = !hit && typeof event.at === 'number' && event.at > 0 && typeof event.utilization === 'number' ? `, ${dayClock(new Date(event.at))} 기준` : '';
   const at = event.resetsAt ? new Date(event.resetsAt * 1000) : null, when = at ? `, ${dayClock(at)}에 초기화` : '';

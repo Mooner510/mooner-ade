@@ -57,6 +57,7 @@ export function buildClaudeArgs({
   resumeAt,
   fork,
   chrome,
+  suggestions,
 } = {}) {
   const args = [
     "-p",
@@ -93,6 +94,7 @@ export function buildClaudeArgs({
   if (promptFile) args.push("--append-system-prompt-file", promptFile);
   // Claude in Chrome (the browser extension's tools): `claude -p` leaves it off, so a chat that turned it on passes the flag at every (re)start.
   if (chrome === true) args.push("--chrome");
+  if (suggestions === true) args.push("--prompt-suggestions", "true"); // after each turn the CLI sends its guess at the next message (chat.js noteSuggestion)
   return args;
 }
 

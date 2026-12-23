@@ -1,0 +1,14 @@
+/* A turn the plan limit cut off (ChatLimitWait.tsx): one quiet line over the composer, like the notice of a retired provider. */
+.chat-limit-wait { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 9px 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--hover); color: var(--muted); font-size: 12.5px; line-height: 1.45; }
+.chat-limit-wait > span { min-width: 0; }
+.chat-limit-wait b { margin-right: 8px; color: var(--fg); font-weight: 600; }
+.chat-limit-wait label { display: inline-flex; flex: none; flex-direction: row; align-items: center; margin: 0; gap: 8px; color: var(--fg); font-size: 12px; cursor: pointer; }
+.chat-limit-wait input { appearance: none; position: relative; flex: none; width: 30px; height: 18px; margin: 0; padding: 0; border-radius: 9px; background: var(--border-strong); cursor: pointer; transition: background .15s; }
+.chat-limit-wait input::after { content: ''; position: absolute; top: 2px; left: 2px; width: 14px; height: 14px; border-radius: 50%; background: #fff; transition: transform .15s; }
+.chat-limit-wait input:checked { background: var(--accent); }
+.chat-limit-wait input:checked::after { transform: translateX(12px); }
+.chat-limit-wait input:focus-visible { outline: 1px solid var(--focus); outline-offset: 2px; }
+.chat-limit-wait button { flex: none; padding: 5px 11px; border: 1px solid var(--border-strong); border-radius: 7px; background: transparent; color: var(--fg); font-size: 12px; cursor: pointer; }
+.chat-limit-wait button:hover { background: var(--selected); }
+.chat-limit-wait button:disabled { opacity: .5; cursor: default; }
+@container (max-width: 520px) { .chat-limit-wait { flex-direction: column; align-items: stretch; gap: 8px; } .chat-limit-wait label { justify-content: space-between; min-height: 32px; } .chat-limit-wait button { min-height: 36px; } }

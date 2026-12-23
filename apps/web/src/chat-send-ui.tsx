@@ -12,7 +12,7 @@ const mac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator
 /** The raw-paste key as the composer shows it. */
 export const rawPasteKey = mac ? '⌘⇧V' : 'Ctrl+Shift+V';
 
-function focusEnd(box: RefObject<HTMLTextAreaElement | null>, tries = 20) {
+export function focusEnd(box: RefObject<HTMLTextAreaElement | null>, tries = 20) {
   // Two frames: a chat in another tab becomes visible only once the workspace has rendered the tab switch. A chat that was just opened
   // keeps its composer disabled until it is ready, so it is tried again for a couple of seconds.
   requestAnimationFrame(() => requestAnimationFrame(() => {

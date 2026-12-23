@@ -57,12 +57,12 @@ import { saveFollowQueue, takeFollowQueue } from './chat-follow-queue';
 import type { QuickItem } from './QuickInput';
 import { busAgentName, busPreview, noticeLabel, noticeLines, noticePreview, parseAdeNotice, parseBusMessages, type BusMessage, type NoticeTone } from './bus-message';
 import { filePaths } from './upload';
-import { useChatPasteFocus, useChatPasteRefs, useChatSendTarget } from './chat-send-ui';
-import { joinPath, mention as formatMention, pastedTextFile } from './chat-send';
+import { focusEnd, useChatPasteFocus, useChatPasteRefs, useChatSendTarget } from './chat-send-ui';
+import { joinDraft, joinPath, mention as formatMention, pastedTextFile } from './chat-send';
 import { isMobile, noKeyboard } from './mobile';
 import { PaneQuickBar } from './scheduler/QuickRun';
 import { FilePlanDialog, FileRewindRow, rewindChanges, TurnChangesCard, turnChangesIn, TurnFilesContext } from './TurnChanges';
-import { cached, cachedCall, can, dataSaver, isRemote, remoteClient, remoteReadClipboard, onRemoteImage } from './transport';
+import { cached, cachedCall, can, dataSaver, isRemote, readOnly, remoteClient, remoteReadClipboard, onRemoteImage } from './transport';
 import { chatImageFile, clipImageFromApp, clipImageFromBrowser } from './clipboard-image';
 import { LAZY_HEAD, LazyMore, useLazyOutput, type LazyFetch, type LazyOutput } from './lazy-output';
 import { setupActivity, useChatWorktree, WorktreeSetupCard, type SetupChoice, type StartWorktreeMerge, type WorktreeMergeRequest } from './ChatWorktree';
@@ -78,6 +78,8 @@ import { toast } from './toast';
 import type { MutableRefObject } from 'react';
 import type { ChatAgent } from './api';
 import './chat-retired.css';
+import { LimitWaitCard } from './ChatLimitWait';
+import { ChatQuote } from './ChatQuote';
 import { ArtifactLink, ExternalLink } from './ExternalLink';
 
 // What the workspace gives a chat pane. `subscribe` delivers this chat's websocket messages (`chat/event`, `chat/state`) and
@@ -162,12 +164,18 @@ function modelOptions(model: string | null, catalog = baseCatalog(), aliases: Re
 type SavedChat = { id: string; sessionId?: string; title: string; model: string | null; updatedAt: number; createdAt: number };
 type CliChat = { sessionId: string; title: string; updatedAt: number; createdAt?: number; size?: number; running: boolean; chatId: string | null };
 type ResumeChoice = { kind: 'chat'; id: string } | { kind: 'cli'; sessionId: string };
-type ResumeEntry = { key: string; title: string; createdAt: number; open: boolean; detail?: string; code: string; running?: boolean; choice: ResumeChoice };
+// One conversation whose words match (server chat-search.js): `id` for a chat ADE keeps, only `sessionId` for a CLI conversation.
+type FoundChat = { id?: string; sessionId: string; title: string; createdAt: number; updatedAt: number; model?: string | null; size?: number; by: 'user' | 'agent'; snippet: string };
+type ResumeEntry = { key: string; title: string; createdAt: number; open: boolean; snippet?: string; by?: 'user' | 'agent'; detail?: string; code: string; running?: boolean; choice: ResumeChoice };
 const when = (time: number) => new Date(time).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
 const sizeOf = (bytes: number) => bytes < 1024 * 1024 ? `${Math.max(1, Math.round(bytes / 1024))} KB` : `${(bytes / 1024 / 1024).toFixed(1)} MB`;
 // "이전 대화 불러오기": one list, newest created first. The order is fixed (opening or using a chat does not move it); a chat open in another tab is marked.
 // ADE's saved chats and Claude's plain CLI transcripts.
 // A CLI conversation that already became a chat is listed once. Codex history is usage-only and is not listed.
+const markWords = (text: string, needle: string) => {
+  const words = needle.normalize('NFC').replace(/\s+/g, ' '), at = text.toLowerCase().indexOf(words);
+  return at < 0 ? text : <>{text.slice(0, at)}<mark>{text.slice(at, at + words.length)}</mark>{text.slice(at + words.length)}</>;
+};
 function ResumeModal({ agent, exclude, call, isOpen, onPick, onClose }: { agent: ChatAgent; exclude: string; call: ChatCtx['call']; isOpen(id: string): boolean; onPick(choice: ResumeChoice): void; onClose(): void }) {
   const search = useRef<HTMLInputElement>(null), [query, setQuery] = useState('');
   const [saved, setSaved] = useState<SavedChat[] | null>(null), [cli, setCli] = useState<CliChat[] | null>(null), [failed, setFailed] = useState<string | null>(null);
@@ -187,21 +195,37 @@ function ResumeModal({ agent, exclude, call, isOpen, onPick, onClose }: { agent:
       .map(item => ({ key: `cli:${item.sessionId}`, title: item.title, createdAt: item.createdAt ?? item.updatedAt, open: !!item.chatId && isOpen(item.chatId), detail: item.size ? sizeOf(item.size) : undefined, code: item.sessionId.slice(0, 8), running: item.running,
         choice: (item.chatId ? { kind: 'chat', id: item.chatId } : { kind: 'cli', sessionId: item.sessionId }) as ResumeChoice }))
   ].sort((a, b) => b.createdAt - a.createdAt);
-  const needle = query.trim().toLowerCase(), rows = entries?.filter(item => !needle || item.title.toLowerCase().includes(needle));
+  const needle = query.trim().toLowerCase();
+  // Titles answer at once; the words of the conversations follow (the server reads the files), and a title already listed only gains its line.
+  const deep = needle.length >= 2 && can('chat/search'), [found, setFound] = useState<{ query: string; results: FoundChat[]; partial: boolean } | null>(null);
+  useEffect(() => {
+    if (!deep) { setFound(null); return; }
+    let live = true;
+    const timer = setTimeout(() => void call<{ results: FoundChat[]; partial: boolean }>('chat/search', { agent, query: needle, exclude }).then(value => { if (live) setFound({ query: needle, ...value }); }, () => { if (live) setFound({ query: needle, results: [], partial: true }); }), 300);
+    return () => { live = false; clearTimeout(timer); };
+  }, [call, agent, exclude, needle, deep]);
+  const searching = deep && found?.query !== needle, hits = new Map((deep && found?.query === needle ? found.results : []).map(item => [item.id ? `chat:${item.id}` : `cli:${item.sessionId}`, item]));
+  const rows = entries.filter(item => !needle || item.title.toLowerCase().includes(needle) || hits.has(item.key)).map(item => { const hit = hits.get(item.key); return hit ? { ...item, snippet: hit.snippet, by: hit.by } : item; });
+  // A CLI conversation older than the 50 the list holds is still found by its words.
+  const listed = new Set(entries.map(item => item.key));
+  for (const [key, item] of hits) if (!listed.has(key)) rows.push({ key, title: item.title, createdAt: item.createdAt, open: !!item.id && isOpen(item.id), detail: item.size ? sizeOf(item.size) : undefined, code: item.sessionId.slice(0, 8), snippet: item.snippet, by: item.by, choice: item.id ? { kind: 'chat', id: item.id } : { kind: 'cli', sessionId: item.sessionId } });
+  rows.sort((a, b) => b.createdAt - a.createdAt);
   return <Modal className="models-modal resume-modal" labelledBy="resume-title" onClose={onClose}>
     <header><h2 id="resume-title">이전 대화 불러오기</h2><button type="button" className="models-close" aria-label="닫기" onClick={onClose}><Icon name="x" size={16} /></button></header>
     <div className="models-controls">
-      <label className="models-search"><Icon name="search" size={15} /><input ref={search} type="search" value={query} onChange={event => setQuery(event.target.value)} placeholder="대화 제목 검색" aria-label="대화 제목 검색" /></label>
+      <label className="models-search"><Icon name="search" size={15} /><input ref={search} type="search" value={query} onChange={event => setQuery(event.target.value)} placeholder="제목과 대화 내용 검색" aria-label="제목과 대화 내용 검색" /></label>
     </div>
     <div className="models-list resume-list" role="listbox" aria-label="이전 대화">
-      {rows?.map(item => <button type="button" role="option" aria-selected={false} key={item.key} className="resume-row" aria-disabled={item.running || undefined} data-blocked={item.running || undefined} onClick={() => { if (!item.running) onPick(item.choice); }}>
+      {rows.map(item => <button type="button" role="option" aria-selected={false} key={item.key} className="resume-row" aria-disabled={item.running || undefined} data-blocked={item.running || undefined} onClick={() => { if (!item.running) onPick(item.choice); }}>
         <span className="resume-name" data-tip-overflow="">{item.title}</span>
+        {item.snippet && <span className="resume-snippet"><b>{item.by === 'user' ? '나' : '답변'}</b>{markWords(item.snippet, needle)}</span>}
         <span className="resume-info"><span>{when(item.createdAt)}</span>{item.detail && <span>{item.detail}</span>}{item.open && <span className="resume-badge" data-open="">열려 있음</span>}{item.running && <span className="resume-badge">터미널에서 실행 중</span>}<span className="resume-code">{item.code}</span></span>
       </button>)}
       {loading && <p className="models-empty" role="status">대화를 불러오는 중…</p>}
-      {!loading && !rows?.length && <p className="models-empty">{failed ? `목록을 불러오지 못했습니다: ${failed}` : query ? '검색 결과가 없습니다.' : '이 프로젝트에서 불러올 수 있는 이전 대화가 없습니다.'}</p>}
+      {!loading && searching && !rows.length && <p className="models-empty" role="status">대화 내용을 찾는 중…</p>}
+      {!loading && !searching && !rows.length && <p className="models-empty">{failed ? `목록을 불러오지 못했습니다: ${failed}` : query ? '검색 결과가 없습니다.' : '이 프로젝트에서 불러올 수 있는 이전 대화가 없습니다.'}</p>}
     </div>
-    <footer><span>{rows ? `${rows.length}개 대화` : ''}</span><span>선택하면 새 탭에서 이어집니다.</span></footer>
+    <footer><span>{rows.length}개 대화{searching ? ', 내용을 찾는 중…' : needle && found?.partial ? ', 오래된 대화는 다 찾지 못했습니다' : ''}</span><span>선택하면 새 탭에서 이어집니다.</span></footer>
   </Modal>;
 }
 
@@ -1725,9 +1749,12 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
       window.removeEventListener('focus', focus);
     };
   }, [visible, following, followBottom]);
+  // The agent's guess at the next message stands in the empty composer while the chat rests; Tab (or the button) takes it, typing puts it away.
+  const guess = ctx.settings.promptSuggestions !== false && !busy && !text && !images.length && !stash && !stashImages.length && !queue.length && !embed && !readOnly && view.items.length > 0 ? state.suggestion ?? '' : '';
+  const takeGuess = () => { setText(guess); focusEnd(box); };
   useEffect(() => {
     const el = box.current; if (!el) return;
-    if (!text.trim() && !stash) { el.style.height = ''; el.style.overflowY = ''; return; }
+    if (!text.trim() && !stash && !guess) { el.style.height = ''; el.style.overflowY = ''; return; }
     el.style.transition = 'none';
     // Measure without a scrollbar: with one (classic scrollbars take ~10px) the line is narrower, a long unbreakable run wraps to a line that is not there once the bar is gone, and the box grows an empty line. The bar comes back only when the box is capped.
     el.style.overflowY = 'hidden';
@@ -1736,7 +1763,7 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
     el.style.height = `${Math.min(max, need)}px`;
     el.style.overflowY = need > max ? '' : 'hidden';
     requestAnimationFrame(() => { el.style.transition = ''; });
-  }, [text, stash, ctx.settings.chatComposerMax]);
+  }, [text, stash, guess, ctx.settings.chatComposerMax]);
   const onScroll = () => {
     const element = scroller.current;
     if (!visible || !element?.clientHeight || !thread.current || windowBlurred.current) return;
@@ -2571,6 +2598,7 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
       onKeyDown={event => { if (['PageUp', 'PageDown', 'ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key)) { windowBlurred.current = false; readingTool.current = false; } if (['PageUp', 'ArrowUp', 'Home'].includes(event.key)) release(); }} onPointerDown={event => { if (event.pointerType === 'mouse' && event.target === event.currentTarget) { windowBlurred.current = false; readingTool.current = false; release(); } }}>
       {find > 0 && <div className="chat-find-wrap"><ChatFind thread={thread} scroller={scroller} version={`${view.items.length}:${view.items.at(-1)?.key}:${turnLimit}:${view.state.status}`} hidden={hiddenTurns} focusKey={find} onLoadAll={() => setTurnLimit(turns.length)} onReveal={release} onClose={() => { setFind(0); box.current?.focus({ preventScroll: true }); }} /></div>}
       {pin && <div className="chat-pin-wrap"><button type="button" className="chat-pin" aria-label="요청한 내용으로 이동" title={keyName('turnPrev') ? `요청한 내용으로 이동 (${keyName('turnPrev')})` : '요청한 내용으로 이동'} onClick={() => { jumpToUser(pin.key); setPicked('keyturn'); }}><Icon name="arrowUp" size={14} /><span>{pin.text}</span></button></div>}
+      <ChatQuote thread={thread} scroller={scroller} enabled={visible && !retired && !readOnly && embed !== 'reader'} insert={quote => { setText(draft => joinDraft(draft, quote)); focusEnd(box); }} />
       <div className="chat-thread" ref={thread}>
         {openError && <div className="chat-msg error" role="alert"><Icon name="alert" size={14} /><span>{openError}</span></div>}
         {hiddenTurns > 0 && <button type="button" className="chat-earlier" onClick={showEarlier}>이전 대화 {hiddenTurns}개 더 보기</button>}
@@ -2615,6 +2643,7 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
             <IconButton icon="x" label="메시지 취소" size={12} onClick={() => { setQueue(items => items.filter((_, i) => i !== index)); if (editingQueue?.item === item) setEditingQueue(null); }} /></li>)}</ol></div>}
       {/* On the start screen only the usage item stays (API Usage / Plan Usage), where the meter sits once the chat has turns. */}
       <div className="chat-status-slot"><div><ChatStatusLine settings={ctx.settings} context={{ state, share }} only={empty ? ['share'] : undefined} onSettings={() => ctx.onOpenSettings(agent)} onAccount={account => void setChat({ id, account }).catch(ctx.fail)} onLimit={limit => ctx.call('chat/limit', { id, limit })} orch={orchDock?.status} /></div></div>
+      {state.limitWait && !busy && !retired && can('chat/limit-resume') && <LimitWaitCard key={state.limitWait.resetsAt} wait={state.limitWait} onToggle={on => ctx.call('chat/limit-resume', { id, on }).catch(error => { ctx.fail(error); throw error; })} onResume={() => ctx.call('chat/limit-resume', { id, now: true }).catch(ctx.fail)} />}
       {/* While a card waits for an answer (plan, permission, question) the card is the input: the composer steps aside and comes back as it was. */}
       {retired && <div className="chat-retired" role="status"><span><b>Cursor는 지원이 끝났어요</b>이 대화는 기록만 볼 수 있어요. 이어서 하려면 Grok Build 등 다른 AI 에이전트로 새 채팅을 시작하세요.</span><button type="button" onClick={() => ctx.newChat(id, 'grok')}><Icon name="grok" size={14} />Grok Build로 새 채팅</button></div>}
       <div ref={composer} className={`chat-composer${hint === 'keystash' || hint === 'keyturn' ? ' hint-anchor' : ''}`} hidden={retired || view.approvals.length > 0} data-compact={oneLine || undefined} data-shell={isShellDraft(text) || undefined} data-feedback-region="채팅 입력창" onPointerDownCapture={() => ctx.keepChatAfterMerge?.(id)}>
@@ -2642,7 +2671,7 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
         <div className="chat-input-row">
         <div className={`chat-input-field${commandHead ? ' has-command' : ''}`}>
         {commandHead && <div className="chat-input-mirror" aria-hidden ref={inputMirror}><span className="chat-input-command">{commandHead}</span>{`${text.slice(commandHead.length)} `}</div>}
-        <textarea ref={box} rows={1} value={shownDraft(text)} onScroll={event => { if (inputMirror.current) inputMirror.current.scrollTop = event.currentTarget.scrollTop; }} placeholder={composerPlaceholder({ runnerName, oneLine, busy, stash: Boolean(stash || stashImages.length), foldIn, agent, modSend: ctx.settings.chatSendKey === 'mod-enter', tips: ctx.settings.tips && !isRemote && embed !== 'issue', turns: turns.length, noKeyboard: noKeyboard(), orchestrator: embed === 'orchestrator', topic: orchDock?.topic }, keyName)} aria-label="메시지 입력" disabled={!view.ready && !openError}
+        <textarea ref={box} rows={1} value={shownDraft(text)} onScroll={event => { if (inputMirror.current) inputMirror.current.scrollTop = event.currentTarget.scrollTop; }} placeholder={guess || composerPlaceholder({ runnerName, oneLine, busy, stash: Boolean(stash || stashImages.length), foldIn, agent, modSend: ctx.settings.chatSendKey === 'mod-enter', tips: ctx.settings.tips && !isRemote && embed !== 'issue', turns: turns.length, noKeyboard: noKeyboard(), orchestrator: embed === 'orchestrator', topic: orchDock?.topic }, keyName)} aria-label="메시지 입력" disabled={!view.ready && !openError}
           onFocus={() => { if (!autoFocus.current) setCompact(false); }} onBlur={compactLater} onPointerDown={() => setCompact(false)}
           onChange={event => { ctx.keepChatAfterMerge?.(id); const next = shellBang(text) + event.target.value; if (!stash && text.trim().length >= 20 && !event.target.value.trim()) setPicked('keystash'); setText(next); setCaret(event.target.selectionStart + shellBang(next).length); }} onSelect={event => setCaret(event.currentTarget.selectionStart + shellBang(text).length)}
           onPaste={event => { const files = clipboardFiles(event.clipboardData); if (files.some(file => file.type.startsWith('image/'))) { event.preventDefault(); void attach(files); } pasteRefs.onPaste(event); }}
@@ -2694,6 +2723,7 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
               }
             }
             // A line led by a command this chat knows (`commandHead`; `/file/name` is a path, not a command) is one line: typed line breaks and Tab's focus move are blocked (pasted newlines still go in).
+            if (event.key === 'Tab' && plain && guess) { event.preventDefault(); takeGuess(); return; }
             if (event.key === 'Tab' && plain && commandHead) { event.preventDefault(); return; }
             // On a phone Enter is a line break; only the send button sends.
             if (event.key === 'Enter' && !isMobile() && !event.shiftKey && !event.altKey && (!modSend || event.metaKey || event.ctrlKey)) { event.preventDefault(); void submit(); }
@@ -2717,6 +2747,7 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
             }
           }} />
         </div>
+        {guess && <button type="button" className="chat-suggest-take" title="제안 채우기" aria-label={`제안 채우기: ${guess}`} onMouseDown={event => event.preventDefault()} onClick={takeGuess}>{noKeyboard() ? '채우기' : 'Tab'}</button>}
         </div>
       <div className="chat-foot" ref={setFoot} data-fit="0">
         <button type="button" className="chat-attach" title="이미지/파일 첨부" aria-label="첨부" onClick={() => void ctx.pick('무엇을 첨부할까요?', ([{ id: 'image', label: '이미지', icon: 'image', detail: 'PNG, JPEG, GIF, WebP. 5MB를 넘으면 조금 줄여 보냅니다' }, ...(isRemote || typeof navigator.clipboard?.read === 'function' ? [{ id: 'clipboard', label: '클립보드 이미지', icon: 'paste', detail: '복사해 둔 이미지를 바로 붙입니다' }] : []), { id: 'file', label: '파일', icon: 'file', detail: '경로(@)를 넣어 에이전트가 직접 읽게 합니다' }] as QuickItem[])).then(choice => { if (choice === 'image') imageInput.current?.click(); else if (choice === 'file') fileInput.current?.click(); else if (choice === 'clipboard') void attachClipboardImage(); })}><Icon name="plus" size={16} /></button>

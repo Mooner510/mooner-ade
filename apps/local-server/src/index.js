@@ -39,6 +39,7 @@ import { createTerminalBuffer } from './terminal-buffer.js';
 import { createTerminalSize, typedInput, validSize } from './terminal-size.js';
 import { watchProjectFiles } from './project-watch.js';
 import { chatMcpServers, mcpHttpHeaders, mcpHttpServer, mcpServers as agentMcpServerList, readLiveClaudeSession, readTerminalSession, seedTerminalSession, setAgentMcpServers, setChatKey, setMcpGateway, syncClaudeSession, terminalAgentCommand, terminalSessionShell } from './terminal-sessions.js';
+import { searchChats } from './chat-search.js';
 import { listCliSessions, importCliSession, defaultClaudeDir } from './cli-sessions.js';
 import { readCodexConversation } from './cli-conversations.js';
 import { createAcpModelCache } from './acp-model-cache.js';
@@ -405,6 +406,8 @@ const ledger = createUsageLedger({ root: path.join(dataRoot, 'usage-ledger'), de
 let chatConcurrency = taskCap(undefined), taskQueue = null;
 let defaultChatBypass = false;
 let activeProjectId = '', terminalShell = '', feedbackAgentTool = true, claudeSyncedPlugins = true, mcpTrust = {};
+// 채팅 › 입력 › 다음 메시지 제안, 채팅 › 오래 걸리는 작업 › 한도 초기화 뒤 이어서 하기, 일하는 동안 잠자기 방지.
+let promptSuggestions = true, limitResume = false, keepAwake = true;
 // The orchestration mode's app-wide defaults (docs/ORCHESTRATOR.md), as saved in the app settings.
 let orchSettings = orchestrationSettings();
 // How much run history the scheduler keeps (docs/SCHEDULER.md "보관"): the store reads this object on each write, so a change applies at once.
@@ -414,6 +417,9 @@ function applyAppState(state) {
   activeProjectId = typeof state?.activeProjectId === 'string' ? state.activeProjectId : '';
   if (feedbackAgentTool !== (state?.settings?.feedbackAgentTool !== false)) { feedbackAgentTool = !feedbackAgentTool; applyMcpServers(); }
   claudeSyncedPlugins = state?.settings?.claudeSyncedPlugins !== false; // read at every start of a Claude child (chatLaunchFiles `syncedOff`)
+  promptSuggestions = state?.settings?.promptSuggestions !== false;
+  limitResume = state?.settings?.limitResume === true;
+  keepAwake = state?.settings?.keepAwake !== false; tellAwake();
   terminalShell = typeof state?.settings?.terminalShell === 'string' ? state.settings.terminalShell : '';
   mcpTrust = state?.settings?.mcpTrust ?? {};
   const keptDays = orchSettings.tasks.keepDays;
@@ -682,7 +688,7 @@ async function shareModelPick(chat, { model, effort }) {
 }
 async function openChat(project, id, { cwd, agent, defaults }) {
   const chat = await openChatSession({ directory: project.directory, id, projectId: project.id, cwd, agent, env: chatEnv(agent), executableArgs: chatArgs(agent), procHost: chatProcHost,
-    accounts: chatAccounts(agent), trusted: () => [...(mcpTrust[agent] ?? []), ...(agent === 'claude' ? agentSettings.values('claude').trusted : [])], idleCompact: idleCompactSetting, cliValues: agent === 'codex' ? () => agentSettings.values('codex') : null, startMode: () => agentSettings.startMode(), spend: apiSpend,
+    accounts: chatAccounts(agent), trusted: () => [...(mcpTrust[agent] ?? []), ...(agent === 'claude' ? agentSettings.values('claude').trusted : [])], idleCompact: idleCompactSetting, suggestions: () => promptSuggestions, limitResume: () => limitResume, cliValues: agent === 'codex' ? () => agentSettings.values('codex') : null, startMode: () => agentSettings.startMode(), spend: apiSpend,
     // A runner's tag goes into its messages, not its instructions, unless the context rules are off (orchestration/settings.js contextMode, chat-prompt.js busPrompt).
     tagInMessage: () => orchSettings.contextMode !== 'off',
     // What else a running agent keeps from its start (chat.js launchKey): the app it was started by (the built-in plugins' tools come with it) and the
@@ -770,6 +776,17 @@ async function workingChats() {
 taskQueue = createTaskQueue({ file: path.join(dataRoot, 'task-queue.json'), onChange: (tasks, news) => tellTasks({ tasks, ...news }),
   host: { cap: () => chatConcurrency, working: workingChats, exists: root => fs.stat(root).then(info => info.isDirectory(), () => false), start: startTask } });
 const taskTimer = setInterval(() => taskQueue.poke(), 15_000); taskTimer.unref();
+// 일하는 동안 잠자기 방지: the app holds the PC awake while an agent works in a chat or a terminal or a workflow runs (desktop/src/keep-awake.js).
+// Waiting for the user's answer is not work. A look every 10 s is enough: sleep comes after minutes of nobody at the PC.
+let awakeTold = false;
+function tellAwake() {
+  if (!process.send) return;
+  const on = keepAwake && (schedExecutor.working() || [...projects.values()].some(project => [...project.chats.values()].some(chat => chat.atWork())
+    || [...project.terminals.values()].some(terminal => !terminal.exited && terminal.status.status?.state === 'working')));
+  if (on === awakeTold) return;
+  awakeTold = on; process.send({ type: 'keep-awake', on });
+}
+const awakeTimer = setInterval(tellAwake, 10_000); awakeTimer.unref();
 // Chats whose agent a previous server left running in the pty-host are opened right away (not when a screen shows them), so their
 // output goes on being handled and stored.
 async function adoptChats(project) {
@@ -1983,7 +2000,7 @@ async function feedbackRoute(action, input) {
 }
 // What the internal project (the orchestrators' home) answers: its chats' conversation, and nothing that touches a folder or a shell.
 const INTERNAL_ACTIONS = new Set(['snapshot', 'chat/open', 'chat/history', 'chat/blocks', 'chat/media', 'chat/tool-output', 'chat/spend', 'chat/retry', 'chat/send', 'chat/btw', 'chat/btw-cancel',
-  'chat/cancel-steer', 'chat/interrupt', 'chat/stop-task', 'chat/approve', 'chat/allow-blocked', 'chat/set', 'chat/rename', 'chat/reset', 'chat/autocompact', 'chat/idlecompact', 'chat/limit', 'chat/mcp', 'chat/warm', 'chat/models', 'chat/model-catalog', 'chat/commands',
+  'chat/cancel-steer', 'chat/interrupt', 'chat/stop-task', 'chat/approve', 'chat/allow-blocked', 'chat/set', 'chat/rename', 'chat/reset', 'chat/autocompact', 'chat/idlecompact', 'chat/limit', 'chat/limit-resume', 'chat/mcp', 'chat/warm', 'chat/models', 'chat/model-catalog', 'chat/commands',
   'chat/watch', 'chat/unwatch']);
 // The editor's file: a project-relative path, or (the window only) the absolute path of a file outside the project that "ADE에서 열기" put in a tab of this project.
 // The outside file is read and saved through a workspace of its own folder, so the project's rules (no .git, no links out of the folder) still hold for it.
@@ -2573,6 +2590,8 @@ async function route(action, input, project, plugin = null) {
       return all;
     }
     case 'chat/cli-sessions': return listCliSessions({ directory: project.directory, cwd: workspace.root, configDirs: await cliConfigDirs(project) });
+    // The words of the conversations themselves (chat-search.js); the window's title filter needs no call.
+    case 'chat/search': return searchChats({ directory: project.directory, agent: input.agent ?? 'claude', query: input.query, exclude: input.exclude, cwd: workspace.root, configDirs: (input.agent ?? 'claude') === 'claude' ? await cliConfigDirs(project) : [] });
     case 'chat/import-cli': return importCliSession({ directory: project.directory, id: text(input.newId, '채팅 ID', 128), sessionId: input.sessionId, cwd: workspace.root, configDirs: await cliConfigDirs(project) });
     case 'chat/retry': {
       const chat = project.chats.get(input.id);
@@ -2716,6 +2735,12 @@ async function route(action, input, project, plugin = null) {
       const chat = project.chats.get(input.id);
       if (!chat) throw fault('NOT_FOUND', '채팅을 찾을 수 없습니다.', 404);
       return 'limit' in input ? chat.setLimit(input.limit) : chat.setLimit();
+    }
+    // The card over the composer after a plan limit (chat-resume.js): go on by itself at the reset (`on`), or at once (`now`).
+    case 'chat/limit-resume': {
+      const chat = project.chats.get(input.id);
+      if (!chat) throw fault('NOT_FOUND', '채팅을 찾을 수 없습니다.', 404);
+      await chat.limitResume({ on: input.on, now: input.now === true }); return { ok: true };
     }
     case 'chat/mcp': {
       const chat = project.chats.get(input.id);
@@ -3585,7 +3610,7 @@ async function syncSessionsBeforeExit() {
 // `keep: false` (the user quit the app): chats end instead of being left to the next server. Anything else (update, dev reload, background) keeps them.
 // `quit`: the app itself quits (not a dev reload or an update that replaces only this server): processes the scheduler left running end with it.
 async function shutdown({ keep = true, clearChatText = !keep, quit = true } = {}) {
-  if (closing) return; closing = true; taskQueue.stop(); clearInterval(taskTimer); clearInterval(sshTimer); clearInterval(remoteTimer); clearInterval(wakatimeTimer); clearInterval(lockTimer); clearInterval(pasteTimer); clearInterval(pluginBufferTimer); feedbackQueue.stop(); feedbackProgress?.stop();
+  if (closing) return; closing = true; taskQueue.stop(); clearInterval(taskTimer); clearInterval(awakeTimer); clearInterval(sshTimer); clearInterval(remoteTimer); clearInterval(wakatimeTimer); clearInterval(lockTimer); clearInterval(pasteTimer); clearInterval(pluginBufferTimer); feedbackQueue.stop(); feedbackProgress?.stop();
   clearInterval(chatTextTimer);
   await chatText.stop(clearChatText).catch(error => console.warn(`채팅 임시 파일 정리 실패: ${error.message}`));
   void schedEngine.stop(); // no new runs; what runs now is ended just below

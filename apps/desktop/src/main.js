@@ -1,4 +1,4 @@
-import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, Notification, powerMonitor, safeStorage, screen, shell } from 'electron';
+import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, Notification, powerMonitor, powerSaveBlocker, safeStorage, screen, shell } from 'electron';
 import { createActivity } from './activity.js';
 import { setupAttention } from './attention.js';
 import { spawn } from 'node:child_process';
@@ -17,6 +17,7 @@ import { setupPlugins } from './plugins.js';
 import { registerRemoteScheme, setupRemote } from './remote.js';
 import { localServerEnv } from './server-env.js';
 import { setupLoginStart } from './login-start.js';
+import { createKeepAwake } from './keep-awake.js';
 import { setupSystemCa } from './system-ca.js';
 import { CHECK_PLUGIN_STORAGE, initializeSecureStorage, REPAIR_KEYCHAIN } from './secure-storage.js';
 import { createKeychainApproval } from './keychain-approval.js';
@@ -202,6 +203,7 @@ async function releasePtyHost() {
   if (!keepTerminalsOnQuit) clearRendezvous(ptyRoot, info.pid);
 }
 
+let keepAwake = null; // made at the first word from the server: powerMonitor needs the app to be ready
 function startServer() {
   return new Promise((resolve, reject) => {
     // Anonymous feedback to the Hub leaves from here, so this child gets the OS-certificate switch. Plugin children and this process do too.
@@ -222,6 +224,7 @@ function startServer() {
       if (message?.type === 'plugin/workspace' || message?.type === 'plugin/page') plugins?.fromServer(message);
       // A scheduler run that ended or waits for the person (docs/SCHEDULER.md): an OS notification; a click brings the window forward.
       else if (message?.type === 'notify' && typeof message.title === 'string') notifyFromServer(message);
+      else if (message?.type === 'keep-awake') (keepAwake ??= createKeepAwake({ powerSaveBlocker, powerMonitor })).set(message.on);
       // Feedback submissions go out through the plugin that declared `feedback` (docs/PLUGINS.md); the answer goes back by id.
       // Where the feedback sent through the account has got to: the same way round (a plugin that can answer, else "unsupported").
       else if (message?.type === 'feedback/status-query' && Number.isSafeInteger(message.id) && Array.isArray(message.keys)) {
@@ -256,7 +259,7 @@ function startServer() {
     child.once('exit', code => {
       // A replaced server exiting late must not be mistaken for the current one dying.
       if (server !== child) return;
-      server = null;
+      server = null; keepAwake?.set(false);
       if (!origin) reject(new Error(`로컬 서버가 시작되지 않았습니다 (exit ${code}).\n${output}`));
       else if (!quitting && !restarting) recoverServer(code);
     });

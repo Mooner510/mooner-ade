@@ -135,6 +135,40 @@ test('chat/send passes a large pasted log to the CLI by temporary file, then del
   await assert.rejects(stat(file), { code: 'ENOENT' });
 });
 
+test('the app is told to keep the PC awake only while an agent works; a chat the plan limit stopped is resumed and found by its words', { skip: process.platform === 'win32' }, async t => {
+  const tmp = await mkdtemp(join(tmpdir(), 'ade-keep-awake-'));
+  t.after(() => rm(tmp, { recursive: true, force: true }));
+  const bin = join(tmp, 'bin'), fake = fileURLToPath(new URL('./fixtures/fake-claude-plan-limit.mjs', import.meta.url));
+  const quote = value => `'${value.replaceAll("'", "'\"'\"'")}'`;
+  await mkdir(bin);
+  await writeFile(join(bin, 'claude'), `#!/bin/sh\nexec ${quote(process.execPath)} ${quote(fake)} "$@"\n`, { mode: 0o700 });
+  const { api, call, child, repo, projectId } = await boot(t, { PATH: `${bin}${delimiter}${process.env.PATH}` }, { ipc: true });
+  const told = []; child.on('message', message => { if (message?.type === 'keep-awake') told.push(message.on); });
+  // Saving the settings makes the server look at once, instead of at its next 10 s tick.
+  const look = settings => api('app/state', { state: { version: 1, openProjects: [{ id: projectId, root: repo }], activeProjectId: projectId, settings } });
+  const until = async (check, what) => { for (let i = 0; i < 300; i++) { if (await check()) return; await new Promise(resolve => setTimeout(resolve, 20)); } assert.fail(what); };
+  const status = async () => (await call('chat/open', { id: 'awake', agent: 'claude' })).state;
+  await call('chat/open', { id: 'awake', agent: 'claude' });
+  await look({}); assert.deepEqual(told, []);
+  await call('chat/send', { id: 'awake', text: 'hang 잠자기 이야기' });
+  await look({}); await until(() => told.length === 1, 'not told'); assert.deepEqual(told, [true]);
+  await look({ keepAwake: false }); await until(() => told.length === 2, 'the setting did not let go'); assert.equal(told[1], false);
+  await look({}); await until(() => told.length === 3, 'not told again');
+  await until(async () => (await status()).status === 'idle', 'the turn did not end');
+  await look({}); await until(() => told.length === 4, 'still awake after the turn'); assert.equal(told[3], false);
+
+  await call('chat/send', { id: 'awake', text: 'limit now' });
+  await until(async () => (await status()).limitWait, 'no wait');
+  assert.deepEqual(await call('chat/limit-resume', { id: 'awake', on: true }), { ok: true });
+  assert.equal((await status()).limitWait.on, true);
+  await call('chat/limit-resume', { id: 'awake' }, 400); await call('chat/limit-resume', { id: 'none', on: true }, 404);
+  await call('chat/limit-resume', { id: 'awake', now: true });
+  await until(async () => (await status()).status === 'idle', 'not resumed'); assert.equal((await status()).limitWait, null);
+  const { results, partial } = await call('chat/search', { agent: 'claude', query: '잠자기 이야기' });
+  assert.equal(partial, false); assert.deepEqual(results.map(item => [item.id, item.by, item.snippet]), [['awake', 'user', 'hang 잠자기 이야기']]);
+  assert.deepEqual((await call('chat/search', { agent: 'claude', query: '잠자기 이야기', exclude: 'awake' })).results, []);
+});
+
 test('chat API preserves agent identity and rejects unsupported Grok Build settings and a new Cursor chat', async t => {
   const { call } = await boot(t);
   await call('chat/sessions', { agent: 'invalid' }, 400);
