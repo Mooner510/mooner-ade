@@ -1,0 +1,42 @@
+/* What the chat is doing now (ChatWork.tsx): the steps, the subagents and the background jobs in one line that opens. The rows of the subagents are .chat-agents' (style.css). */
+.chat-work-mark { display: inline-flex; flex: none; color: var(--muted); }
+[data-tone="done"] .chat-work-mark { color: var(--add); }
+[data-tone="error"] .chat-work-mark { color: var(--error); }
+[data-tone="approval"] .chat-work-mark { color: var(--warn); }
+.chat-work .chat-agents-toggle > strong { font-variant-numeric: tabular-nums; }
+.chat-work-text { flex: 1; min-width: 0; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chat-work-count { display: inline-flex; align-items: center; flex: none; gap: 4px; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+.chat-work-count em { font-style: normal; }
+@container (max-width: 520px) { .chat-work-count em { display: none; } }
+.chat-work-body { position: relative; max-height: min(280px, 45cqh); overflow-y: auto; overscroll-behavior: contain; border-top: 1px solid var(--border); }
+.chat-work-steps { margin: 0; padding: 5px 12px 7px; list-style: none; font-size: 12.5px; line-height: 1.45; }
+.chat-work-steps li { display: grid; grid-template-columns: 14px minmax(0, 1fr); align-items: start; gap: 9px; padding: 3px 0; color: var(--fg); overflow-wrap: anywhere; }
+.chat-work-steps li[data-state="done"] { color: var(--faint); }
+.chat-work-steps li[data-state="doing"] { font-weight: 600; }
+.chat-work-dot { display: grid; place-items: center; width: 14px; height: 14px; margin-top: 2px; border: 1.5px solid var(--border-strong); border-radius: 50%; box-sizing: border-box; }
+.chat-work-steps li[data-state="done"] .chat-work-dot { border-color: transparent; color: var(--add); }
+.chat-work-steps li[data-state="doing"] .chat-work-dot { border-color: var(--agent); background: radial-gradient(circle, var(--agent) 0 3px, transparent 3.5px); }
+/* The body scrolls as one; a rule parts the steps from what runs beside them. */
+.chat-work-body > ul { max-height: none; overflow: visible; border-top: 0; }
+.chat-work-steps + ul { border-top: 1px solid var(--border); }
+
+/* Phone: one 24px line under the pane's header, its lower edge the progress of the steps. */
+.m-work { position: relative; z-index: 6; flex: none; background: var(--surface); }
+.m-work > button { position: relative; display: flex; align-items: center; gap: 7px; width: 100%; height: 24px; padding: 0 12px; border: 0; border-radius: 0; background: transparent; color: var(--muted); font-size: 12px; line-height: 1.4; text-align: left; touch-action: manipulation; }
+/* The line is thin for the eye and tall enough for a finger. */
+.m-work > button::after { content: ''; position: absolute; inset: -4px 0 -12px; }
+.m-work > button strong { flex: none; color: var(--fg); font-weight: 600; font-variant-numeric: tabular-nums; }
+.m-work .chat-work-count { gap: 3px; }
+.m-work > button .chat-spin { width: 10px; height: 10px; }
+.m-work-bar { display: block; height: 2px; background: var(--border); }
+.m-work-bar > i { display: block; height: 100%; background: var(--agent); transition: width .3s ease; }
+.m-work[data-tone="paused"] .m-work-bar > i { background: var(--faint); }
+.m-work[data-fading] { animation: chat-agent-fade-box .5s ease forwards; }
+.m-work > .m-work-panel { position: absolute; top: 100%; left: 0; right: 0; border-width: 0 0 1px; border-radius: 0 0 12px 12px; box-shadow: var(--shadow); }
+.m-work-panel .chat-work-body { max-height: min(46cqh, 340px); border-top: 0; }
+.m-work-panel .chat-work-steps { padding-block: 8px 10px; font-size: 13px; }
+/* A narrow row gives its width to the name; what is left goes to the figures. */
+.m-work-panel li button { grid-template-columns: auto auto minmax(0, max-content) minmax(0, 1fr) auto; min-height: 34px; }
+.m-work-panel .chat-agent-now { display: none; }
+.m-work-panel li small { overflow: hidden; text-overflow: ellipsis; text-align: right; }
+@media (prefers-reduced-motion: reduce) { .m-work-bar > i { transition: none; } .m-work[data-fading] { animation: none; opacity: 0; } }

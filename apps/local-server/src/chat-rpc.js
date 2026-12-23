@@ -141,7 +141,7 @@ export function createChatProtocol(agent, { write, emit, fail, trusted = () => [
   // Grok Build answers session/load by replaying the whole conversation as session/update notifications (that is how history is read, cli-conversations.js).
   // The chat already holds that history, so while the load is pending those updates are dropped: taken as live output they would stream the old text onto the last reply again.
   let loadingSession = false;
-  const REPLAYED_UPDATES = new Set(['user_message_chunk', 'agent_message_chunk', 'agent_thought_chunk', 'tool_call', 'tool_call_update', 'subagent_spawned', 'subagent_state_update']);
+  const REPLAYED_UPDATES = new Set(['user_message_chunk', 'agent_message_chunk', 'agent_thought_chunk', 'tool_call', 'tool_call_update', 'plan', 'subagent_spawned', 'subagent_state_update']);
   let acpPlan = null;
   const pending = new Map(), approvals = new Map(), chunks = new Map(), skills = new Map();
   const send = value => write(JSON.stringify({ jsonrpc: '2.0', ...value }) + '\n');
@@ -276,6 +276,7 @@ export function createChatProtocol(agent, { write, emit, fail, trusted = () => [
         emit({ kind: 'windows', rateLimits: params.rateLimits });
       }
       else if (method === 'thread/prediction/updated') { if (params.result?.type === 'completed' && typeof params.result.text === 'string') emit({ kind: 'suggestion', text: params.result.text }); }
+      else if (method === 'turn/plan/updated') emit({ kind: 'todos', list: params.plan });
       else if (method === 'turn/started') { turnId = params.turn.id; startedAt = Date.now(); }
       else if (method === 'model/rerouted') emit({ kind: 'settings', model: params.toModel, from: params.fromModel, reason: params.reason, by: 'agent' });
       else if (method === 'item/started' || method === 'item/completed') codexItem(params.item, method === 'item/completed', params.turnId);
@@ -350,7 +351,8 @@ export function createChatProtocol(agent, { write, emit, fail, trusted = () => [
           content: typeof item.content === 'string' ? item.content : parts.map(part => part.type === 'content' ? (part.content?.type === 'image' && typeof part.content.data === 'string' ? `data:${part.content.mimeType || 'image/png'};base64,${part.content.data}` : part.content?.text ?? `[${part.content?.type}]`) : part.type === 'diff' ? `${part.path}\n${part.newText}` : JSON.stringify(part)).join('\n') });
       }
       chunks.set(update.toolCallId, { ...item, shown, finished: finished || old.finished });
-    } else if (type === 'available_commands_update') {
+    } else if (type === 'plan') { if (!child) emit({ kind: 'todos', list: update.entries }); }
+    else if (type === 'available_commands_update') {
       const commands = mergeAcpCommands((update.availableCommands ?? []).flatMap(item => {
         if (!item || typeof item.name !== 'string') return [];
         const hint = typeof item.input?.hint === 'string' ? item.input.hint : '';

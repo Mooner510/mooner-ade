@@ -17,6 +17,38 @@ export type ChatSegmentTitles = { custom?: string; ai?: string; agent?: string }
 export type LimitWindow = 'session' | 'weekly';
 export type ChatLimit = { cost?: number; share?: { window: LimitWindow; percent: number }; usage?: { window: LimitWindow; percent: number }; compact: boolean; stop: string | null; now: { cost?: number; share?: number; usage?: number } };
 /** The model that builds an approved plan, in a new chat (server chat-plan.js): a Provider and a model of it. */
+export type ChatTodo = { text: string; state: 'todo' | 'doing' | 'done' };
+/** The call that sets the steps (server chat-todos.js isTodoTool): the strip shows them, so the thread does not repeat each update as a card. */
+export const isTodoTool = (name: string) => /(?:^|[^A-Za-z])todo_?write$/i.test(name.trim());
+/** What the one line says. `paused`: the turn is over with steps left, and nothing runs in the background that would go on with them. */
+export function todoLine(todos: ChatTodo[] | null | undefined, status: ChatState['status'], background = 0) {
+  if (!todos?.length) return null;
+  const total = todos.length, done = todos.filter(item => item.state === 'done').length, left = total - done;
+  const running = status === 'working' || status === 'attention';
+  if (!left) return running ? { phase: 'done' as const, done, total, at: -1, count: `${total}/${total}`, text: '모두 마쳤어요' } : null;
+  const doing = todos.findIndex(item => item.state === 'doing'), at = doing >= 0 ? doing : todos.findIndex(item => item.state !== 'done');
+  if (!running && !background) return { phase: 'paused' as const, done, total, at, count: '멈춤', text: `${left}개 남음` };
+  return { phase: status === 'working' ? 'running' as const : 'waiting' as const, done, total, at, count: `${Math.min(done + 1, total)}/${total}`, text: todos[at].text };
+}
+export type WorkLine = { tone: 'running' | 'waiting' | 'paused' | 'done' | 'stopped' | 'approval' | 'error'; head: string; text: string;
+  agents: number; jobs: number; // running beside what the line names, as small counts at its end
+  steps: ReturnType<typeof todoLine> };
+/** The one line over the composer (ChatWork.tsx). What needs a look comes first: a subagent waiting for an approval, then one that failed and was not looked at yet
+ * (`seen`); otherwise the step in hand; with no steps, the subagents and jobs themselves. Null: nothing to say. */
+export function workLine(steps: ReturnType<typeof todoLine>, agents: { id: string; status: string; description: string; job?: true }[], waiting: ReadonlySet<string>, seen: ReadonlySet<string>): WorkLine | null {
+  const live = agents.filter(item => item.status === 'running'), jobs = live.filter(item => item.job).length, counts = { agents: live.length - jobs, jobs, steps };
+  const named = (list: typeof agents) => `${list[0].description || '서브에이전트'}${list.length > 1 ? ` 외 ${list.length - 1}개` : ''}`;
+  const asking = live.filter(item => waiting.has(item.id)), failed = agents.filter(item => item.status === 'error' && !seen.has(item.id));
+  if (asking.length) return { tone: 'approval', head: '승인 대기', text: named(asking), ...counts };
+  if (failed.length) return { tone: 'error', head: '오류', text: named(failed), ...counts };
+  if (steps) return { tone: steps.phase, head: steps.count, text: steps.text, ...counts };
+  if (!agents.length) return null;
+  const list = live.length ? live : agents, bots = list.filter(item => !item.job).length, head = [bots && `에이전트 ${bots}개`, list.length - bots && `터미널 ${list.length - bots}개`].filter(Boolean).join(', ');
+  if (live.length) return { tone: 'running', head, text: live.length === 1 ? named(live) : '실행 중', agents: 0, jobs: 0, steps };
+  const count = (status: string) => agents.filter(item => item.status === status).length, done = count('done');
+  if (done === agents.length) return { tone: 'done', head, text: '모두 완료', agents: 0, jobs: 0, steps };
+  return { tone: count('error') ? 'error' : 'stopped', head, text: [done && `완료 ${done}`, count('error') && `오류 ${count('error')}`, count('stopped') && `중단 ${count('stopped')}`].filter(Boolean).join(', '), agents: 0, jobs: 0, steps };
+}
 // Grok Build is driven over ACP: its model picker, permission modes and the way a message is sent while a reply runs.
 export const isAcpAgent = (agent?: string) => agent === 'grok';
 export type PlanHandoff = { agent: ChatAgent; model: string; effort?: string };
@@ -35,6 +67,7 @@ export type ChatState = {
   cwd?: string; // the folder the CLI runs in (file paths under it are shown relative)
   limit?: ChatLimit | null; limitOptions?: { cost: boolean; windows: LimitWindow[] }; // what this chat can be limited by: cost where dollars are reported, plan windows on a plan login
   suggestion?: string; // the next message the agent proposes, while the chat rests
+  todos?: ChatTodo[] | null; // the steps of the work in hand, as the agent last gave them (server chat-todos.js)
   limitWait?: LimitWait | null; // the last turn was cut off by the provider's plan limit (server chat-resume.js)
   idleCompact?: IdleCompactInfo; // Claude: whether ADE compacts this chat before its 1h prompt cache goes cold (chat: this chat's own choice, null = the setting's value)
   apiKey?: boolean; // the CLI runs on an API key, not its login: usage is billed to the API, so there is no plan share to show

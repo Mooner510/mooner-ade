@@ -2,6 +2,7 @@ import { pluginApi as pluginRegistry } from '../../plugin-api/active.js';
 import { listenMcpHttp } from '../../desktop/builtin-plugins/mcp-shared.mjs';
 import { feedbackMcpDefinition } from './feedback-mcp.js';
 import { createMcpGateway } from './mcp-gateway.js';
+import { TODO_SERVER, todoMcpDefinition } from './chat-todos.js';
 import { installedVersion, restartVersion } from './app-version.js';
 import { createSystemInfo } from './system-info.js';
 import http from 'node:http';
@@ -1412,20 +1413,23 @@ function snapshot(project) {
 // What approved plugins add to terminals opened from now on (docs/PLUGINS.md). It comes only from the main process over IPC,
 // which has already limited each plugin to its declared env prefix, bin folder and MCP script.
 let pluginTerminal = { node: null, plugins: [] };
+// One of this process's own MCP servers over HTTP on this PC. Port and token are kept in a file, so a chat whose agent outlived the last server (it is taken
+// over, not restarted) still reaches the tool. Null when it could not listen: the chats then start the stdio copy.
+async function ownMcpHttp(file, definition) {
+  try {
+    const linkFile = path.join(dataRoot, file);
+    let saved = null;
+    try { saved = JSON.parse(await fs.readFile(linkFile, 'utf8')); } catch { /* the first start */ }
+    const token = /^[0-9a-f]{48}$/.test(saved?.token ?? '') ? saved.token : randomBytes(24).toString('hex');
+    const server = await listenMcpHttp({ definition, token, port: Number.isInteger(saved?.port) ? saved.port : 0, ask: async () => null });
+    server.unref();
+    const port = server.address().port;
+    if (saved?.token !== token || saved?.port !== port) await fs.writeFile(linkFile, JSON.stringify({ port, token }), { mode: 0o600 });
+    return { url: `http://127.0.0.1:${port}/mcp`, token };
+  } catch { return null; }
+}
 // The feedback tool also answers over HTTP on this PC, served by this process, so a chat starts no process of its own for it (terminals still run feedback-mcp.js).
-// Port and token are kept in a file, so a chat whose agent outlived the last server (it is taken over, not restarted) still reaches the tool.
-let feedbackMcpHttp = null;
-try {
-  const linkFile = path.join(dataRoot, 'feedback-mcp.json');
-  let saved = null;
-  try { saved = JSON.parse(await fs.readFile(linkFile, 'utf8')); } catch { /* the first start */ }
-  const token = /^[0-9a-f]{48}$/.test(saved?.token ?? '') ? saved.token : randomBytes(24).toString('hex');
-  const server = await listenMcpHttp({ definition: feedbackMcpDefinition(feedbackIncoming), token, port: Number.isInteger(saved?.port) ? saved.port : 0, ask: async () => null });
-  server.unref();
-  const port = server.address().port;
-  if (saved?.token !== token || saved?.port !== port) await fs.writeFile(linkFile, JSON.stringify({ port, token }), { mode: 0o600 });
-  feedbackMcpHttp = { url: `http://127.0.0.1:${port}/mcp`, token };
-} catch { /* chats start feedback-mcp.js instead */ }
+const feedbackMcpHttp = await ownMcpHttp('feedback-mcp.json', feedbackMcpDefinition(feedbackIncoming)), todoMcpHttp = await ownMcpHttp('todo-mcp.json', todoMcpDefinition);
 // The chat commands of the running API v3 plugins ({ name, description, hint?, prompt, plugin }); `chat/commands` offers them.
 let pluginSlash = [];
 // The plugins' stdio MCP servers run once per project folder and are shared by the chats there (mcp-gateway.js); off with ADE_MCP_SHARE=0.
@@ -1461,7 +1465,9 @@ function configurePlugins(config) {
 // (outside the install folder, see the desktop's setupPlugins) when there is one.
 function applyMcpServers() {
   const own = feedbackAgentTool ? [{ name: 'ade_feedback', command: pluginTerminal.node || process.execPath, args: [path.join(import.meta.dirname, 'feedback-mcp.js'), feedbackIncoming], ...(feedbackMcpHttp && { http: feedbackMcpHttp }) }] : [];
-  setAgentMcpServers([...own, ...pluginTerminal.plugins.map(plugin => plugin.mcp).filter(Boolean).filter(server => server.name !== 'ade_feedback')]);
+  // The steps a chat shows while it works (chat-todos.js): chats only, and never a permission prompt for it.
+  own.push({ name: TODO_SERVER, command: pluginTerminal.node || process.execPath, args: [path.join(import.meta.dirname, 'chat-todos.js')], chatOnly: true, autoApprove: true, ...(todoMcpHttp && { http: todoMcpHttp }) });
+  setAgentMcpServers([...own, ...pluginTerminal.plugins.map(plugin => plugin.mcp).filter(Boolean).filter(server => server.name !== 'ade_feedback' && server.name !== TODO_SERVER)]);
   mcpGateway.sync(agentMcpServerList());
 }
 const agentModelProbes = new Map();

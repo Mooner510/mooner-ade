@@ -82,9 +82,10 @@ const chatIds = context => ({ ADE_CHAT_ID: String(context.chatId ?? ''), ADE_PRO
 // worktrees, a restart of the app). Every other server, the user's plugins and the scheduler included, is for its runners.
 export const ORCHESTRATOR_MCP = Object.freeze({ orchestrator: [], ade_feedback: [], ade_control: Object.freeze(['ade_restart']),
   agent_bus: Object.freeze(['merge_my_worktree', 'integrate_worktrees', 'merge_check', 'worktree_diff', 'worktree_status']) });
-const serversFor = role => role !== 'orchestrator' ? agentMcpServers : agentMcpServers.filter(server => Object.hasOwn(ORCHESTRATOR_MCP, server.name))
+// `ade_todo` (chat-todos.js) shows a chat's own steps: a runner already marks its steps on the board (task_step), and a scheduler step is no conversation.
+const serversFor = ({ role, agent }) => role !== 'orchestrator' ? agentMcpServers.filter(server => server.name !== 'ade_todo' || (role !== 'runner' && agent !== 'scheduler')) : agentMcpServers.filter(server => Object.hasOwn(ORCHESTRATOR_MCP, server.name))
   .map(server => ({ ...server, disabledTools: [...new Set([...server.disabledTools ?? [], ...ORCHESTRATOR_MCP[server.name]])] }));
-export const chatMcpServers = (context = {}) => serversFor(context.role).map(server => server.chatOnly
+export const chatMcpServers = (context = {}) => serversFor(context).map(server => server.chatOnly
   ? { ...server, env: { ...chatIds(context), ...(chatKey && context.chatId && context.projectId && { ADE_CHAT_KEY: chatKey(String(context.projectId), String(context.chatId)) }) } }
   // The built-in scheduler is also available in terminals. A chat supplies just its ids so the active run can be linked to an issue it creates.
   : server.name === 'scheduler' && server.autoApprove && context.chatId && context.projectId ? { ...server, env: chatIds(context) }

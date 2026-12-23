@@ -2187,7 +2187,6 @@ dialog.closing[open]::backdrop { animation: fade-out .14s cubic-bezier(.4, 0, 1,
 .chat-approval header .chat-approval-agent { margin-left: auto; display: inline-flex; align-items: center; gap: 6px; min-width: 0; font-size: 12px; color: var(--muted); white-space: nowrap; }
 .chat-approval header .chat-approval-agent .chat-agent-type { color: var(--agent-color, var(--agent)); }
 .chat-approval-agent-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; } .chat-approval-agent b { font-weight: 600; color: var(--fg); }
-.chat-agents-done[data-outcome="approval"] { color: var(--warn); }
 .chat-agent-state[data-status="approval"] { gap: 3px; color: var(--warn); font-size: 11.5px; white-space: nowrap; }
 .chat-blocked-list { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; } /* auto mode's refusals: one row per blocked call; minmax(0, 1fr) so a long one-line command is cut by the code's ellipsis instead of widening the track and scrolling the card sideways */
 .chat-blocked-list label { flex-direction: row; align-items: center; gap: 8px; min-width: 0; cursor: pointer; } /* the app's base label is a column */
@@ -3218,10 +3217,6 @@ dialog.plan-modal footer { border-top: 1px solid var(--border); } .plan-actions 
 .chat-agents-toggle { min-width: 0; display: flex; align-items: center; gap: 8px; height: 26px; padding: 0 6px 0 8px; border-radius: 6px; color: var(--fg); text-align: left; }
 .chat-agents-toggle:hover { background: var(--hover); }
 .chat-agents-toggle > strong { flex: none; font-weight: 600; }
-.chat-agents-tally { min-width: 0; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.chat-agents-done { display: inline-flex; color: var(--add); }
-.chat-agents-done[data-outcome=error] { color: var(--error); } .chat-agents-done[data-outcome=stopped] { color: var(--faint); }
-.chat-agents-dots { display: inline-flex; gap: 4px; flex: none; }
 .chat-agents-fold { display: inline-flex; flex: none; margin-left: auto; color: var(--faint); }
 .chat-agents-toggle:hover .chat-agents-fold { color: var(--fg); }
 .chat-agents-head > .icon-btn:hover { background: var(--hover); }
