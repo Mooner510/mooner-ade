@@ -4,17 +4,25 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { START_APP, START_SCRIPT } from '../apps/desktop/src/start-app-windows.js';
 import { APPLY, HELPER_STARTED, helperCommandLine, startHelperArguments, startHelperScript } from '../apps/desktop/src/update-windows.js';
 
 const windows = process.platform === 'win32';
 const lines = text => text.split('\n');
 
-test('the restarted app is started off the helper\'s console', () => {
-  const rows = lines(APPLY);
-  const marker = rows.indexOf("$env:ELECTRON_NO_ATTACH_CONSOLE = '1'"), start = rows.indexOf('Start-Process -FilePath $Exe');
-  assert.ok(marker > 0, 'ELECTRON_NO_ATTACH_CONSOLE is set');
-  assert.ok(start > marker, 'and set before the app starts');
-  assert.ok(rows.indexOf('Wait-Process -Id $ProcessId -ErrorAction SilentlyContinue') < rows.findIndex(row => row.startsWith('robocopy ')), 'the old app is gone before files are replaced');
+test('the update starts the app through the desktop, once the files are replaced', () => {
+  const rows = lines(APPLY), copy = rows.findIndex(row => row.startsWith('robocopy '));
+  assert.ok(rows.indexOf('Wait-Process -Id $ProcessId -ErrorAction SilentlyContinue') < copy, 'the old app is gone before files are replaced');
+  assert.ok(rows.indexOf('Start-App $Exe') > copy, 'and the new one starts after that');
+  assert.ok(rows.indexOf(START_APP[0]) > 0 && rows.indexOf(START_APP[0]) < copy, 'Start-App is defined in the same script');
+  assert.ok(START_APP.some(row => /FindWindowSW\(0, 0, 8, .*\.ShellExecute\(\$Exe,/.test(row)), 'the desktop window (8) starts it, so its parent is the Explorer of this sign-in');
+});
+
+test('an app the desktop does not start is started by the script itself, off its console', () => {
+  const rows = START_APP.map(row => row.trim()), marker = rows.indexOf("$env:ELECTRON_NO_ATTACH_CONSOLE = '1'"), start = rows.indexOf('Start-Process -FilePath $Exe');
+  assert.ok(rows.some(row => row.startsWith('for ($i = 0; $asked -and $i -lt 60;')), 'the wait for the desktop ends');
+  assert.ok(rows.includes('if (-not $admin) { try { $asked = $ask.BeginInvoke() } catch { } }'), 'an app with administrator rights is not handed to the desktop, which has none');
+  assert.ok(marker > 0 && start > marker, 'ELECTRON_NO_ATTACH_CONSOLE is set before the app starts');
   assert.ok(!/-WindowStyle/.test(rows[start]), 'the app itself is never started hidden: its first window would stay hidden');
 });
 
@@ -57,8 +65,8 @@ const powershell = (script, env = {}) => {
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 };
 
-test('both PowerShell scripts parse', { skip: !windows }, () => {
-  for (const script of [APPLY, startHelperScript()]) {
+test('the PowerShell scripts parse', { skip: !windows }, () => {
+  for (const script of [APPLY, startHelperScript(), START_SCRIPT]) {
     const result = powershell('$errors = $null; [void][System.Management.Automation.Language.Parser]::ParseInput($env:ADE_TEST_SCRIPT, [ref]$null, [ref]$errors); $errors | ForEach-Object { $_.Message }; exit $errors.Count', { ADE_TEST_SCRIPT: script });
     assert.equal(result.status, 0, result.stdout + result.stderr);
   }
