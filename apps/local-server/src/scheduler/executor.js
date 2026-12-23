@@ -491,6 +491,8 @@ export function createExecutor({ store, host, now = Date.now, newId = randomUUID
       if (!live.has(runId)) return await store.run(workflowId, runId);
       return new Promise(resolve => { const list = waiting.get(runId) ?? []; list.push(resolve); waiting.set(runId, list); });
     },
+    // A run doing something now; one that only waits for the person's answer is not.
+    working: () => [...live.values()].some(held => !held.ended && !Object.entries(held.run.nodes ?? {}).some(([nodeId, item]) => item?.waiting && asks.has(`${held.run.id}\0${nodeId}`))),
     isRunning: workflowId => runningOf(workflowId).length > 0,
     blocked: async (workflowId, options) => { const workflow = await store.get(workflowId); return workflow ? blocked(workflow, options) : '워크플로를 찾을 수 없습니다.'; },
     // The issue DB plugs its nodes and hooks in (issues.js).

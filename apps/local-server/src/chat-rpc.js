@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { cleanChatTitle } from './chat-title.js';
+import { codexLimitEvent } from './chat-resume.js';
 import { acpPromptText } from './chat-prompt.js';
 import { mergeAcpCommands } from './slash-commands.js';
 import { askMcpTitle, askMcpTools, mcpHttpHeaders, mcpHttpServer } from './terminal-sessions.js';
@@ -265,11 +266,16 @@ export function createChatProtocol(agent, { write, emit, fail, trusted = () => [
     const description = typeof raw.description === 'string' && raw.description.trim() ? raw.description.trim() : String(item.title ?? '').replace(/^Task:\s*/, '').trim() || '서브에이전트';
     return { name, input: { description, prompt: typeof raw.prompt === 'string' ? raw.prompt : '', subagent_type: typeof raw.subagentType === 'string' && raw.subagentType ? raw.subagentType : 'subagent', ...(typeof raw.model === 'string' && raw.model && { model: raw.model }) } };
   }
+  const codexWindows = {}; // the plan windows as last reported: a refused turn names no window of its own
   function notification(method, params) {
     if (agent === 'codex') {
       if (params.threadId && params.threadId !== sessionId) return;
       if (method === 'thread/name/updated') { const event = agentTitle(params.threadName ?? params.thread_name ?? params.name); if (event) emit(event); return; }
-      if (method === 'account/rateLimits/updated') emit({ kind: 'windows', rateLimits: params.rateLimits });
+      if (method === 'account/rateLimits/updated') {
+        for (const key of ['primary', 'secondary']) if (params.rateLimits?.[key]) codexWindows[key] = params.rateLimits[key];
+        emit({ kind: 'windows', rateLimits: params.rateLimits });
+      }
+      else if (method === 'thread/prediction/updated') { if (params.result?.type === 'completed' && typeof params.result.text === 'string') emit({ kind: 'suggestion', text: params.result.text }); }
       else if (method === 'turn/started') { turnId = params.turn.id; startedAt = Date.now(); }
       else if (method === 'model/rerouted') emit({ kind: 'settings', model: params.toModel, from: params.fromModel, reason: params.reason, by: 'agent' });
       else if (method === 'item/started' || method === 'item/completed') codexItem(params.item, method === 'item/completed', params.turnId);
@@ -282,7 +288,10 @@ export function createChatProtocol(agent, { write, emit, fail, trusted = () => [
       } else if (method === 'thread/tokenUsage/updated') {
         const value = params.tokenUsage;
         emit({ kind: 'usage', tokens: usage(value.total), contextTokens: value.last.totalTokens, contextWindow: value.modelContextWindow });
-      } else if (method === 'turn/completed') { chunks.clear(); compacting = false; result(params.turn.status === 'interrupted' ? 'interrupted' : params.turn.status === 'failed' ? 'failed' : 'success', params.turn.error?.message ?? ''); }
+      } else if (method === 'turn/completed') {
+        chunks.clear(); compacting = false;
+        if (params.turn.status === 'failed' && params.turn.error?.codexErrorInfo === 'usageLimitExceeded') { const limit = codexLimitEvent(codexWindows); if (limit) emit(limit); }
+        result(params.turn.status === 'interrupted' ? 'interrupted' : params.turn.status === 'failed' ? 'failed' : 'success', params.turn.error?.message ?? ''); }
       else if (method === 'error' && !params.willRetry) emit({ kind: 'error', message: params.error?.message ?? 'Codex 오류' });
       else if (method === 'serverRequest/resolved') { const id = String(params.requestId); approvals.delete(id); emit({ kind: 'approval', phase: 'cancel', requestId: id }); }
       return;

@@ -65,7 +65,7 @@ const stateFields = 'agent capabilities status model effort worktree addDirs per
   ' configuring restartPending sessionId costUsd turns durationMs contextTokens contextWindow contextUsageSource autoCompact' +
   ' tokens slashCommands commandInfo tools pending error recoverable startedAt turnStartedAt segmentTitles chatTitle liveTasks cwd' +
   ' limit limitOptions idleCompact apiKey auth mcpServers lastAuth apiCostUsd cache role account lastAccount lastAccountLabel autoPlan planHandoff chrome' +
-  ' liveCostUsd handoff worktreeStarting adopted orch group';
+  ' liveCostUsd handoff worktreeStarting adopted orch group suggestion limitWait';
 function chatState(value) {
   const out = pick(value, stateFields);
   if (!out) return out;
@@ -211,6 +211,7 @@ const settingFields = [
   'wordSeparator wordWrap',
   // What the chat and the file tree read, which a device otherwise replaced with its own default (the PC's value never arrived).
   'chatFileChipLabel chatKoreanSlash chatPasteRefs treeGitColors worktreeGuide',
+  'promptSuggestions limitResume keepAwake',
 ].join(' ');
 // The names a device may see of the PC's settings (and, minus the locked and the device's own, save: `app/settings`, local-server/src/ui-state.js).
 export const settingNames = new Set(keys(settingFields));
@@ -247,6 +248,7 @@ const resultFields = new Map(Object.entries({
   'chat/autocompact': 'autoCompact',
   'chat/idlecompact': 'chat on',
   'chat/limit': 'limit options',
+  'chat/limit-resume': 'ok',
   'chat/shell-watch': 'stdout stderr',
   'chat/tool-output': 'content contentSize stdout stdoutSize stderr stderrSize input',
   'chat/unwatch': '',
@@ -347,6 +349,7 @@ export function result(action, value) {
   if (action === 'terminal/chat-sessions' || action === 'chat/cli-sessions' || action === 'chat/sessions') {
     return map(value, item => pick(item, 'id sessionId title updatedAt running chatId cwd model agent startedAt imported exact file'));
   }
+  if (action === 'chat/search') return { results: map(value?.results, item => pick(item, 'id sessionId title createdAt updatedAt model size by snippet')), partial: value?.partial === true };
   if (action === 'agent-keys/status' || action === 'agent-keys/config') {
     const out = pick(value, 'claude codex cacheTtl');
     for (const agent of ['claude', 'codex']) if (out?.[agent]) out[agent] = pick(out[agent], 'use key');

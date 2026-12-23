@@ -20,6 +20,7 @@ export const CHAT_FIXED_KEYS: KeyGuideEntry[] = [
   { group: CHAT_KEY_GROUPS.input, label: '줄바꿈', keys: 'shift+enter' },
   { group: CHAT_KEY_GROUPS.input, label: '권한 모드 순환', keys: 'shift+tab' },
   { group: CHAT_KEY_GROUPS.input, label: '응답 중: 끝난 뒤 보내기(대기열)', keys: 'tab' },
+  { group: CHAT_KEY_GROUPS.input, label: '빈 입력창: 다음 메시지 제안 채우기', keys: 'tab' },
   { group: CHAT_KEY_GROUPS.input, label: '응답 중단 (대기 중인 끼워 넣기는 바로 보냄)', keys: 'escape' },
   { group: CHAT_KEY_GROUPS.input, label: '보낸 메시지 기록', keys: '↑ / ↓' },
   { group: CHAT_KEY_GROUPS.input, label: '대기 중인 메시지 되돌리기', keys: 'shift+arrowup' },

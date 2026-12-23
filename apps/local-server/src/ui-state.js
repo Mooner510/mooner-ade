@@ -15,6 +15,7 @@ function validateSettings(settings, invalid) {
   for (const name of ['attentionBadge', 'hapticFeedback']) if (settings[name] !== undefined && typeof settings[name] !== 'boolean') invalid();
   // 채팅 › 입력: an ADE copy pasted into a chat becomes a file reference.
   if (settings.chatPasteRefs !== undefined && typeof settings.chatPasteRefs !== 'boolean') invalid();
+  for (const name of ['promptSuggestions', 'limitResume', 'keepAwake']) if (settings[name] !== undefined && typeof settings[name] !== 'boolean') invalid();
   if (settings.chatKoreanSlash !== undefined && typeof settings.chatKoreanSlash !== 'boolean') invalid();
   if (settings.feedbackAiModel !== undefined && !['', 'claude-haiku-5-5', 'claude-sonnet-5-5', 'claude-opus-5-5', 'sonnet', 'opus'].includes(settings.feedbackAiModel)) invalid();
   if (settings.feedbackAiEffort !== undefined && !['', 'low', 'medium', 'high'].includes(settings.feedbackAiEffort)) invalid();

@@ -24,6 +24,8 @@ export type SendPayload =
   | { kind: 'paths'; paths: SourcePath[] }
   /** Text that is not a file (terminal output), sent in a fence. */
   | { kind: 'text'; text: string; label: string; lang?: string }
+  /** Words of the conversation itself, answered as a quote. */
+  | { kind: 'quote'; text: string }
   /** One file's diff. `selection` when the user selected lines in it; `rev` absent for an agent's edit in the chat. */
   | { kind: 'diff'; file: SourcePath; rev?: DiffRev; patch: string; ranges: LineRange[]; selection?: { text: string; range: LineRange; side: 'original' | 'modified' } }
   /** Commits picked in the Git graph, with their patch when it was fetched. */
@@ -132,6 +134,8 @@ export function formatForChat(payload: SendPayload, roots: Roots, cwd: string): 
       const { text } = shorten(payload.text);
       return `${payload.label}:\n${fence(text, payload.lang ?? '')}`;
     }
+    // Ends with a line break, so even one quoted line is a block of its own (joinDraft).
+    case 'quote': return `${shorten(payload.text).text.split('\n').map(line => `> ${line}`.trimEnd()).join('\n')}\n`;
     case 'diff': {
       const path = rel(payload.file), where = payload.rev ? revLabel(payload.rev) : '에이전트가 수정한 부분';
       if (payload.selection) {
