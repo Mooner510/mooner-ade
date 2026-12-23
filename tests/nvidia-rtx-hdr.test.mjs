@@ -77,7 +77,7 @@ function harness(t, { hooked = true, answers = [], script = 'ok applied MoonerAD
   t.after(() => fs.rmSync(userData, { recursive: true, force: true }));
   if (state) fs.writeFileSync(path.join(userData, 'nvidia-rtx-hdr.json'), JSON.stringify(state));
   const asked = [], calls = [];
-  const app = { getAppMetrics: () => [{ type: 'Browser', pid: 1 }, { type: 'GPU', pid: 2240 }], relaunch: () => calls.push('relaunch'), quit: () => calls.push('quit') };
+  const app = { getAppMetrics: () => [{ type: 'Browser', pid: 1 }, { type: 'GPU', pid: 2240 }] };
   const dialog = { showMessageBox: async (...args) => { const options = args.at(-1); asked.push(options); return answers.shift() ?? { response: 1, checkboxChecked: false }; } };
   const ps = powershell(script), check = checker(profileSet ? 'ok set' : 'ok unset');
   const exec = async (file, args) => {
@@ -86,7 +86,7 @@ function harness(t, { hooked = true, answers = [], script = 'ok applied MoonerAD
     calls.push(file);
     return ps(file, args);
   };
-  const run = (extra = {}) => watchRtxHdr({ app, dialog, getWindow: () => null, userData, platform: 'win32', env: {}, exec, delayMs: 0, exe: 'MoonerADE.exe', ...extra });
+  const run = (extra = {}) => watchRtxHdr({ app, dialog, getWindow: () => null, userData, platform: 'win32', env: {}, exec, delayMs: 0, exe: 'MoonerADE.exe', restart: () => calls.push('restart'), ...extra });
   return { run, asked, calls, userData };
 }
 
@@ -127,14 +127,14 @@ test('"나중에" with "다시 묻지 않기" remembers the choice and changes n
 test('"해결" sets the profile for the lower-cased executable and offers a restart', async t => {
   const h = harness(t, { answers: [{ response: 0 }, { response: 0 }] });
   assert.equal(await h.run(), 'fixed');
-  assert.deepEqual(h.calls, ['tasklist.exe', 'check', 'powershell.exe', 'relaunch', 'quit']);
+  assert.deepEqual(h.calls, ['tasklist.exe', 'check', 'powershell.exe', 'restart']);
   assert.equal(h.asked[1].message, 'NVIDIA 설정을 추가했습니다');
 });
 
 test('a restart can wait, a declined UAC prompt is quiet and a failure explains the manual way', async t => {
   const later = harness(t, { answers: [{ response: 0 }, { response: 1 }] });
   assert.equal(await later.run(), 'fixed');
-  assert.ok(!later.calls.includes('relaunch'));
+  assert.ok(!later.calls.includes('restart'));
 
   const declined = harness(t, { answers: [{ response: 0 }], script: null });
   assert.equal(await declined.run(), 'cancelled');

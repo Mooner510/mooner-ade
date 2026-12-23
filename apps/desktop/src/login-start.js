@@ -7,7 +7,8 @@ import path from 'node:path';
 
 export const loginStartSupported = (platform = process.platform) => platform === 'win32' || platform === 'darwin';
 
-export function setupLoginStart({ app, ipcMain, userData, installed, trusted, platform = process.platform }) {
+/** `@param` onChange — called when the user changed the setting. */
+export function setupLoginStart({ app, ipcMain, userData, installed, trusted, onChange, platform = process.platform }) {
   const file = path.join(userData, 'login-start.json');
   const supported = loginStartSupported(platform);
   const enabled = () => { try { return JSON.parse(fs.readFileSync(file, 'utf8')).enabled !== false; } catch { return true; } };
@@ -21,11 +22,12 @@ export function setupLoginStart({ app, ipcMain, userData, installed, trusted, pl
       else app.setLoginItemSettings({ openAtLogin: false });
     } catch (error) { console.warn(`시작 프로그램을 등록하지 못했습니다: ${error.message}`); }
   };
-  const set = on => { fs.writeFileSync(file, JSON.stringify({ enabled: on === true })); apply(); return enabled(); };
+  const set = on => { fs.writeFileSync(file, JSON.stringify({ enabled: on === true })); apply(); onChange?.(); return enabled(); };
   // null: the setting is not shown (unsupported system, or a dev checkout).
   const state = () => supported && installed ? enabled() : null;
   ipcMain.handle('ade:login-start:get', event => { if (!trusted(event)) throw new Error('허용되지 않은 요청입니다.'); return state(); });
   ipcMain.handle('ade:login-start:set', (event, on) => { if (!trusted(event)) throw new Error('허용되지 않은 요청입니다.'); return state() === null ? null : set(on); });
   apply();
-  return { enabled: state, apply };
+  // wanted: the choice itself, also where nothing is registered. On Windows it also decides whether an app that was closed from outside comes back (recovery.js).
+  return { enabled: state, wanted: enabled, apply };
 }
