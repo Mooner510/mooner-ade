@@ -2314,6 +2314,9 @@ dialog.image-modal { --image-gutter: 24px; padding: 0; border: 0; background: tr
 dialog.image-modal img { display: block; max-width: calc(100vw - 2 * var(--image-gutter)); max-height: calc(100dvh - 2 * max(24px, calc(var(--win-top) + 4px))); border-radius: 8px; cursor: zoom-out; user-select: none; }
 /* The zoomed picture is clipped to its original box, so it never covers the close button or the dialog around it. */
 dialog.image-modal .image-zoom { display: block; border-radius: 8px; touch-action: none; }
+/* The invisible ring widens the area repainted when the picture moves: on a 1x screen Chromium repaints a scaled picture with rounded corners a hair too little, and every place its edge
+   passed keeps a 1px line. An outline does not help, and a layer of its own (will-change, backface-visibility) blurs the enlarged picture. */
+dialog.image-modal .image-zoom img { box-shadow: 0 0 0 2px transparent; }
 dialog.image-modal .image-zoom[data-zoomed] img { cursor: grab; }
 dialog.image-modal .image-zoom[data-zoomed]:active img { cursor: grabbing; }
 dialog.image-modal .icon-btn { position: absolute; top: 8px; right: 8px; background: var(--overlay); border: 1px solid var(--border-strong); }
