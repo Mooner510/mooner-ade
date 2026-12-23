@@ -1,8 +1,8 @@
 /* Chat keyboard and feature hints (ChatKeys.tsx, ChatFind.tsx): key labels in card buttons, the card the keys act on, find in the conversation,
    the slash menu's groups and the start screen's "알아 두면 좋은 기능". */
 
-/* The key next to a card button's label: quiet, in the button's own colour. */
-.chat-approval button .card-key, .chat-question button .card-key, .ui-form-actions button .card-key, .feedback-capture-bar button .card-key, .feedback-ai-btn .card-key { margin-left: 6px; padding: 0 4px; border-color: color-mix(in srgb, currentColor 35%, transparent); color: inherit; opacity: .72; font-size: 10.5px; line-height: 15px; vertical-align: 1px; }
+/* The key next to a card button's label: quiet, in the button's own colour. A form sits inside a reply, so every value .md kbd sets (fill, thick bottom edge, mono) is set here too. */
+.chat-approval button .card-key, .chat-question button .card-key, .ui-form-actions button .card-key, .feedback-capture-bar button .card-key, .feedback-ai-btn .card-key { margin-left: 6px; padding: 0 4px; border: 1px solid color-mix(in srgb, currentColor 35%, transparent); background: transparent; color: inherit; opacity: .72; font: 500 10.5px/15px -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif; vertical-align: 1px; }
 .chat-approval .card-key-note, .chat-question .card-key-note { margin-right: auto; color: var(--muted); font-size: 11.5px; }
 /* Left group: 수정 요청… then the Esc note; the note's auto margin pushes the approve buttons right (beats .plan-back + * in style.css). */
 .chat-approval footer.plan-actions > .card-key-note { margin: 0 auto 0 0; display: inline-flex; align-items: center; gap: 6px; }
