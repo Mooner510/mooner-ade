@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { clampZoom, IMAGE_ZOOM_HOME, isZoomed, wheelFactor, zoomAt } from '../apps/web/src/image-zoom.ts';
 
 test('zooming keeps the point under the pointer fixed', () => {
@@ -49,4 +50,10 @@ test('wheel up zooms in, wheel down zooms out, pinch is finer per pixel step', (
   assert.ok(wheelFactor(-100, 0, false) > 1);
   assert.ok(wheelFactor(100, 0, false) < 1);
   assert.ok(wheelFactor(-1, 0, true) > wheelFactor(-1, 0, false));
+});
+
+test('the enlarged picture keeps the invisible ring that stops drag trails', () => {
+  // Without it a drag leaves 1px lines around the picture on a 1x screen (Chromium repaints too small an area).
+  const css = readFileSync(new URL('../apps/web/src/style.css', import.meta.url), 'utf8');
+  assert.match(css, /dialog\.image-modal \.image-zoom img \{[^}]*box-shadow: 0 0 0 2px transparent/);
 });
