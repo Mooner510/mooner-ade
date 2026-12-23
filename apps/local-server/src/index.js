@@ -48,7 +48,7 @@ import { pickGrokModelList, readGrokInstalledCatalog } from './grok-models.js';
 import { readSessionStats, sessionFiles, withSubagents } from './chat-stats.js';
 import { chatFolder, openChatSession, listChatSessions, listCommands, collectCommandMetadata, seedChat, seedFromTranscript, resolveModels, probeInit, probeAgentModels, readModelCatalog, claudeCatalogScope, refreshModelCatalog, fetchApiModelCatalog } from './chat.js';
 import { DEFAULT_K, validMinK } from './chat-idle-compact.js';
-import { resolveTerminalCommand, spawnAgent } from './agent-spawn.js';
+import { resolveAgentCommand, resolveTerminalCommand, spawnAgent } from './agent-spawn.js';
 import { readClaudeCache, transcriptOf } from './claude-cache.js';
 import { UI_FRAME_CSP, UI_FRAME_HTML } from './ui-frame.js';
 import { STAGE_FRAME_CSP, STAGE_FRAME_HTML } from './orch-stage-frame.js';
@@ -639,7 +639,11 @@ async function adoptTerminals(project) {
 // Chat agents run in the pty-host when it can keep piped processes, so they outlive this server (an update, a dev reload, the app left in the
 // background); a host lost mid-run leaves new agents in this process, as they used to be.
 const chatProcHost = ptyHost?.procs ? {
-  spawnProc: (file, args, { cwd, env, meta }) => ptyHostLost ? spawnAgent(file, args, { cwd, env, shell: false, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] }) : ptyHost.spawnProc(file, args, { cwd, env, meta }),
+  spawnProc: (file, args, { cwd, env, meta }) => {
+    if (ptyHostLost) return spawnAgent(file, args, { cwd, env, shell: false, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
+    const command = resolveAgentCommand(file, args, { env }); // here, not in the host: one handed over by an update runs older code
+    return ptyHost.spawnProc(command.file, command.args, { cwd, env, meta });
+  },
   attachProc: (key, after) => ptyHostLost ? Promise.reject(new Error('pty-host disconnected')) : ptyHost.attachProc(key, after)
 } : null;
 // Streamed text arrives a few characters at a time, often hundreds of pieces a second; each one used to go to every window as its own message.
@@ -1760,8 +1764,9 @@ function pluginEnv() {
 // A slow cold start or a busy machine must not read as "not installed": retry once with a generous timeout.
 async function probe(processes, file, args) {
   let failure;
+  const command = resolveAgentCommand(file, args, { native: false });
   for (let attempt = 0; attempt < 2; attempt++) {
-    try { return await processes.exec(file, args, { timeoutMs: 20000 }); }
+    try { return await processes.exec(command.file, command.args, { timeoutMs: 20000 }); }
     catch (error) { failure = error; if (error.code === 'ENOENT') break; }
   }
   throw failure;
@@ -1797,7 +1802,10 @@ let agentReadiness = null;
 // Claude Code and Codex CLI updates (the chat notice and its 업데이트 button). A new CLI changes the readiness reading and may change
 // the model catalog and slash commands, so those are asked again afterwards; running chats keep the binary they started with (see claude-update.js).
 const dropCliCaches = () => { agentReadiness = null; initProbes.clear(); modelsProbe = null; };
-const execCli = (file, args, options) => new LocalProcesses({ cwd: os.homedir() }).exec(file, args, options);
+const execCli = (file, args, options) => {
+  const command = resolveAgentCommand(file, args, { native: false });
+  return new LocalProcesses({ cwd: os.homedir() }).exec(command.file, command.args, options);
+};
 const cliUpdaters = {
   claude: createCliUpdater({ agent: 'claude', exec: execCli, onUpdated: dropCliCaches }),
   codex: createCliUpdater({ agent: 'codex', exec: execCli, onUpdated: dropCliCaches }),
