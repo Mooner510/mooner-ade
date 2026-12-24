@@ -19,7 +19,7 @@ const FILES = { claude: 'settings.json', codex: 'config.toml' };
 const LEVEL = /^[a-z]{2,12}$/, MODEL = /^[\w.\[\]/:-]{1,100}$/, MCP_NAME = /^[\w.-]{1,200}$/;
 // What Claude Code can keep as a default (`max` is for one session only: the CLI saves nothing for it).
 export const SAVED_EFFORTS = ['low', 'medium', 'high', 'xhigh'];
-const START_MODES = ['default', 'acceptEdits', 'plan', 'auto'];
+const START_MODES = ['default', 'acceptEdits', 'plan', 'auto', 'bypassPermissions'];
 const bare = model => typeof model === 'string' ? model.replace(/\[[^\]]*\]$/, '') : '';
 const isOff = value => ['0', 'false', 'off', 'no'].includes(String(value).toLowerCase());
 const isOn = value => value !== undefined && value !== null && value !== '' && !isOff(value);
@@ -200,7 +200,7 @@ export function createAgentSettings({ file, folderOf, homes = null, onChange = (
   const api = {
     values: agent => values[agent] ?? null,
     refresh,
-    // The mode a new Claude chat starts in. Bypass (and Claude Code's `dontAsk`) is never taken from a file: it is chosen in the chat. With nothing set ADE's
+    // The mode a new Claude chat starts in: the CLI file's default, Bypass too. Claude Code's `dontAsk` is not one ADE has. With nothing set ADE's
     // chats start in auto, as they always did, while a plain CLI asks.
     startMode() {
       const mode = record.permission.kept ?? values.claude.permissionMode;

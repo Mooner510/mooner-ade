@@ -38,7 +38,7 @@ MoonerADE 안드로이드 앱(`mooner-webapps/apps/ade`)은 PC가 이 화면을 
   - 폰이나 원격 PC 창에서 바꾼 일반 설정(외관, 터미널, 채팅, Git, 상태 표시줄 등)은 마지막 편집 0.4초 뒤에 PC에 저장된다. 화면은 PC가 아는 값과 다른 키만 보낸다(`remote-settings.ts`).
   - PC가 저장하면 `settings/changed`를 보낸다. 열린 PC 창과 다른 원격 기기가 이 값을 받아 바로 반영한다. PC 창이 저장한 설정도 달라진 키만 원격 기기에 간다(`app/state`는 여전히 읽기 전용이다). 원격 플러그인만 이 이벤트를 받는다.
   - 동시에 바꾸면 나중에 저장된 값이 이긴다.
-  - 보안·권한·신뢰 설정(`SETTINGS_LOCKED`: 기본 권한, 에이전트 실행 인자, 터미널 셸, MCP 신뢰, 피드백 AI 관련, 오케스트레이션 등)은 PC의 설정 화면에서만 바뀌고 `SETTING_LOCKED`로 거절된다. 오케스트레이션 설정은 `orch/settings/set`이 따로 다룬다.
+  - 보안·권한·신뢰 설정(`SETTINGS_LOCKED`: 에이전트 실행 인자, 터미널 셸, MCP 신뢰, 피드백 AI 관련, 오케스트레이션 등)은 PC의 설정 화면에서만 바뀌고 `SETTING_LOCKED`로 거절된다. 오케스트레이션 설정은 `orch/settings/set`이 따로 다룬다. 새 채팅 권한 모드(`chatDefaultPermission`)는 원격 기기와 ADE 조작 플러그인(AI 에이전트)도 바꿀 수 있다.
   - 화면 배율, 앱 모드, 사이드바와 패널 너비, 첫 실행 안내처럼 그 기기만의 설정(`DEVICE_SETTINGS`, `ui-state.js`와 `remote-settings.ts`가 같은 목록)은 기기에 남고 PC에 저장하지 않는다.
   - 보기 전용 기기와, `app/settings`를 모르는 옛 원격 플러그인은 지금처럼 그 화면에만 적용된다(설정 화면의 안내문이 바뀐다).
 - **탭 배치는 모든 기기가 하나를 공유한다.**

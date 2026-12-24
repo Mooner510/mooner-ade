@@ -66,7 +66,6 @@ await check('C2.1', 'plan review: ExitPlanMode approval shows; mode choice -> se
   await open('plan1'); await s.call('chat/set', { id: 'plan1', permissionMode: 'plan' }); await s.call('chat/send', { id: 'plan1', text: 'make a plan' });
   const r = await until(async () => { const x = await open('plan1'); return x.approvals?.length ? x : null; }, 8000); const ap = r.approvals[0]; eq(ap.tool, 'ExitPlanMode'); ok(ap.input.plan.includes('## 2단계')); ok(r.events.some(e => e.kind === 'message' && e.plan === true), 'a reply said in Plan mode carries plan: true (the page folds it under 계획)');
   eq((await meta('plan1')).prePlanMode, 'plan'.length ? (await meta('plan1')).prePlanMode : undefined); const pre = (await meta('plan1')).prePlanMode;
-  eq((await s.callStatus('chat/approve', { id: 'plan1', requestId: ap.requestId, allow: true, mode: 'bypassPermissions' })).status, 400, 'bypass refused');
   eq((await s.callStatus('chat/approve', { id: 'plan1', requestId: ap.requestId, allow: true, mode: 'plan' })).status, 400, 'plan refused');
   await s.call('chat/approve', { id: 'plan1', requestId: ap.requestId, allow: true, mode: 'auto' }); await idle('plan1');
   const reply = (await s.calls()).filter(c => c.kind === 'approval-reply').at(-1).reply; eq(reply.behavior, 'allow'); ok(JSON.stringify(reply.updatedPermissions).includes('setMode') && JSON.stringify(reply.updatedPermissions).includes('"auto"'), 'setMode auto: ' + JSON.stringify(reply));

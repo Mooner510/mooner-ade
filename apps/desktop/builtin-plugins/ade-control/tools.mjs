@@ -4,7 +4,7 @@
 import { COMMANDS, TARGETS } from './commands.mjs';
 import { OPTION_PROPERTIES, MODEL_HELP } from '../agent-options.mjs';
 
-const VERSION = '0.1.1';
+const VERSION = '0.1.2';
 const FEEDBACK_TYPES = ['bug', 'feature', 'pain', 'perf', 'design', 'question', 'praise'];
 
 const INSTRUCTIONS = 'Tools to operate MoonerADE (the desktop app this chat runs in) when the user asks you to: open tabs and split panes, open a project file in the editor, open panels and settings sections, read and change app settings, check for updates, restart MoonerADE (installing a downloaded update), and send feedback about MoonerADE. ' +
@@ -33,7 +33,7 @@ const TOOLS = [
     }, ['path']), annotations: { title: 'Open a project file', readOnlyHint: false, destructiveHint: false, openWorldHint: false } },
   { name: 'ade_settings_get', description: 'Read-only. ADE\'s app settings (all, or the keys named) and the list of locked keys you cannot change.',
     inputSchema: object({ keys: { type: 'array', items: { type: 'string' }, maxItems: 64 } }), annotations: { title: 'Read ADE settings', readOnlyHint: true, openWorldHint: false } },
-  { name: 'ade_settings_set', description: 'Change ADE app settings: an object of key to new value, keys and value types as ade_settings_get shows them. Applies at once in the open window. Locked keys (permissions, launch arguments, trust, data sent off this PC) are refused. Exception: key `orchestration.knowledge` sets the knowledge store ({ folder: existing absolute folder, command: one line without ; & | < > ` or $( }); the rest of `orchestration` stays locked.',
+  { name: 'ade_settings_set', description: 'Change ADE app settings: an object of key to new value, keys and value types as ade_settings_get shows them. Applies at once in the open window. `chatDefaultPermission` is the permission mode of new chats (default, acceptEdits, plan, auto, bypassPermissions = no approval is asked); change it only when the user asks. Locked keys (launch arguments, trust, data sent off this PC) are refused. Exception: key `orchestration.knowledge` sets the knowledge store ({ folder: existing absolute folder, command: one line without ; & | < > ` or $( }); the rest of `orchestration` stays locked.',
     inputSchema: object({ settings: { type: 'object', description: 'For example {"theme": "light", "terminalFontSize": 14}.' } }, ['settings']), annotations: { title: 'Change ADE settings', readOnlyHint: false, destructiveHint: false, openWorldHint: false } },
   { name: 'ade_update_check', description: 'Read-only. Whether there is a newer MoonerADE, a newer Claude Code / Codex CLI, or a newer version of an installed plugin. Installs nothing.',
     inputSchema: object(), annotations: { title: 'Check for updates', readOnlyHint: true, openWorldHint: true } },

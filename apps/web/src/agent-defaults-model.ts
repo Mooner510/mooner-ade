@@ -20,9 +20,9 @@ export function savedEffort(values: ClaudeValues, concrete: string): string {
   const known = /^claude-(opus|sonnet|haiku|fable)-(\d+)(?:-(\d{1,2}))?(?!\d)/.exec(bare(concrete)), version = known ? Number(known[2]) + Number(known[3] ?? 0) / 10 : 0;
   return known && version < (known[1] === 'fable' ? 5.2 : 5.5) ? values.effort ?? '' : '';
 }
-/** The modes a new chat can start in, with one more for a chat and a terminal that start differently (Bypass, or nothing chosen yet): choosing any makes them the same. */
+/** The modes a new chat can start in, with one more for a chat and a terminal that start differently (nothing chosen yet, or a mode ADE has not): choosing any makes them the same. */
 export function startModeOptions(values: Pick<ClaudeValues, 'permissionMode' | 'startMode'>) {
-  const modes = [{ value: 'default', label: '기본 (매번 확인)' }, { value: 'acceptEdits', label: '편집 자동 승인' }, { value: 'plan', label: '계획 모드' }, { value: 'auto', label: '자동' }];
+  const modes = [{ value: 'default', label: '기본 (매번 확인)' }, { value: 'acceptEdits', label: '편집 자동 승인' }, { value: 'plan', label: '계획 모드' }, { value: 'auto', label: '자동' }, { value: 'bypassPermissions', label: 'Bypass' }];
   if (values.permissionMode === values.startMode) return { value: values.startMode, options: modes };
   const terminal = values.permissionMode === null ? '기본' : permissionLabel(values.permissionMode, 'claude');
   return { value: 'mixed', options: [{ value: 'mixed', label: `${permissionLabel(values.startMode, 'claude')} (터미널은 ${terminal})` }, ...modes] };

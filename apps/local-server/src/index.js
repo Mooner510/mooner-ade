@@ -2513,7 +2513,7 @@ async function route(action, input, project, plugin = null) {
           if (input.model !== undefined && (typeof input.model !== 'string' || !(agent === 'grok' ? /^[\w.\[\],=:-]{1,200}$/ : /^[\w.\[\]-]{1,100}$/).test(input.model))) throw fault('INVALID_INPUT', '잘못된 모델입니다.');
           if (input.effort !== undefined && (agent === 'grok' || !EFFORTS.includes(input.effort))) throw fault('INVALID_INPUT', '잘못된 Effort입니다.');
           const asked = { ...(input.model !== undefined && { model: input.model }), ...(input.effort !== undefined && { effort: input.effort }) };
-          // A Bypass default needs a saved app setting or the project's last pick.
+          // A Bypass default needs a saved setting (the app's, or Claude's own default mode) or the project's last pick.
           const { modeAt, ...kept } = last && typeof last === 'object' ? last : {}, { permissionMode: sent, ...rest } = defaults, picked = { ...kept };
           if (agent !== 'grok') { delete picked.model; delete picked.effort; }
           if (agent === 'claude') { await agentSettings.refresh('claude'); if (!agentSettings.pickStands(modeAt)) delete picked.permissionMode; } // what the CLI saved a moment ago counts already

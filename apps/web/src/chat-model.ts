@@ -924,9 +924,9 @@ export const shownModes = (offered: string[], agent: string | undefined, off: re
   const shown = offered.filter(mode => !hidden.has(mode) || mode === current);
   return shown.length ? (simple ? sort(shown) : shown) : offered;
 };
-// The plan card's approvals (Claude Code's two): "auto" (the CLI decides) and "edits allowed". Each shows only while the picker lists its mode, so the simplified
-// picker (모드 간소화) leaves one: auto. Without auto mode the edit choice stays, as the primary one. The buttons and the keys use this same answer.
-export const planApprovals = (modes: readonly string[]) => { const auto = modes.includes('auto'); return { auto, edits: modes.includes('acceptEdits') || !auto }; };
+// The plan card's approvals: "auto" (the CLI decides), "edits allowed" and Bypass. Each shows only while the picker lists its mode, so the simplified
+// picker (모드 간소화) leaves two: auto and Bypass. Without auto mode the edit choice stays, as the primary one. The buttons and the keys use this same answer.
+export const planApprovals = (modes: readonly string[]) => { const auto = modes.includes('auto'); return { auto, edits: modes.includes('acceptEdits') || !auto, bypass: modes.includes('bypassPermissions') }; };
 export const modeIcons: Record<string, string> = { default: 'front_hand', acceptEdits: 'edit_note', plan: 'assignment', auto: 'bolt', bypassPermissions: 'lock_open', ask: 'help' };
 // Resolved on the chat pane via agent-scoped `--mode-*` vars in style.css (Claude Code theme.ts, Codex TUI).
 export const permissionModeColor = (mode: string) => `var(--mode-${mode}, var(--muted))`;

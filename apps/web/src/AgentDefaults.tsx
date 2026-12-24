@@ -42,7 +42,7 @@ export function AgentDefaults({ agent, settings }: { agent: 'claude' | 'codex'; 
     <Row title="Effort" hint={agent === 'claude' ? '높을수록 오래 생각하고 비용이 늘어납니다. 모델마다 따로 저장됩니다. ‘최대’는 채팅에서 그 채팅에만 쓸 수 있습니다.' : '높을수록 오래 생각하고 비용이 늘어납니다.'}>
       <EffortSelect agent={agent} call={api} label={`${cli} 기본 Effort`} model={concrete} only={levels} defaultLabel="모델 기본값" value={claude ? savedEffort(claude, concrete) : values.effort ?? ''}
         onChange={effort => settings.set(agent, { effort: effort || null, ...(claude && concrete && { effortModel: concrete }) })} /></Row>
-    {mode && <Row title="권한 모드" hint="Bypass는 위험해서 채팅의 기본값이 되지 않습니다. 프로젝트에서 직접 고른 모드가 있으면 그 모드로 시작하고, 이 값을 바꾸면 다시 이 값으로 시작합니다.">
+    {mode && <Row title="권한 모드" hint="Bypass는 확인 없이 모든 작업을 실행하며, 터미널의 Claude Code에도 적용됩니다. 프로젝트에서 직접 고른 모드가 있으면 그 모드로 시작하고, 이 값을 바꾸면 다시 이 값으로 시작합니다.">
       <Dropdown label="Claude Code 기본 권한 모드" value={mode.value} options={mode.options} onChange={value => value !== 'mixed' && settings.set('claude', { permissionMode: value })} /></Row>}
     {settings.error && <p className="setting-note" role="alert">{settings.error}</p>}
   </>;

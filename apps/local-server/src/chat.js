@@ -2158,9 +2158,9 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
           if (!Array.isArray(values) || !values.length || values.length > (question.allowMultiple ? 32 : 1) || values.some(value => typeof value !== 'string' || !value.trim() || value.length > 4000 || value.includes('\0') || (question.options?.length && !question.allowOther && !question.options.some(option => option.id === value)))) throw fault('INVALID_INPUT', '질문 답변을 확인하세요.');
         }
       }
-      // Approving a Claude plan can also pick the mode to work in (auto, accept edits); anything else just returns to the mode before the plan.
+      // Approving a Claude plan can also pick the mode to work in (auto, accept edits, Bypass); anything else just returns to the mode before the plan.
       const planMode = agent === 'claude' && pending.tool === 'ExitPlanMode' && answer.allow === true && answer.mode ? answer.mode : undefined;
-      if (planMode !== undefined && (!PERMISSION_MODES.includes(planMode) || planMode === 'plan' || planMode === 'bypassPermissions' || (meta.role === 'orchestrator' && !ORCHESTRATOR_MODES.includes(planMode)))) throw fault('INVALID_INPUT', '계획 승인 후 사용할 수 없는 권한 모드입니다.');
+      if (planMode !== undefined && (!PERMISSION_MODES.includes(planMode) || planMode === 'plan' || (meta.role === 'orchestrator' && !ORCHESTRATOR_MODES.includes(planMode)))) throw fault('INVALID_INPUT', '계획 승인 후 사용할 수 없는 권한 모드입니다.');
       const toolMode = planMode === undefined ? answer.mode : undefined;
       if (toolMode !== undefined && (toolMode !== 'auto' || answer.allow !== true || answer.always === true || answer.allowTool === true ||
         (agent !== 'claude' && agent !== 'codex') || !state.capabilities.permissionModes.includes(toolMode) || pending.questions ||
@@ -2193,6 +2193,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
         try { onModePicked?.(state.permissionMode); } catch { /* remembering is never worth the approval */ }
       }
       approvals.delete(requestId);
+      if (planMode === 'bypassPermissions') bypassPending(); // what else was waiting is allowed, like a switch from the bar
       emit({ kind: 'approval', phase: 'answer', requestId, tool: pending.tool, allow: answer.allow === true });
       setStatus();
       // Only Claude reads a reason with a refusal; for Codex and Grok Build the note leaves as the next user message.

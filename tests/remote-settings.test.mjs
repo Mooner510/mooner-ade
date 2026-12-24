@@ -64,12 +64,15 @@ test('a remote device saves the general settings on the PC, and every window and
   assert.equal((await first.api('app/state')).settings.chatFontSize, 15, 'the PC window reads it back');
   // Never what moves trust or permissions, never a value the PC would not take, and never another plugin's.
   assert.equal((await device('app/settings', { settings: { terminalShell: 'evil' } })).error.code, 'SETTING_LOCKED');
-  assert.equal((await device('app/settings', { settings: { chatDefaultPermission: 'acceptEdits' } })).error.code, 'SETTING_LOCKED');
+  assert.equal((await device('app/settings', { settings: { chatPermissionAutoSet: false } })).error.code, 'SETTING_LOCKED');
+  assert.equal((await device('app/settings', { settings: { chatDefaultPermission: 'unsupported' } })).error.code, 'INVALID_INPUT');
   assert.equal((await device('app/settings', { settings: { orchestration: {} } })).error.code, 'SETTING_LOCKED');
   assert.equal((await device('app/settings', { settings: { chatFontSize: 99 } })).error.code, 'INVALID_INPUT');
   assert.equal((await device('app/settings', { settings: {} })).error.code, 'INVALID_INPUT');
   assert.equal((await stranger('app/settings', { settings: { chatFontSize: 12 } })).ok, false);
   assert.deepEqual(await saved(), { chatFontSize: 15, cursorStyle: 'block' }, 'a refused change leaves the PC as it was');
+  assert.deepEqual((await device('app/settings', { settings: { chatDefaultPermission: 'bypassPermissions' } })).value, { changed: { chatDefaultPermission: 'bypassPermissions' } }, 'a device sets the mode of new chats');
+  assert.equal((await saved()).chatDefaultPermission, 'bypassPermissions');
   // The PC window saves its settings whole: a device hears only what differs from before.
   const windowSaved = other.heard(message => message.type === 'settings/changed' && 'chatFontSize' in message.settings);
   await first.api('app/state', { state: { version: 1, openProjects: [], activeProjectId: '', settings: { chatFontSize: 17, cursorStyle: 'block' } } });

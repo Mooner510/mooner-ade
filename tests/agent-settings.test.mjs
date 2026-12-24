@@ -44,7 +44,7 @@ test('a file that is not JSON is not touched, and what was known stays until it 
   assert.equal(settings.values('claude').model, 'opus');
   await assert.rejects(settings.set('claude', { model: 'haiku' }), { code: 'INVALID_INPUT' });
   assert.equal(await fs.readFile(files.claude, 'utf8'), '{ "model": "son');
-  for (const bad of [{ permissionMode: 'bypassPermissions' }, { effort: 'max' }, { cacheTtl: '2h' }, { model: 'a b' }, { connectors: 'no' }, { idleCompactMinK: 5 }]) await assert.rejects(settings.set('claude', bad), { code: 'INVALID_INPUT' }, JSON.stringify(bad));
+  for (const bad of [{ permissionMode: 'dontAsk' }, { effort: 'max' }, { cacheTtl: '2h' }, { model: 'a b' }, { connectors: 'no' }, { idleCompactMinK: 5 }]) await assert.rejects(settings.set('claude', bad), { code: 'INVALID_INPUT' }, JSON.stringify(bad));
 });
 
 test('a link to the settings file stays a link', { skip: process.platform === 'win32' }, async t => {
@@ -89,14 +89,15 @@ test('the older switches in env count too, and go when the setting is changed', 
   assert.equal(readClaudeValues(settings).cacheTtl, '1h');
 });
 
-test('a chat never starts in Bypass because of a file, and starts in auto while nothing is chosen', async t => {
+test('a chat starts in the mode the file names, Bypass too, and in auto while nothing is chosen', async t => {
   const { settings, files } = await rig(t);
   assert.equal(settings.startMode(), 'auto');
-  for (const [mode, start] of [['bypassPermissions', 'auto'], ['dontAsk', 'auto'], ['default', 'default'], ['plan', 'plan']]) {
+  for (const [mode, start] of [['bypassPermissions', 'bypassPermissions'], ['dontAsk', 'auto'], ['default', 'default'], ['plan', 'plan']]) {
     await fs.writeFile(files.claude, JSON.stringify({ permissions: { defaultMode: mode } })); await settings.refresh();
     assert.equal(settings.startMode(), start, mode);
   }
   assert.deepEqual(startModeOptions({ permissionMode: 'bypassPermissions', startMode: 'auto' }).options[0], { value: 'mixed', label: '자동 (터미널은 Bypass)' });
+  assert.equal(startModeOptions({ permissionMode: 'bypassPermissions', startMode: 'bypassPermissions' }).options.at(-1).value, 'bypassPermissions');
   assert.equal(startModeOptions({ permissionMode: null, startMode: 'auto' }).options[0].label, '자동 (터미널은 기본)');
   assert.equal(startModeOptions({ permissionMode: 'plan', startMode: 'plan' }).value, 'plan');
 });

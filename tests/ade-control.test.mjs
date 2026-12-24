@@ -135,7 +135,8 @@ test('ADE control: tools reach the window and settings of the calling chat\'s pr
 test('settings an agent changes: only known keys of the same type, never the locked ones', () => {
   const current = { theme: 'dark', terminalFontSize: 13, agentsOff: [], claudeArgs: '', chatDefaultPermission: 'default' };
   assert.deepEqual(patchSettings(current, { theme: 'light', agentsOff: ['cursor'] }), { settings: { ...current, theme: 'light', agentsOff: ['cursor'] }, changed: { theme: 'light', agentsOff: ['cursor'] } });
-  for (const key of ['claudeArgs', 'chatDefaultPermission']) assert.throws(() => patchSettings(current, { [key]: 'x' }), { code: 'SETTING_LOCKED' });
+  assert.throws(() => patchSettings(current, { claudeArgs: 'x' }), { code: 'SETTING_LOCKED' });
+  assert.deepEqual(patchSettings(current, { chatDefaultPermission: 'bypassPermissions' }).changed, { chatDefaultPermission: 'bypassPermissions' }, 'the mode of new chats is open');
   assert.throws(() => patchSettings(current, { unknownThing: 1 }), { code: 'NOT_FOUND' });
   assert.throws(() => patchSettings(current, { terminalFontSize: '14' }), { code: 'INVALID_INPUT' });
   assert.throws(() => patchSettings(current, { agentsOff: 'cursor' }), { code: 'INVALID_INPUT' });
