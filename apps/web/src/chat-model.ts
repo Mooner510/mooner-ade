@@ -1627,6 +1627,6 @@ export function pickGreeting(user = '', now = new Date(), random = Math.random):
 /** The thread's divider for a finished compaction: `idle` is ADE's own compact before the prompt cache expires (idle auto-compact, /idlecompact). */
 export const compactLabel = (trigger: 'auto' | 'manual' | 'idle') => trigger === 'idle' ? '캐시 만료 전 자동 압축' : trigger === 'auto' ? '자동 압축' : '컨텍스트 압축';
 /** What /idlecompact prints without an argument. */
-export const idleCompactNote = (info: IdleCompactInfo | undefined, minK = info?.minK ?? 200) => info?.forced
+export const idleCompactNote = (info: IdleCompactInfo | undefined, minK = info?.minK ?? 110) => info?.forced
   ? `캐시 만료 전 자동 Compact: 켜짐 (${info.scheduler ? '스케줄러는 항상' : '오케스트레이터는 항상'}), 1시간 캐시, 컨텍스트 ${minK}K 이상일 때만.`
   : `캐시 만료 전 자동 Compact: ${info?.on ? '켜짐' : '꺼짐'} (${info && info.chat !== null ? '이 채팅 설정' : '설정의 값'}), 1시간 캐시, 컨텍스트 ${minK}K 이상일 때만. 변경: /idlecompact on|off|auto`;

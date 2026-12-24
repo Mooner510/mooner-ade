@@ -55,7 +55,7 @@ macOS의 기본 데이터 경로는 `~/Library/Application Support/mooner-ade`, 
 | `LC_CTYPE` | `C.UTF-8` (Windows, 로케일 변수가 하나도 없을 때만, Chat 에이전트 전체) | 에이전트의 Bash 도구가 쓰는 Git Bash는 로그인 셸이 아니라 로케일이 비어 있어, `ls`가 한글 이름을 `'존'$'\236'…` 같은 바이트로 출력합니다. 인코딩만 UTF-8로 맞추고 메시지 언어(`LANG`, `LC_MESSAGES`)는 바꾸지 않습니다. 사용자가 `LANG`·`LC_ALL`·`LC_CTYPE` 중 하나라도 두면 그대로 둡니다(`withUtf8Ctype`). |
 | `CLAUDE_CODE_ARTIFACT` | 없음 | ADE가 Claude 채팅의 Artifact 도구를 켤 때 `1`로 넣는 값입니다. 메시지에 `artifact`·`아티팩트`가 있거나 설정 "Artifact 항상 켜기"가 켜졌을 때 설정되며, 한 번 켠 채팅은 다시 시작해도 유지됩니다. 사용자가 직접 설정하는 변수가 아닙니다. [채팅 기능 정리](CHAT_MODE_FEATURES.md) §7 |
 | `DISABLE_AUTO_COMPACT` | 없음 | `1`/`true`이면 자동 압축이 꺼진 것으로 본다. 컨텍스트 게이지의 Auto Compact 창과 캐시 타이머의 "자동 compact" 예정 시각이 사라진다. 실제 동작은 CLI가 정한다 |
-| `CLAUDE_CODE_IDLE_COMPACT_MIN_TOKENS` | `200000` (하한 `100000`) | 유휴 자동 압축이 일어나는 최소 컨텍스트 크기. 캐시 타이머가 압축 예정 시각을 계산할 때만 읽는다 |
+| `CLAUDE_CODE_IDLE_COMPACT_MIN_TOKENS` | `200000` (하한 `100000`) | 유휴 자동 압축이 일어나는 최소 컨텍스트 크기. 터미널의 캐시 타이머가 압축 예정 시각을 계산할 때와, ADE 채팅의 자동 Compact 기준으로 읽는다(채팅은 값이 없으면 `110000`) |
 | `ANTHROPIC_MODEL` | 없음 | 채팅에서 모델을 고르지 않았을 때 모델 목록이 "기본 모델"로 푸는 값. `settings.json`의 `model`보다 우선 |
 | `ANTHROPIC_DEFAULT_OPUS_MODEL` / `_SONNET_MODEL` / `_HAIKU_MODEL` | 없음 | `opus`·`sonnet`·`haiku` 별칭이 가리키는 모델 ID. 없으면 CLI 카탈로그를 따른다 |
 | `CLAUDE_CODE_USE_BEDROCK` / `_VERTEX` / `_FOUNDRY` | 없음 | `1`/`true`이면 별칭을 해당 공급자의 모델 ID로 푼다 |

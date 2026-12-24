@@ -143,6 +143,14 @@ test('the move leaves what the CLI already says, and ADE defaults are not writte
   await assert.rejects(fs.stat(fresh.files.claude), { code: 'ENOENT' });
 });
 
+test('the idle compact threshold is 110K when nothing says otherwise, and the old default of 200K is not carried over', async t => {
+  assert.equal(readClaudeValues({}).idleCompactMinK, 110);
+  const { settings, files } = await rig(t);
+  await settings.adopt({ idleCompact: true, idleCompactMinK: 200 });
+  assert.equal((await json(files.claude)).env?.CLAUDE_CODE_IDLE_COMPACT_MIN_TOKENS, undefined);
+  assert.deepEqual([settings.values('claude').idleCompact, settings.values('claude').idleCompactMinK], [true, 110]);
+});
+
 test('trusted MCP servers and tools are the CLI allow rules', async t => {
   const { settings, files } = await rig(t, { claude: { permissions: { allow: ['Bash(ls)', 'mcp__files', 'mcp__mail__send'], deny: ['Read(x)'] } } });
   assert.deepEqual(settings.values('claude').trusted, [{ server: 'files' }, { server: 'mail', tool: 'send' }]);

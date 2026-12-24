@@ -25,8 +25,8 @@ test('the per-chat choice wins over the global setting; unset follows it', () =>
 test('the threshold is in K tokens, never below 100K', () => {
   assert.equal(minTokens(200), 200_000);
   assert.equal(minTokens(100), 100_000);
-  assert.equal(minTokens(50), 200_000, 'an out-of-range value falls back to the default');
-  assert.equal(minTokens(undefined), 200_000);
+  assert.equal(minTokens(50), 110_000, 'an out-of-range value falls back to the default');
+  assert.equal(minTokens(undefined), 110_000);
 });
 
 test('the compact is due at lead x TTL of the window, only for a big 1h cache not yet compacted', () => {
@@ -35,6 +35,8 @@ test('the compact is due at lead x TTL of the window, only for a big 1h cache no
   assert.equal(idleCompactDue({ ...base, on: false }), undefined);
   assert.equal(idleCompactDue({ ...base, cache: { ...cache, ttl: 300 } }), undefined, '5-minute caches are left alone');
   assert.equal(idleCompactDue({ ...base, cache: { ...cache, tokens: 199_999 } }), undefined);
+  assert.equal(idleCompactDue({ ...base, minK: undefined, cache: { ...cache, tokens: 109_999 } }), undefined);
+  assert.equal(idleCompactDue({ ...base, minK: undefined, cache: { ...cache, tokens: 110_000 } }), cache.at + 3_240_000, 'the default is 110K');
   assert.equal(idleCompactDue({ ...base, minK: 100, cache: { ...cache, tokens: 150_000 } }), cache.at + 3_240_000);
   assert.equal(idleCompactDue({ ...base, cache: { ...cache, compacted: { at: 1, trigger: 'auto' } } }), undefined);
   assert.equal(idleCompactDue({ ...base, cache: null }), undefined);
@@ -78,7 +80,7 @@ test('the thread folds an idle compact into its own divider and keeps it on repl
 test('/idlecompact tells where the choice comes from', () => {
   assert.match(idleCompactNote({ chat: null, on: false, minK: 200 }), /꺼짐 \(설정의 값\).*200K/);
   assert.match(idleCompactNote({ chat: true, on: true }, 150), /켜짐 \(이 채팅 설정\).*150K/);
-  assert.match(idleCompactNote(undefined, 200), /꺼짐/);
+  assert.match(idleCompactNote(undefined), /꺼짐.*110K/);
   assert.match(idleCompactNote({ chat: true, on: true, forced: true }, 200), /오케스트레이터는 항상/);
 });
 
