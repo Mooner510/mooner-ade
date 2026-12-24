@@ -265,7 +265,7 @@ function publish() {
   toApp({ type: 'view', view: {
     status: { tone: 'ok', text: '실행 중' },
     info: [
-      { label: '사용법', value: '채팅의 에이전트에게 "오른쪽에 Codex 채팅 열어 줘", "테마를 바꿔 줘"처럼 말하세요. 권한과 보안에 관한 설정은 바꾸지 못하고, 피드백은 확인 창에서 제출을 눌러야 보내집니다.' },
+      { label: '사용법', value: '채팅의 에이전트에게 "오른쪽에 Codex 채팅 열어 줘", "테마를 바꿔 줘"처럼 말하세요. 보안에 관한 설정은 새 채팅의 권한 모드만 바꿀 수 있고, 피드백은 확인 창에서 제출을 눌러야 보내집니다.' },
       ...(recent.length ? recent.map(entry => ({ label: clock(entry.at), value: `${entry.what}${entry.ok ? '' : ' (실패)'}` })) : [{ label: '최근 작업', value: '아직 없습니다.' }])
     ]
   } });

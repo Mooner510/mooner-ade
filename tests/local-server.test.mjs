@@ -1113,7 +1113,10 @@ test('settings shared with the CLIs: new chats start on them, an open one follow
   await api('agent-settings/set', { agent: 'claude', values: { permissionMode: 'plan' } });
   assert.deepEqual([(await state('three')).permissionMode, (await saved()).permissions.defaultMode], ['plan', 'plan']);
   assert.equal((await state('one')).permissionMode, 'default', 'a chat keeps what was picked in it');
-  await api('agent-settings/set', { agent: 'claude', values: { permissionMode: 'bypassPermissions' } }, 400);
+  await api('agent-settings/set', { agent: 'claude', values: { permissionMode: 'dontAsk' } }, 400);
+  // Bypass as Claude's default mode: saved to the CLI's file, and a new chat starts in it.
+  await api('agent-settings/set', { agent: 'claude', values: { permissionMode: 'bypassPermissions' } });
+  assert.deepEqual([(await state('four')).permissionMode, (await saved()).permissions.defaultMode], ['bypassPermissions', 'bypassPermissions']);
 });
 
 test('a streaming chat reaches a window as joined text pieces and state patches', { skip: process.platform === 'win32' }, async t => {
