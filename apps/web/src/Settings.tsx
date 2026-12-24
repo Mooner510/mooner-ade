@@ -28,6 +28,8 @@ import { countdownPositionOptions, updatesBridge, useUpdatePrefs, type Countdown
 import { ApiError, call, remoteClient } from './transport';
 import { setSwipeOpenChoice, useMobile, useSwipeOpenChoice } from './mobile';
 import { Advanced, Group, Row, lookHover, queryHit, settingsQuery } from './settings-rows';
+import { deskHere } from './desk/store';
+import { OrchestratorSettings } from './desk/Versions';
 import { OrchestrationSection } from './orchestration/OrchSettings';
 import { orchSettingsHere } from './orchestration/remote';
 import { useOrchOn } from './orchestration/store';
@@ -797,11 +799,12 @@ export function SettingsModal({ settings, onChange, onClose, initialSection, ini
   const [scope, setScope] = useState<'pc' | 'device'>('pc'), device = phone && scope === 'device';
   const [deviceDetail, setDeviceDetail] = useState(false);
   const searching = !device && query.trim() !== '';
-  const orchOn = useOrchOn();
-  const listed = visibleSections(phone, isRemote, orchSettingsHere, orchOn);
+  // V1 is on, or this window may use V2: one of the two is always there on the PC itself (desk/Versions.tsx).
+  const orchOn = useOrchOn() || deskHere, orchSettings = orchSettingsHere || deskHere;
+  const listed = visibleSections(phone, isRemote, orchSettings, orchOn);
   const selected = listed.find(item => item.id === section) ?? (narrow ? undefined : listed[0]);
   const home = narrow && (device ? !deviceDetail : !selected);
-  const shown = (id: Section) => !device && (!phone || !PHONE_HIDDEN.includes(id)) && (!isRemote || orchSettingsHere || !REMOTE_HIDDEN.includes(id)) && (orchOn || id !== 'orchestration') && (searching || selected?.id === id);
+  const shown = (id: Section) => !device && (!phone || !PHONE_HIDDEN.includes(id)) && (!isRemote || orchSettings || !REMOTE_HIDDEN.includes(id)) && (orchOn || id !== 'orchestration') && (searching || selected?.id === id);
   const missing = useMissingAgents(true);
   const set = <K extends keyof Settings>(key: K, value: Settings[K]) => onChange({ ...settings, [key]: value });
   const number = (key: 'fontSize' | 'terminalFontSize' | 'scrollback' | 'sidebarWidth' | 'diffRefresh' | 'lineHeight' | 'cacheWarn' | 'cacheSendWarnMinutes' | 'usageRefresh' | 'letterSpacing' | 'scrollSensitivity' | 'minimumContrast' | 'diffContextLines' | 'systemRefresh' | 'reviewWidth' | 'chatFontSize' | 'chatComposerMax' | 'uiZoom' | 'diffComputeMs' | 'schedKeepRuns' | 'schedKeepOutputKB' | 'chatConcurrency', min: number, max: number, step = 1) =>
@@ -1179,7 +1182,7 @@ export function SettingsModal({ settings, onChange, onClose, initialSection, ini
               <input type="checkbox" role="switch" aria-label="데이터 절약" checked={dataSaverChoice()} onChange={event => setDataSaver(event.target.checked)} /></Row>
           </Group>}
         </SectionFrame>}
-        {shown('orchestration') && <SectionFrame label="오케스트레이션" searching={searching}><OrchestrationSection settings={settings} onChange={onChange} /></SectionFrame>}
+        {shown('orchestration') && <SectionFrame label="오케스트레이터" searching={searching}><OrchestratorSettings v1={(!isRemote || orchSettingsHere) && <OrchestrationSection settings={settings} onChange={onChange} />} /></SectionFrame>}
         {shown('scheduler') && <SectionFrame label="스케줄러" searching={searching}>
           <Group title="알림">
             <Row title="방해 금지" hint="이 시간에는 스케줄러 알림을 울리지 않고 모아 두었다가, 끝나는 시각에 몇 건이 왔는지 한 번 알립니다. 받은 보고에는 바로 쌓입니다.">

@@ -69,7 +69,7 @@ export function requestOf(ask: InboxAsk): Request | null {
   if (ask.kind === 'project' && ask.project) return { title: `${basename(ask.project)} 프로젝트 추가`, target: <><b>{basename(ask.project)}</b> <code className="tp-code tp-req-path">{ask.project}</code></>, why: ask.question,
     yes: '허용', no: '거절', ifYes: '이 오케스트레이터의 러너가 이 프로젝트에서 일할 수 있어요. 설정에서 언제든 뺄 수 있어요.', ifNo: '이 프로젝트에는 손대지 않아요.' };
   if (ask.kind === 'rule' && ask.rule) return { title: `규칙 ${ask.rule.op === 'add' ? '추가' : ask.rule.op === 'edit' ? '변경' : '삭제'}`, why: ask.question,
-    yes: '반영', no: '거절', ifYes: '모든 오케스트레이터가 이 규칙을 따라요. 설정의 오케스트레이션에서 되돌릴 수 있어요.', ifNo: '규칙은 지금 그대로예요.' };
+    yes: '반영', no: '거절', ifYes: '모든 오케스트레이터가 이 규칙을 따라요. 설정의 오케스트레이터에서 되돌릴 수 있어요.', ifNo: '규칙은 지금 그대로예요.' };
   if (ask.kind === 'chat') {
     const chat = ask.chat, name = chat?.title || '채팅', working = chat?.status === 'working';
     // A card from before chat_adopt took a title has only the reason, in `question`.

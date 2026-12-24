@@ -7,7 +7,7 @@ export const sections: { id: Section; label: string; icon: IconName }[] = [
   { id: 'terminal', label: '터미널', icon: 'terminal' },
   { id: 'ai', label: 'AI 툴', icon: 'claude' },
   { id: 'chat', label: '채팅', icon: 'chat' },
-  { id: 'orchestration', label: '오케스트레이션', icon: 'hub' },
+  { id: 'orchestration', label: '오케스트레이터', icon: 'hub' },
   { id: 'scheduler', label: '스케줄러', icon: 'clock' },
   { id: 'status', label: '상태바', icon: 'statusBar' },
   { id: 'git', label: 'Git', icon: 'graph' },
@@ -22,7 +22,7 @@ export const PHONE_HIDDEN: readonly Section[] = ['keys', 'terminal', 'status', '
 // A window that reaches the PC from elsewhere (the phone app included) shows the orchestration settings only when it may save them on the PC
 // (`orchSettings`: `orch/settings/set` is allowed, a device paired with control through a remote plugin that knows the mode; orchestration/remote.ts).
 export const REMOTE_HIDDEN: readonly Section[] = ['orchestration'];
-// `orchOn`: the PC's built-in Orchestrator V1 is on; off, its section is not listed anywhere (docs/ORCHESTRATOR.md "V1 동결").
+// `orchOn`: this window can use one of the PC's two orchestrators (V1 is on, or it may ask for V2, desk/store.ts deskHere); with neither the section is not listed.
 export const visibleSections = (phone: boolean, remote = phone, orchSettings = false, orchOn = true) => (phone || remote
   ? sections.filter(item => !(phone && PHONE_HIDDEN.includes(item.id)) && !(remote && !orchSettings && REMOTE_HIDDEN.includes(item.id))) : sections)
   .filter(item => orchOn || item.id !== 'orchestration');

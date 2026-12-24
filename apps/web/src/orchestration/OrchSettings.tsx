@@ -282,7 +282,7 @@ export function OrchConfigDialog({ orch, defaults, onClose }: { orch: Orchestrat
   const own = (part: Part, title: string, rows: (value: NonNullable<OrchConfig[Part]>) => ReactNode) => {
     const mine = config[part] !== undefined;
     return <Group title={title}>
-      <Row title="이 오케스트레이터만 따로 정하기" hint={mine ? '끄면 설정 › 오케스트레이션의 기본값으로 돌아갑니다.' : '지금은 아래의 기본값(설정 › 오케스트레이션)을 따릅니다.'}><Switch label={`${title}: 따로 정하기`} checked={mine} onChange={on => save({ [part]: on ? defaults[part] : null })} /></Row>
+      <Row title="이 오케스트레이터만 따로 정하기" hint={mine ? '끄면 설정 › 오케스트레이터의 기본값으로 돌아갑니다.' : '지금은 아래의 기본값(설정 › 오케스트레이터)을 따릅니다.'}><Switch label={`${title}: 따로 정하기`} checked={mine} onChange={on => save({ [part]: on ? defaults[part] : null })} /></Row>
       <Inherited.Provider value={mine ? '' : '기본값을 따르는 중'}><fieldset className="orch-set-part" disabled={!mine}>{rows((config[part] ?? defaults[part]) as NonNullable<OrchConfig[Part]>)}</fieldset></Inherited.Provider>
     </Group>;
   };
@@ -295,7 +295,7 @@ export function OrchConfigDialog({ orch, defaults, onClose }: { orch: Orchestrat
       </Group>
       <Group title="프로젝트">
         <FolderRows folders={config.projects} max={BOUNDS.projects} addLabel="프로젝트 추가" pickTitle="프로젝트 폴더 선택" onChange={projects => save({ projects })} report={report} />
-        <Row title="다른 프로젝트도 스스로 찾기" hint={config.access === 'auto' ? '개발 폴더(설정 › 오케스트레이션) 안에서 필요한 프로젝트를 찾아 묻지 않고 씁니다.' : '위 프로젝트에서만 일하고, 더 필요하면 확인 필요로 먼저 묻습니다.'}>
+        <Row title="다른 프로젝트도 스스로 찾기" hint={config.access === 'auto' ? '개발 폴더(설정 › 오케스트레이터) 안에서 필요한 프로젝트를 찾아 묻지 않고 씁니다.' : '위 프로젝트에서만 일하고, 더 필요하면 확인 필요로 먼저 묻습니다.'}>
           <Switch label="다른 프로젝트도 스스로 찾기" checked={config.access === 'auto'} onChange={on => save({ access: on ? 'auto' : 'manual' })} /></Row>
         <Row title="ADE 모드의 채팅에도 일 맡기기" hint={config.adeChats === 'delegate' ? 'ADE 모드에 열린 다른 채팅에게도 일을 시킬 수 있습니다.' : '끄면 ADE 모드의 채팅에게는 진행을 묻고 순서만 조율합니다.'}>
           <Switch label="ADE 모드의 채팅에도 일 맡기기" checked={config.adeChats === 'delegate'} onChange={on => save({ adeChats: on ? 'delegate' : 'coordinate' })} /></Row>

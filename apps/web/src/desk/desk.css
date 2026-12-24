@@ -1,0 +1,161 @@
+/* The desk (docs/DESK.md): the conversation in the middle at the chat's own width, the chats beside it; narrow, they are behind one button. */
+.desk-view { position: absolute; inset: 0; display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--surface); container: desk / inline-size; --chat-font: 13px; --chat-width: 780px; }
+.desk-view[hidden] { display: none; }
+.desk-top { flex: none; display: flex; align-items: center; border-bottom: 1px solid var(--border); background: var(--surface); }
+.desk-top.phone { height: calc(48px + env(safe-area-inset-top, 0px)); gap: 6px; padding: env(safe-area-inset-top, 0px) max(6px, var(--win-edge, 0px)) 0 max(6px, var(--win-left, 0px)); }
+.desk-top.phone > .bar-icon { width: 34px; height: 34px; }
+.desk-top.phone .bar-tools { height: 34px; } .desk-top.phone .bar-tools > button { min-width: 36px; }
+.desk-title { display: flex; align-items: center; gap: 8px; min-width: 0; margin: 0 0 0 10px; font-size: 14px; font-weight: 550; }
+.desk-title > .icon { color: var(--muted); }
+/* which of the two orchestrators it is, quieter than its name */
+.desk-title > small, .desk-row small { flex: none; font-size: 11px; font-weight: 500; color: var(--faint, var(--muted)); }
+.desk-title > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.desk-top.phone .desk-title { flex: 1; margin: 0; font-size: 15px; }
+.desk-body { position: relative; flex: 1; min-height: 0; display: flex; }
+.desk-main { flex: 1; min-width: 0; display: flex; flex-direction: column; container-type: size; }
+.desk-scroll { display: flex; flex-direction: column; }
+/* style.css is read after this file: what a shared chat class sets is changed from under .desk-scroll */
+.desk-scroll > .desk-thread { width: 100%; box-sizing: border-box; gap: 26px; }
+.desk-scroll > .desk-empty { width: 100%; box-sizing: border-box; margin: auto; }
+/* a request, its corrections and their answer: closer to each other than to the next */
+.desk-block { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.desk-none { margin: 2px 0 8px; color: var(--muted); font-size: 12.5px; }
+.desk-load { margin: auto; }
+
+/* what the user said, and what became of it */
+.desk-said { display: flex; flex-direction: column; align-items: flex-end; gap: 6px; min-width: 0; }
+.desk-said .chat-user-images img { cursor: default; }
+.desk-meta { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 2px 8px; max-width: 100%; min-width: 0; font-size: 12px; line-height: 22px; color: var(--muted); }
+.desk-state { display: inline-flex; align-items: center; gap: 6px; min-width: 0; overflow-wrap: anywhere; }
+.desk-state .chat-spin { width: 10px; height: 10px; }
+.desk-state .desk-dot { flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--faint); }
+.desk-state[data-tone=done] .desk-dot { background: var(--add); }
+.desk-state[data-tone=warn] { color: var(--warn); } .desk-state[data-tone=warn] .desk-dot { background: var(--warn); }
+.desk-state[data-tone=fail] { color: var(--error); } .desk-state[data-tone=fail] .desk-dot { background: var(--error); }
+/* the buttons' own padding stays outside the bubble's edge, so the last word lines up with it */
+.desk-acts { display: inline-flex; flex-wrap: wrap; justify-content: flex-end; margin-right: -7px; } .desk-acts:empty { display: none; }
+.desk-place { display: inline-flex; align-items: baseline; gap: 6px; min-width: 0; max-width: min(320px, 100%); padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; }
+.desk-place b { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 550; color: var(--fg); }
+.desk-place span { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
+button.desk-place { cursor: pointer; } button.desk-place:hover { background: none; } button.desk-place:hover b { text-decoration: underline; text-underline-offset: 3px; }
+.desk-need .desk-place { flex: 1; max-width: none; }
+.desk-act, .desk-meta .desk-pick > summary { display: inline-flex; align-items: center; gap: 4px; height: 22px; padding: 0 7px; border: 0; border-radius: 6px; background: none; color: var(--muted); font: inherit; font-size: 12px; white-space: nowrap; cursor: pointer; }
+/* a framed one next to plain ones */
+.desk-act.main { height: 26px; padding: 0 10px; box-shadow: inset 0 0 0 1px var(--border-strong); color: var(--fg); }
+.desk-act:hover, .desk-meta .desk-pick > summary:hover { background: var(--hover); color: var(--fg); }
+.desk-said[data-state=choose] .desk-meta .desk-pick > summary { background: var(--raised); color: var(--fg); box-shadow: inset 0 0 0 1px var(--border-strong); }
+
+/* what a chat answered */
+.desk-reply { min-width: 0; display: flex; flex-direction: column; gap: 6px; }
+.desk-reply > header { display: flex; flex-wrap: nowrap; align-items: center; gap: 7px; min-width: 0; font-size: 12.5px; color: var(--muted); }
+.desk-reply > header > .icon { flex: none; color: var(--muted); }
+.desk-reply > header b { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; color: var(--fg); }
+.desk-reply > header > span:not(.icon, .desk-state) { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.desk-reply > header > .desk-state { flex: none; font-size: 12px; }
+.desk-reply > header time { flex: none; margin-left: auto; font-variant-numeric: tabular-nums; font-size: 11.5px; }
+/* the files a request changed, and the way into the user's folder */
+.desk-reply > .desk-changed { margin: 4px 0 0; }
+.desk-changed-head { display: flex; flex-wrap: wrap; align-items: center; min-width: 0; }
+.desk-changed-head > .tc-head { flex: 1 1 auto; width: auto; min-width: 0; min-height: 36px; } .desk-changed-head > .tc-head > .icon:last-child { color: var(--muted); }
+.desk-changed-head > .desk-act { flex: none; margin: 5px 6px 5px 0; }
+.desk-here { flex: none; display: inline-flex; align-items: center; gap: 4px; padding-right: 10px; font-size: 12px; color: var(--muted); } .desk-here > .icon { color: var(--add); }
+.desk-reply > footer { display: flex; gap: 2px; margin-left: -7px; }
+.desk-answer { position: relative; min-width: 0; }
+.desk-answer[data-cut] .desk-answer-body { max-height: 320px; overflow: hidden; mask-image: linear-gradient(#000 calc(100% - 64px), transparent); }
+.desk-more { display: flex; align-items: center; gap: 4px; margin: 4px auto 0; padding: 2px 9px; border: 0; border-radius: 6px; background: none; color: var(--muted); font-size: 12px; }
+.desk-more[aria-expanded=true] .icon { transform: rotate(180deg); }
+.desk-more:hover { background: var(--hover); color: var(--fg); }
+
+/* what waits for the user, and the composer */
+.desk-dock > .chat-jump[data-news] { width: auto; grid-auto-flow: column; gap: 5px; padding: 0 12px 0 9px; border-radius: 16px; font-size: 12px; }
+.desk-dock { position: relative; flex: none; width: 100%; max-width: var(--chat-width); box-sizing: border-box; margin: 0 auto; padding: 0 20px 14px; display: flex; flex-direction: column; gap: 10px; min-height: 0; }
+/* apart from the answer that ends right above it: its head would read as one more answer */
+.desk-need { padding-top: 12px; border-top: 1px solid var(--border); }
+.desk-need > header { display: flex; flex-wrap: nowrap; align-items: center; gap: 7px; margin: 0 2px 6px; font-size: 12.5px; color: var(--muted); }
+.desk-need > header > .icon { flex: none; }
+.desk-turns { flex: none; margin-left: auto; display: inline-flex; align-items: center; gap: 2px; font-variant-numeric: tabular-nums; }
+.desk-pictures { display: flex; flex-wrap: wrap; gap: 6px; }
+.desk-pictures > span { position: relative; }
+.desk-pictures img { display: block; width: 52px; height: 52px; object-fit: cover; border-radius: 8px; border: 1px solid var(--border); }
+.desk-pictures button { position: absolute; top: -5px; right: -5px; display: grid; place-items: center; width: 17px; height: 17px; padding: 0; border: 1px solid var(--border-strong); border-radius: 50%; background: var(--raised); color: var(--fg); }
+.desk-target { min-width: 0; }
+.desk-target > summary { max-width: min(280px, 52cqw); }
+
+/* the chats beside it */
+.desk-side { flex: none; width: 288px; box-sizing: border-box; padding: 14px 12px 20px; border-left: 1px solid var(--border); overflow-y: auto; font-size: 12.5px; }
+.desk-side h3 { display: flex; align-items: center; gap: 6px; margin: 0 6px 6px; font-size: 12px; font-weight: 600; color: var(--muted); }
+.desk-side ul ~ h3, .desk-none ~ h3 { margin-top: 18px; }
+.desk-side h3 small { font-size: 11.5px; font-weight: 500; font-variant-numeric: tabular-nums; }
+.desk-side h3 button { display: inline-flex; align-items: center; gap: 4px; margin-left: -4px; padding: 0 4px 0 0; border: 0; background: none; color: inherit; font: inherit; }
+.desk-side h3 button:hover { background: none; color: var(--fg); }
+.desk-side > .desk-none { margin: 0 6px; }
+.desk-side ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+.desk-side > ul > li { min-width: 0; padding: 6px; border-radius: 8px; }
+.desk-side > ul > li[data-state=ask] { background: color-mix(in srgb, var(--ask) 9%, transparent); }
+.desk-chat { display: flex; align-items: flex-start; gap: 4px; min-width: 0; }
+.desk-chat > button:first-child { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.desk-chat > button:first-child:hover { background: none; } .desk-chat > button:first-child:hover b { text-decoration: underline; text-underline-offset: 3px; }
+.desk-chat-name { display: flex; align-items: center; gap: 7px; min-width: 0; line-height: 20px; }
+.desk-chat-name .icon { flex: none; color: var(--muted); } .desk-chat-name .chat-spin { width: 11px; height: 11px; margin: 0 1px; }
+.desk-chat-name b { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 550; color: var(--fg); }
+.desk-chat small { display: flex; gap: 6px; min-width: 0; padding-left: 20px; font-size: 11.5px; line-height: 17px; color: var(--muted); }
+.desk-chat small em { font-style: normal; color: var(--ask); }
+.desk-doing { padding-left: 20px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; line-height: 18px; color: var(--muted); }
+.desk-side .icon-btn { flex: none; width: 22px; height: 22px; opacity: 0; }
+.desk-side li:is(:hover, :focus-within) .icon-btn { opacity: 1; }
+@media (hover: none) { .desk-side .icon-btn { opacity: 1; } }
+.desk-wait { display: flex; align-items: center; gap: 6px; min-width: 0; margin-top: 3px; padding-left: 20px; line-height: 22px; color: var(--muted); }
+.desk-wait > .icon { flex: none; }
+.desk-wait > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.desk-wait small { margin-left: 6px; font-size: 11.5px; }
+.desk-bundle p { display: flex; align-items: baseline; gap: 6px; min-width: 0; margin: 0; line-height: 20px; }
+.desk-bundle p b { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 550; color: var(--fg); }
+.desk-bundle p small { flex: none; font-variant-numeric: tabular-nums; font-size: 11.5px; color: var(--muted); }
+.desk-bundle .desk-refused { display: block; margin: 4px 0 0; color: var(--warn); font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; }
+.desk-bundle-acts { display: flex; flex-wrap: wrap; gap: 6px; margin: 7px 0 4px; }
+.desk-bundle summary { display: inline-flex; align-items: center; gap: 3px; margin-left: -3px; line-height: 22px; font-size: 12px; color: var(--muted); cursor: pointer; list-style: none; }
+.desk-bundle summary:hover { color: var(--fg); } .desk-bundle summary::-webkit-details-marker { display: none; }
+.desk-bundle details[open] summary .icon { transform: rotate(90deg); }
+.desk-bundle ol { margin: 2px 0 6px; padding-left: 18px; color: var(--muted); line-height: 1.55; } .desk-bundle ol li { overflow-wrap: anywhere; }
+.desk-bundle code { display: block; margin: 0 0 4px; font-size: 11.5px; color: var(--muted); overflow-wrap: anywhere; }
+.desk-bundle details > div { display: flex; flex-direction: column; align-items: flex-start; margin-left: -7px; }
+.desk-act:disabled { opacity: .55; cursor: default; }
+.desk-clear { margin: 18px 0 0 -1px; }
+.desk-side-toggle, .desk-scrim { display: none; }
+
+/* Narrow (a small window, another PC's window, a phone): the chats open over the conversation from the button above it. */
+@container desk (max-width: 900px) {
+  .desk-side-toggle { flex: none; display: flex; align-items: center; justify-content: center; gap: 6px; width: 100%; height: 32px; padding: 0 12px; border: 0; border-bottom: 1px solid var(--border); border-radius: 0; background: none; color: var(--muted); font-size: 12.5px; }
+  .desk-side-toggle[aria-expanded=true] { color: var(--fg); }
+  .desk-side { display: none; position: absolute; z-index: 7; inset: 33px 0 auto; width: auto; max-height: calc(100% - 60px); border-left: 0; border-bottom: 1px solid var(--border); background: var(--surface); box-shadow: 0 12px 28px rgb(0 0 0 / .22); }
+  .desk-side[data-open] { display: block; }
+  .desk-scrim { display: block; position: absolute; z-index: 6; inset: 33px 0 0; padding: 0; border: 0; border-radius: 0; background: rgb(0 0 0 / .28); } .desk-scrim:hover { background: rgb(0 0 0 / .28); }
+}
+@container desk (max-width: 560px) {
+  .desk-dock { padding: 0 10px calc(10px + env(safe-area-inset-bottom, 0px)); }
+  .desk-scroll > .desk-thread { padding: 14px 12px 24px; }
+  .desk-act, .desk-meta .desk-pick > summary { height: 30px; } .desk-meta { line-height: 24px; }
+  /* what went wrong with an answer takes a line of its own: beside the name it left the name no room */
+  .desk-reply > header:has(> .desk-state[data-tone=warn], > .desk-state[data-tone=fail]) { flex-wrap: wrap; row-gap: 0; } .desk-reply > header > .desk-state:is([data-tone=warn], [data-tone=fail]) { order: 1; flex: 1 0 100%; }
+  .desk-reply > header:has(> .desk-state[data-tone=warn], > .desk-state[data-tone=fail]) > b { flex: 0 1 auto; max-width: calc(100% - 130px); }
+  .desk-act.main { height: 32px; } .desk-meta .desk-state { min-height: 24px; }
+  .desk-side .icon-btn { width: 34px; height: 34px; }
+}
+
+/* the desk's row, above the projects */
+.desk-row { flex: none; display: flex; align-items: center; gap: 8px; height: 30px; margin: 0 8px 8px; padding: 0 8px; border: 0; border-radius: 7px; background: none; color: var(--muted); font-size: 13px; font-weight: 550; text-align: left; cursor: pointer; }
+.desk-row:hover { background: var(--surface); color: var(--fg); }
+.desk-row[aria-current] { background: var(--raised); color: var(--fg); box-shadow: 0 0 0 1px var(--border); }
+.desk-row[aria-current] > .icon { color: var(--accent); }
+.desk-row > .icon { flex: none; }
+.desk-row > span:not(.icon) { flex: 1; text-align: left; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.desk-row > em { flex: none; min-width: 16px; padding: 0 5px; border-radius: 8px; background: var(--ask); color: #fff; font-style: normal; font-size: 10px; font-weight: 700; line-height: 16px; text-align: center; }
+.desk-row > .attn-dot { flex: none; }
+.desk-row-compact { flex: none; display: flex; justify-content: center; margin-bottom: 6px; }
+/* the settings' 오케스트레이터 section (Versions.tsx) */
+.desk-in-use { font-size: 12.5px; font-weight: 550; color: var(--accent); }
+.desk-failed { color: var(--error); }
+.setting-control:has(> .desk-rules) { flex: 0 1 380px; }
+.settings-mobile .setting-control:has(> .desk-rules) { flex: none; }
+.desk-rules { width: 100%; min-height: 84px; box-sizing: border-box; resize: vertical; padding: 8px 10px; border: 1px solid var(--border-strong); border-radius: 7px; background: var(--bg); color: var(--fg); font: inherit; font-size: 12.5px; line-height: 1.5; }
+.desk-rules:focus-visible { outline: 0; border-color: var(--accent); }

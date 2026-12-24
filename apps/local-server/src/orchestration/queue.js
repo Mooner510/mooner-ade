@@ -177,6 +177,8 @@ export function createQueue({ root, store, host, now = Date.now, newId = randomU
       if (gone) { await arm(); host.changed(); }
     },
     async list(orchId) { const list = (await all()).filter(item => item.orchId === orchId); return { waiting: list.filter(item => item.status === 'waiting').sort((a, b) => a.dueAt - b.dueAt).map(shown), recent: list.filter(item => item.status !== 'waiting').sort((a, b) => (b.ranAt ?? 0) - (a.ranAt ?? 0)).slice(0, 5).map(shown) }; },
+    // The jobs as they are kept, rechecks aside: what Orchestrator V2 takes over (desk/from-v1.js).
+    async waiting(orchId) { return (await all()).filter(item => item.orchId === orchId && item.status === 'waiting' && item.action.tool !== 'task_recheck'); },
     async cancel(orchId, token) {
       const item = await mine(orchId, token);
       if (item.status !== 'waiting') throw fault('NOT_FOUND', 'That job is no longer waiting.', 404);

@@ -24,7 +24,7 @@ export const turnChangesIn = (items: Item[]): TurnChanges | undefined => {
   return undefined;
 };
 
-function FileRow({ file, onOpen, other }: { file: TurnFile; onOpen?(): void; other?: boolean }) {
+export function FileRow({ file, onOpen, other, tip = '이 턴의 diff 열기' }: { file: TurnFile; onOpen?(): void; other?: boolean; tip?: string }) {
   const dir = dirname(file.path), counts = file.binary ? <small className="tc-bin">바이너리</small> : <span className="tc-counts">{file.add ? <ins>+{file.add}</ins> : null}{file.del ? <del>−{file.del}</del> : null}</span>;
   const note = other ? '\n이 채팅의 작업으로 확인되지 않은 변경이에요.' : '';
   const body = <>
@@ -33,7 +33,7 @@ function FileRow({ file, onOpen, other }: { file: TurnFile; onOpen?(): void; oth
     <span className="tc-name"><span>{basename(file.path)}</span>{dir && <small>{dir}</small>}{file.original && <small className="tc-from">← {file.original}</small>}</span>
     {counts}
   </>;
-  return onOpen ? <button type="button" className="tc-file" data-other={other || undefined} title={`${statusLabel[file.status]}: ${file.path}${note}\n이 턴의 diff 열기`} onClick={onOpen}>{body}</button>
+  return onOpen ? <button type="button" className="tc-file" data-other={other || undefined} title={`${statusLabel[file.status]}: ${file.path}${note}\n${tip}`} onClick={onOpen}>{body}</button>
     : <div className="tc-file" data-other={other || undefined} title={`${statusLabel[file.status]}: ${file.path}${note}`}>{body}</div>;
 }
 
