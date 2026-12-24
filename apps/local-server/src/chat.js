@@ -408,11 +408,11 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
   // The CLI writes the transcript a moment after it reports the response.
   const refreshCacheSoon = () => { clearTimeout(cacheLater); cacheLater = setTimeout(() => void refreshCache(), 500); cacheLater.unref?.(); };
   // Until the CLI's init event names the real model and mode, show what a plain `claude` would use here (settings.json). Never stored, never passed as a flag.
-  // The files can change while the chat waits for its first message (Settings, the CLI, a pick in another chat): what is shown from them follows.
+  // The files can change while the chat waits for its first message (Settings, the CLI): what is shown from them follows.
   const fromFile = {};
   async function showDefaults() {
-    const found = agent === 'claude' ? await readClaudeDefaults(configDirOf(), cwd, process.env, concreteModel) : cliValues?.();
-    if (closed || !found) return;
+    const own = meta.model, found = agent === 'claude' ? await readClaudeDefaults(configDirOf(), cwd, process.env, concreteModel, own) : cliValues?.();
+    if (closed || !found || meta.model !== own) return; // another model was picked meanwhile: that pick reads for itself
     let changed = false;
     const show = (name, unset) => {
       const value = found[name] ?? unset, waiting = !state.sessionId && !meta.sessionId && name in fromFile && state[name] === fromFile[name];
@@ -1873,8 +1873,6 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
       if (modeFollows && !child && !meta.sessionId && startMode && startMode() !== meta.permissionMode) { meta.permissionMode = state.permissionMode = startMode(); publish(); void saveMeta(); }
       void showDefaults();
     },
-    concreteModel: () => concreteModel(meta.model ?? state.model),
-    settingsDir: () => agent === 'codex' ? codexDirOf() : configDirOf(),
     resyncIdleCompact() { if (!closed) { void syncIdleCompact(); publish(); } },
     // 제한 (status line button): this chat's limit (see chat-limit.js). No argument reads it; null clears it. Setting one takes the share's baseline and looks at the numbers at once.
     async setLimit(input) {
@@ -2362,6 +2360,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
         if (agent === 'codex' && [permissionMode, sandbox, network].some(value => value !== undefined)) await protocol?.setPermissions({ permissionMode, sandbox, network });
         if (model !== undefined) { const chosen = caps.catalog.find(item => item.id === model) ?? (model === null ? caps.catalog[0] : undefined); caps.efforts = chosen?.efforts ?? []; caps.images = chosen?.images !== false; meta.effort = undefined; state.effort = null; }
         if (child && !permissionOnly) { restartWhenQuiet(); }
+        if (model !== undefined || effort !== undefined) void showDefaults(); // Codex's saved effort goes for every model it is put on
         await saveMeta(); publish(); return;
       }
       if (permissionMode !== undefined) {
