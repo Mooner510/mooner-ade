@@ -2039,7 +2039,7 @@ dialog.closing[open]::backdrop { animation: fade-out .14s cubic-bezier(.4, 0, 1,
 /* A long label ellipsizes before the spinner or the timer is squeezed. */
 .chat-working .chat-spin { flex: none; }
 .chat-working-label { flex: 0 1 auto; }
-.chat-working.deep .chat-spin { --spin: currentColor; }
+.chat-working.long-wait .chat-spin { --spin: currentColor; }
 /* A conic ring, not four borders: at 13px the border mitres leave a flat gap, so the mark next to a running command does not read as a circle. The mask is on this 13px box only (a mask on a scrolling ancestor repaints the window; docs/perf/FRAME_COST.md). */
 .chat-spin { --spin: var(--agent); --spin-stroke: 2px; display: inline-block; box-sizing: border-box; flex: none; align-self: center; width: 13px; height: 13px; border: 0; border-radius: 50%; background: conic-gradient(from -30deg, var(--spin) 0deg 110deg, color-mix(in srgb, var(--spin) 18%, transparent) 110deg 360deg); -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - var(--spin-stroke)), #000 calc(100% - var(--spin-stroke) + .5px)); mask: radial-gradient(farthest-side, transparent calc(100% - var(--spin-stroke)), #000 calc(100% - var(--spin-stroke) + .5px)); animation: chat-spin-rotate .8s linear infinite; }
 /* A tool call is a line of its own, not a box: a coloured icon, the tool's name in bold and a muted monospaced summary set it apart from the

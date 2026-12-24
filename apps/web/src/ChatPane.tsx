@@ -26,6 +26,7 @@ import { CacheTimer } from './CacheTimer';
 import { cacheSendWarning, cacheSendWarningText } from './claude-cache-warning';
 import { authSendWarning, authSendWarningText, warningWords } from './claude-auth-warning';
 import { Hint } from './Hint';
+import { josa } from './scheduler/josa';
 import { edgeHaptic, haptic } from './haptic';
 import { PanelResizer, panelWidthStyle, useEdgeResize } from './PanelResizer';
 import { handoffLabel, PlanFlowCard, PlanFlowControls, PlanHandoffModal } from './PlanFlow';
@@ -2789,8 +2790,7 @@ export function EffortSparks({ level }: { level: string }) {
 }
 
 // The status row under the running turn. It stays mounted for the whole turn (and collapses smoothly when it ends) and only its words change, so the
-// thread does not jump each time a tool starts or the first token arrives. The CLI sends no thinking text for current models, only a running token
-// estimate, so that and the elapsed time are what can be shown; after 8s of uninterrupted thinking it says how hard it is thinking (the Effort setting) and drifts to red.
+// thread does not jump each time a tool starts or the first token arrives. The deeper thinking label requires a positive token estimate.
 function ChatStatusRow({ active, visible, turnStartedAt, effort, tokens, label }: { active: boolean; visible: boolean; turnStartedAt?: number | null; effort: string | null; tokens: number; label: string }) {
   // `seconds` is the whole turn (what the small counter shows); `thinking` is how long the current bare "thinking" stretch has lasted. It restarts every time the
   // words change, so a long tool run does not make the model look as if it had been thinking hard all along. The restart happens while rendering, not in an effect,
@@ -2809,11 +2809,18 @@ function ChatStatusRow({ active, visible, turnStartedAt, effort, tokens, label }
     return () => clearInterval(timer);
   }, [active, visible]);
   const seconds = Math.max(0, Math.floor((now - (turnStartedAt ?? turnAt)) / 1000)), thinking = Math.max(0, Math.floor((now - phase.at) / 1000));
-  // The red rises in 10% steps every 5 s, not 2% every second: each change restarts the label's .6s colour transition, which repainted the row nearly nonstop.
-  const deep = active && !label && thinking >= 8, red = Math.min(100, Math.max(0, Math.floor((thinking - 8) / 5) * 10));
+  const longWait = active && !label && thinking >= 3;
+  const deep = longWait && thinking >= 9 && tokens > 0;
+  let status = label || (longWait ? '조금 더 생각하는 중…' : '생각하는 중…');
+  if (deep) {
+    const level = effort ? effortLabel(effort) : '';
+    status = `${level ? `${level}${josa(level, '으로/로')} ` : ''}더 깊게 생각하는 중…`;
+  }
+  // Sample the 3–30s ramp every 3s so the .6s colour transition can rest between steps.
+  const red = Math.min(100, Math.floor((thinking - 3) / 3) * 100 / 9);
   return <div className="chat-status-row" data-active={active || undefined} aria-hidden={!active}>
-    <div><div className={`chat-working${deep ? ' deep' : ''}`} role="status" style={deep ? { color: `color-mix(in srgb, var(--error) ${red}%, var(--muted))` } : !label && effort && effortStyle[effortLevel(effort)] ? { color: effortStyle[effortLevel(effort)].color } : undefined}>
-      <i className="chat-spin" /><span className="chat-working-label">{label || (deep ? `${effort ? `${effortLabel(effort)} Effort로 ` : ''}깊게 생각하는 중…` : '생각하는 중…')}</span>
+    <div><div className={`chat-working${longWait ? ' long-wait' : ''}`} role="status" style={longWait ? { color: `color-mix(in srgb, var(--error) ${red}%, var(--muted))` } : !label && effort && effortStyle[effortLevel(effort)] ? { color: effortStyle[effortLevel(effort)].color } : undefined}>
+      <i className="chat-spin" /><span className="chat-working-label">{status}</span>
       <small>{duration(seconds * 1000)}{tokens > 0 && `, 약 ${compact(tokens)} 토큰`}</small></div></div>
   </div>;
 }

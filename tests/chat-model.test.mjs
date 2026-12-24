@@ -355,6 +355,18 @@ test('thinking tokens follow the message', () => {
   assert.equal(reduce(view, { kind: 'delta', phase: 'start' }).thinkingTokens, 0);
 });
 
+test('main-thread output clears the thinking estimate before the next wait', () => {
+  const view = reduce(emptyView(), { kind: 'delta', phase: 'thinkingTokens', tokens: 170 });
+  const tool = { kind: 'delta', phase: 'tool', index: 0, id: 'tool-1', name: 'Read' };
+  assert.equal(reduce(view, { ...tool, parentToolUseId: 'agent-1' }).thinkingTokens, 170);
+  const running = reduce(view, tool);
+  const waiting = reduce(running, { kind: 'tool_result', toolUseId: 'tool-1', content: 'done' });
+  assert.equal(waiting.thinkingTokens, 0);
+  assert.equal(reduce(waiting, { kind: 'delta', phase: 'thinkingTokens', tokens: 25 }).thinkingTokens, 25);
+  assert.equal(reduce(view, { kind: 'delta', phase: 'text', index: 0, text: 'answer' }).thinkingTokens, 0);
+  assert.equal(reduce(view, { kind: 'message', blocks: [{ type: 'text', text: 'answer' }] }).thinkingTokens, 0);
+});
+
 test('a finished or new turn does not show the previous turn\'s thinking tokens', () => {
   let view = reduce(emptyView(), { kind: 'delta', phase: 'thinkingTokens', tokens: 170 });
   assert.equal(reduce(view, { kind: 'result', status: 'success' }).thinkingTokens, 0);
