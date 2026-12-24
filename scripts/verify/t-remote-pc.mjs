@@ -3,9 +3,9 @@
 //                   through the plugin's real allowlist (remote/lib/dispatch.js);
 //   this PC       = Electron with its own ADE_USER_DATA_DIR/ADE_DATA_DIR/HOME, driven over CDP.
 // Nothing touches the installed app, the real ~/.claude or the Keychain (Chromium's mock keychain), and no browser is opened.
-// Usage: node scripts/verify/t-remote-pc.mjs [--plugins <mooner-ade-plugins>]   (needs apps/web/dist: pnpm --filter @mooner/ade-web build)
+// Usage: node scripts/verify/t-remote-pc.mjs [--plugins <mooner-ade-plugins>] [--video <mp4>]   (needs apps/web/dist: pnpm --filter @mooner/ade-web build)
 import { spawn } from 'node:child_process';
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import os from 'node:os';
 import { join, resolve } from 'node:path';
@@ -34,16 +34,20 @@ writeFileSync(join(otherData, 'app-state.json'), JSON.stringify({ version: 1, op
 const other = await boot({ data: otherData });
 cleanups.push(() => other.stop());
 const summary = scopeSummary('control');
+// 1 × 1 and 2 × 1 pixels: which one is on screen says whether it is the preview or the original.
+const PREVIEW = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNwaDjwHwAFBAKAPJ4DgAAAAABJRU5ErkJggg==', 'base64'), shots = [], medias = [];
 const calls = [], forwards = new Set(), typed = [], outside = new Set();
 const hub = await fakeHub(t, {
-  hostName: 'Other PC', hello: { ...summary, host: { id: 'host-1', name: 'Other PC', platform: process.platform } },
+  hostName: 'Other PC', hello: { ...summary, features: [...summary.features, 'raw'], host: { id: 'host-1', name: 'Other PC', platform: process.platform } },
   api: async (action, input) => {
-    calls.push(action);
+    calls.push(action); if (action.endsWith('/media')) medias.push(input);
     const request = remoteApi(action, input, 'control');
     const shaped = contract.request(request.action, request.input ?? {});
     if (!shaped) outside.add(request.action); // not in the plugin contract: the real ADE would answer NOT_FOUND
     const response = await fetch(`${other.origin}/api/${request.action}`, { method: 'POST', headers: { 'Content-Type': 'application/json', Origin: other.origin, Cookie: other.cookie }, body: JSON.stringify(shaped ?? request.input ?? {}) });
     const value = await response.json();
+    // The server alone has no codec (the app makes the preview): stand in for it, so the window gets a reduced picture first.
+    if (request.action === 'project/media' && input.path === 'shot.png') { shots.push(input); if (input.fit) return { type: 'image/png', size: PREVIEW.length, version: 'x', reduced: true, original: 600_000, start: 0, end: PREVIEW.length, data: PREVIEW.toString('base64') }; }
     if (!response.ok) throw Object.assign(new Error(value.error?.message ?? 'failed'), { code: value.error?.code ?? 'ERROR' });
     return shaped ? contract.result(request.action, value) : value;
   },
@@ -194,6 +198,33 @@ try {
     // What the window types into the terminal on the other PC: the copy's path there (the server makes the name shell-safe).
     await until(() => typed.some(item => /terminal\/input.*\/paste\/upload-[\w-]+-note_one\.txt /.test(item)), 15000, 200)
       .catch(() => { throw new Error(`the path was not typed: ${typed.slice(-3).join(' | ').slice(-400)}`); });
+  });
+  await check('the uploaded file went over the link as bytes, not base64', async () => {
+    assert(hub.state.sessions.some(item => item.raws > 0), 'no frame of the binary gate');
+  });
+  const video = opt('--video', '');
+  if (video) await check('a video of the project plays and seeks in the window, and no part of it is asked for twice', async () => {
+    copyFileSync(video, join(other.repo, 'clip.mp4'));
+    const from = medias.length;
+    const seen = await win.ev(`const video = document.createElement("video"); const on = name => new Promise((ok, no) => { video.addEventListener(name, ok, { once: true }); video.addEventListener("error", () => no(new Error(video.error?.message)), { once: true }); setTimeout(() => no(new Error("no " + name)), 10000); });
+      video.muted = true; video.src = "/remote-video/project/media?" + new URLSearchParams({ projectId: ${JSON.stringify(other.projectId)}, path: "clip.mp4", v: "0" }); document.body.append(video);
+      await on("loadeddata"); const middle = video.duration * 0.8; video.currentTime = middle; await on("seeked"); await video.play(); await on("timeupdate"); const at = video.currentTime; video.remove(); return { at, middle, width: video.videoWidth };`);
+    assert(seen.width > 0 && seen.at >= seen.middle, JSON.stringify(seen));
+    const starts = medias.slice(from).filter(item => item.path === 'clip.mp4' && item.start !== undefined).map(item => item.start);
+    assert(starts.length > 0 && new Set(starts).size === starts.length, starts.join(','));
+  });
+  await check('a picture of the project shows its preview, and its original once it is opened big', async () => {
+    writeFileSync(join(other.repo, 'shot.png'), Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAYAAAD0In+KAAAADklEQVR4nGNwaDjwH4QBFAME/2wRjcoAAAAASUVORK5CYII=', 'base64'));
+    await win.ev('[...document.querySelectorAll("button[aria-label=\\"프로젝트 파일 트리\\"]")].find(item => item.getClientRects().length).click();');
+    const row = '[...document.querySelectorAll("[role=treeitem]")].find(item => item.getAttribute("aria-label") === "shot.png")';
+    await win.waitFor(`Boolean(${row})`, 15000);
+    await win.ev(`const row = ${row}.querySelector(".project-tree-row"); row.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));`);
+    await win.waitFor('document.querySelector(".md-media img")?.naturalWidth === 1', 15000);
+    assert(shots.length === 1 && shots[0].fit === 256 * 1024, JSON.stringify(shots));
+    await win.ev('document.querySelector(".md-media img").closest("button").click();');
+    await win.waitFor('document.querySelector(".image-modal img")?.naturalWidth === 2', 10000);
+    assert(shots.some(item => item.start === 0), JSON.stringify(shots));
+    await win.ev('[...document.querySelectorAll(".image-modal button")].find(item => item.getAttribute("aria-label") === "닫기").click();');
   });
   await check('a modal keeps the frame on its backdrop', async () => {
     await win.ev('const dialog = document.createElement("dialog"); dialog.id = "probe"; dialog.textContent = "x"; document.body.append(dialog); dialog.showModal();');

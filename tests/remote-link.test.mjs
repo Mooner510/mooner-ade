@@ -397,3 +397,78 @@ test('after a sleep: a live session answers the check and stays, a dead one is r
   slow.nudge();
   await slow.whenOpen(3000);
 });
+
+test('a media piece comes as bytes from a PC that can, as base64 from an older one, and the page gets base64 either way', async t => {
+  const data = Buffer.from(Array.from({ length: 150_000 }, (_, at) => at % 256)).toString('base64'), piece = { type: 'image/png', size: 150_000, version: '1', start: 0, end: 150_000 };
+  for (const rawMedia of [true, false]) {
+    const { client } = await paired(t, { hub: { rawMedia, api: (action, input) => input.info ? { size: 1 } : { ...piece, data } } });
+    const link = client.link('host-1');
+    t.after(() => link.close());
+    const raw = await link.callRaw('chat/media', { path: 'a.png' });
+    assert.equal(Buffer.isBuffer(raw.data), rawMedia); assert.equal(raw.size, 150_000);
+    assert.equal(Buffer.isBuffer(raw.data) ? raw.data.toString('base64') : raw.data, data);
+    assert.deepEqual(await link.call('chat/media', { path: 'a.png' }), { ...piece, data });
+    assert.deepEqual(await link.call('chat/media', { info: true }), { size: 1 });
+  }
+});
+
+test('an upload and a pasted picture go as bytes to a PC that lists `raw`, as base64 to one that does not', async t => {
+  const data = Buffer.alloc(100_000, 9).toString('base64');
+  for (const raw of [true, false]) {
+    const seen = [], { hub, client } = await paired(t, { hub: { hello: { api: ['files/upload'], messages: ['terminal/paste-image'], features: raw ? ['raw'] : [] }, api: (action, input) => { seen.push(input); return { path: '/tmp/x' }; }, onWs: message => seen.push(message) } });
+    const link = client.link('host-1');
+    t.after(() => link.close());
+    link.send({ type: 'terminal/paste-image', id: 't', mime: 'image/png', data }); // not open yet: refused, as before
+    assert.deepEqual(await link.call('files/upload', { name: 'x', data }), { path: '/tmp/x' });
+    assert.equal(link.send({ type: 'terminal/paste-image', id: 't', mime: 'image/png', data }), true);
+    await link.call('files/upload', { name: 'y', data: '' });
+    assert.deepEqual(seen, [{ name: 'x', data }, { type: 'terminal/paste-image', id: 't', mime: 'image/png', data }, { name: 'y', data: '' }]);
+    assert.equal(hub.state.sessions.at(-1).raws ?? 0, raw ? 3 : 0);
+  }
+});
+
+test('a link that goes silent under a request, or whose PC moved to another network, is replaced in seconds; one that answers or moves stays', async t => {
+  const { client, hub } = await paired(t, { hub: { api: async (action, input, session) => { if (action === 'slow') await new Promise(resolve => setTimeout(resolve, 400)); return action; } } });
+  let here = '10.0.0.2';
+  const link = client.link('host-1', {}, { network: () => here, quiet: { tickMs: 10, quietMs: 60, uploadMs: 60, answerMs: 80, movedMs: 80 } });
+  t.after(() => link.close());
+  await link.whenOpen();
+  const sessions = () => hub.state.sessions.filter(session => session.mode === 'session'), wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+  assert.equal(await link.call('slow'), 'slow', 'a PC that only takes long answers the pings: nothing is dropped');
+  assert.equal(sessions().length, 1);
+  assert.equal(sessions()[0].messages[0].replaces, undefined);
+  sessions()[0].ws._socket.pause();
+  const began = Date.now();
+  await assert.rejects(link.call('snapshot'), { code: 'REMOTE_DISCONNECTED' });
+  assert.ok(Date.now() - began < 1500);
+  assert.equal(await link.call('snapshot'), 'snapshot');
+  assert.equal(sessions()[1].messages[0].replaces, 's1', 'the PC is told which session this one takes over');
+  // Nothing is asked for: silence alone is fine, but a move is checked.
+  sessions()[1].ws._socket.pause();
+  await wait(250);
+  assert.equal(sessions().length, 2);
+  here = ''; await wait(50); here = '10.0.0.2'; await wait(200);
+  assert.equal(sessions().length, 2, 'the same network again is no move');
+  here = '192.168.0.9';
+  await hub.until(() => sessions().length === 3, 'a session over the new network');
+  // Between tries a move ends the wait.
+  const slow = client.link('host-1', {}, { network: () => here, quiet: { tickMs: 10 }, backoff: { baseMs: 60_000, maxMs: 60_000 } });
+  t.after(() => slow.close());
+  await slow.whenOpen();
+  sessions().at(-1).ws.close(1011);
+  await hub.until(() => !slow.open, 'the drop');
+  await wait(50); here = '172.16.0.4';
+  await slow.whenOpen(3000);
+});
+
+test('a request on a slow line goes on waiting while data comes in, and ends when little does', async t => {
+  const piece = Buffer.alloc(40_000, 3).toString('base64');
+  const { client } = await paired(t, { hub: { api: async (action, input) => { await new Promise(resolve => setTimeout(resolve, input.after)); return { data: piece }; } } });
+  const link = client.link('host-1');
+  t.after(() => link.close());
+  await link.whenOpen();
+  const others = [50, 100, 150, 250, 300, 350].map(after => link.call('chat/media', { after }));
+  assert.ok((await link.call('chat/media', { after: 500 }, 200)).data, 'more than its time, but the line was busy');
+  await Promise.all(others);
+  await assert.rejects(link.call('chat/media', { after: 500 }, 200), { code: 'REMOTE_TIMEOUT' });
+});

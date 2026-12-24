@@ -2,8 +2,10 @@
 // remote page has no network path of its own, so `chat/media` hands them over through the link, base64, one piece at a time.
 //   { info: true }            only { type, size, version }: a card can say how big a video is without receiving any of it.
 //   { start, length }         one piece of the original (at most CHUNK), for what is too big for one message.
-//   { fit }                   a picture for a device that saves data: as it is when it is at most `fit` bytes, otherwise made smaller
-//                             (the app does the pixels, shrink-through-app); when it cannot be made small, `oversize: true` and no data.
+//   { fit }                   a picture as a preview: as it is when it is at most `fit` bytes, otherwise made smaller (the app does the pixels,
+//                             shrink-through-app). A small `fit` (PREVIEW_MAX and under) is a wish: a picture that would lose too much for it comes
+//                             in up to 1 MiB instead. A tiny one (TINY_MAX and under, a slow line) may lose more, and is
+//                             given up for the ordinary preview. When it cannot be made small, `oversize: true` and no data.
 //   nothing else              the whole file when it is small, otherwise the sizes alone (the device then asks piece by piece).
 import { fault } from './files.js';
 
@@ -13,7 +15,9 @@ export const FIT_MAX = 4 * MiB;     // the most a device may ask a picture to be
 export const VIDEO_MAX = 200 * MiB, IMAGE_MAX = 50 * MiB;
 export const SHRINK_SOURCE_MAX = 25 * MiB; // a bigger picture is not decoded in the app's main thread
 const KEPT = 32 * MiB;              // shrunken pictures kept in memory for the next device, reload or return to the chat
-const MAX_SIDE = { small: 2560, large: 3840 };
+export const PREVIEW_MAX = 512 * 1024, TINY_MAX = 128 * 1024, PREVIEW = 256 * 1024;
+const MAX_SIDE = { tiny: 1440, preview: 2048, small: 2560, large: 3840 };
+const PREVIEW_SCALE = 0.75;         // a preview keeps at least this much of its side: below it the text of a screenshot is hard to read
 
 const whole = value => Number.isSafeInteger(value) && value >= 0;
 
@@ -67,14 +71,20 @@ export function createRemoteMedia({ shrink = null } = {}) {
       }
       const fit = !video && Number.isSafeInteger(input.fit) && input.fit > 0 ? Math.min(input.fit, FIT_MAX) : 0;
       if (fit && size > fit) {
-        const side = fit > MiB ? MAX_SIDE.large : MAX_SIDE.small, key = `${file}|${meta.version}|${fit}`;
-        const result = shrink && size <= SHRINK_SOURCE_MAX
-          ? await shrunk(key, () => shrink({ file, dev: stat.dev, ino: stat.ino, type, maxBytes: fit, maxSide: side }))
+        const small = (maxBytes, maxSide, minScale) => shrink && size <= SHRINK_SOURCE_MAX
+          ? shrunk(`${file}|${meta.version}|${maxBytes}`, () => shrink({ file, dev: stat.dev, ino: stat.ino, type, maxBytes, maxSide, ...(minScale && { minScale }) }))
           : null;
+        const preview = fit <= PREVIEW_MAX;
+        let result = fit <= TINY_MAX ? await small(fit, MAX_SIDE.tiny, 0.5) ?? (size <= PREVIEW ? null : await small(PREVIEW, MAX_SIDE.preview, PREVIEW_SCALE))
+          : await small(fit, preview ? MAX_SIDE.preview : fit > MiB ? MAX_SIDE.large : MAX_SIDE.small, preview ? PREVIEW_SCALE : 0);
+        if (preview && !result) {
+          if (size <= MiB) return piece(0, size);
+          result = await small(MiB, MAX_SIDE.small, 0);
+        }
         if (result && result.data.length < size) {
           return { type: result.type, size: result.data.length, version: meta.version, reduced: true, original: size, start: 0, end: result.data.length, data: result.data.toString('base64') };
         }
-        return { ...meta, oversize: true };
+        return preview && size <= MiB ? piece(0, size) : { ...meta, oversize: true };
       }
       if (size <= (fit || CHUNK)) return piece(0, size);
       return meta;

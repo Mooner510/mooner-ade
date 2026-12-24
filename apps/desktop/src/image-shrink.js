@@ -55,7 +55,8 @@ function hasAlpha(image) {
 
 // { data: Buffer, type } of `buffer` as small as `maxBytes` allows, or null when it cannot be done (not decodable, too many pixels, never small enough).
 // A picture with transparency stays a PNG (JPEG would turn it black); everything else becomes a JPEG.
-export function shrinkImage({ nativeImage, buffer, type, maxBytes, maxSide }) {
+// `minScale`: give up rather than go below this share of the (capped) size.
+export function shrinkImage({ nativeImage, buffer, type, maxBytes, maxSide, minScale = 0 }) {
   if (!SHRINKABLE.has(type) || isAnimated(buffer, type)) return null;
   const dimensions = imageDimensions(buffer);
   if (!dimensions || !dimensions[0] || !dimensions[1] || dimensions[0] * dimensions[1] > MAX_PIXELS) return null;
@@ -68,6 +69,7 @@ export function shrinkImage({ nativeImage, buffer, type, maxBytes, maxSide }) {
   let best = null, last = null;
   for (const [step, quality] of STEPS) {
     // A PNG has no quality: only a smaller size makes it smaller, so the steps that differ in quality alone are skipped.
+    if (step < minScale) break;
     if (png && step === last) continue;
     last = step;
     const scale = cap * step, resized = scale < 1 ? image.resize({ width: Math.max(1, Math.round(width * scale)), quality: 'good' }) : image;
@@ -80,7 +82,7 @@ export function shrinkImage({ nativeImage, buffer, type, maxBytes, maxSide }) {
 
 // The file the server validated, opened again here: a link swapped in after its checks (another dev/ino, or a symlink) is refused.
 // Resolves to { data: base64, type } or null.
-export async function shrinkFile({ nativeImage, fsp = fsPromises, file, dev, ino, type, maxBytes, maxSide, sourceMax = 25 * 1024 * 1024 }) {
+export async function shrinkFile({ nativeImage, fsp = fsPromises, file, dev, ino, type, maxBytes, maxSide, minScale, sourceMax = 25 * 1024 * 1024 }) {
   if (typeof file !== 'string' || !Number.isSafeInteger(maxBytes) || maxBytes <= 0 || !Number.isSafeInteger(maxSide) || maxSide <= 0) return null;
   const handle = await fsp.open(file, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
   try {
@@ -93,7 +95,7 @@ export async function shrinkFile({ nativeImage, fsp = fsPromises, file, dev, ino
       if (!bytesRead) break;
       done += bytesRead;
     }
-    const result = shrinkImage({ nativeImage, buffer: buffer.subarray(0, done), type, maxBytes, maxSide });
+    const result = shrinkImage({ nativeImage, buffer: buffer.subarray(0, done), type, maxBytes, maxSide, minScale });
     return result && { data: result.data.toString('base64'), type: result.type };
   } finally { await handle.close(); }
 }

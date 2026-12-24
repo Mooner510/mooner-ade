@@ -235,7 +235,7 @@ function startServer() {
       // A remote device that saves data gets a smaller picture: the server has no image codec, the app (nativeImage) does (docs/REMOTE_UI.md).
       else if (message?.type === 'media/shrink' && Number.isSafeInteger(message.id)) {
         const answer = value => { if (child.connected) child.send({ type: 'media/shrink-result', id: message.id, ...value }); };
-        shrinkFile({ nativeImage, file: message.file, dev: message.dev, ino: message.ino, type: message.mime, maxBytes: message.maxBytes, maxSide: message.maxSide })
+        shrinkFile({ nativeImage, file: message.file, dev: message.dev, ino: message.ino, type: message.mime, maxBytes: message.maxBytes, maxSide: message.maxSide, minScale: message.minScale })
           .then(result => answer(result ? { ok: true, ...result } : { ok: false }), () => answer({ ok: false }));
       }
       // The agent accounts' keys and tokens (local-server agent-accounts.js): the server keeps only what this seals with the OS keychain.

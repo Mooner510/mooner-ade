@@ -4,7 +4,7 @@ import { promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { createRemoteMedia } from '../apps/local-server/src/remote-media.js';
-import { CHUNK, hold, keep, loadFirst, loadOriginal, peek, sizeLabel, Stopped } from '../apps/web/src/remote-media.ts';
+import { CHUNK, FIT, hold, keep, loadFirst, loadOriginal, peek, PIECES, sizeLabel, Stopped } from '../apps/web/src/remote-media.ts';
 
 // The page's side of `chat/media`: `call` posts to /api/<action> outside a remote window, so fetch stands in for the PC and answers from the real server code.
 const MiB = 1024 * 1024;
@@ -32,7 +32,7 @@ const ref = name => ({ projectId: 'p', chatId: 'c', path: name });
 const bytesOf = async blob => Buffer.from(await blob.arrayBuffer());
 const reset = () => { inflight = 0; peak = 0; requests = []; gate = null; };
 
-test('a file of several pieces comes back whole, in order, with progress, never more than two requests at once', async () => {
+test('a file of several pieces comes back whole, in order, with progress, never more than PIECES requests at once', async () => {
   reset();
   const { dir, file, bytes } = await fixture(CHUNK * 4 + 123);
   serve(file, 'video/mp4');
@@ -43,7 +43,7 @@ test('a file of several pieces comes back whole, in order, with progress, never 
   assert.equal(result.loaded.blob.type, 'video/mp4');
   assert.equal(requests[0].start, 0);
   assert.equal(requests.length, 5, 'the first request carries bytes as well as metadata');
-  assert.ok(peak <= 2, `peak ${peak}`);
+  assert.ok(peak <= PIECES, `peak ${peak}`);
   assert.equal(seen.at(-1)[0], bytes.length); assert.equal(seen.at(-1)[1], bytes.length);
   assert.ok(seen.every((step, at) => at === 0 || step[0] >= seen[at - 1][0]), 'progress never goes back');
   await fs.rm(dir, { recursive: true });
@@ -98,6 +98,21 @@ test('a large remote image uses a reduced preview when available and its origina
   assert.deepEqual(await bytesOf(result.loaded.blob), preview);
   assert.equal(requests.length, 1);
   assert.deepEqual(await bytesOf((await loadOriginal(photo, signal, () => {})).blob), bytes);
+  await fs.rm(dir, { recursive: true });
+});
+
+test('an ordinary screenshot comes as a preview too, and as it is when that is not possible', async () => {
+  reset();
+  const { dir, file, bytes } = await fixture(700 * 1024, 'shot.png');
+  let asked = null;
+  serve(file, 'image/png', { shrink: async request => { asked = request; return { data: bytes.subarray(0, 9000), type: 'image/jpeg' }; } });
+  const signal = new AbortController().signal, small = await loadFirst(ref('shot.png'), 'image', signal, () => {});
+  assert.equal(small.loaded.reduced, true); assert.equal(asked.maxBytes, FIT);
+  serve(file, 'image/png', { shrink: async () => null });
+  reset();
+  const whole = await loadFirst(ref('shot2.png'), 'image', signal, () => {});
+  assert.equal(whole.loaded.reduced, false); assert.equal(requests.length, 1);
+  assert.deepEqual(await bytesOf(whole.loaded.blob), bytes);
   await fs.rm(dir, { recursive: true });
 });
 
