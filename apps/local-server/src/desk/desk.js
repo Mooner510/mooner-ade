@@ -69,7 +69,7 @@ export function createDesk({ file, imageDir, host, router, now = Date.now, newId
     catch (error) { if (error.code !== 'ENOENT') await keepCorrupt(file, error); }
     requests = (Array.isArray(data?.requests) ? data.requests : []).filter(item => item && typeof item.id === 'string' && typeof item.text === 'string' && typeof item.state === 'string');
     // Being sorted when the app stopped: the user is asked instead of it being sent twice.
-    for (const item of requests) if (item.state === 'routing') Object.assign(item, { state: 'choose', reason: '앱이 다시 시작되어 배정을 마치지 못했습니다.' });
+    for (const item of requests) if (item.state === 'routing') { item.state = 'choose'; item.reason = '앱이 다시 시작되어 배정을 마치지 못했습니다.'; }
   });
 
   const finish = async (item, state, patch = {}) => { Object.assign(item, { state, endedAt: now() }, patch); await dropImages(item); };
@@ -157,16 +157,19 @@ export function createDesk({ file, imageDir, host, router, now = Date.now, newId
       const said = requests.filter(one => one.to?.chatId && one.at < item.at).slice(-DESK.said).map(one => ({ chatId: one.to.chatId, text: one.text }));
       ({ items } = await router.route({ chats, projects: [...new Set(projects.map(project => project.name))], said, text: item.text, images: item.images }));
     } catch (error) {
-      await serial(async () => { if (item.state === 'routing') { Object.assign(item, { state: 'choose', kind: 'add', reason: error?.message || '배정하지 못했습니다.' }); await save(); } });
+      await serial(async () => { if (item.state === 'routing') { item.state = 'choose'; item.kind = 'add'; item.reason = error?.message || '배정하지 못했습니다.'; await save(); } });
       return;
     }
     await serial(async () => {
       if (item.state !== 'routing') return; // the user picked or cancelled meanwhile
-      const parts = items.length === 1 ? [item] : items.map((part, index) => index ? { ...item, id: newId(), of: item.of ?? item.id, at: item.at + index / 1000 } : Object.assign(item, { of: item.id }));
+      if (items.length > 1) item.of = item.id;
+      const parts = items.map((part, index) => index ? { ...item, id: newId(), at: item.at + index / 1000 } : item);
       if (parts.length > 1) requests.splice(requests.indexOf(item) + 1, 0, ...parts.slice(1));
       for (const [index, part] of parts.entries()) {
         const { to, alt, project, kind, text } = items[index];
-        Object.assign(part, { kind, project, ...(text && parts.length > 1 && { text }), ...(alt && { alt }) });
+        part.kind = kind; part.project = project;
+        if (text && parts.length > 1) part.text = text;
+        if (alt) part.alt = alt;
         if (to === 'ask') { part.state = 'choose'; continue; }
         aim(part, to, chats, projects); asked.delete(keyOf(part.to));
         await deliver(part);
