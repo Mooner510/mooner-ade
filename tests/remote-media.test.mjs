@@ -94,6 +94,18 @@ test('fit: what cannot be made small (no codec, too big to decode, still too big
   await Promise.all([dir, huge.dir].map(item => fs.rm(item, { recursive: true })));
 });
 
+test('a preview (a small fit) falls back to 1 MiB when it would lose too much, and a file under 1 MiB comes as it is', async () => {
+  const big = await sample(3 * MiB), asked = [];
+  const shrink = async request => { asked.push(request); return request.minScale ? null : { data: Buffer.alloc(900_000), type: 'image/png' }; };
+  const reply = await createRemoteMedia({ shrink }).read(await open(big.file, 'image/png'), { fit: 256 * 1024 });
+  assert.equal(reply.reduced, true); assert.equal(reply.size, 900_000);
+  assert.deepEqual(asked.map(({ maxBytes, maxSide }) => [maxBytes, maxSide]), [[256 * 1024, 2048], [MiB, 2560]]);
+  const small = await sample(800 * 1024);
+  const whole = await createRemoteMedia({ shrink: async () => null }).read(await open(small.file, 'image/gif'), { fit: 256 * 1024 });
+  assert.equal(whole.oversize, undefined); assert.deepEqual(decode(whole), small.bytes);
+  await Promise.all([big, small].map(item => fs.rm(item.dir, { recursive: true })));
+});
+
 test('a video ignores fit: it is never made smaller', async () => {
   const { dir, file } = await sample(5 * MiB, 'v.mp4');
   const reply = await createRemoteMedia({ shrink: async () => assert.fail('no shrink for a video') }).read(await open(file, 'video/mp4'), { fit: MiB });
@@ -154,6 +166,8 @@ test('shrinkImage: a JPEG within the budget; a see-through PNG stays a PNG; the 
   assert.equal(shrinkImage({ nativeImage: fakeNative({ alpha: true, width: 40000, height: 30000 }), buffer: png(40000, 30000), type: 'image/png', maxBytes: 10, maxSide: 2560 }), null, 'over 40 million pixels');
   assert.equal(shrinkImage({ nativeImage: fakeNative(), buffer: png(100, 100), type: 'image/gif', maxBytes: MiB, maxSide: 2560 }), null);
   assert.equal(shrinkImage({ nativeImage: fakeNative(), buffer: png(4000, 3000), type: 'image/png', maxBytes: 1, maxSide: 2560 }), null, 'never small enough');
+  const alpha = { nativeImage: fakeNative({ alpha: true }), buffer: png(4000, 3000), type: 'image/png', maxBytes: 600_000, maxSide: 2048 };
+  assert.ok(shrinkImage(alpha)); assert.equal(shrinkImage({ ...alpha, minScale: 0.75 }), null, 'not below the least share of its size');
 });
 
 test('shrinkFile refuses another file than the one the server checked, a symlink, and a file over the source limit', async () => {
@@ -170,5 +184,16 @@ test('shrinkFile refuses another file than the one the server checked, a symlink
   const link = path.join(dir, 'link.png'); await fs.symlink(file, link);
   if (process.platform !== 'win32') await assert.rejects(shrinkFile({ ...base, file: link }), { code: process.platform === 'darwin' ? 'ELOOP' : 'ELOOP' });
   assert.ok(stat);
+  await fs.rm(dir, { recursive: true });
+});
+
+test('a tiny preview for a slow line may be smaller; when even that does not fit, the ordinary preview comes, not the original', async () => {
+  const { dir, file, bytes } = await sample(900 * 1024);
+  const asked = [], run = async shrinks => { asked.length = 0; return createRemoteMedia({ shrink: async request => { asked.push([request.maxBytes, request.maxSide, request.minScale]); return shrinks(request) ? { data: bytes.subarray(0, request.maxBytes), type: 'image/jpeg' } : null; } }).read(await open(file, 'image/png'), { fit: 96 * 1024 }); };
+  assert.equal((await run(() => true)).size, 96 * 1024);
+  assert.deepEqual(asked, [[96 * 1024, 1440, 0.5]]);
+  assert.equal((await run(request => request.maxBytes > 100_000)).size, 256 * 1024);
+  assert.deepEqual(asked.map(item => item[0]), [96 * 1024, 256 * 1024]);
+  assert.equal((await run(() => false)).size, bytes.length);
   await fs.rm(dir, { recursive: true });
 });

@@ -1,14 +1,14 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import type { ChatMediaSpec } from './chat-media';
 import { Icon, IconButton } from './Icon';
 import { ImageThumbnail } from './ImageGallery';
 import { useMediaMenu } from './media-menu';
 import { RemoteVideo } from './RemoteVideo';
-import { remoteVideoStream } from './transport';
-import { hold, keep, loadFirst, loadOriginal, markOriginal, peek, savesData, sizeLabel, Stopped, videoStreamUrl, wantsOriginal, type Loaded, type MediaRef, type OrchMedia } from './remote-media';
+import { isLinked, linkLost, onLinked, remoteVideoStream } from './transport';
+import { autoOriginal, hold, keep, loadFirst, loadOriginal, markOriginal, peek, savesData, sizeLabel, Stopped, videoStreamUrl, wantsOriginal, type Loaded, type MediaRef, type OrchMedia } from './remote-media';
 
 // A chat's picture or video on a remote device (docs/REMOTE_UI.md, "미디어 미리보기"). The data and the limits are in remote-media.ts; this is what is shown.
-// A nearby picture gets a preview with "원본 보기". Data saving shows a card for videos
+// A nearby picture gets a preview; opened big, its original follows by itself (with data saving, or when it is large, on "원본 보기"). Data saving shows a card for videos
 // and images that cannot be reduced. Desktop clients can play video by range.
 type View =
   | { s: 'idle' }
@@ -16,7 +16,7 @@ type View =
   | { s: 'stream'; url: string }
   | { s: 'card'; size: number }
   | { s: 'toolarge'; size: number }
-  | { s: 'error' };
+  | { s: 'error'; link?: boolean };   // link: the link to the PC was the reason, so it goes on by itself on the next one
 
 const readyOf = (loaded: Loaded, url: string): View => ({ s: 'ready', url, blob: loaded.blob, reduced: loaded.reduced, original: loaded.original });
 
@@ -28,11 +28,11 @@ export function RemoteChatMedia({ media, projectId, chatId, orch, file }: { medi
   const figure = useRef<HTMLElement>(null), running = useRef<AbortController | null>(null), menu = useMediaMenu();
   const streamFailed = useRef(false);
 
-  // Near the screen (a screen's height around it): only then does anything go over the link.
+  // Near the screen: only then does anything go over the link. Far enough ahead that a scroll meets loaded pictures; less so when data is saved.
   useEffect(() => {
     const element = figure.current;
     if (!element || typeof IntersectionObserver !== 'function') { setNear(true); return; }
-    const observer = new IntersectionObserver(entries => setNear(entries[entries.length - 1].isIntersecting), { rootMargin: '300px 0px' });
+    const observer = new IntersectionObserver(entries => setNear(entries[entries.length - 1].isIntersecting), { rootMargin: savesData ? '300px 0px' : '1200px 0px' });
     observer.observe(element);
     return () => observer.disconnect();
   }, []);
@@ -55,7 +55,7 @@ export function RemoteChatMedia({ media, projectId, chatId, orch, file }: { medi
       else if (first.kind === 'toolarge') setView({ s: 'toolarge', size: first.size });
       else setView({ s: 'card', size: first.size });
     } catch (error) {
-      if (!(error instanceof Stopped) && running.current === controller) setView(held => held.s === 'ready' ? held : { s: 'error' });
+      if (!(error instanceof Stopped) && running.current === controller) setView(held => held.s === 'ready' ? held : { s: 'error', link: linkLost(error) });
     } finally { if (running.current === controller) { running.current = null; setProgress(null); } }
   }, [finish, ref, type]);
 
@@ -65,6 +65,9 @@ export function RemoteChatMedia({ media, projectId, chatId, orch, file }: { medi
     if (!near && running.current && view.s !== 'ready') { running.current.abort(); running.current = null; setProgress(null); }
   }, [near, view.s, start]);
   useEffect(() => () => running.current?.abort(), []);
+  const linked = useSyncExternalStore(onLinked, isLinked);
+  const failedByLink = view.s === 'error' && view.link === true;
+  useEffect(() => { if (linked && near && failedByLink) setView({ s: 'idle' }); }, [linked]); // eslint-disable-line react-hooks/exhaustive-deps
   const url = view.s === 'ready' ? view.url : null;
   useEffect(() => { if (!url) return; hold(ref, true); return () => hold(ref, false); }, [ref, url]);
 
@@ -79,13 +82,15 @@ export function RemoteChatMedia({ media, projectId, chatId, orch, file }: { medi
   let body;
   if (view.s === 'ready' && type === 'image') {
     const original = view.reduced && <button type="button" className="image-modal-original" disabled={busy} onClick={() => void start({ original: true })}>
-      {busy ? `원본 받는 중${percent === null ? '' : ` ${percent}%`}` : `원본 보기 ${sizeLabel(view.original)}`}
+      {busy && !linked ? '다시 연결하는 중' : busy ? `원본 받는 중${percent === null ? '' : ` ${percent}%`}` : `원본 보기 ${sizeLabel(view.original)}`}
     </button>;
+    const onView = view.reduced && !savesData && !busy && view.original <= autoOriginal() ? () => void start({ original: true }) : undefined;
+    const noted = view.reduced && (savesData || view.original > 1024 * 1024);
     body = <>
-      <ImageThumbnail photo={{ src: view.url, alt: label, name: media.src, blob: view.blob, original }} aria-label={`${label} 크게 보기`} onContextMenu={menu.open(view.url, 'image', media.src, view.blob)}>
+      <ImageThumbnail photo={{ src: view.url, alt: label, name: media.src, blob: view.blob, original, onView }} aria-label={`${label} 크게 보기`} onContextMenu={menu.open(view.url, 'image', media.src, view.blob)}>
         <img src={view.url} alt={label} decoding="async" referrerPolicy="no-referrer" onError={() => setView({ s: 'error' })} />
       </ImageThumbnail>
-      {(view.reduced || alt) && <figcaption>{alt}{view.reduced && <small> 줄임, 원본 {sizeLabel(view.original)}</small>}</figcaption>}
+      {(noted || alt) && <figcaption>{alt}{noted && <small> 줄임, 원본 {sizeLabel(view.original)}</small>}</figcaption>}
     </>;
   } else if (view.s === 'ready' || view.s === 'stream') {
     const streaming = view.s === 'stream';
@@ -102,7 +107,7 @@ export function RemoteChatMedia({ media, projectId, chatId, orch, file }: { medi
     body = <figcaption role="status">{label}이 커서({sizeLabel(view.size)}) 이 기기에서는 볼 수 없어요. PC에서 확인하세요.</figcaption>;
   } else if (view.s === 'error') {
     body = card(type === 'video' ? 'video' : 'image', `${label} 불러오지 못했어요`, busy ? undefined : () => void start(), '다시 시도');
-  } else body = card(type === 'video' ? 'video' : 'image', label, undefined, busy ? (percent === null ? '받는 중' : `${percent}%`) : undefined);
+  } else body = card(type === 'video' ? 'video' : 'image', label, undefined, !busy ? undefined : !linked ? '다시 연결하는 중' : percent === null ? '받는 중' : `${percent}%`);
   return <figure className="md-media" ref={figure}>
     {body}
     {view.s !== 'ready' && bar}{view.s !== 'ready' && cancel}

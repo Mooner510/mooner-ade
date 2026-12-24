@@ -1,9 +1,10 @@
-import { createContext, useContext, useId, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type KeyboardEvent, type ReactNode } from 'react';
+import { createContext, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type KeyboardEvent, type ReactNode } from 'react';
 import { Icon, IconButton } from './Icon';
 import { MenuImage } from './media-menu';
 import { Modal } from './views';
 
-type Photo = { src: string; alt: string; name?: string; blob?: Blob; original?: ReactNode };
+// `onView`: the picture is on the big screen now (opened, or stepped to).
+type Photo = { src: string; alt: string; name?: string; blob?: Blob; original?: ReactNode; onView?: () => void };
 type Thumbnail = HTMLButtonElement;
 type Gallery = {
   register(button: Thumbnail, id: string, photo: Photo): () => void;
@@ -41,6 +42,8 @@ function GalleryScope({ children }: { children: ReactNode }) {
   const buttons = view?.buttons.filter(button => photos.current.has(button)) ?? [];
   const index = view ? buttons.indexOf(view.selected) : -1;
   const photo = index < 0 ? undefined : photos.current.get(buttons[index]);
+  const viewed = photo?.id;
+  useEffect(() => { photo?.onView?.(); }, [viewed]);
   const labelId = useId();
   const close = () => setView(null);
   const step = (direction: number) => {
@@ -86,12 +89,12 @@ export function ImageThumbnail(props: ThumbnailProps) {
   return gallery || props.onClick ? <GalleryThumbnail {...props} /> : <GalleryScope><GalleryThumbnail {...props} /></GalleryScope>;
 }
 
-function GalleryThumbnail({ photo: { src, alt, name, blob, original }, children, onClick, ...props }: ThumbnailProps) {
+function GalleryThumbnail({ photo: { src, alt, name, blob, original, onView }, children, onClick, ...props }: ThumbnailProps) {
   const gallery = useContext(GalleryContext);
   const button = useRef<HTMLButtonElement>(null);
   const id = useId();
   useLayoutEffect(() => {
-    if (gallery && !onClick) return gallery.register(button.current!, id, { src, alt, name, blob, original });
-  }, [gallery, id, src, alt, name, blob, original, onClick]);
+    if (gallery && !onClick) return gallery.register(button.current!, id, { src, alt, name, blob, original, onView });
+  }, [gallery, id, src, alt, name, blob, original, onView, onClick]);
   return <button {...props} type="button" ref={button} onClick={onClick ?? (event => gallery?.open(event.currentTarget))}>{children}</button>;
 }

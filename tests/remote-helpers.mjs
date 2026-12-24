@@ -94,6 +94,13 @@ export async function fakeHub(t, { approve = true, ...first } = {}) {
     let noise = null, channel = null, stage = 'handshake';
     const send = value => { for (const part of channel.seal(Buffer.from(JSON.stringify(value)))) ws.send(part); };
     sess.send = value => send(value);
+    // `rawMedia: false` is a plugin from before raw replies. The layout is the plugin's (mooner-ade-plugins docs/REMOTE_ACCESS.md).
+    const reply = (message, value) => {
+      if (message.raw !== true || host.rawMedia === false || typeof value?.data !== 'string' || !(message.action.endsWith('/media') || message.action === 'ui/file' || value.encoding === 'gzip')) return send({ t: 'api', id: message.id, ok: true, value });
+      const { data, ...rest } = value, head = Buffer.from(JSON.stringify({ t: 'api', id: message.id, ok: true, value: rest })), start = Buffer.alloc(5);
+      start.writeUInt32BE(head.length, 1);
+      for (const part of channel.seal(Buffer.concat([start, head, Buffer.from(data, 'base64')]))) ws.send(part);
+    };
     ws.on('message', raw => {
       try {
         const frame = Buffer.from(raw);
@@ -110,7 +117,8 @@ export async function fakeHub(t, { approve = true, ...first } = {}) {
         }
         const data = channel.open(frame);
         if (!data) return;
-        const message = JSON.parse(data.toString('utf8'));
+        const end = data[0] === 0 ? 5 + data.readUInt32BE(1) : 0, message = JSON.parse(data.subarray(end ? 5 : 0, end || data.length).toString('utf8'));
+        if (end) { sess.raws = (sess.raws ?? 0) + 1; (message.input ?? message.message).data = data.subarray(end).toString('base64'); }
         sess.messages.push(message);
         if (message.t === 'start') send({ t: 'hello', host: { id: hostId, name: hostName, platform: 'darwin', version: '0.7.0' }, session: 's1', scope, ...hello });
         else if (message.t === 'pair') {
@@ -128,7 +136,7 @@ export async function fakeHub(t, { approve = true, ...first } = {}) {
         } else if (message.t === 'ws') onWs?.(message.message, sess);
         else if (message.t === 'ping') send({ t: 'pong' });
         else if (message.t === 'api') {
-          Promise.resolve().then(() => api(message.action, message.input, sess)).then(value => send({ t: 'api', id: message.id, ok: true, value }), error => send({ t: 'api', id: message.id, ok: false, error: { code: error.code ?? 'ERR', message: error.message } }));
+          Promise.resolve().then(() => api(message.action, message.input, sess)).then(value => reply(message, value), error => send({ t: 'api', id: message.id, ok: false, error: { code: error.code ?? 'ERR', message: error.message } }));
         }
       } catch { ws.close(4002, 'protocol'); }
     });

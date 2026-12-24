@@ -13,8 +13,13 @@ import { approveId, createChannel, createHandshake, keyPair, pairingPsk, prologu
 const SUBPROTOCOL = 'mooner-ade.v1';
 // REQUEST_MS: a connection request waits for a phone to scan its QR code (the PC gives up after 10 minutes).
 const REQUEST_MS = 11 * 60_000;
-const HANDSHAKE_MS = 10_000, HELLO_MS = 10_000, PAIR_MS = 180_000, OPEN_MS = 30_000, CALL_MS = 60_000, PING_MS = 30_000, IDLE_MS = 90_000;
-const MAX_FAILURES = 40, NUDGE_MS = 10_000;
+const DIAL_MS = 15_000, HANDSHAKE_MS = 10_000, HELLO_MS = 10_000, PAIR_MS = 180_000, OPEN_MS = 30_000, CALL_MS = 60_000, PING_MS = 30_000, IDLE_MS = 90_000;
+const MAX_FAILURES = 120, NUDGE_MS = 10_000;
+// A socket whose network went away says nothing: a request that waits on a silent link has it checked after QUIET_MS (an upload, whose bytes may still sit
+// in the system's buffers, after QUIET_UPLOAD_MS), with ANSWER_MS to answer; when this PC's own addresses changed it is checked at once, with MOVED_MS.
+const TICK_MS = 1000, QUIET_MS = 3_000, QUIET_UPLOAD_MS = 30_000, ANSWER_MS = 5_000, MOVED_MS = 3_000;
+// A request that ran out of time while this much came in goes on waiting (a slow line delivers one after another), at most ROUNDS times.
+const FLOWING = 64 * 1024, ROUNDS = 5;
 const HOST_ID = /^[\w-]{1,64}$/;
 // What a PC may give this one: view (read its screen), control (use it), peer (its agents' chats exchange messages with this PC's, nothing more).
 export const SCOPES = ['view', 'control', 'peer'];
@@ -24,6 +29,8 @@ export const fail = (message, code = 'REMOTE_FAILED') => Object.assign(new Error
 const isLocal = origin => /^http:\/\/(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/.test(origin);
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 const b64 = value => Buffer.from(value, 'base64');
+// Which networks this PC is on: another Wi-Fi, a cable, a phone's hotspot.
+const addresses = () => { try { return Object.values(os.networkInterfaces()).flat().filter(item => item && !item.internal && item.family === 'IPv4').map(item => item.address).sort().join(' '); } catch { return ''; } };
 
 // ---- the pairing link --------------------------------------------------------------------------------------------------------
 // moonerade://pair?v=1&k=<host key>&h=<host id>&t=<secret>&n=<name>: the same rules as the phone app (PairLink.kt). The key is what
@@ -49,8 +56,9 @@ export function parsePairLink(text) {
 function attach(socket) {
   socket.binaryType = 'arraybuffer';
   const queue = [], waiters = [];
-  let closed = null;
+  let closed = null, frames = 0, bytes = 0, giveUp = null;
   socket.addEventListener('message', event => {
+    frames++; bytes += event.data.byteLength ?? 0;
     if (typeof event.data === 'string') { socket.close(1003, 'binary only'); return; }
     const data = Buffer.from(event.data), waiter = waiters.shift();
     if (waiter) waiter.resolve(data); else queue.push(data);
@@ -62,10 +70,15 @@ function attach(socket) {
   socket.addEventListener('error', () => {});
   return {
     get closed() { return closed; },
+    // What came in so far, and what still waits to go out: whether the link is moving.
+    get frames() { return frames; }, get bytes() { return bytes; }, get unsent() { return socket.bufferedAmount; },
     // Given up on from this side: whoever waits hears it now (a close on a dead socket may never be answered).
-    abort(reason) { closed ??= { code: 'ABORTED', reason }; for (const waiter of waiters.splice(0)) waiter.reject(Object.assign(new Error(reason), closed)); },
+    abort(reason) { closed ??= { code: 'ABORTED', reason }; giveUp?.(Object.assign(new Error(reason), closed)); for (const waiter of waiters.splice(0)) waiter.reject(Object.assign(new Error(reason), closed)); },
     opened: () => new Promise((resolve, reject) => {
       if (socket.readyState === 1) return resolve();
+      giveUp = reject;
+      const timer = setTimeout(() => reject(Object.assign(new Error('Hub가 제때 응답하지 않았습니다.'), { code: 'TIMEOUT' })), DIAL_MS);
+      for (const name of ['open', 'close']) socket.addEventListener(name, () => { clearTimeout(timer); giveUp = null; }, { once: true });
       socket.addEventListener('open', () => resolve(), { once: true });
       socket.addEventListener('close', event => reject(Object.assign(new Error('Hub에 연결하지 못했습니다.'), { code: 'HUB_REFUSED', close: event.code })), { once: true });
     }),
@@ -89,8 +102,26 @@ async function handshake({ socket, io, hostId, hostKey, key, mode, psk }) {
   try { noise.readMessage(reply); } catch { throw fail('이 PC의 키가 페어링할 때와 다릅니다. 접속할 PC를 다시 페어링하세요.', 'HOST_KEY'); }
   return createChannel(noise.split());
 }
-const sealer = (socket, channel) => value => { for (const part of channel.seal(Buffer.from(JSON.stringify(value)))) socket.send(part); };
-const read = (channel, frame) => { const data = channel.open(frame); return data ? JSON.parse(data.toString('utf8')) : null; };
+const sealer = (socket, channel) => value => { for (const part of channel.seal(Buffer.isBuffer(value) ? value : Buffer.from(JSON.stringify(value)))) socket.send(part); };
+// The binary gate (the plugin's docs/REMOTE_ACCESS.md): what is bytes goes over the link as bytes, not as base64 inside the JSON (a third bigger).
+// Byte 0, which no JSON starts with, the length of the JSON (uint32 BE), the JSON without its `data`, then the bytes.
+// Out: an uploaded file and a pasted picture, to a PC whose hello lists `raw`; null: this message is plain JSON.
+export function packRaw(message) {
+  const key = message.t === 'api' && message.action === 'files/upload' ? 'input' : message.t === 'ws' && message.message?.type === 'terminal/paste-image' ? 'message' : null;
+  if (!key || typeof message[key]?.data !== 'string') return null;
+  const { data, ...rest } = message[key], head = Buffer.from(JSON.stringify({ ...message, [key]: rest })), start = Buffer.alloc(5);
+  start.writeUInt32BE(head.length, 1);
+  return Buffer.concat([start, head, Buffer.from(data, 'base64')]);
+}
+// In: a reply to a call that asked `raw` (a media piece, a file of the page, anything gzipped). The bytes become `value.data` as a Buffer.
+const read = (channel, frame) => {
+  const data = channel.open(frame);
+  if (!data) return null;
+  if (data[0] !== 0) return JSON.parse(data.toString('utf8'));
+  const end = 5 + data.readUInt32BE(1), message = JSON.parse(data.subarray(5, end).toString('utf8'));
+  message.value.data = data.subarray(end);
+  return message;
+};
 
 // The first message after the handshake, waited for (hello, or the PC's answer to a pairing request).
 async function firstMessage(io, channel, match, ms) {
@@ -103,17 +134,30 @@ async function firstMessage(io, channel, match, ms) {
 
 // ---- the link to one PC ------------------------------------------------------------------------------------------------------
 // `connect(refresh)` opens a socket to the Hub's relay (refresh: the last try may have failed on an expired token). The link keeps one
-// session at a time and starts the next after a drop: 1 s, 2 s, 4 s … up to 30 s with jitter, 40 tries in a row. A close the PC
+// session at a time and starts the next after a drop: 1 s, 2 s, 4 s … up to 10 s with jitter, 120 tries in a row. A close the PC
 // meant (not allowed any more, protocol error, a different key) ends it for good; `on.closed` says why.
 // `bus`: a message link (the agent bus only). The PC gives it the bus and nothing else, and takes it with remote access off too.
-export function createLink({ connect, hostId, hostKey, key, backoff = { baseMs: 1000, maxMs: 30_000 }, random = Math.random, on = {}, bus = false, nudgeMs = NUDGE_MS }) {
+export function createLink({ connect, hostId, hostKey, key, backoff = { baseMs: 1000, maxMs: 10_000 }, random = Math.random, on = {}, bus = false, nudgeMs = NUDGE_MS, network = addresses,
+  quiet: { tickMs = TICK_MS, quietMs = QUIET_MS, uploadMs = QUIET_UPLOAD_MS, answerMs = ANSWER_MS, movedMs = MOVED_MS } = {} }) {
   const pending = new Map();
   let ids = 0, send = null, hello = null, open = false, stopped = false, final = null, socket = null, waiting = [], sessionUp = false;
-  let current = null, probe = null, skip = null; // the open session's socket reader, a check of it in flight, and the wait before the next try
+  let dialing = null, current = null, probe = null, skip = null; // the socket being opened, the open session's socket reader, a check of it in flight, and the wait before the next try
+  // Every tick: did this PC move to another network, and is a request waiting on a link that went silent?
+  let where = network(), seen = null, silentSince = 0;
+  const watch = setInterval(() => {
+    const here = network(), moved = here && here !== where;
+    if (here) where = here;
+    if (moved) { if (dialing) dialing.abort('moved to another network'); else check(movedMs); return; }
+    if (!current) { seen = null; return; }
+    const now = Date.now(), moving = `${current.frames} ${current.unsent}`;
+    if (moving !== seen || !pending.size) { seen = moving; silentSince = now; return; }
+    if (now - silentSince >= ([...pending.values()].some(item => item.upload) ? uploadMs : quietMs)) check(answerMs);
+  }, tickMs);
+  watch.unref?.();
   const setOpen = value => { if (open === value) return; open = value; on.state?.(value); if (value) for (const waiter of waiting.splice(0)) waiter.resolve(); };
   const endPending = error => { for (const [id, item] of pending) { pending.delete(id); clearTimeout(item.timer); item.reject(error); } };
   const finish = error => {
-    final = error; stopped = true; setOpen(false);
+    final = error; stopped = true; clearInterval(watch); setOpen(false);
     endPending(error);
     for (const waiter of waiting.splice(0)) waiter.reject(error);
     on.closed?.({ code: error.code, message: error.message });
@@ -122,12 +166,14 @@ export function createLink({ connect, hostId, hostKey, key, backoff = { baseMs: 
   async function session(refresh) {
     socket = await connect(refresh);
     const io = attach(socket);
+    dialing = io;
     await io.opened();
     const channel = await handshake({ socket, io, hostId, hostKey, key, mode: 'session' });
     send = sealer(socket, channel);
-    send({ t: 'start', ...(bus && { bus: true }) });
+    // `replaces`: the session before this one, which the PC may still think is alive (this PC changed networks): it ends there now.
+    send({ t: 'start', ...(bus && { bus: true }), ...(hello?.session && { replaces: hello.session }) });
     hello = await firstMessage(io, channel, message => message.t === 'hello', HELLO_MS);
-    current = io;
+    current = io; dialing = null;
     setOpen(true); sessionUp = true;
     const ping = setInterval(() => { try { send({ t: 'ping' }); } catch { /* the read loop sees the close */ } }, PING_MS);
     try {
@@ -154,8 +200,17 @@ export function createLink({ connect, hostId, hostKey, key, backoff = { baseMs: 
       }
     } finally { clearInterval(ping); clearTimeout(probe); probe = null; current = null; send = null; setOpen(false); endPending(fail('PC와의 연결이 끊겼습니다.', 'REMOTE_DISCONNECTED')); }
   }
+  function check(ms) {
+    if (stopped) return;
+    if (skip) { skip(); return; }
+    if (!current || probe) return;
+    const io = current;
+    try { send({ t: 'ping' }); } catch { return; }
+    probe = setTimeout(() => { probe = null; io.abort('no answer after a check'); }, ms);
+    probe.unref?.();
+  }
   // A socket that is not used any more is closed, whichever step ended the session.
-  const run1 = async refresh => { try { await session(refresh); } finally { try { socket?.close(1000); } catch { /* closed */ } } };
+  const run1 = async refresh => { try { await session(refresh); } finally { dialing = null; try { socket?.close(1000); } catch { /* closed */ } } };
 
   (async () => {
     let failures = 0, refresh = false;
@@ -186,6 +241,7 @@ export function createLink({ connect, hostId, hostKey, key, backoff = { baseMs: 
     }
   })();
 
+  const gated = message => (hello?.features?.includes('raw') ? packRaw(message) : null) ?? message;
   const link = {
     get open() { return open; },
     get hello() { return hello; },
@@ -201,29 +257,35 @@ export function createLink({ connect, hostId, hostKey, key, backoff = { baseMs: 
       });
     },
     async call(action, input = {}, ms = CALL_MS) {
+      const value = await link.callRaw(action, input, ms);
+      if (Buffer.isBuffer(value?.data)) value.data = value.data.toString('base64');
+      return value;
+    },
+    // Like `call`, but `data` that is bytes is a Buffer when the PC can send it so (base64 text from an older plugin).
+    async callRaw(action, input = {}, ms = CALL_MS) {
       await link.whenOpen();
       const id = ++ids;
       return new Promise((resolve, reject) => {
-        const timer = setTimeout(() => { pending.delete(id); reject(fail('PC가 제때 응답하지 않았습니다.', 'REMOTE_TIMEOUT')); }, ms);
-        pending.set(id, { resolve, reject, timer });
-        try { send({ t: 'api', id, action, input }); } catch (error) { pending.delete(id); clearTimeout(timer); reject(error); }
+        const item = { resolve, reject, timer: null, upload: action === 'files/upload' };
+        let rounds = 0;
+        const arm = () => {
+          const before = current?.bytes ?? 0;
+          item.timer = setTimeout(() => {
+            if (++rounds < ROUNDS && (current?.bytes ?? 0) - before >= FLOWING) return arm();
+            pending.delete(id); reject(fail('PC가 제때 응답하지 않았습니다.', 'REMOTE_TIMEOUT'));
+          }, ms);
+        };
+        arm(); pending.set(id, item);
+        try { send(gated({ t: 'api', id, action, input, raw: true })); } catch (error) { pending.delete(id); clearTimeout(item.timer); reject(error); }
       });
     },
     // Look at the link now (the PC just woke up): a try that waits goes at once; an open session has to answer a ping within 10 s or is started over.
-    nudge() {
-      if (stopped) return;
-      if (skip) { skip(); return; }
-      if (!current || probe) return;
-      const io = current;
-      try { send({ t: 'ping' }); } catch { return; }
-      probe = setTimeout(() => { probe = null; io.abort('no answer after a check'); }, nudgeMs);
-      probe.unref?.();
-    },
+    nudge() { check(nudgeMs); },
     // A message for the ADE's `/ws` (subscribe, terminal input, …). false when there is no session right now.
-    send(message) { try { if (!send) return false; send({ t: 'ws', message }); return true; } catch { return false; } },
+    send(message) { try { if (!send) return false; send(gated({ t: 'ws', message })); return true; } catch { return false; } },
     close() {
       if (!stopped) { stopped = true; final = final ?? fail('연결을 닫았습니다.', 'CLOSED'); }
-      skip?.();
+      skip?.(); clearInterval(watch);
       setOpen(false); endPending(fail('연결을 닫았습니다.', 'CLOSED'));
       for (const waiter of waiting.splice(0)) waiter.reject(final);
       try { socket?.close(1000); } catch { /* already closed */ } }
@@ -522,7 +584,7 @@ export function createRemoteClient({ store, baseUrl = process.env.ADE_HUB_URL ||
     link(hostId, on = {}, options = {}) {
       const host = state().hosts.find(item => item.hostId === hostId);
       if (!host) throw fail('페어링하지 않은 PC입니다.', 'NOT_PAIRED');
-      return createLink({ hostId, hostKey: b64(host.key), key: keyOf(), backoff: options.backoff ?? backoff, on, bus: options.bus === true, nudgeMs: options.nudgeMs,
+      return createLink({ hostId, hostKey: b64(host.key), key: keyOf(), backoff: options.backoff ?? backoff, on, bus: options.bus === true, nudgeMs: options.nudgeMs, network: options.network, quiet: options.quiet,
         connect: async forceRefresh => dial(`${origin.replace(/^http/, 'ws')}/v1/connect/${hostId}?mode=session`, { protocols: [SUBPROTOCOL], headers: { Authorization: `Bearer ${await accessToken(forceRefresh)}` } }) });
     }
   };
