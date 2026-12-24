@@ -479,10 +479,14 @@ export function reduce(view: ChatView, event: any): ChatView {
       if (at < 0) {
         // After /compact the CLI re-sends earlier synthetic messages (what /context or /mcp printed) under a fresh id but the same uuid: a repeat, not a new reply.
         if (typeof event.uuid === 'string' && view.items.some(item => item.kind === 'assistant' && item.uuid === event.uuid)) return view;
-        return append(view, { kind: 'assistant', key, id: messageId, ...uuid, blocks: absorb([], incoming), sub: Boolean(event.parentToolUseId), ...(event.plan && { plan: true as const }), ...parentOf(event), ...(event.model && { model: String(event.model) }), fresh });
       }
-      const prev = view.items[at] as AssistantItem, items = [...view.items];
-      items[at] = { ...prev, ...uuid, sub: prev.sub || Boolean(event.parentToolUseId), ...(event.plan && { plan: true as const }), ...(prev.parent ? {} : parentOf(event)), ...(event.model && { model: String(event.model) }), blocks: absorb(prev.blocks, incoming) };
+      const prev = at < 0 ? undefined : view.items[at] as AssistantItem;
+      const sub = Boolean(prev?.sub || event.parentToolUseId);
+      // Main-thread output ends the estimate's thinking phase, including replies received without deltas.
+      if (view.thinkingTokens && !sub && incoming.some(block => block?.type === 'text' || block?.type === 'tool_use')) view = { ...view, thinkingTokens: 0 };
+      if (!prev) return append(view, { kind: 'assistant', key, id: messageId, ...uuid, blocks: absorb([], incoming), sub, ...(event.plan && { plan: true as const }), ...parentOf(event), ...(event.model && { model: String(event.model) }), fresh });
+      const items = [...view.items];
+      items[at] = { ...prev, ...uuid, sub, ...(event.plan && { plan: true as const }), ...(prev.parent ? {} : parentOf(event)), ...(event.model && { model: String(event.model) }), blocks: absorb(prev.blocks, incoming) };
       return { ...view, items };
     }
     case 'task': {
@@ -538,6 +542,7 @@ export function reduce(view: ChatView, event: any): ChatView {
         : { kind: 'assistant', key: `m:${messageId}`, id: messageId, blocks: [], sub: view.live[messageId]?.sub ?? Boolean(event.parentToolUseId), ...(event.plan && { plan: true as const }), ...(view.live[messageId]?.parent ? { parent: view.live[messageId].parent } : parentOf(event)), fresh };
       const blocks = applyDelta(base.blocks, event);
       if (blocks === base.blocks) return view;
+      if (view.thinkingTokens && !base.sub && event.phase !== 'thinking') view = { ...view, thinkingTokens: 0 };
       const item = { ...base, blocks };
       if (at < 0) return { ...append(view, item), liveId: messageId };
       const items = [...view.items]; items[at] = item;
