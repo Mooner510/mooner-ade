@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState, type CSSProperties } from 're
 import { api } from './api';
 import { dataSaver } from './transport';
 import { usageHue } from './Editor';
+import { Icon } from './Icon';
 import { placePopover } from './popover-place';
 
 // The plan-limit readings of the login a project's agent CLI uses. Shared by the bottom status bar and the chat tab's usage ring.
@@ -112,24 +113,27 @@ export function elapsedPercent(item: UsageWindow, now = Date.now()) {
   return Math.min(100, Math.max(0, (1 - (item.resetsAt - now) / length) * 100));
 }
 
-/** Usage against the time line, in percentage points (ahead = usage - elapsed): 여유 (usage up to 10%, or 4 under the line or more),
- *  주의 (from 4 under to 8 over), 경고 (8 to 15 over), 위험 (more than 15 over). */
-export function paceLevel(percent: number, elapsed: number) {
-  const ahead = percent - elapsed;
-  if (percent <= 10 || ahead <= -4) return { id: 'ok', label: '여유' } as const;
-  if (ahead <= 8) return { id: 'warn', label: '주의' } as const;
-  if (ahead <= 15) return { id: 'alert', label: '경고' } as const;
+/** Usage against the time line (the share of the window that has passed). From 98% used: three skulls, whatever the time.
+ *  Otherwise 여유 under 33% used or under the line. On or over the line, by how much of what the line left is used too (usage - elapsed, of 100 - elapsed):
+ *  under 66% used, 주의 below 40% of it and 경고 from there; from 66% used, 주의 below 33%, 경고 below 66%, then 위험. */
+export function paceLevel(percent: number, elapsed: number | null) {
+  if (percent >= 98) return { id: 'skull', label: '한도 소진 임박' } as const;
+  if (elapsed === null) return null;
+  const over = percent - elapsed, left = 100 - elapsed;
+  if (percent < 33 || over < 0) return { id: 'ok', label: '여유' } as const;
+  if (over * 100 < left * (percent < 66 ? 40 : 33)) return { id: 'warn', label: '주의' } as const;
+  if (percent < 66 || over * 100 < left * 66) return { id: 'alert', label: '경고' } as const;
   return { id: 'danger', label: '위험' } as const;
 }
 
 // One bar per limit window: label, pace badge, reset time, percent. The white line on the bar is how much of the window's time has passed;
-// the badge says how far usage is ahead of it (see paceLevel).
+// the badge says how usage stands against it (see paceLevel).
 export function UsageRows({ windows, colors }: { windows: UsageWindow[]; colors: boolean }) {
   if (!windows.length) return <p className="usage-note">표시할 한도 정보가 없습니다.</p>;
   return <>{windows.map(item => {
-    const elapsed = elapsedPercent(item), pace = elapsed === null ? null : paceLevel(item.percent, elapsed);
+    const elapsed = elapsedPercent(item), pace = paceLevel(item.percent, elapsed), skull = pace?.id === 'skull';
     return <div key={item.key} className="usage-row">
-      <div><span className="usage-row-name">{item.label}{elapsed !== null && pace && <em className={`usage-pace-badge ${pace.id}`} title={`기간 ${Math.round(elapsed)}% 경과, 사용량 ${item.percent}%`}>{pace.label}</em>}</span><b className={colors ? 'graded' : ''} style={colors ? usageHueStyle(item.percent) : undefined}>{item.percent}%</b></div>
+      <div><span className="usage-row-name">{item.label}{pace && <em className={`usage-pace-badge ${pace.id}`} role={skull ? 'img' : undefined} aria-label={skull ? pace.label : undefined} title={`${elapsed === null ? '' : `기간 ${Math.round(elapsed)}% 경과, `}사용량 ${item.percent}%`}>{skull ? [0, 1, 2].map(index => <Icon key={index} name="skull" size={11} />) : pace.label}</em>}</span><b className={colors ? 'graded' : ''} style={colors ? usageHueStyle(item.percent) : undefined}>{item.percent}%</b></div>
       <span className="usage-bar">
         <progress className={colors ? 'graded' : ''} style={colors ? usageHueStyle(item.percent) : undefined} value={item.percent} max={100} aria-label={`${item.label} 사용률`} />
         {elapsed !== null && <i className="usage-pace" style={{ left: `${elapsed}%` }} aria-hidden="true" />}
