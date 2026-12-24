@@ -150,7 +150,7 @@ const clipboardFiles = (data: DataTransfer | null) => { const files = [...(data?
 // Shift+Tab goes round the modes the picker lists, Bypass too, in the picker's order.
 const nextMode = (modes: string[], mode: string) => modes[(modes.indexOf(mode) + 1) % modes.length];
 // A chat state patch that only moves the running turn's counters (the server publishes one several times a second while a turn streams).
-const LIVE_KEYS = new Set(['tokens', 'costUsd', 'apiCostUsd', 'limit']);
+const LIVE_KEYS = new Set(['tokens', 'costUsd', 'costSessions', 'apiCostUsd', 'limit']);
 const liveTick = (message: any) => message.type === 'chat/state' && message.delta && Object.keys(message.delta).every(key => LIVE_KEYS.has(key));
 // What the CLI offers, asked of the local server once per page load (chat/models: alias -> concrete id, plus the CLI's own model list).
 // Until it answers (or when the CLI has no list), the three aliases and Fable stand in.
@@ -2642,8 +2642,8 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
           : <li key={index}><span>{item.text}</span><UserImages previews={item.images.map(image => image.url)} count={item.images.length} />
             <IconButton icon="edit" label="메시지 수정" size={12} onClick={() => setEditingQueue({ item, text: item.text })} />
             <IconButton icon="x" label="메시지 취소" size={12} onClick={() => { setQueue(items => items.filter((_, i) => i !== index)); if (editingQueue?.item === item) setEditingQueue(null); }} /></li>)}</ol></div>}
-      {/* On the start screen only the usage item stays (API Usage / Plan Usage), where the meter sits once the chat has turns. */}
-      <div className="chat-status-slot"><div><ChatStatusLine settings={ctx.settings} context={{ state, share }} only={empty ? ['share'] : undefined} onSettings={() => ctx.onOpenSettings(agent)} onAccount={account => void setChat({ id, account }).catch(ctx.fail)} onLimit={limit => ctx.call('chat/limit', { id, limit })} orch={orchDock?.status} /></div></div>
+      {/* On the start screen only the usage item stays (API Usage / Plan Usage), where the meter sits once the chat has turns; after a /clear, the cost stays too. */}
+      <div className="chat-status-slot"><div><ChatStatusLine settings={ctx.settings} context={{ state, share }} only={empty ? (state.costSessions ? ['share', 'cost'] : ['share']) : undefined} onSettings={() => ctx.onOpenSettings(agent)} onAccount={account => void setChat({ id, account }).catch(ctx.fail)} onLimit={limit => ctx.call('chat/limit', { id, limit })} orch={orchDock?.status} /></div></div>
       {state.limitWait && !busy && !retired && can('chat/limit-resume') && <LimitWaitCard key={state.limitWait.resetsAt} wait={state.limitWait} onToggle={on => ctx.call('chat/limit-resume', { id, on }).catch(error => { ctx.fail(error); throw error; })} onResume={() => ctx.call('chat/limit-resume', { id, now: true }).catch(ctx.fail)} />}
       {/* While a card waits for an answer (plan, permission, question) the card is the input: the composer steps aside and comes back as it was. */}
       {retired && <div className="chat-retired" role="status"><span><b>Cursor는 지원이 끝났어요</b>이 대화는 기록만 볼 수 있어요. 이어서 하려면 Grok Build 등 다른 AI 에이전트로 새 채팅을 시작하세요.</span><button type="button" onClick={() => ctx.newChat(id, 'grok')}><Icon name="grok" size={14} />Grok Build로 새 채팅</button></div>}

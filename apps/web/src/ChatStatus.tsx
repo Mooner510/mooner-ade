@@ -23,10 +23,13 @@ type Def = {
 
 // Tooltip lines that say what each token kind cost (an estimate that adds up to the reported total). Without a total, only the title.
 const costTip = (state: ChatState, title: string, money: boolean) => {
-  const split = costSplit(state.tokens, state.costUsd, state.model), total = state.costUsd ?? 0;
-  if (!split) return title;
-  return [`${title}, 종류별 추정`, ...costKinds.filter(([kind]) => split[kind] > 0).map(([kind, name]) => `${name} ${money ? costPart(split[kind], total, dollars) : `${Math.round(split[kind] / total * 100)}%`}`)].join('\n');
+  const split = costSplit(state.tokens, state.costUsd, state.model), total = state.costUsd ?? 0, sessions = money ? sessionLines(state) : [];
+  const kinds = split ? costKinds.filter(([kind]) => split[kind] > 0).map(([kind, name]) => `${name} ${money ? costPart(split[kind], total, dollars) : `${Math.round(split[kind] / total * 100)}%`}`) : [];
+  if (sessions.length) return [title, ...sessions, ...(split ? ['---', '전체 비용의 종류별 추정', ...kinds] : [])].join('\n');
+  return split ? [`${title}, 종류별 추정`, ...kinds].join('\n') : title;
 };
+// After a /clear the total is told apart: what came before, and the conversation since (the one just cleared until a message is sent).
+const sessionLines = ({ costSessions: parts, liveCostUsd }: ChatState) => parts ? [`이전 채팅 ${displayCost(parts.previous)}`, `${parts.fresh ? '직전' : '현재'} 채팅 ${displayCost(parts.session, liveCostUsd)}`] : [];
 // Title and one detail line; StatBox draws them inline with a divider (누적 토큰 / 캐시 토큰).
 const statTipInline = (title: string, detail: string) => `${title}\n${detail}`;
 // An orchestrator counts its runners too: the figures are over every model, and the tooltip lists them per model.
@@ -52,7 +55,10 @@ const groupCostTip = (group: NonNullable<ChatState['group']>) => {
     ...group.models.filter(row => row.costUsd > 0).map(row => [groupModelName(row), displayCost(row.costUsd)].join('\t')),
     ['합계', displayCost(group.costUsd)].join('\t')].join('\n');
 };
-const costEstimateTip = (confirmed: number, live: number) => `누적 비용 추정\n확정 ${displayCost(confirmed)} · 집계 중 ${displayCost(0, live)}`;
+const costEstimateTip = (state: ChatState) => {
+  const sessions = sessionLines(state);
+  return ['누적 비용 추정', ...sessions, ...(sessions.length ? ['---'] : []), `확정 ${displayCost(state.costUsd ?? 0)}, 집계 중 ${displayCost(0, state.liveCostUsd)}`].join('\n');
+};
 
 export const chatStatusDefs: Record<string, Def> = {
   status: { label: '진행 상태', icon: 'bolt', format: '{status}', values: ({ state }) => ({ status: state.pending ? `승인 대기 ${state.pending}` : statusLabelsKo[state.status] }),
@@ -77,7 +83,7 @@ export const chatStatusDefs: Record<string, Def> = {
     hint: '이 채팅의 누적 토큰. Claude는 서브 에이전트 사용량도 포함합니다. 캐시 아이콘 뒤는 ↑캐시 쓰기 ↓캐시 읽기. {input} {output} {cache}(캐시 읽기) {cacheWrite}(캐시 쓰기) {total}' },
   cost: { label: '비용', icon: 'payments', format: '{cost}', values: ({ state }) => ({ cost: state.group ? displayCost(state.group.costUsd, state.liveCostUsd) : state.costUsd === null ? '미제공' : displayCost(state.costUsd, state.liveCostUsd) }),
     hint: '이 채팅의 누적 비용(USD). Claude의 집계 중인 토큰은 공개 요금으로 추정하고, 결과가 도착하면 보고 금액을 반영합니다.',
-    tip: ({ state }) => state.group ? groupCostTip(state.group) : state.liveCostUsd ? costEstimateTip(state.costUsd ?? 0, state.liveCostUsd) : costTip(state, '이 채팅에서 든 비용 (USD)', true) },
+    tip: ({ state }) => state.group ? groupCostTip(state.group) : state.liveCostUsd ? costEstimateTip(state) : costTip(state, '이 채팅에서 든 비용 (USD)', true) },
   // Until a turn has been measured (and always on an API key, or for Codex) the item names what this chat is billed against; the measured share replaces it.
   share: { label: '사용량 기여도', icon: 'speed', format: '{share}', values: ({ state, share }) => ({ share: usageBasis(state, share) }),
     tip: ({ state }) => costTip(state, '사용량 기여도', false),
@@ -121,7 +127,7 @@ function StatBox({ cls, icon, text, tip, color, align }: { cls: string; icon: st
       {text}
     </span>
     {tip && <span ref={pop} id={popId} popover="manual" role="tooltip" className={rows.length ? 'chat-stat-tip chat-stat-tip-table' : lines.length === 1 ? 'chat-stat-tip chat-stat-tip-inline' : 'chat-stat-tip'}>
-      {rows.length ? <><strong>{title}</strong><table><thead><tr>{rows[0].map((cell, at) => <th key={at}>{cell}</th>)}</tr></thead><tbody>{rows.slice(1).map((cells, at) => <tr key={at} className={cells[0] === '합계' ? 'total' : undefined}>{cells.map((cell, col) => col === 0 ? <th key={col} scope="row">{cell}</th> : <td key={col}>{cell}</td>)}</tr>)}</tbody></table></> : lines.length === 1 ? <><strong>{title}</strong><span className="chat-stat-tip-sep" aria-hidden="true" /><span>{lines[0]}</span></> : <><strong>{title}</strong>{lines.map((line, at) => <span key={at}>{line}</span>)}</>}
+      {rows.length ? <><strong>{title}</strong><table><thead><tr>{rows[0].map((cell, at) => <th key={at}>{cell}</th>)}</tr></thead><tbody>{rows.slice(1).map((cells, at) => <tr key={at} className={cells[0] === '합계' ? 'total' : undefined}>{cells.map((cell, col) => col === 0 ? <th key={col} scope="row">{cell}</th> : <td key={col}>{cell}</td>)}</tr>)}</tbody></table></> : lines.length === 1 ? <><strong>{title}</strong><span className="chat-stat-tip-sep" aria-hidden="true" /><span>{lines[0]}</span></> : <><strong>{title}</strong>{lines.map((line, at) => line === '---' ? <hr key={at} /> : <span key={at}>{line}</span>)}</>}
     </span>}
   </>;
 }

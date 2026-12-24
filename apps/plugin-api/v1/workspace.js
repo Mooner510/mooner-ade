@@ -66,12 +66,13 @@ const stateFields = 'agent capabilities status model effort worktree addDirs per
   ' configuring restartPending sessionId costUsd turns durationMs contextTokens contextWindow contextUsageSource autoCompact' +
   ' tokens slashCommands commandInfo tools pending error recoverable startedAt turnStartedAt segmentTitles chatTitle liveTasks cwd' +
   ' limit limitOptions idleCompact apiKey auth mcpServers lastAuth apiCostUsd cache role account lastAccount lastAccountLabel autoPlan planHandoff chrome' +
-  ' liveCostUsd handoff worktreeStarting adopted orch group suggestion limitWait';
+  ' liveCostUsd costSessions handoff worktreeStarting adopted orch group suggestion limitWait';
 function chatState(value) {
   const out = pick(value, stateFields);
   if (!out) return out;
   if (out.capabilities) out.capabilities = pick(out.capabilities, 'configOptions images steer cancelSteer branch rewind worktree addDirs terminal terminalToChat cost tokens context permissionModes planFlow sandboxes runEverything efforts catalog limitations');
   if (out.tokens) out.tokens = pick(out.tokens, 'input output cacheRead cacheCreate');
+  if (out.costSessions) out.costSessions = pick(out.costSessions, 'previous session fresh');
   if (out.mcpServers) out.mcpServers = map(out.mcpServers, item => pick(item, 'name disabledTools autoApprove'));
   if (out.account) out.account = pick(out.account, 'id kind label hint signedOut');
   if (out.group) {

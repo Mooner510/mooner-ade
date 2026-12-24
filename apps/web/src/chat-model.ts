@@ -78,6 +78,7 @@ export type ChatState = {
   lastAccount?: string | null; lastAccountLabel?: string | null; // the account its last turn ran on (id and name): a message on another one asks first
   apiCostUsd?: number; // what the turns that ran on the API key cost: real money (a plan's turns are not)
   liveCostUsd?: number; // public list-price estimate for Claude usage awaiting a result
+  costSessions?: { previous: number; session: number; fresh: boolean } | null; // costUsd split at the last /clear; fresh: nothing sent since, so session is the cleared one
   // Claude: the prompt cache clock read from the session's transcript (same shape as the terminal's ClaudeCache); null before the first reply.
   cache?: { at: number; ttl: number; tokens: number; model: string; compactAt?: number; compacted?: { at: number; trigger: 'auto' | 'manual'; before?: number; after?: number } } | null;
 };

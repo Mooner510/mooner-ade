@@ -20,7 +20,7 @@ export function claudeModelTokens(models) {
 }
 export const claudeCounterReset = (next, previous) => next && previous && keys.some(key => next[key] < previous[key]);
 
-const usageEvent = event => event.kind === 'result' || event.kind === 'request_usage' || event.kind === 'side_usage' || event.kind === 'divider' || event.kind === 'session' || event.kind === 'rewind' || (event.kind === 'message' && event.usage);
+const usageEvent = event => event.kind === 'result' || event.kind === 'request_usage' || event.kind === 'side_usage' || event.kind === 'divider' || event.kind === 'session' || event.kind === 'rewind' || event.kind === 'user' || (event.kind === 'message' && event.usage);
 
 // Read the accounting fields from the whole log, independently of the bounded transcript sent to the UI.
 export async function readClaudeUsageEvents(file) {
@@ -28,11 +28,11 @@ export async function readClaudeUsageEvents(file) {
   try {
     const lines = readline.createInterface({ input: createReadStream(file, { encoding: 'utf8' }), crlfDelay: Infinity });
     for await (const line of lines) {
-      if (!/"kind"\s*:\s*"(?:result|message|request_usage|side_usage|divider|session|rewind)"/.test(line)) continue;
+      if (!/"kind"\s*:\s*"(?:result|message|request_usage|side_usage|divider|session|rewind|user)"/.test(line)) continue;
       let event;
       try { event = JSON.parse(line); } catch { continue; }
       if (!usageEvent(event)) continue;
-      const { blocks, text, ...reading } = event;
+      const { blocks, text, images, previews, shells, ...reading } = event;
       events.push(reading);
     }
   } catch (error) { if (error.code !== 'ENOENT') throw error; }
@@ -110,6 +110,8 @@ export async function recoverClaudeUsage(events, { configDir, cwd, sessionId }) 
 export function claudeChatUsage({ requests = new Map(), snapshots = new Map() } = {}) {
   let earlier = emptyTokens(), observed = emptyTokens(), reported = emptyTokens(), side = emptyTokens(), main = emptyTokens(), sub = emptyTokens();
   let earlierCost = 0, segmentCost = 0, lastCost = null, sideCost = 0, scope = null;
+  // Where the last /clear cut the running total: what was spent up to it, what the conversation it ended cost, and whether the new one has been used.
+  let clearedCost = null, lastCleared = 0, used = false;
   const seen = new Map();
   const roll = () => {
     earlier = addTokens(earlier, maxTokens(observed, reported));
@@ -126,6 +128,8 @@ export function claudeChatUsage({ requests = new Map(), snapshots = new Map() } 
       if (event.kind === 'divider') {
         earlierCost += Math.max(segmentCost, event.previousCostUsd ?? 0) + sideCost;
         segmentCost = 0; sideCost = 0; lastCost = null; scope = null;
+        // A swap is ADE moving the same conversation to a new session, and a /clear on an unused conversation ends nothing.
+        if (event.reason !== 'swap' && used) { lastCleared = earlierCost - (clearedCost ?? 0); clearedCost = earlierCost; used = false; }
       }
     } else if ((event.kind === 'message' || event.kind === 'request_usage') && event.id && event.usage) {
       const recorded = requests.get(event.id);
@@ -134,9 +138,12 @@ export function claudeChatUsage({ requests = new Map(), snapshots = new Map() } 
       seen.set(event.id, usage);
       if (event.parentToolUseId || recorded?.sub) sub = addTokens(sub, delta);
       else main = addTokens(main, delta);
+    } else if (event.kind === 'user') {
+      used = true;
     } else if (event.kind === 'side_usage') {
       side = addTokens(side, event.usage);
       sideCost += event.costUsd ?? 0;
+      used ||= event.costUsd > 0;
     } else if (event.kind === 'result') {
       const modelTokens = event.modelTokens ?? snapshots.get(event.seq);
       if (event.costReset || (scope && event.sessionId && event.sessionId !== scope) ||
@@ -150,6 +157,7 @@ export function claudeChatUsage({ requests = new Map(), snapshots = new Map() } 
       if (Number.isFinite(event.costUsd) && event.costUsd >= 0) {
         segmentCost += event.costUsd >= (lastCost ?? 0) ? event.costUsd - (lastCost ?? 0) : (event.turnCostUsd ?? event.costUsd);
         lastCost = event.costUsd;
+        used ||= event.costUsd > 0;
       }
     }
   };
@@ -163,5 +171,11 @@ export function claudeChatUsage({ requests = new Map(), snapshots = new Map() } 
     segmentCost: () => segmentCost,
     previousCost: () => earlierCost,
     sideCost: () => sideCost,
+    // The running total as the conversations before and the one since /clear; `fresh` until a message is sent, while the second part is still the one just cleared.
+    costSessions: total => {
+      if (clearedCost === null) return null;
+      return used ? { previous: clearedCost, session: Math.max(0, total - clearedCost), fresh: false }
+        : { previous: clearedCost - lastCleared, session: lastCleared, fresh: true };
+    },
   };
 }

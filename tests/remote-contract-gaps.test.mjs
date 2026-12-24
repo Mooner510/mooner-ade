@@ -32,6 +32,11 @@ test('chat state keeps the live cost, the handoff mark, the worktree spinner and
   assert.equal(state.group.extra, undefined); assert.equal(state.group.tokens.x, undefined); assert.equal(state.group.models[0].extra, undefined); assert.equal(state.internal, undefined);
 });
 
+test('chat state keeps the cost split at /clear', () => {
+  const { state } = workspace.event({ type: 'chat/state', id: 'c', state: { costSessions: { previous: 2, session: 1, fresh: true, extra: 1 } } });
+  assert.deepEqual(state.costSessions, { previous: 2, session: 1, fresh: true });
+});
+
 test('the orchestration context mode, the worktree guide and the usage turn pair are kept', () => {
   assert.deepEqual(workspace.request('orch/project/prefs', { id: 'o', project: 'p', contextMode: 'full' }), { id: 'o', project: 'p', contextMode: 'full' });
   assert.equal(workspace.request('chat/send', { id: 'c', text: 't', worktreeGuide: true }).worktreeGuide, true);
