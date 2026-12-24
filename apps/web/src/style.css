@@ -1575,6 +1575,7 @@ body:has(dialog.settings-modal.bar-live) .app > .statusbar { color: var(--fg); b
 .usage-pace-badge.warn { color: var(--warn); background: color-mix(in srgb, var(--warn) 16%, transparent); }
 .usage-pace-badge.alert { color: color-mix(in srgb, var(--warn) 45%, var(--error)); background: color-mix(in srgb, color-mix(in srgb, var(--warn) 45%, var(--error)) 16%, transparent); }
 .usage-pace-badge.danger { color: var(--error); background: color-mix(in srgb, var(--error) 16%, transparent); }
+.usage-pace-badge.skull { display: inline-flex; gap: 2px; padding: 0; vertical-align: middle; color: var(--error); }
 .usage-bar { position: relative; display: block; line-height: 0; }
 .usage-bar > progress { display: block; }
 .usage-pace { position: absolute; top: -2px; bottom: -2px; width: 2px; margin-left: -1px; border-radius: 1px; background: #fff; box-shadow: 0 0 0 1px #0007; pointer-events: none; }

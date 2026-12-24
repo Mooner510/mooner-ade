@@ -112,7 +112,8 @@ const glyphs = {
   plan: 'assignment',
   statusBar: 'call_to_action',
   globe: 'public',
-  hub: 'hub'
+  hub: 'hub',
+  skull: 'skull'
 } as const;
 
 // VS Code's ribbon, shared by Insiders and VSCodium (the tint is in CSS).
