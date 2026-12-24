@@ -18,3 +18,5 @@ export function dropMarks(text: string, found: ReadonlySet<string>) {
   });
   return dropped ? kept.join('\n').replace(/\n{3,}/g, '\n\n').trimEnd() : text;
 }
+// A line whose file cannot be previewed (its chat is closed, or the file is gone) still names it: as a file chip, not as the raw line.
+export const marksAsFiles = (text: string) => text.split('\n').map(line => { const file = MARK.exec(line)?.[1].replace(/^[`'"]+|[`'"]+$/g, '').trim(); return file ? `[[file:${file}]]` : line; }).join('\n');

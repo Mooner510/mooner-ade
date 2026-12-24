@@ -1,5 +1,5 @@
-/* 인용해서 답하기 (ChatQuote.tsx): floats beside the text selected in a conversation. */
-.chat-quote { position: fixed; z-index: 40; height: 30px; padding: 0 11px; border: 1px solid var(--border-strong); border-radius: 8px; background: var(--overlay); color: var(--fg); font-size: 12px; box-shadow: var(--shadow); cursor: pointer; animation: chat-quote .12s var(--ease-out); }
+/* 답장 (ChatQuote.tsx): floats beside the text selected in a conversation. */
+.chat-quote { position: fixed; z-index: 40; display: flex; align-items: center; gap: 5px; height: 30px; padding: 0 11px; border: 1px solid var(--border-strong); border-radius: 8px; background: var(--overlay); color: var(--fg); font-size: 12px; box-shadow: var(--shadow); cursor: pointer; animation: chat-quote .12s var(--ease-out); }
 .chat-quote:hover { background: var(--raised); }
 @keyframes chat-quote { from { opacity: 0; translate: 0 3px; } }
 @media (prefers-reduced-motion: reduce) { .chat-quote { animation: none; } }

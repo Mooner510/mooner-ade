@@ -50,6 +50,25 @@ test('uncommitted work and a conflict are told, and the bundle stays clean', asy
   assert.match(await fs.readFile(path.join(bundle.path, 'a.txt'), 'utf8'), /^ONE uno/);
 });
 
+test('a chat that does not commit: its files are committed for it without running a hook, and a conflict is left marked in its folder', async t => {
+  const r = await rig(t), bundle = await r.bundles.ensure(r.root, r.directory), [one, two] = [await r.work('11111111', bundle.branch), await r.work('22222222', bundle.branch)], ran = path.join(r.dir, 'ran');
+  for (const hook of ['pre-commit', 'post-commit', 'prepare-commit-msg']) await fs.writeFile(path.join(r.root, '.git/hooks', hook), `#!/bin/sh\ntouch '${ran}'\n`, { mode: 0o755 });
+  await fs.writeFile(path.join(one.path, 'a.txt'), 'ONE\ntwo\nthree\n'); await fs.writeFile(path.join(one.path, 'new.txt'), 'n\n');
+  assert.equal((await r.bundles.take(r.root, r.directory, one, '첫째 일', { commit: true })).state, 'merged');
+  assert.equal(git(one.path, 'log', '-1', '--format=%s'), '첫째 일');
+  assert.equal((await r.bundles.take(r.root, r.directory, one, '질문', { commit: true })).state, 'none'); // nothing changed: no empty commit
+  await fs.writeFile(path.join(two.path, 'a.txt'), 'uno\ntwo\nthree\n');
+  const clash = await r.bundles.take(r.root, r.directory, two, '둘째', { commit: true });
+  assert.deepEqual([clash.state, clash.files, clash.open], ['conflict', ['a.txt'], undefined]);
+  await r.bundles.meet(two, clash.branch);
+  assert.match(await fs.readFile(path.join(two.path, 'a.txt'), 'utf8'), /^<<<<<<< /);
+  assert.equal((await r.bundles.take(r.root, r.directory, two, '둘째', { commit: true })).open, true); // the marks are still there: nothing is committed
+  await fs.writeFile(path.join(two.path, 'a.txt'), 'ONE uno\ntwo\nthree\n');
+  assert.equal((await r.bundles.take(r.root, r.directory, two, '둘째', { commit: true })).state, 'merged');
+  assert.match(await fs.readFile(path.join(bundle.path, 'a.txt'), 'utf8'), /^ONE uno/);
+  await assert.rejects(fs.stat(ran), { code: 'ENOENT' });
+});
+
 test('once its work is in the base branch the next work starts a new bundle; a folder without git has none', async t => {
   const r = await rig(t), bundle = await r.bundles.ensure(r.root, r.directory), one = await r.work('11111111', bundle.branch);
   await r.commit(one, 'b.txt', 'b\n'); await r.bundles.take(r.root, r.directory, one, '첫째');

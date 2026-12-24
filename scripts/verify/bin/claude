@@ -89,11 +89,11 @@ if (!stream) {
     }
     if (m.type !== 'user') return;
     const parts = m.message?.content ?? [], text = parts.find?.(p => p.type === 'text')?.text ?? '';
-    // The desk's sorting call (apps/local-server/src/desk/router.js): words that begin with 정정, 추가 or 그만 go to the chat spoken to last, 애매 is asked back, the rest is a new chat.
+    // The desk's sorting call (apps/local-server/src/desk/router.js): words that begin with 정정, 추가 or 그만 go to the chat spoken to last, 애매 could be several chats (애매한 배포: a release that could be), the rest is a new chat.
     const sorted = typeof m.message?.content === 'string' ? m.message.content : text, words = sorted.split('[새 말]\n')[1];
     if (words !== undefined) {
       const chat = /^- (\S+) \|/m.exec(sorted)?.[1], project = /^\[프로젝트\] ([^,\n]+)/m.exec(sorted)?.[1] ?? '', kind = { 정정: 'fix', 추가: 'add', 그만: 'stop' }[words.slice(0, 2)];
-      log({ kind: 'desk-route', words }); result(JSON.stringify({ items: [{ to: words.startsWith('애매') ? 'ask' : kind && chat ? chat : 'new', alt: '', project, kind: kind ?? 'add' }] })); return;
+      log({ kind: 'desk-route', words }); result(JSON.stringify({ items: [{ to: words.startsWith('애매') ? 'ask' : kind && chat ? chat : 'new', alt: '', project, kind: words.startsWith('애매한 배포') ? 'ship' : words.startsWith('애매') ? 'fix' : kind ?? 'add' }] })); return;
     }
     writeTranscript(text);
     log({ kind: 'user', text, images: parts.filter?.(p => p.type === 'image').length ?? 0, uuid: m.uuid });

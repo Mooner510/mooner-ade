@@ -58,7 +58,7 @@ import type { QuickItem } from './QuickInput';
 import { busAgentName, busPreview, noticeLabel, noticeLines, noticePreview, parseAdeNotice, parseBusMessages, type BusMessage, type NoticeTone } from './bus-message';
 import { filePaths } from './upload';
 import { focusEnd, useChatPasteFocus, useChatPasteRefs, useChatSendTarget } from './chat-send-ui';
-import { joinDraft, joinPath, mention as formatMention, pastedTextFile } from './chat-send';
+import { joinPath, mention as formatMention, pastedTextFile } from './chat-send';
 import { isMobile, noKeyboard, useMobile } from './mobile';
 import { PaneQuickBar } from './scheduler/QuickRun';
 import { FilePlanDialog, FileRewindRow, rewindChanges, TurnChangesCard, turnChangesIn, TurnFilesContext } from './TurnChanges';
@@ -80,7 +80,9 @@ import type { ChatAgent } from './api';
 import './chat-retired.css';
 import { LimitWaitCard } from './ChatLimitWait';
 import { WorkCard, WorkStrip } from './ChatWork';
+import { withReply } from './chat-reply';
 import { ChatQuote } from './ChatQuote';
+import { ReplyBar, useReplyEscape } from './ChatReply';
 import { ArtifactLink, ExternalLink } from './ExternalLink';
 
 // What the workspace gives a chat pane. `subscribe` delivers this chat's websocket messages (`chat/event`, `chat/state`) and
@@ -1283,6 +1285,7 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
   // An empty title before the replay is not a cleared chat: the sidebar may already hold the one the PC sent with the chat's state (Workspace.tsx onChatState).
   useEffect(() => { if (title || view.ready) ctxRef.current.onTitle(id, title); }, [id, title, view.ready]);
   const imageInput = useRef<HTMLInputElement>(null), fileInput = useRef<HTMLInputElement>(null);
+  const [reply, setReply] = useState(''); // what the next message replies to (chat-reply.ts)
   const [text, setText] = useState(''), [stash, setStash] = useState(''), [stashImages, setStashImages] = useState<Attachment[]>([]), [recall, setRecall] = useState<{ at: number; draft: string } | null>(null), [images, setImages] = useState<Attachment[]>([]), [shrinking, setShrinking] = useState(0), [queue, setQueue] = useState<{ text: string; images: Attachment[]; draft?: string; now?: boolean }[]>([]);
   useEffect(() => {
     const saved = loadChatDevDraft(ctx.projectId, id);
@@ -1656,7 +1659,7 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
   // The composer rests as one line (+ · mode · input … model · Effort · context · send, icons only except the model) and opens to the full two rows while you write.
   // One line: a few seconds after the input loses focus (not while the pointer is on it or a menu in it is open), or right after sending (focus stays).
   // Full: focusing or clicking the input, or any text or image in it. Changes slide every control from where it was (see playFlip).
-  const composer = useRef<HTMLDivElement>(null), [oneLine, setCompactState] = useState(true), compactNow = useRef(true), flipFrom = useRef<FlipSnapshot | null>(null), compactTimer = useRef(0), mountedAt = useRef(performance.now()), draft = useRef({ text, images: images.length }); draft.current = { text, images: images.length };
+  const composer = useRef<HTMLDivElement>(null), [oneLine, setCompactState] = useState(true), compactNow = useRef(true), flipFrom = useRef<FlipSnapshot | null>(null), compactTimer = useRef(0), mountedAt = useRef(performance.now()), draft = useRef({ text, images: images.length, reply }); draft.current = { text, images: images.length, reply };
   const setCompact = useCallback((next: boolean) => {
     window.clearTimeout(compactTimer.current);
     if (compactNow.current === next) return;
@@ -1668,12 +1671,12 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
     window.clearTimeout(compactTimer.current);
     compactTimer.current = window.setTimeout(function tick() {
       const root = composer.current;
-      if (!root || document.activeElement === box.current || draft.current.text || draft.current.images) return;
+      if (!root || document.activeElement === box.current || draft.current.text || draft.current.images || draft.current.reply) return;
       if (root.matches(':hover') || root.querySelector('details[open]')) { compactTimer.current = window.setTimeout(tick, 1500); return; }
       setCompact(true);
     }, COMPACT_DELAY);
   }, [setCompact]);
-  useEffect(() => { if (text || images.length) setCompact(false); }, [text, images.length, setCompact]);
+  useEffect(() => { if (text || images.length || reply) setCompact(false); }, [text, images.length, reply, setCompact]);
   useEffect(() => () => window.clearTimeout(compactTimer.current), []);
   useLayoutEffect(() => {
     const from = flipFrom.current; flipFrom.current = null;
@@ -1740,7 +1743,7 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
     };
   }, [visible, following, followBottom]);
   // The agent's guess at the next message stands in the empty composer while the chat rests; Tab (or the button) takes it, typing puts it away.
-  const guess = ctx.settings.promptSuggestions !== false && !busy && !text && !images.length && !stash && !stashImages.length && !queue.length && !embed && !readOnly && view.items.length > 0 ? state.suggestion ?? '' : '';
+  const guess = ctx.settings.promptSuggestions !== false && !busy && !reply && !text && !images.length && !stash && !stashImages.length && !queue.length && !embed && !readOnly && view.items.length > 0 ? state.suggestion ?? '' : '';
   const takeGuess = () => { setText(guess); focusEnd(box); };
   useEffect(() => {
     const el = box.current; if (!el) return;
@@ -1998,6 +2001,7 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
     try { await ctx.call('chat/reset', { id, ...(force && { force }) }); }
     catch (error) { if (pendingId) dropPending(pendingId); throw error; }
     if (pendingId) settlePending(pendingId);
+    setReply('');
     return true;
   }
   // /btw runs beside whatever the chat is doing: a separate server-side run, so it never waits for or disturbs a turn. The card lives only in this pane.
@@ -2247,17 +2251,20 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
     if (command && LOCAL.some(item => item.name === command[1])) { setText(''); setCompact(true); clearChatDevDraft(ctx.projectId, id); try { await runLocal(command[1], (command[2] ?? '').trim()); } catch (cause) { ctx.fail(cause); } return; }
     if (!await confirmSend(message)) return;
     ctx.recordActivity?.('chat', id); orchDock?.onSent?.(message);
+    // A command stays a command: what is replied to waits for the next message.
+    const quote = command || shellInput ? '' : reply; if (quote) setReply('');
     const attachments = images; setText(''); setRecall(null); setImages([]); setCompact(true); setPicked(''); setModePicked(false); setPlanModelPicked(false); if (planFlowOn) setPlanSent(true); clearChatDevDraft(ctx.projectId, id);
     // Match the server's file threshold so a pasted log keeps its outer whitespace too.
-    const body = message && !shellInput && !command && new Blob([text]).size > 64 * 1024 ? text : message || '(이미지)';
+    const words = message && !shellInput && !command && new Blob([text]).size > 64 * 1024 ? text : message || '(이미지)', body = quote ? withReply(quote, words) : words, kept = quote ? withReply(quote, text) : text;
+    const giveBack = () => { restoreDraft(text, attachments); if (quote) setReply(now => now || quote); };
     if (busy && mode === 'steer' && foldIn && !message.startsWith('/')) {
       const clientMessageId = crypto.randomUUID();
-      pendingSteers.current.set(clientMessageId, { text, images: attachments });
-      if (!await transmit(body, attachments, true, clientMessageId) && pendingSteers.current.delete(clientMessageId)) restoreDraft(text, attachments);
+      pendingSteers.current.set(clientMessageId, { text: kept, images: attachments });
+      if (!await transmit(body, attachments, true, clientMessageId) && pendingSteers.current.delete(clientMessageId)) giveBack();
     }
-    else if (busy && mode === 'steer' && isAcpAgent(agent) && !message.startsWith('/')) { setQueue(items => enqueueSendNow(items, { text: body, images: attachments, draft: text, now: true })); interrupt(false); }
-    else if (busy || queue.length || queueSending) setQueue(items => [...items, { text: body, images: attachments, draft: text }]);
-    else if (!await transmit(body, attachments)) restoreDraft(text, attachments);
+    else if (busy && mode === 'steer' && isAcpAgent(agent) && !message.startsWith('/')) { setQueue(items => enqueueSendNow(items, { text: body, images: attachments, draft: kept, now: true })); interrupt(false); }
+    else if (busy || queue.length || queueSending) setQueue(items => [...items, { text: body, images: attachments, draft: kept }]);
+    else if (!await transmit(body, attachments)) giveBack();
   }
   // Files that are not images go into the message as `@path` (the agent reads them itself): the dropped file's own path, or the copy
   // the server keeps when this window cannot name one (a browser, or another PC's window: filePaths).
@@ -2560,6 +2567,7 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
   </span>;
   const chatTheme = themeById(ctx.settings.theme);
   const chatDark = ctx.settings.chatDarker && chatTheme.scheme === 'dark' && chatTheme.id !== 'dark' ? chatDarkVars(chatTheme.vars) : undefined;
+  useReplyEscape(!!reply && visible && !retired && !view.approvals.length, { pane: paneRef, box, cancel: () => setReply('') });
   return <ChatUiContext.Provider value={uiBlocks}><SetDiffLayoutContext.Provider value={setDiffLayout}><CwdContext.Provider value={state.cwd ?? ''}><AwaitingContext.Provider value={awaiting}><DeniedContext.Provider value={view.denied ?? NO_DENIED}><AgentsContext.Provider value={agentsValue}><LocalCardsContext.Provider value={localCards}><section ref={paneRef} className={`terminal-pane chat-pane ${focused ? 'focused' : ''}`} data-chat-dark={chatDark ? '' : undefined} data-drawer={drawerAgent ? 'over' : undefined} data-feedback-region="채팅 pane" data-kind="chat" data-embed={embed} data-empty={startScreen || undefined} data-swap={providerSwap || undefined} data-agent={agent} data-agent-state={agentState} style={{ '--chat-font': `${ctx.settings.chatFontSize}px`, '--chat-width': chatWidths[ctx.settings.chatWidth], '--drawer-w': drawerAgent ? `${drawerWidth}px` : undefined, ...chatDark } as CSSProperties} onMouseDownCapture={() => onFocus(id)} onFocus={() => onFocus(id)}
     onDragEnter={event => { if (isFileDrag(event)) { event.preventDefault(); dragDepth.current++; setDropping(true); } }}
     onDragOver={event => { if (isFileDrag(event)) { event.preventDefault(); event.dataTransfer.dropEffect = 'copy'; setDropping(true); } }}
@@ -2591,7 +2599,7 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
       onKeyDown={event => { if (['PageUp', 'PageDown', 'ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key)) { windowBlurred.current = false; readingTool.current = false; } if (['PageUp', 'ArrowUp', 'Home'].includes(event.key)) release(); }} onPointerDown={event => { if (event.pointerType === 'mouse' && event.target === event.currentTarget) { windowBlurred.current = false; readingTool.current = false; release(); } }}>
       {find > 0 && <div className="chat-find-wrap"><ChatFind thread={thread} scroller={scroller} version={`${view.items.length}:${view.items.at(-1)?.key}:${turnLimit}:${view.state.status}`} hidden={hiddenTurns} focusKey={find} onLoadAll={() => setTurnLimit(turns.length)} onReveal={release} onClose={() => { setFind(0); box.current?.focus({ preventScroll: true }); }} /></div>}
       {pin && <div className="chat-pin-wrap"><button type="button" className="chat-pin" aria-label="요청한 내용으로 이동" title={keyName('turnPrev') ? `요청한 내용으로 이동 (${keyName('turnPrev')})` : '요청한 내용으로 이동'} onClick={() => { jumpToUser(pin.key); setPicked('keyturn'); }}><Icon name="arrowUp" size={14} /><span>{pin.text}</span></button></div>}
-      <ChatQuote thread={thread} scroller={scroller} enabled={visible && !retired && !readOnly && embed !== 'reader'} insert={quote => { setText(draft => joinDraft(draft, quote)); focusEnd(box); }} />
+      <ChatQuote thread={thread} scroller={scroller} enabled={visible && !retired && !readOnly && embed !== 'reader'} onReply={quote => { setReply(quote); focusEnd(box); }} />
       <div className="chat-thread" ref={thread}>
         {openError && <div className="chat-msg error" role="alert"><Icon name="alert" size={14} /><span>{openError}</span></div>}
         {hiddenTurns > 0 && <button type="button" className="chat-earlier" onClick={showEarlier}>이전 대화 {hiddenTurns}개 더 보기</button>}
@@ -2655,6 +2663,7 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
             <Icon name="file" size={16} />
             <span className="chat-command-head"><b>내 기기에서 파일 선택</b></span>
           </button></li>}</ul>}
+        {reply && <ReplyBar quote={reply} onCancel={() => { setReply(''); box.current?.focus({ preventScroll: true }); }} />}
         {isShellDraft(text) && <p className="chat-command-args chat-shell-mode" role="status"><code>!</code><span>{noKeyboard() ? '셸 모드: 보내면 터미널 명령어로 실행' : `셸 모드: ${ctx.settings.chatSendKey === 'mod-enter' ? 'Cmd/Ctrl+Enter' : 'Enter'}로 터미널 명령어 실행`}</span></p>}
         {pasteRefs.notice}
         {commandDraft && <p className="chat-command-args stacked" role="status"><code>{commandDraft.hint}</code>{commandDraft.description ? <span>{commandDraft.description}</span> : null}</p>}
@@ -2664,7 +2673,7 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
         <div className="chat-input-row">
         <div className={`chat-input-field${commandHead ? ' has-command' : ''}`}>
         {commandHead && <div className="chat-input-mirror" aria-hidden ref={inputMirror}><span className="chat-input-command">{commandHead}</span>{`${text.slice(commandHead.length)} `}</div>}
-        <textarea ref={box} rows={1} value={shownDraft(text)} onScroll={event => { if (inputMirror.current) inputMirror.current.scrollTop = event.currentTarget.scrollTop; }} placeholder={guess || composerPlaceholder({ runnerName, oneLine, busy, stash: Boolean(stash || stashImages.length), foldIn, agent, modSend: ctx.settings.chatSendKey === 'mod-enter', tips: ctx.settings.tips && !isRemote && embed !== 'issue', turns: turns.length, noKeyboard: noKeyboard(), orchestrator: embed === 'orchestrator', topic: orchDock?.topic }, keyName)} aria-label="메시지 입력" disabled={!view.ready && !openError}
+        <textarea ref={box} rows={1} value={shownDraft(text)} onScroll={event => { if (inputMirror.current) inputMirror.current.scrollTop = event.currentTarget.scrollTop; }} placeholder={reply ? '답장 쓰기' : guess || composerPlaceholder({ runnerName, oneLine, busy, stash: Boolean(stash || stashImages.length), foldIn, agent, modSend: ctx.settings.chatSendKey === 'mod-enter', tips: ctx.settings.tips && !isRemote && embed !== 'issue', turns: turns.length, noKeyboard: noKeyboard(), orchestrator: embed === 'orchestrator', topic: orchDock?.topic }, keyName)} aria-label="메시지 입력" disabled={!view.ready && !openError}
           onFocus={() => { if (!autoFocus.current) setCompact(false); }} onBlur={compactLater} onPointerDown={() => setCompact(false)}
           onChange={event => { ctx.keepChatAfterMerge?.(id); const next = shellBang(text) + event.target.value; if (!stash && text.trim().length >= 20 && !event.target.value.trim()) setPicked('keystash'); setText(next); setCaret(event.target.selectionStart + shellBang(next).length); }} onSelect={event => setCaret(event.currentTarget.selectionStart + shellBang(text).length)}
           onPaste={event => { const files = clipboardFiles(event.clipboardData); if (files.some(file => file.type.startsWith('image/'))) { event.preventDefault(); void attach(files); } pasteRefs.onPaste(event); }}
@@ -2686,6 +2695,7 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
               if (slashQuery) setSlashOff(true);
               if (mentionAt >= 0) setMentionOff(mentionAt);
               event.currentTarget.closest('.chat-composer')?.querySelectorAll('details[open]').forEach(node => { (node as HTMLDetailsElement).open = false; });
+              if (reply) return; // that Esc closed a menu; the reply is taken back by the next one (useReplyEscape), and only then the turn is stopped
               if (busy) {
                 event.stopPropagation();
                 interrupt(view.steers.length > 0 && caps?.cancelSteer !== false);

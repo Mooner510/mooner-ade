@@ -19,6 +19,7 @@ const glyphs = {
   search: 'search',
   branch: 'fork_right',
   undo: 'undo',
+  reply: 'reply',
   diff: 'difference',
   bot: 'smart_toy',
   sparkles: 'auto_awesome',

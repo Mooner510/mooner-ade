@@ -1,8 +1,8 @@
-// 인용해서 답하기: text selected in the conversation gets a small button beside it; a press puts the text into this chat's composer as a quote. The same
+// 답장: text selected in the conversation gets a small button beside it; a press makes it what the next message replies to (chat-reply.ts). The same
 // selection is what "채팅으로 보내기" sends (its key and the command palette), like one in the editor or a terminal.
 import { useEffect, useRef, useState, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
-import { formatForChat } from './chat-send';
+import { Icon } from './Icon';
 import { registerSendSource } from './send-to-chat';
 import './chat-quote.css';
 
@@ -10,14 +10,14 @@ import './chat-quote.css';
 function threadSelection(thread: HTMLElement | null): { text: string; range: Range } | null {
   const selection = getSelection();
   if (!thread || !selection || selection.isCollapsed || !selection.rangeCount) return null;
-  const range = selection.getRangeAt(0), of = (node: Node) => (node instanceof Element ? node : node.parentElement)?.closest('.chat-msg, .chat-turn') ?? null;
+  const range = selection.getRangeAt(0), of = (node: Node) => (node instanceof Element ? node : node.parentElement)?.closest('.chat-msg, .chat-turn, .desk-reply') ?? null;
   if (!thread.contains(range.startContainer) || !thread.contains(range.endContainer) || !of(range.startContainer) || !of(range.endContainer)) return null;
   const text = selection.toString().replace(/\r\n?/g, '\n').trim();
   return text ? { text, range } : null;
 }
 
-export function ChatQuote({ thread, scroller, enabled, insert }: { thread: RefObject<HTMLDivElement | null>; scroller: RefObject<HTMLDivElement | null>; enabled: boolean; insert(text: string): void }) {
-  const [spot, setSpot] = useState<{ x: number; y: number; below: boolean } | null>(null), picked = useRef('');
+export function ChatQuote({ thread, scroller, enabled, onReply }: { thread: RefObject<HTMLDivElement | null>; scroller: RefObject<HTMLDivElement | null>; enabled: boolean; onReply(text: string, from: Element | null): void }) {
+  const [spot, setSpot] = useState<{ x: number; y: number; below: boolean } | null>(null), picked = useRef(''), from = useRef<Element | null>(null);
   useEffect(() => { const el = thread.current; if (el) return registerSendSource(el, () => { const now = threadSelection(el); return now && { kind: 'quote', text: now.text }; }, '대화에서 보낼 부분을 먼저 선택하세요.'); }, []);
   useEffect(() => {
     if (!enabled) { setSpot(null); return; }
@@ -29,7 +29,7 @@ export function ChatQuote({ thread, scroller, enabled, insert }: { thread: RefOb
       const rects = now.range.getClientRects(), last = rects[rects.length - 1] ?? now.range.getBoundingClientRect(), first = rects[0] ?? last;
       // Above the first line, or under the last one when the first is out of sight.
       const below = first.top - 38 < box.top, y = below ? Math.min(last.bottom + 6, box.bottom - 36) : first.top - 36;
-      picked.current = now.text;
+      picked.current = now.text; from.current = now.range.startContainer.parentElement;
       setSpot({ x: Math.max(box.left + 8, Math.min((below ? last : first).left, box.right - 150)), y, below });
     });
     const up = (event: PointerEvent) => { if (event.pointerType === 'mouse' && !(event.target instanceof Element && event.target.closest('.chat-quote'))) show(); };
@@ -42,5 +42,5 @@ export function ChatQuote({ thread, scroller, enabled, insert }: { thread: RefOb
   }, [enabled]);
   if (!spot) return null;
   return createPortal(<button type="button" className="chat-quote" style={{ left: spot.x, top: spot.y }} onPointerDown={event => event.preventDefault()} onMouseDown={event => event.preventDefault()}
-    onClick={() => { insert(formatForChat({ kind: 'quote', text: picked.current }, { project: '' }, '')); getSelection()?.removeAllRanges(); setSpot(null); }}>인용해서 답하기</button>, document.body);
+    onClick={() => { onReply(picked.current, from.current); getSelection()?.removeAllRanges(); setSpot(null); }}><Icon name="reply" size={14} />답장</button>, document.body);
 }

@@ -1385,7 +1385,7 @@ function Shell() {
           <IconButton icon="chart" tip="header" label="사용 기록" className="bar-icon" onClick={openUsage} />
           <IconButton icon="settings" tip="header" label={pluginUpdates ? `설정 (플러그인 업데이트 ${pluginUpdates}개)` : '설정'} count={pluginUpdates} keys={showAppKey(appKeysOf(settings), 'settings')} className="bar-icon" onClick={onOpenSettings} />
         </div>} />}
-      {deskShown && (atDesk || deskSeen.current) && <DeskView active={atDesk} state={desk.state} error={desk.error} settings={settings} report={report} onOpen={onOpenRunner} onDiff={onDeskDiff} onRead={onDeskRead} onMenu={() => setDrawer(open => !open)} headerTools={atDesk && <div className="bar-tools" role="group" aria-label="패널과 설정">
+      {deskShown && (atDesk || deskSeen.current) && <DeskView active={atDesk} state={desk.state} error={desk.error} settings={settings} setSettings={setSettings} hub={hub} onOpenSettings={onOpenSettings} onOpenFile={openFileFromOrch} report={report} onOpen={onOpenRunner} onDiff={onDeskDiff} onRead={onDeskRead} onMenu={() => setDrawer(open => !open)} headerTools={atDesk && <div className="bar-tools" role="group" aria-label="패널과 설정">
           {canRemotePc && <IconButton icon="laptop" tip="header" label="다른 PC에 접속" className="bar-icon" onClick={openRemotePc} />}
           <ErrorCorner scope="desk" inHeader />
           <IconButton icon="chart" tip="header" label="사용 기록" className="bar-icon" onClick={openUsage} />

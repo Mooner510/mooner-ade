@@ -21,6 +21,15 @@ export function blocksOf(requests: readonly DeskRequest[]): DeskBlock[] {
 // What only the user can move on stays at the end: later answers must not push it out of sight.
 const yours = (block: DeskBlock) => block.requests.some(item => item.state === 'choose' || (item.state === 'waiting' && !!item.hold));
 
+// Work comes back as a report, a card of its own: it changed or made files, or its words are laid out as one. A plain answer to a question stays plain.
+export const hasPictures = (text: string) => /^[ \t]*(?:`{3,}[ \t]*ade-(?:media|compare)\b|!\[[^\]]*\]\([^)]+\)[ \t]*$)/m.test(text);
+// A fence with nothing in it, left by an AI that had nothing to put there.
+export const noEmpty = (text: string) => text.replace(/^(`{3,})[\w-]*[ \t]*\n(?:[ \t]*\n)*\1[ \t]*(?:\n|$)/gm, '');
+export const isReport = (answer: DeskRequest) => !!answer.note?.changes?.count || !!answer.files?.length || hasPictures(answer.result ?? '') || /^#{1,3} \S/m.test(answer.result ?? '');
+// The block above is the same chat's: its name is not said again.
+export const sameChat = (above: DeskBlock | undefined, block: DeskBlock) => { const chat = (item?: DeskBlock) => item && (item.answer ?? item.requests.at(-1))?.to?.chatId; return !!chat(block) && chat(above) === chat(block); };
+// With one project its name says nothing.
+export const severalProjects = (state: DeskState) => state.projects.length > 1;
 export const projectName = (state: DeskState, root: string) => state.projects.find(item => item.root === root)?.name ?? root.split(/[\\/]/).filter(Boolean).at(-1) ?? root;
 export const chatTitle = (state: DeskState, to: DeskTarget) => state.chats.find(item => item.chatId === to.chatId)?.title || to.title || '채팅';
 // A new chat is named after its first request until it gets a title of its own: the same words are not said twice.
@@ -37,29 +46,28 @@ export function statusOf(request: DeskRequest, asking = false): { tone: 'work' |
     case 'choose': return { tone: 'warn', text: '어느 채팅에 맡길까요?' };
     case 'waiting': return request.soon ? { tone: 'work', text: '채팅이 준비되면 바로 전달' } : request.hold ? { tone: 'warn', text: request.v1 ? 'V1에서 옮김, 시작 전' : '앞일이 멈춰서 대기 중' } : { tone: 'wait', text: request.to?.fresh ? '차례가 되면 시작' : '하던 일이 끝나면 시작' };
     case 'working': return asking ? { tone: 'warn', text: '답을 기다림' } : { tone: 'work', text: '일하는 중' };
-    case 'failed': return { tone: 'fail', text: request.reason || '보내지 못했습니다' };
+    case 'failed': return request.limit?.on && request.limit.at ? { tone: 'warn', text: `${request.reason ?? ''} ${new Date(request.limit.at).toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit', hour12: false })}에 이어서 합니다.`.trim() } : { tone: 'fail', text: request.reason || '보내지 못했습니다' };
     case 'stopped': return { tone: 'off', text: request.reason || '중단함' };
     default:
-      if (note?.state === 'conflict') return { tone: 'warn', text: note.telling ? '완료, 다른 작업과 겹친 부분을 정리하는 중' : '완료, 다른 작업과 겹쳐 결과를 모으지 못함' };
-      if (note?.state === 'dirty') return { tone: 'warn', text: note.telling ? '완료, 변경을 저장하는 중' : '완료, 커밋하지 않은 변경이 있음' };
-      if (note?.state === 'failed') return { tone: 'warn', text: '완료, 결과를 모으지 못함' };
+      if (note?.state === 'conflict') return { tone: 'warn', text: note.telling ? '다른 작업과 겹친 부분을 정리하는 중' : '다른 작업과 겹쳐 합치지 못함' };
+      if (note?.state === 'dirty') return { tone: 'warn', text: note.telling ? '변경을 저장하는 중' : '저장하지 않은 변경이 있어 합치지 못함' };
+      if (note?.state === 'failed') return { tone: 'warn', text: '결과를 합치지 못함' };
       return { tone: 'done', text: '완료' };
   }
 }
 
-// The chats beside the conversation: what waits for the user first, then what works, then what has something in line; the rest is at rest.
-export function boardOf(state: DeskState) {
-  const line = (chat: DeskChat) => state.requests.filter(item => item.state === 'waiting' && !item.soon && item.to?.chatId === chat.chatId);
-  const rows = state.chats.map(chat => ({ chat, waiting: line(chat) })), rank = (row: (typeof rows)[number]) => row.chat.asking ? 0 : row.chat.working ? 1 : row.waiting.length ? 2 : 3;
-  const sorted = rows.map((row, index) => ({ row, index })).sort((a, b) => rank(a.row) - rank(b.row) || a.index - b.index).map(item => item.row);
-  return { busy: sorted.filter(row => rank(row) < 3), rest: sorted.filter(row => rank(row) === 3).map(row => row.chat), fresh: state.requests.filter(item => item.state === 'waiting' && item.to?.fresh) };
+// The chats beside the conversation: what waits for the user first, then what works, then the rest. What stands in line is in the conversation itself.
+export function boardOf(state: DeskState): DeskChat[] {
+  const rank = (chat: DeskChat) => chat.asking ? 0 : chat.working ? 1 : 2;
+  return state.chats.map((chat, index) => ({ chat, index })).sort((a, b) => rank(a.chat) - rank(b.chat) || a.index - b.index).map(item => item.chat);
 }
 
 // The places a request can be given to: `c:<chat>` or `p:<project>` for a new chat there.
 export const targetInput = (value: string) => value.startsWith('c:') ? { chatId: value.slice(2) } : value.startsWith('p:') ? { root: value.slice(2) } : undefined;
-export function targetOptions(state: DeskState, first?: string) {
+export function targetOptions(state: DeskState, first?: string, root?: string) {
   const chats = [...state.chats].sort((a, b) => Number(b.chatId === first) - Number(a.chatId === first));
-  return [...chats.map(chat => ({ value: `c:${chat.chatId}`, label: chat.title, hint: chat.project, icon: chat.agent as string })), ...state.projects.map((project, index) => ({ value: `p:${project.root}`, label: '새 채팅', hint: project.name, icon: 'add', divider: index === 0 && chats.length > 0 }))];
+  const projects = [...state.projects].sort((a, b) => Number(b.root === root) - Number(a.root === root));
+  return [...chats.map(chat => ({ value: `c:${chat.chatId}`, label: chat.title, hint: chat.project, icon: chat.agent as string })), ...projects.map((project, index) => ({ value: `p:${project.root}`, label: '새 채팅', hint: project.name, icon: 'add', divider: index === 0 && chats.length > 0 }))];
 }
 
 // What V1 still has open (`desk/v1`), and what the user reads before the switch brings it over.
