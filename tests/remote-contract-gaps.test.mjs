@@ -2,6 +2,7 @@
 // saw a different app from the desktop window: the turn's change card, file Rewind, the live cost, the orchestration context mode, the scheduler's
 // result actions. Each case here failed before the contract learned the field.
 import assert from 'node:assert/strict';
+import { readdirSync, readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { pluginApi } from '../apps/plugin-api/active.js';
 import { builtinWorkspaceRequest } from '../apps/local-server/src/chat-worktree-routes.js';
@@ -68,4 +69,13 @@ test('the plan limit card, the next-message guess and the search inside conversa
   assert.deepEqual(found, { results: [{ id: 'c', sessionId: 's', title: 't', createdAt: 1, updatedAt: 2, model: 'm', by: 'user', snippet: 'x' }], partial: false });
   const settings = { promptSuggestions: false, limitResume: true, keepAwake: false };
   assert.deepEqual(workspace.result('app/state', { version: 1, openProjects: [], settings }).settings, settings);
+});
+
+test('the desk (Orchestrator V2) works from a device: every request its screen makes is in the contract, with only its own fields', () => {
+  const used = new Set(readdirSync(new URL('../apps/web/src/desk/', import.meta.url)).flatMap(name => [...readFileSync(new URL(`../apps/web/src/desk/${name}`, import.meta.url), 'utf8').matchAll(/'(desk\/[a-z0-9/]+)'/g)].map(found => found[1])));
+  used.delete('desk/changed'); // an event
+  assert.ok(used.has('desk/state') && used.has('desk/send'));
+  for (const action of used) assert.ok(workspace.request(action, {}), action);
+  assert.deepEqual(workspace.request('desk/send', { text: 't', to: { chatId: 'c', secret: 1 }, kind: 'fix', images: [], previews: [], extra: 1 }), { text: 't', to: { chatId: 'c' }, kind: 'fix', images: [], previews: [] });
+  assert.deepEqual(workspace.event({ type: 'desk/changed', needs: 1, news: true, extra: 1 }), { type: 'desk/changed', needs: 1, news: true });
 });

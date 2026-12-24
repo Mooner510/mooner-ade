@@ -40,6 +40,7 @@ export function request(action, value) {
   if (action === 'ui') input.ui = layout(input.ui);
   if (action === 'ui/layout') input.paneTabs = paneTabs(input.paneTabs);
   if (action === 'app/state' && input.state) input.state = appState(input.state);
+  if ((action === 'desk/send' || action === 'desk/move') && input.to) input.to = pick(input.to, 'chatId root');
   if (action === 'files/move' && input.moves) input.moves = map(input.moves, item => pick(item, 'from to'));
   if ((action === 'chat/open' || action === 'orch/create') && input.defaults) input.defaults = pick(input.defaults, chatDefaults);
   return input;
