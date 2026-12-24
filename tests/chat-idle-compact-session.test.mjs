@@ -84,7 +84,7 @@ test('the per-chat choice overrides the global setting, is kept, and follows a c
 const skips = {
   'off in the global settings': { global: { enabled: false } },
   'a 5-minute cache': { env: { FAKE_TTL: '300' } },
-  'a context below the threshold': { env: { FAKE_TOKENS: '150000' } },
+  'a context below the threshold': { env: { FAKE_TOKENS: '105000' } },
   'a cache that already expired': { env: { FAKE_AGE_SEC: '3700' } },
   'a conversation already compacted after its last request': { env: { FAKE_COMPACTED: '1' } },
   'the CLI auto compact switched off': { settings: { autoCompactEnabled: false } },

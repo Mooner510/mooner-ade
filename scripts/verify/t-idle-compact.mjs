@@ -50,12 +50,12 @@ try {
   const ask = async (argument, answer) => { const before = await seen(answer); await send(`/idlecompact ${argument}`); await c.waitFor(`(${threadText}).split('\\n').filter(line => ${answer}.test(line)).length > ${before}`, 8000); };
 
   // 1. Off by default; the command says so and where the choice comes from.
-  await ask('', /꺼짐 \(앱 설정을 따름\).*200K/);
+  await ask('', /꺼짐 \(앱 설정을 따름\).*110K/);
   await ask('maybe', /on, off 또는 auto/);
 
   // 2. The ADE setting (Claude tab) turns it on for chats that follow it; its threshold row shows up with it.
   const on = await toggleSetting(); assert.deepEqual(on, { on: true, threshold: true });
-  await ask('', /켜짐 \(앱 설정을 따름\).*200K/);
+  await ask('', /켜짐 \(앱 설정을 따름\).*110K/);
 
   // 3. The chat's own choice wins, off and on, and auto goes back to following the setting.
   await ask('off', /꺼짐 \(이 채팅 설정\)/);
