@@ -12,7 +12,7 @@ export type ModelConfigOption = { id: string; name: string; description?: string
 export type ChatCapabilities = { configOptions?: ModelConfigOption[]; images: boolean; steer: boolean; cancelSteer: boolean; branch: boolean; rewind: boolean; worktree: boolean; addDirs: boolean; terminal: boolean; terminalToChat: boolean; cost: boolean; tokens: boolean; context: boolean; permissionModes: string[]; planFlow?: boolean; sandboxes?: string[]; runEverything?: boolean; efforts: string[]; catalog: CatalogModel[]; limitations: Record<string, string> };
 export type IdleCompactInfo = { chat: boolean | null; on: boolean; forced?: boolean; scheduler?: boolean; minK?: number };
 export type AutoCompact = { window: number; maxWindow: number; auto: boolean; source?: string };
-export type ChatSegmentTitles = { custom?: string; ai?: string; agent?: string };
+export type ChatSegmentTitles = { custom?: string; ai?: string; agent?: string; first?: string }; // first: the conversation's first real prompt, which a long chat's page no longer holds
 /** This chat's limit (the status line's 제한 button, server chat-limit.js): the rules, the rule that stopped the chat (null: not stopped) and the last numbers. */
 export type LimitWindow = 'session' | 'weekly';
 export type ChatLimit = { cost?: number; share?: { window: LimitWindow; percent: number }; usage?: { window: LimitWindow; percent: number }; compact: boolean; stop: string | null; now: { cost?: number; share?: number; usage?: number } };
@@ -157,7 +157,7 @@ const titleUsersFromItems = (items: Item[]) => {
   return items.slice(since + 1).filter((item): item is Extract<Item, { kind: 'user' }> => item.kind === 'user').map(item => ({ kind: 'user' as const, text: item.text }));
 };
 export const resolveChatTitle = (titles: ChatSegmentTitles = {}, users: { kind: 'user'; text: string }[] = []): string => {
-  for (const source of ['custom', 'ai', 'agent'] as const) {
+  for (const source of ['custom', 'ai', 'agent', 'first'] as const) {
     const value = cleanChatTitle(titles[source] ?? '');
     if (value) return value.slice(0, 80);
   }
@@ -924,9 +924,9 @@ export const shownModes = (offered: string[], agent: string | undefined, off: re
   const shown = offered.filter(mode => !hidden.has(mode) || mode === current);
   return shown.length ? (simple ? sort(shown) : shown) : offered;
 };
-// The plan card's approvals (Claude Code's two): "auto" (the CLI decides) and "edits allowed". Each shows only while the picker lists its mode, so the simplified
-// picker (모드 간소화) leaves one: auto. Without auto mode the edit choice stays, as the primary one. The buttons and the keys use this same answer.
-export const planApprovals = (modes: readonly string[]) => { const auto = modes.includes('auto'); return { auto, edits: modes.includes('acceptEdits') || !auto }; };
+// The plan card's approvals: "auto" (the CLI decides), "edits allowed" and Bypass. Each shows only while the picker lists its mode, so the simplified
+// picker (모드 간소화) leaves two: auto and Bypass. Without auto mode the edit choice stays, as the primary one. The buttons and the keys use this same answer.
+export const planApprovals = (modes: readonly string[]) => { const auto = modes.includes('auto'); return { auto, edits: modes.includes('acceptEdits') || !auto, bypass: modes.includes('bypassPermissions') }; };
 export const modeIcons: Record<string, string> = { default: 'front_hand', acceptEdits: 'edit_note', plan: 'assignment', auto: 'bolt', bypassPermissions: 'lock_open', ask: 'help' };
 // Resolved on the chat pane via agent-scoped `--mode-*` vars in style.css (Claude Code theme.ts, Codex TUI).
 export const permissionModeColor = (mode: string) => `var(--mode-${mode}, var(--muted))`;
@@ -1627,6 +1627,6 @@ export function pickGreeting(user = '', now = new Date(), random = Math.random):
 /** The thread's divider for a finished compaction: `idle` is ADE's own compact before the prompt cache expires (idle auto-compact, /idlecompact). */
 export const compactLabel = (trigger: 'auto' | 'manual' | 'idle') => trigger === 'idle' ? '캐시 만료 전 자동 압축' : trigger === 'auto' ? '자동 압축' : '컨텍스트 압축';
 /** What /idlecompact prints without an argument. */
-export const idleCompactNote = (info: IdleCompactInfo | undefined, minK = info?.minK ?? 200) => info?.forced
+export const idleCompactNote = (info: IdleCompactInfo | undefined, minK = info?.minK ?? 110) => info?.forced
   ? `캐시 만료 전 자동 Compact: 켜짐 (${info.scheduler ? '스케줄러는 항상' : '오케스트레이터는 항상'}), 1시간 캐시, 컨텍스트 ${minK}K 이상일 때만.`
   : `캐시 만료 전 자동 Compact: ${info?.on ? '켜짐' : '꺼짐'} (${info && info.chat !== null ? '이 채팅 설정' : '설정의 값'}), 1시간 캐시, 컨텍스트 ${minK}K 이상일 때만. 변경: /idlecompact on|off|auto`;

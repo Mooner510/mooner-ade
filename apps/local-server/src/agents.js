@@ -1,9 +1,11 @@
 import { spawn } from 'node:child_process';
+import { resolveAgentCommand } from './agent-spawn.js';
 
 // Codex has no CLI auth-status command, so ask its app server for the account over JSON-RPC (initialize + account/read, no model call).
 export function codexAuthenticated(cwd, [command, ...args] = ['codex', 'app-server']) {
   return new Promise((resolve, reject) => {
-    const child = spawn(command, args, { cwd, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
+    const program = resolveAgentCommand(command, args);
+    const child = spawn(program.file, program.args, { cwd, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
     let buffer = '', settled = false;
     const finish = (error, value) => {
       if (settled) return;

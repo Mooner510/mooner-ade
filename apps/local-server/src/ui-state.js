@@ -202,10 +202,11 @@ export function validateUi(ui) {
   };
 }
 
+// `chatDefaultPermission` (새 채팅 권한 모드, Bypass too) is open to an agent and a remote device on the user's decision.
 // Settings the ADE control plugin (an agent) may not change: they decide what agents may do without asking, what runs at their launch,
 // which MCP servers are trusted, and what leaves this PC. A person changes them in Settings. (Plugins, updates, API keys and sign-ins
 // are not in app-state.json at all.)
-export const SETTINGS_LOCKED = new Set(['chatDefaultPermission', 'chatPermissionAutoSet', 'claudeArgs', 'codexArgs', 'grokArgs', 'terminalShell', 'mcpTrust',
+export const SETTINGS_LOCKED = new Set(['chatPermissionAutoSet', 'claudeArgs', 'codexArgs', 'grokArgs', 'terminalShell', 'mcpTrust',
   'feedbackAgentTool', 'feedbackAiContext', 'wakatime', 'wakatimeAiSync', 'orchestration', 'claudeAiConnectors', 'claudeSyncedPlugins']); // orchestration: what an orchestrator and its runners may do on their own (docs/ORCHESTRATOR.md); claudeAiConnectors, claudeSyncedPlugins: which outside accounts the agents can reach
 // What a remote device (a phone, another PC's window) may save on this PC (`app/settings`): the settings of the one screen of settings, as they are on the
 // PC. Never the locked ones above, and never what only means something on the device that holds it (its zoom, its screen and layout, the widths of

@@ -18,6 +18,7 @@ import { registerRemoteScheme, setupRemote } from './remote.js';
 import { localServerEnv } from './server-env.js';
 import { setupLoginStart } from './login-start.js';
 import { createKeepAwake } from './keep-awake.js';
+import { setupRecovery } from './recovery.js';
 import { setupSystemCa } from './system-ca.js';
 import { CHECK_PLUGIN_STORAGE, initializeSecureStorage, REPAIR_KEYCHAIN } from './secure-storage.js';
 import { createKeychainApproval } from './keychain-approval.js';
@@ -69,6 +70,12 @@ let systemCaEnabled = () => false;
 // has no node on PATH, so never rely on the system Node fallback there.
 const bundledNode = bundledNodePath(import.meta.dirname);
 const packaged = fs.existsSync(bundledNode);
+// A copy with a profile of its own (ADE_USER_DATA_DIR) must not change what belongs to the user's installed app, like what Windows starts at sign-in.
+const isolated = Boolean(process.env.ADE_USER_DATA_DIR);
+// Windows: starts the app again when it ended without being quit (recovery.js).
+let recovery = null, restartOnQuit = false;
+// Quits and starts the app again. The installed Windows app leaves the start to its watcher (see the quit event), everything else to Electron.
+const restartApp = () => { if (recovery?.watched()) restartOnQuit = true; else app.relaunch(); app.quit(); };
 const usingKeychainHelper = process.platform === 'darwin' && packaged && fs.existsSync(path.join(process.resourcesPath, 'runtime', 'keychain-helper'));
 if (usingKeychainHelper) {
   // The signed main process hands sealed data to its approved plugin hosts. The
@@ -235,7 +242,7 @@ function startServer() {
       // A remote device that saves data gets a smaller picture: the server has no image codec, the app (nativeImage) does (docs/REMOTE_UI.md).
       else if (message?.type === 'media/shrink' && Number.isSafeInteger(message.id)) {
         const answer = value => { if (child.connected) child.send({ type: 'media/shrink-result', id: message.id, ...value }); };
-        shrinkFile({ nativeImage, file: message.file, dev: message.dev, ino: message.ino, type: message.mime, maxBytes: message.maxBytes, maxSide: message.maxSide })
+        shrinkFile({ nativeImage, file: message.file, dev: message.dev, ino: message.ino, type: message.mime, maxBytes: message.maxBytes, maxSide: message.maxSide, minScale: message.minScale })
           .then(result => answer(result ? { ok: true, ...result } : { ok: false }), () => answer({ ok: false }));
       }
       // The agent accounts' keys and tokens (local-server agent-accounts.js): the server keeps only what this seals with the OS keychain.
@@ -400,7 +407,10 @@ function createWindow(url) {
     titleBarStyle: 'hidden', ...(process.platform === 'darwin' ? { trafficLightPosition: { x: 12, y: 13 } } : { titleBarOverlay: { color: background, symbolColor: '#8b9099', height: 40 } }),
     webPreferences: { preload: path.resolve(import.meta.dirname, 'preload.cjs'), contextIsolation: true, sandbox: true, nodeIntegration: false, spellcheck: false }
   });
-  window.once('ready-to-show', () => window.show());
+  // Back after it was closed from outside: nobody asked for a window now, so it does not take the keyboard from what the user is doing.
+  window.once('ready-to-show', () => { if (recovery?.recovered) window.showInactive(); else window.show(); });
+  // Windows ends the app right after this, without a quit.
+  window.on('session-end', () => recovery?.ended({ reason: 'Windows 종료 또는 로그아웃' }));
   window.webContents.setWindowOpenHandler(({ url: target }) => {
     if (/^https?:\/\//.test(target) && !sameOrigin(target)) void shell.openExternal(target);
     return { action: 'deny' };
@@ -599,7 +609,7 @@ const remoteAppAction = async (action, input, { apiVersion, pluginId }) => {
     if (report.busy) return { busy: true, reasons: describeReasons(report.reasons) };
     keepTerminalsOnQuit = true;
     // A moment before the quit, so the answer reaches the agent before its tool server goes down with the app.
-    setTimeout(() => { app.relaunch(); app.quit(); }, 1500);
+    setTimeout(restartApp, 1500);
     return { busy: false, restarting: true };
   }
   throw Object.assign(new Error('이 MoonerADE에서는 쓸 수 없는 요청입니다.'), { code: 'UNSUPPORTED' });
@@ -656,7 +666,14 @@ if (storageCheck) {
 } else {
   app.on('second-instance', () => { const window = mainWindow ?? BrowserWindow.getAllWindows()[0]; if (window) { if (window.isMinimized()) window.restore(); window.focus(); } });
   app.whenReady().then(async () => {
-    setupLoginStart({ app, ipcMain, userData: app.getPath('userData'), installed: packaged && !dev, trusted: fromMainWindow });
+    const loginStart = setupLoginStart({ app, ipcMain, userData: app.getPath('userData'), installed: packaged && !dev && !isolated, trusted: fromMainWindow, onChange: () => recovery?.sync() });
+    if (process.platform === 'win32' && packaged && !dev) {
+      // An isolated copy only when asked (ADE_RECOVERY=1): a test that ends its copy does not expect it back. The desktop passes on neither the
+      // environment such a copy needs nor arguments, so those starts go without it.
+      recovery = setupRecovery({ userData: app.getPath('userData'), node: bundledNode, version: appVersion, direct: isolated || process.argv.length > 1,
+        wanted: () => isolated ? process.env.ADE_RECOVERY === '1' : loginStart.wanted() });
+      recovery.sync();
+    }
     installMenu();
     if (process.platform === 'darwin') app.dock?.setIcon(iconPath);
     try {
@@ -664,7 +681,7 @@ if (storageCheck) {
       // used to be: nothing is kept through a restart then.
       await ensurePtyHost().catch(error => console.warn(`pty-host 없이 시작합니다: ${error.message}`));
       // Needs the app to be ready (safeStorage). Off unless turned on and each plugin approved; a plugin setup that fails leaves plugins off, never the app.
-      const systemCa = setupSystemCa({ trusted: event => sameOrigin(event.senderFrame?.url ?? ''), userData: app.getPath('userData'), nodeBinary, getWindow: () => mainWindow });
+      const systemCa = setupSystemCa({ trusted: event => sameOrigin(event.senderFrame?.url ?? ''), userData: app.getPath('userData'), nodeBinary, getWindow: () => mainWindow, restart: restartApp });
       systemCaEnabled = systemCa.enabled;
       try { plugins = setupPlugins({ systemCa: systemCa.enabled, userData: app.getPath('userData'), nodeBinary, terminalNode: ptyHostInfo?.node ?? nodeBinary, version: appVersion, getServer: () => server, getWindow: () => mainWindow, trusted: event => sameOrigin(event.senderFrame?.url ?? ''), appActions: remoteAppAction, secureStorage,
         onRemoteHealth: online => { remoteRunning = online; if (updateWork && remoteOnline !== online) { remoteOnline = online; checkRemoteRestart(); } },
@@ -683,7 +700,7 @@ if (storageCheck) {
       checkRemoteRestart();
       if (ptyNotice) void dialog.showMessageBox(mainWindow, { type: 'warning', buttons: ['확인'], title: '무너에이드', message: ptyNotice });
       // Windows + NVIDIA: RTX HDR holds every frame ~49 ms unless the driver has a profile for this executable (nvidia-rtx-hdr.js).
-      void watchRtxHdr({ app, dialog, getWindow: () => mainWindow, userData: app.getPath('userData') });
+      void watchRtxHdr({ app, dialog, getWindow: () => mainWindow, userData: app.getPath('userData'), restart: restartApp });
       if (dev) watchServerSources();
       else {
         // Once shortly after start, then every 10 minutes for an app that stays open for days.
@@ -697,6 +714,8 @@ if (storageCheck) {
   app.on('child-process-gone', (_event, details) => { if (details.type === 'GPU') console.warn(`GPU 프로세스 종료 (${details.reason}, exit ${details.exitCode})`); });
   app.on('window-all-closed', () => app.quit());
   app.on('quit', () => {
+    // Before anything that could fail: without it the watcher takes this for an end nobody asked for.
+    if (recovery && !recovery.ended({ restart: restartOnQuit }) && restartOnQuit) app.relaunch();
     try { discardPendingUpdate(); } catch (error) { console.warn(`받아 둔 업데이트를 정리하지 못했습니다: ${error.message}`); }
     plugins?.close(); remote?.close();
   });
@@ -733,9 +752,11 @@ if (storageCheck) {
     if (asking) return;
     asking = true;
     void confirmQuit().catch(() => true).then(async go => {
+      if (!go) restartOnQuit = false;
       if (quitting || !go || updateRestartPending()) return;
       // Left in the background, the app must not come back on its own: a downloaded update waits for a plain quit.
-      try { if (!leftInBackground && await applyStagedUpdate(mainWindow)) keepTerminalsOnQuit = true; }
+      // The update's helper starts the app itself, after it has replaced the files.
+      try { if (!leftInBackground && await applyStagedUpdate(mainWindow)) { keepTerminalsOnQuit = true; restartOnQuit = false; } }
       catch (error) { dialog.showErrorBox('업데이트', `설치를 시작하지 못했습니다: ${error instanceof Error ? error.message : String(error)}`); return; }
       quitNow();
     }).finally(() => { asking = false; });

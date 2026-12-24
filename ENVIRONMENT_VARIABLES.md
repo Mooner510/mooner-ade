@@ -11,7 +11,8 @@
 | `ADE_DEV_TOKEN` | 없음 | `ADE_DEV=1`일 때만 유효한 64자리 16진수. 접속 토큰과 세션 쿠키를 고정해, 서버가 재시작돼도 주소와 로그인이 유지된다. 설정하지 않으면 매번 새 토큰이 발급된다. 서버가 환경에서 지워 터미널에 전달되지 않는다. |
 | `CHROME_PATH` | OS의 일반 설치 경로 탐색 | E2E용 Chrome/Chromium 실행 파일 |
 | `ADE_TEST_CDP` | 없음 | 이미 실행 중인 격리 Chrome의 CDP HTTP 주소. 사이드바 드래그 테스트 전용 |
-| `ADE_USER_DATA_DIR` | `~/Library/Application Support/@mooner/ade-desktop` (Windows `%APPDATA%\@mooner\ade-desktop`) | Electron 프로필(단일 실행 잠금·PTY 호스트·플러그인·Chromium 데이터). 패키징 앱 사본을 셸에서 격리 실행할 때 씀. macOS는 업데이트 재시작에도 유지되고, Windows는 재시작하면 기본 프로필로 돌아감 |
+| `ADE_USER_DATA_DIR` | `~/Library/Application Support/@mooner/ade-desktop` (Windows `%APPDATA%\@mooner\ade-desktop`) | Electron 프로필(단일 실행 잠금·PTY 호스트·플러그인·Chromium 데이터). 패키징 앱 사본을 셸에서 격리 실행할 때 씀. macOS는 업데이트 재시작에도 유지되고, Windows는 재시작하면 기본 프로필로 돌아감. 이 사본은 PC 시작 시 자동 실행 등록을 바꾸지 않음 |
+| `ADE_RECOVERY` | 꺼짐 | `1`이면 `ADE_USER_DATA_DIR`로 띄운 사본도 종료하지 않았는데 꺼졌을 때 다시 켠다(Windows). 기본 프로필의 설치본은 설정을 따른다. 테스트용 |
 | `ADE_UPDATE_URL` | `https://api.github.com` | 업데이트가 릴리스를 조회하는 API 주소. 테스트용 가짜 릴리스(macOS `scripts/verify/t-update.mjs`, Windows `scripts/verify/t-update-win.mjs`). 파일 해시·서명 검사는 그대로. 설치된 앱(`runtime/` 폴더가 있는 빌드)에서는 무시됨 |
 | `ADE_UPDATE_ANSWER` | 없음 | 업데이트 질문 창에 자동으로 누를 버튼 이름(`\|`로 구분, 예 `지금 업데이트\|확인`). 격리 테스트 전용. 설치된 앱에서는 무시됨 |
 | `ADE_PLUGINS_DIR` | `<userData>/plugins` | 플러그인 폴더. 개발·테스트용 [플러그인](docs/PLUGINS.md) |
@@ -54,7 +55,7 @@ macOS의 기본 데이터 경로는 `~/Library/Application Support/mooner-ade`, 
 | `LC_CTYPE` | `C.UTF-8` (Windows, 로케일 변수가 하나도 없을 때만, Chat 에이전트 전체) | 에이전트의 Bash 도구가 쓰는 Git Bash는 로그인 셸이 아니라 로케일이 비어 있어, `ls`가 한글 이름을 `'존'$'\236'…` 같은 바이트로 출력합니다. 인코딩만 UTF-8로 맞추고 메시지 언어(`LANG`, `LC_MESSAGES`)는 바꾸지 않습니다. 사용자가 `LANG`·`LC_ALL`·`LC_CTYPE` 중 하나라도 두면 그대로 둡니다(`withUtf8Ctype`). |
 | `CLAUDE_CODE_ARTIFACT` | 없음 | ADE가 Claude 채팅의 Artifact 도구를 켤 때 `1`로 넣는 값입니다. 메시지에 `artifact`·`아티팩트`가 있거나 설정 "Artifact 항상 켜기"가 켜졌을 때 설정되며, 한 번 켠 채팅은 다시 시작해도 유지됩니다. 사용자가 직접 설정하는 변수가 아닙니다. [채팅 기능 정리](CHAT_MODE_FEATURES.md) §7 |
 | `DISABLE_AUTO_COMPACT` | 없음 | `1`/`true`이면 자동 압축이 꺼진 것으로 본다. 컨텍스트 게이지의 Auto Compact 창과 캐시 타이머의 "자동 compact" 예정 시각이 사라진다. 실제 동작은 CLI가 정한다 |
-| `CLAUDE_CODE_IDLE_COMPACT_MIN_TOKENS` | `200000` (하한 `100000`) | 유휴 자동 압축이 일어나는 최소 컨텍스트 크기. 캐시 타이머가 압축 예정 시각을 계산할 때만 읽는다 |
+| `CLAUDE_CODE_IDLE_COMPACT_MIN_TOKENS` | `200000` (하한 `100000`) | 유휴 자동 압축이 일어나는 최소 컨텍스트 크기. 터미널의 캐시 타이머가 압축 예정 시각을 계산할 때와, ADE 채팅의 자동 Compact 기준으로 읽는다(채팅은 값이 없으면 `110000`) |
 | `ANTHROPIC_MODEL` | 없음 | 채팅에서 모델을 고르지 않았을 때 모델 목록이 "기본 모델"로 푸는 값. `settings.json`의 `model`보다 우선 |
 | `ANTHROPIC_DEFAULT_OPUS_MODEL` / `_SONNET_MODEL` / `_HAIKU_MODEL` | 없음 | `opus`·`sonnet`·`haiku` 별칭이 가리키는 모델 ID. 없으면 CLI 카탈로그를 따른다 |
 | `CLAUDE_CODE_USE_BEDROCK` / `_VERTEX` / `_FOUNDRY` | 없음 | `1`/`true`이면 별칭을 해당 공급자의 모델 ID로 푼다 |

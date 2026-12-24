@@ -11,6 +11,10 @@
 // - Electron attaches itself to the console of the process that starts it. The restarted app therefore shared the helper's console,
 //   kept it (and its window) open for as long as the app ran, and closing that window ended the app along with it.
 //   ELECTRON_NO_ATTACH_CONSOLE makes Electron skip that, so the restarted app belongs to no console at all.
+//
+// The helper does not start the app itself but has the desktop do it (start-app-windows.js): it ends right after, and an app whose parent is gone can be
+// closed by a program that has nothing to do with it.
+import { START_APP } from './start-app-windows.js';
 
 // Created by apply.ps1 as its first act: START_HELPER waits for it, so a helper that never came up is noticed while the app is still running.
 export const HELPER_STARTED = 'helper-started';
@@ -20,10 +24,10 @@ export const HELPER_STARTED = 'helper-started';
 export const APPLY = [
   'param($ProcessId, $Source, $Target, $Exe, $Work)',
   `New-Item -ItemType File -Path (Join-Path $Work '${HELPER_STARTED}') -Force | Out-Null`,
+  ...START_APP,
   'Wait-Process -Id $ProcessId -ErrorAction SilentlyContinue',
   'robocopy $Source $Target /MIR /R:30 /W:1 /NFL /NDL /NJH /NJS /NP | Out-Null',
-  "$env:ELECTRON_NO_ATTACH_CONSOLE = '1'",
-  'Start-Process -FilePath $Exe',
+  'Start-App $Exe',
   `Start-Process -FilePath cmd.exe -ArgumentList '/c', ('ping -n 4 127.0.0.1 >nul & rmdir /s /q "' + $Work + '"') -WindowStyle Hidden`,
   ''
 ].join('\n');

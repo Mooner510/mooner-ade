@@ -43,10 +43,10 @@ test('모드 간소화: Claude and Codex list Auto, Plan, Bypass; Grok lists Age
 
 test('모드 간소화 leaves one plan approval (auto) and the full picker keeps both', () => {
   const claude = ['default', 'acceptEdits', 'plan', 'auto', 'bypassPermissions'];
-  assert.deepEqual(planApprovals(shownModes(claude, 'claude', undefined, 'plan', true)), { auto: true, edits: false });
-  assert.deepEqual(planApprovals(shownModes(claude, 'claude', undefined, 'plan', false)), { auto: true, edits: true });
-  assert.deepEqual(planApprovals(shownModes(claude, 'claude', ['acceptEdits'], 'plan', false)), { auto: true, edits: false });
-  assert.deepEqual(planApprovals(['default', 'plan']), { auto: false, edits: true }, 'without auto mode the edit choice stays, as the primary one');
+  assert.deepEqual(planApprovals(shownModes(claude, 'claude', undefined, 'plan', true)), { auto: true, edits: false, bypass: true });
+  assert.deepEqual(planApprovals(shownModes(claude, 'claude', undefined, 'plan', false)), { auto: true, edits: true, bypass: true });
+  assert.deepEqual(planApprovals(shownModes(claude, 'claude', ['acceptEdits'], 'plan', false)), { auto: true, edits: false, bypass: true });
+  assert.deepEqual(planApprovals(['default', 'plan']), { auto: false, edits: true, bypass: false }, 'without auto mode the edit choice stays, as the primary one');
 });
 
 test('claudeSimpleModes and codexSimpleModes default to on and must be booleans', () => {

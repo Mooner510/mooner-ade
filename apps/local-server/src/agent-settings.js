@@ -8,6 +8,8 @@ import { SOURCE_MARK } from './claude-home.js';
 import { fault, serial } from './files.js';
 import { editClaudeSettings, replaceFile } from './settings-file.js';
 
+const OLD_DEFAULT_K = 200; // what ADE's own setting held when nobody had changed it: not a choice to carry over (adopt)
+
 // The settings ADE and the CLIs both have. There is one value of each, in the CLI's own user file (Claude Code: settings.json, Codex: config.toml): ADE's
 // Settings read and write that file, a pick in a chat saves there like the CLI's own /model and /effort do, and a change made with the CLI or by hand shows
 // in ADE a moment later (watch). ADE keeps no copy, so there is nothing to follow or to override.
@@ -17,7 +19,7 @@ const FILES = { claude: 'settings.json', codex: 'config.toml' };
 const LEVEL = /^[a-z]{2,12}$/, MODEL = /^[\w.\[\]/:-]{1,100}$/, MCP_NAME = /^[\w.-]{1,200}$/;
 // What Claude Code can keep as a default (`max` is for one session only: the CLI saves nothing for it).
 export const SAVED_EFFORTS = ['low', 'medium', 'high', 'xhigh'];
-const START_MODES = ['default', 'acceptEdits', 'plan', 'auto'];
+const START_MODES = ['default', 'acceptEdits', 'plan', 'auto', 'bypassPermissions'];
 const bare = model => typeof model === 'string' ? model.replace(/\[[^\]]*\]$/, '') : '';
 const isOff = value => ['0', 'false', 'off', 'no'].includes(String(value).toLowerCase());
 const isOn = value => value !== undefined && value !== null && value !== '' && !isOff(value);
@@ -198,7 +200,7 @@ export function createAgentSettings({ file, folderOf, homes = null, onChange = (
   const api = {
     values: agent => values[agent] ?? null,
     refresh,
-    // The mode a new Claude chat starts in. Bypass (and Claude Code's `dontAsk`) is never taken from a file: it is chosen in the chat. With nothing set ADE's
+    // The mode a new Claude chat starts in: the CLI file's default, Bypass too. Claude Code's `dontAsk` is not one ADE has. With nothing set ADE's
     // chats start in auto, as they always did, while a plain CLI asks.
     startMode() {
       const mode = record.permission.kept ?? values.claude.permissionMode;
@@ -264,7 +266,7 @@ export function createAgentSettings({ file, folderOf, homes = null, onChange = (
       const { claude, codex } = values, patch = {}, level = SAVED_EFFORTS.includes(old.chatDefaultEffort) ? old.chatDefaultEffort : old.chatDefaultEffort === 'max' ? 'xhigh' : null;
       if (cacheTtl !== 'auto' && claude.cacheTtl === 'auto') patch.cacheTtl = cacheTtl;
       if (old.claudeAiConnectors === false && claude.connectors) patch.connectors = false;
-      if (old.idleCompact === true && claude.idleCompact === null) { patch.idleCompact = true; if (validMinK(old.idleCompactMinK) && old.idleCompactMinK !== DEFAULT_K) patch.idleCompactMinK = old.idleCompactMinK; }
+      if (old.idleCompact === true && claude.idleCompact === null) { patch.idleCompact = true; if (validMinK(old.idleCompactMinK) && old.idleCompactMinK !== OLD_DEFAULT_K) patch.idleCompactMinK = old.idleCompactMinK; }
       if (Object.keys(patch).length) await api.set('claude', patch);
       if (level && !codex.effort) await api.set('codex', { effort: level });
       await queue(async () => { record = { ...record, moved: true, ...(level && !claude.effort && !Object.keys(claude.efforts).length && { effort: level }) }; await save(); });

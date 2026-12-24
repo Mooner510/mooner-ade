@@ -1,4 +1,5 @@
 import { execFile, execFileSync } from 'node:child_process';
+import { resolveAgentCommand } from './agent-spawn.js';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs/promises';
 import os from 'node:os';
@@ -166,7 +167,8 @@ export function parseGrokUsage(body) {
   return [{ key, label, percent: windowPercent(Math.round(percent)), resetsAt: Date.parse(body.resetsAt) || null }];
 }
 export const readGrokUsage = ({ env = {}, executable = 'grok' } = {}) => new Promise((resolve, reject) => {
-  execFile(executable, ['usage', '--json'], { env: { ...process.env, ...env }, timeout: 20_000, maxBuffer: 1 << 20 }, (error, stdout, stderr) => {
+  const command = resolveAgentCommand(executable, ['usage', '--json'], { env: { ...process.env, ...env } });
+  execFile(command.file, command.args, { env: { ...process.env, ...env }, timeout: 20_000, maxBuffer: 1 << 20 }, (error, stdout, stderr) => {
     if (error) return reject(new UsageError(error.code === 'ENOENT' ? 'grok 명령을 찾지 못했습니다. Grok Build CLI를 설치하세요.' : `Grok 사용량을 읽지 못했습니다. 터미널에서 grok login을 확인하세요. ${String(stderr || error.message).trim().split('\n')[0].slice(0, 160)}`));
     try { resolve(JSON.parse(stdout)); } catch { reject(new UsageError('Grok 사용량 응답을 읽지 못했습니다.')); }
   });

@@ -77,6 +77,14 @@ const clipWaiters = new Map<string, (value: { error?: string; clip?: unknown }) 
 // Who takes a picture the keyboard inserted: the chat input that has the focus answers true. Nobody does: the page says so.
 const imageSinks = new Set<(file: File) => boolean>();
 export const onRemoteImage = (sink: (file: File) => boolean) => { imageSinks.add(sink); return () => { imageSinks.delete(sink); }; };
+// Whether the link to the PC is up, for what waits to ask again (a picture whose link dropped).
+let linked = true;
+const linkWatchers = new Set<() => void>();
+export const isLinked = () => linked;
+export const onLinked = (watcher: () => void) => { linkWatchers.add(watcher); return () => { linkWatchers.delete(watcher); }; };
+// What a request fails with when the link, not the PC, is the reason: the same request may work on the next one. While the link is down, whatever it fails with.
+const LINK_LOST = new Set(['REMOTE_DISCONNECTED', 'REMOTE_TIMEOUT', 'DISCONNECTED', 'TIMEOUT', 'REFRESH', 'REST', 'SESSION_EXPIRED', 'BACKLOG', 'GOING_AWAY', 'BUSY', 'NETWORK', 'HUB_REFUSED']);
+export const linkLost = (error: unknown) => isRemote && error instanceof ApiError && (!linked || LINK_LOST.has(error.code));
 let listeners: { message(text: string): void; state(open: boolean): void } | null = null;
 // The system back gesture: closes what is on top (a dialog, the project drawer) and says whether it did; the app leaves when not.
 let backHandler: () => boolean = () => false;
@@ -101,6 +109,7 @@ if (native && hello) native.addEventListener('message', event => {
       for (const [id, waiter] of pending) { pending.delete(id); waiter.reject(new ApiError('REMOTE_DISCONNECTED', 'PC와의 연결이 끊겼습니다.')); }
     }
     listeners?.state(Boolean(message.open));
+    if (linked !== Boolean(message.open)) { linked = Boolean(message.open); for (const watcher of [...linkWatchers]) watcher(); }
   } else if (message.k === 'clip' && typeof message.id === 'string') {
     const waiter = clipWaiters.get(message.id);
     if (!waiter) return;

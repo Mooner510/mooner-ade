@@ -145,12 +145,11 @@ const sandboxKey = (sandbox?: string | null, network?: boolean) => !sandbox ? 'f
 const sandboxFromKey = (key: string): [string | null, boolean] => key === 'follow' ? [null, false] : key === 'workspace-write+network' ? ['workspace-write', true] : [key, false];
 // 폰(Android WebView·모바일 브라우저)은 붙여넣은 그림을 `files`가 아니라 `items`에만 담는 일이 있어 둘 다 본다.
 const clipboardFiles = (data: DataTransfer | null) => { const files = [...(data?.files ?? [])]; return files.length ? files : [...(data?.items ?? [])].flatMap(item => item.kind === 'file' ? item.getAsFile() ?? [] : []); };
-const cycleMode = (modes: string[], mode: string) => { const ring = modes.filter(item => item !== 'bypassPermissions'); return ring[(ring.indexOf(mode) + 1) % ring.length]; };
-// Shift+Tab cycles like Claude Code: default -> accept edits -> plan -> auto. Bypass is dropdown-only.
+// Shift+Tab goes round the modes the picker lists, Bypass too, in the picker's order.
+const nextMode = (modes: string[], mode: string) => modes[(modes.indexOf(mode) + 1) % modes.length];
 // A chat state patch that only moves the running turn's counters (the server publishes one several times a second while a turn streams).
 const LIVE_KEYS = new Set(['tokens', 'costUsd', 'apiCostUsd', 'limit']);
 const liveTick = (message: any) => message.type === 'chat/state' && message.delta && Object.keys(message.delta).every(key => LIVE_KEYS.has(key));
-const nextMode = (mode: string, modes: string[]) => { const next = ({ default: 'acceptEdits', acceptEdits: 'plan', plan: 'auto', auto: 'default' } as Record<string, string>)[mode] ?? 'default'; return modes.includes(next) ? next : cycleMode(modes, mode); };
 // What the CLI offers, asked of the local server once per page load (chat/models: alias -> concrete id, plus the CLI's own model list).
 // Until it answers (or when the CLI has no list), the three aliases and Fable stand in.
 const MORE_MODELS = '__more__';
@@ -1057,9 +1056,9 @@ function PlanActions({ modes, choices = true, handoff, onAnswer, onBack, keys, r
       <button type="button" className="primary" disabled={!feedback} onClick={() => onAnswer(false, { message: feedback })}>{choices ? '의견 보내고 다시 계획' : '의견 보내고 다음 메시지로'}<CardKey label={keys && 'Ctrl/⌘+Enter'} /></button>
     </div>
   </footer>;
-  // Like Claude Code: two ways to approve, differing only in the permission mode the run continues in. Auto (the CLI decides) is the default
-  // choice; "edits allowed" lets file edits through and still asks for commands. Without auto mode the edit choice becomes the primary one.
-  const { auto, edits } = planApprovals(modes);
+  // Like Claude Code: the ways to approve differ only in the permission mode the run continues in. Auto (the CLI decides) is the default
+  // choice; "edits allowed" lets file edits through and still asks for commands; Bypass asks nothing. Without auto mode the edit choice becomes the primary one.
+  const { auto, edits, bypass } = planApprovals(modes);
   // An ACP agent's plan has no permission mode to pick. A revision is the next user message, not a mode choice.
   if (!choices) return <footer className="plan-actions">
     {onBack && <button type="button" className="plan-back" onClick={onBack}>돌아가기</button>}
@@ -1074,6 +1073,7 @@ function PlanActions({ modes, choices = true, handoff, onAnswer, onBack, keys, r
     <button type="button" className="secondary plan-back" onClick={() => setRevising(true)}>수정 요청…<CardKey label={keys?.more} /></button>
     {keys && !onBack && !noKeyboard() && <span className="card-key-note">거부하고 중단<kbd>Esc</kbd></span>}
     {handoff && <button type="button" className="secondary" onClick={() => onAnswer(true, { handoff: true })} title="계획서와 조사 요약을 새 채팅으로 전달">{handoff}로 전달</button>}
+    {bypass && <button type="button" className="secondary" style={{ color: permissionModeColor('bypassPermissions') }} onClick={() => onAnswer(true, { mode: 'bypassPermissions' })} title="확인 없이 모두 실행">Bypass로 승인</button>}
     {edits && <button type="button" className={auto ? 'secondary' : 'primary'} onClick={() => onAnswer(true, { mode: 'acceptEdits' })} title="파일 편집 자동 허용, 명령 실행 확인">편집 허용으로 승인<CardKey label={auto ? keys?.allowMore : keys?.allow} /></button>}
     {auto && <button type="button" className="primary" onClick={() => onAnswer(true, { mode: 'auto' })} title="CLI 자동 승인 판단">자동 모드로 승인<CardKey label={keys?.allow} /></button>}
   </footer>;
@@ -1907,7 +1907,7 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
 
   const available = useMemo(() => {
     const names = new Map<string, CommandInfo>();
-    for (const item of LOCAL.filter(entry => (entry.name !== 'effort' || effortOptions.length > 0) && (entry.name !== 'chrome' || agent === 'claude'))) mergeCommand(names, item.name === 'permissions' ? { ...item, hint: `[${modes.filter(mode => mode !== 'bypassPermissions').join('|')}]` } : item.name === 'effort' ? { ...item, hint: `[${effortOptions.join('|')}]` } : item);
+    for (const item of LOCAL.filter(entry => (entry.name !== 'effort' || effortOptions.length > 0) && (entry.name !== 'chrome' || agent === 'claude'))) mergeCommand(names, item.name === 'permissions' ? { ...item, hint: `[${modes.join('|')}]` } : item.name === 'effort' ? { ...item, hint: `[${effortOptions.join('|')}]` } : item);
     for (const item of commands) mergeCommand(names, item);
     for (const item of state.commandInfo ?? []) mergeCommand(names, item);
     for (const name of state.slashCommands) {
@@ -2692,7 +2692,7 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
               } else event.currentTarget.blur();
               return;
             }
-            if (event.key === 'Tab' && event.shiftKey && !event.altKey && !event.metaKey && !event.ctrlKey) { event.preventDefault(); hintSeen('keymode'); const next = agent === 'claude' ? nextMode(state.permissionMode, modes) : cycleMode(modes, state.permissionMode); if (next && next !== state.permissionMode) void chooseMode(next).catch(ctx.fail); return; }
+            if (event.key === 'Tab' && event.shiftKey && !event.altKey && !event.metaKey && !event.ctrlKey) { event.preventDefault(); hintSeen('keymode'); const next = nextMode(modes, state.permissionMode); if (next && next !== state.permissionMode) void chooseMode(next).catch(ctx.fail); return; }
             if (matches.length) {
               if (plain && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) { event.preventDefault(); setMenuAt(index => (index + (event.key === 'ArrowDown' ? 1 : -1) + matches.length) % matches.length); return; }
               // Enter on a command typed out in full that takes no argument (/usage, /cost…) runs it at once instead of only completing it.

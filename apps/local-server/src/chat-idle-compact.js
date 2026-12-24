@@ -6,7 +6,7 @@ import { IDLE_LEAD } from './claude-cache.js';
 // never comes back. 5-minute caches are left out (compacting at every pause would only degrade the conversation).
 // Settings: a global { enabled, minK } (ADE settings) and a per-chat override (true / false, undefined = follow the global one).
 export { IDLE_LEAD };
-export const MIN_K = 100, DEFAULT_K = 200, MAX_K = 1000; // thousands of tokens; the floor is the CLI's CLAUDE_CODE_IDLE_COMPACT_MIN_TOKENS floor
+export const MIN_K = 100, DEFAULT_K = 110, MAX_K = 1000; // thousands of tokens; the floor is the CLI's CLAUDE_CODE_IDLE_COMPACT_MIN_TOKENS floor. The default is ADE's own: a plain CLI with nothing set waits for 200
 
 export const validMinK = value => Number.isInteger(value) && value >= MIN_K && value <= MAX_K;
 export const minTokens = minK => (validMinK(minK) ? minK : DEFAULT_K) * 1000;
