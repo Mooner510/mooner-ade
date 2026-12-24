@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, rm, readFile, writeFile } from 'node:fs/promises';
+import { appendFile, mkdtemp, mkdir, rm, readFile, writeFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -14,7 +14,7 @@ import { CODEX_KEY_ENV } from '../apps/local-server/src/agent-accounts.js';
 import { listCommands } from '../apps/local-server/src/slash-commands.js';
 import { chatCapabilities, codexPermissions, createChatProtocol, keepGeneratedImage, sandboxOf, elicitationContent, elicitationQuestions } from '../apps/local-server/src/chat-rpc.js';
 import { chatLaunchFiles } from '../apps/local-server/src/chat-launch-files.js';
-import { agentsOf, contextGauge, contextReported, fromReplay, pendingAsyncQuestions } from '../apps/web/src/chat-model.ts';
+import { agentsOf, contextGauge, contextReported, fromReplay, pendingAsyncQuestions, reduce } from '../apps/web/src/chat-model.ts';
 
 test('Claude peer input is shown before its reply from either stream or transcript, once after reopen', { timeout: 20_000 }, async t => {
   const directory = await mkdtemp(path.join(os.tmpdir(), 'ade-chat-peer-'));
@@ -1989,6 +1989,48 @@ for (const agent of ['claude', 'codex', 'grok']) {
     assert.equal(restored.state().chatTitle, '내 세션');
   });
 }
+
+// A chat reads only the newest 4000 events of its log, so a name given early in a long chat was replaced by whatever message was then the oldest one kept.
+const longLog = count => Array.from({ length: count }, (_, i) => JSON.stringify({ kind: 'user', text: `중간 메시지 ${i}`, seq: 100 + i, at: 1 }) + '\n').join('');
+test('a long chat keeps its name after the app restarts', { timeout: 20_000 }, async t => {
+  const ctx = await setup(t, 'claude'), root = path.join(ctx.directory, 'chat', 'chat');
+  ctx.session.rename('내 이름'); await ctx.session.close();
+  await appendFile(path.join(root, 'events.jsonl'), longLog(4500));
+  assert.equal((await ctx.reopen()).state().chatTitle, '내 이름');
+  assert.equal(ctx.session.state().segmentTitles.custom, '내 이름', 'the page works its title out from these');
+  ctx.session.rename('바꾼 이름');
+  assert.equal((await ctx.reopen()).state().chatTitle, '바꾼 이름');
+});
+
+test('a long chat saved before names were kept in meta gets its name back from the whole log', { timeout: 20_000 }, async t => {
+  for (const named of [true, false]) {
+    const ctx = await setup(t, 'claude'), root = path.join(ctx.directory, 'chat', 'chat'), metaFile = path.join(root, 'meta.json');
+    await ctx.session.close();
+    const { titles, ...old } = JSON.parse(await readFile(metaFile, 'utf8'));
+    await writeFile(metaFile, JSON.stringify({ ...old, title: '중간 메시지 500' }));
+    await writeFile(path.join(root, 'events.jsonl'), [{ kind: 'user', text: '첫 질문', seq: 1, at: 1 }, ...(named ? [{ kind: 'title', source: 'custom', text: '내 이름', seq: 2, at: 1 }] : [])].map(event => JSON.stringify(event) + '\n').join('') + longLog(4500));
+    assert.equal((await ctx.reopen()).state().chatTitle, named ? '내 이름' : '첫 질문');
+    // What the user sees while the talk goes on: the page has only the newest events, and names the chat anew at every message.
+    const page = reduce(fromReplay(ctx.session.replay()), { kind: 'user', text: '이어서 하는 말', seq: 1e6 });
+    assert.equal(page.state.chatTitle, named ? '내 이름' : '첫 질문', 'the page keeps it');
+  }
+});
+
+test('a name survives a session swap and a rewind to before it, but not /clear', { timeout: 20_000 }, async t => {
+  const ctx = await setup(t, 'claude'), root = path.join(ctx.directory, 'chat', 'chat');
+  ctx.session.rename('내 이름');
+  await ctx.session.reset({ swap: true });
+  assert.equal(ctx.session.state().chatTitle, '내 이름');
+  assert.equal((await ctx.reopen()).state().chatTitle, '내 이름');
+  await ctx.session.close();
+  await appendFile(path.join(root, 'events.jsonl'), [{ kind: 'message', role: 'assistant', id: 'm', uuid: 'u1', blocks: [], seq: 500, at: 1 }].map(event => JSON.stringify(event) + '\n').join(''));
+  await ctx.reopen(); ctx.session.rename('나중 이름'); await ctx.session.close();
+  await appendFile(path.join(root, 'events.jsonl'), JSON.stringify({ kind: 'rewind', uuid: 'u1', seq: 900, at: 1 }) + '\n');
+  assert.equal((await ctx.reopen()).state().chatTitle, '나중 이름');
+  await ctx.session.reset();
+  assert.equal(ctx.session.state().chatTitle, '');
+  assert.equal((await ctx.reopen()).state().chatTitle, '');
+});
 
 test('/rename also names the Claude transcript, so the CLI lists it', { timeout: 20_000 }, async t => {
   const directory = await mkdtemp(path.join(os.tmpdir(), 'ade-chat-name-'));

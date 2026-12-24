@@ -67,7 +67,7 @@ const DETAIL = [
 const MANUAL = 'NVIDIA App › 그래픽 › 프로그램 설정에서 MoonerADE를 추가해 RTX HDR을 끄면 같은 효과입니다.';
 
 // Returns the pending check so tests can await it; main.js ignores it.
-export function watchRtxHdr({ app, dialog, getWindow, userData, platform = process.platform, env = process.env, exec = run, delayMs = CHECK_DELAY_MS, exe = path.basename(process.execPath), profile = PROFILE_NAME }) {
+export function watchRtxHdr({ app, dialog, getWindow, userData, restart, platform = process.platform, env = process.env, exec = run, delayMs = CHECK_DELAY_MS, exe = path.basename(process.execPath), profile = PROFILE_NAME }) {
   if (platform !== 'win32' || env.ADE_NVIDIA_CHECK === '0') return Promise.resolve('off');
   const stateFile = path.join(userData, STATE_FILE);
   if (readState(stateFile).dismissed) return Promise.resolve('dismissed');
@@ -85,8 +85,8 @@ export function watchRtxHdr({ app, dialog, getWindow, userData, platform = proce
       await ask({ type: 'error', buttons: ['확인'], message: 'NVIDIA 설정을 바꾸지 못했습니다', detail: `${outcome}\n\n${MANUAL}` });
       return 'failed';
     }
-    const restart = await ask({ type: 'info', buttons: ['지금 다시 시작', '나중에'], defaultId: 0, cancelId: 1, message: 'NVIDIA 설정을 추가했습니다', detail: '무너에이드를 다시 시작하면 적용됩니다. 진행 중인 터미널은 그대로 이어집니다.' });
-    if (restart.response === 0) { app.relaunch(); app.quit(); }
+    const now = await ask({ type: 'info', buttons: ['지금 다시 시작', '나중에'], defaultId: 0, cancelId: 1, message: 'NVIDIA 설정을 추가했습니다', detail: '무너에이드를 다시 시작하면 적용됩니다. 진행 중인 터미널은 그대로 이어집니다.' });
+    if (now.response === 0) restart();
     return 'fixed';
   }).catch(error => { console.warn(`RTX HDR 확인 실패: ${error.message}`); return 'error'; });
 }

@@ -82,7 +82,7 @@ let agentCheck = null, fresh = { at: 0, dirs: null };
 // an install into a folder already on PATH (npm -g, brew) shows at once, and only a folder new to the profile waits for the next read.
 // `force` (an agent failed to start) reads the profile again. Folders new to the PATH also join this process's PATH, so terminals opened
 // from now on can run what was just installed.
-const PATH_REUSE_MS = 10 * 60_000;
+const PATH_REUSE_MS = 2 * 60_000;
 export function checkAgents({ force = false } = {}) {
   const key = Object.keys(process.env).find(name => name.toLowerCase() === 'path') || 'PATH';
   // macOS/Linux terminals are shells that rebuild PATH from the profile, so that PATH decides; Windows terminals inherit ours.
