@@ -2403,6 +2403,7 @@ dialog.image-gallery { --image-gutter: clamp(54px, 9vw, 76px); }
 @starting-style { .chat-stat-tip:popover-open { opacity: 0; } }
 .chat-stat-tip strong { display: block; margin-bottom: 2px; font-weight: 600; color: color-mix(in srgb, var(--fg) 80%, var(--muted)); }
 .chat-stat-tip span { display: block; }
+.chat-stat-tip hr { margin: 3px 0; border: 0; border-top: 1px solid var(--border-strong); }
 .chat-stat-tip-inline:popover-open { display: inline-flex; align-items: center; gap: 8px; }
 .chat-stat-tip-inline strong { display: inline; margin: 0; }
 .chat-stat-tip-inline > span:not(.chat-stat-tip-sep) { display: inline; font-weight: 450; color: color-mix(in srgb, var(--fg) 72%, var(--muted)); }

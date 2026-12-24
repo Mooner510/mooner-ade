@@ -71,18 +71,25 @@ test('an API key chat shows its money once: the cost item is left to the API Usa
     export const codexKey = render({ ...emptyState(), agent: 'codex', apiKey: true, costUsd: 0.4231 });
     export const streaming = render({ ...emptyState(), agent: 'claude', costUsd: 0.4231, liveCostUsd: 0.25 });
     export const streamingKey = render({ ...emptyState(), agent: 'claude', apiKey: true, costUsd: 0.4231, apiCostUsd: 2, liveCostUsd: 0.25 });
+    const costSessions = { previous: 0.3, session: 0.1231, fresh: true };
+    export const cleared = render({ ...emptyState(), agent: 'claude', costUsd: 0.4231, costSessions });
+    export const sent = render({ ...emptyState(), agent: 'claude', costUsd: 0.4231, liveCostUsd: 0.25, costSessions: { ...costSessions, fresh: false } });
     export const usage = renderToStaticMarkup(<UsageCard projectId="p" colors={false} showSession={false} snap={{ agent: 'claude',
       at: 0, model: 'Fable', apiKey: true, context: null, tokens: null, share: null, turns: 1, costUsd: 0.4231, liveCostUsd: 0.25 }} />);
   `, loader: 'tsx', resolveDir: fileURLToPath(new URL('../apps/web/src/', import.meta.url)) }, bundle: true, jsx: 'automatic', platform: 'node', format: 'cjs',
     external: ['monaco-editor', 'monaco-editor/*'], banner: { js: 'const emptyGlob = () => ({});' }, define: { 'import.meta.glob': 'emptyGlob' }, outfile });
   globalThis.innerWidth = 1200; globalThis.innerHeight = 800; globalThis.document = { addEventListener() {} };
-  const { key, login, codexKey, streaming, streamingKey, usage } = require(outfile);
+  const { key, login, codexKey, streaming, streamingKey, cleared, sent, usage } = require(outfile);
   assert.equal(key.match(/\$0\.4231/g)?.length, 1, 'API key chat: the dollars appear once (in API Usage)');
   assert.doesNotMatch(key, /chat-stat-cost/);
   assert.match(login, /chat-stat-cost/, 'CLI login keeps the cost item');
   assert.match(codexKey, /chat-stat-cost/, 'only Claude has the API Usage item for its key cost, so other agents keep theirs');
   assert.match(streaming, /≈\$0\.6731/);
   assert.match(streaming, /확정 \$0\.4231/);
+  assert.doesNotMatch(streaming, /이전 채팅/, 'nothing was cleared');
+  assert.match(cleared, />\$0\.4231</, 'the item keeps showing the total');
+  assert.match(cleared, /<span>이전 채팅 \$0\.3000<\/span><span>직전 채팅 \$0\.1231<\/span>/);
+  assert.match(sent, /<span>이전 채팅 \$0\.3000<\/span><span>현재 채팅 ≈\$0\.3731<\/span><hr\/>/);
   assert.match(streamingKey, /API Usage.*≈\$2\.25/);
   assert.match(usage, /≈\$0\.6731/);
   delete globalThis.innerWidth; delete globalThis.innerHeight; delete globalThis.document;
