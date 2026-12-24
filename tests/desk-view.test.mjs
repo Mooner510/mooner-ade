@@ -1,7 +1,7 @@
 // How the desk reads (apps/web/src/desk/thread.ts): the order of the conversation, what is said of a request, the board beside it.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { blocksOf, boardOf, placeOf, statusOf, switchText, targetInput, targetOptions } from '../apps/web/src/desk/thread.ts';
+import { blocksOf, boardOf, hasPictures, isReport, noEmpty, placeOf, sameChat, statusOf, switchText, targetInput, targetOptions } from '../apps/web/src/desk/thread.ts';
 
 const chat = (chatId, more) => ({ projectId: 'p', root: '/w/web', project: 'web', chatId, agent: 'claude', title: chatId, working: false, asking: false, minutes: 1, doing: '', ...more });
 const state = (requests, chats = []) => ({ requests, chats, needs: [], projects: [{ root: '/w/web', name: 'web' }, { root: '/w/api', name: 'api' }], bundles: {} });
@@ -21,21 +21,33 @@ test('one line says what became of a request', () => {
   assert.equal(statusOf({ state: 'routing' }).text, '맡길 채팅을 찾는 중');
   assert.equal(statusOf({ state: 'waiting', to: { root: '/w/web', fresh: true } }).text, '차례가 되면 시작');
   assert.deepEqual([statusOf({ state: 'working' }).text, statusOf({ state: 'working' }, true).text], ['일하는 중', '답을 기다림']);
-  assert.deepEqual(statusOf({ state: 'done', note: { state: 'conflict' } }), { tone: 'warn', text: '완료, 다른 작업과 겹쳐 결과를 모으지 못함' });
+  assert.deepEqual(statusOf({ state: 'done', note: { state: 'conflict' } }), { tone: 'warn', text: '다른 작업과 겹쳐 합치지 못함' });
   assert.equal(statusOf({ state: 'done', note: { state: 'merged' } }).text, '완료');
   assert.deepEqual(statusOf({ state: 'waiting', soon: true, to: { chatId: 'a', root: '/w/web' } }), { tone: 'work', text: '채팅이 준비되면 바로 전달' });
   assert.equal(statusOf({ state: 'failed', reason: '로그인이 필요합니다.' }).text, '로그인이 필요합니다.');
 });
 
-test('chats that ask come first, then the working ones, then the ones with something in line', () => {
-  const view = state([{ id: 'w', state: 'waiting', to: { chatId: 'line', root: '/w/web' } }, { id: 'n', state: 'waiting', to: { root: '/w/api', fresh: true } }], [chat('rest'), chat('line'), chat('work', { working: true }), chat('ask', { asking: true })]), board = boardOf(view);
-  assert.deepEqual(board.busy.map(row => row.chat.chatId), ['ask', 'work', 'line']);
-  assert.deepEqual([board.busy[2].waiting.length, board.rest.map(item => item.chatId), board.fresh.map(item => item.id)], [1, ['rest'], ['n']]);
+test('chats that ask come first, then the working ones, then the rest as they were', () => {
+  const view = state([], [chat('rest'), chat('last'), chat('work', { working: true }), chat('ask', { asking: true })]);
+  assert.deepEqual(boardOf(view).map(item => item.chatId), ['ask', 'work', 'rest', 'last']);
+});
+
+test('finished work reads as a report, an answer to a question does not', () => {
+  assert.equal(isReport({ result: '색인이 없어 느립니다.' }), false);
+  for (const answer of [{ result: '고쳤습니다.', note: { state: 'merged', changes: { count: 1 } } }, { result: '만들었습니다.', files: ['m1'] }, { result: '**끝**\n\n## 확인 결과\n- 봤습니다' }, { result: '```ade-compare\n{}\n```' }]) assert.equal(isReport(answer), true);
+  assert.deepEqual(['```ade-media\n{}\n```', '![화면](/a.png)', '`ade-media` 블록', '```json\n{}\n```'].map(hasPictures), [true, true, false, false]);
+  assert.equal(noEmpty('끝\n\n```ui\n```\n\n```ui\n[1]\n```\n```js\n\n```\n뒤'), '끝\n\n\n```ui\n[1]\n```\n뒤');
+});
+
+test('a chat is named only when the block above is another one', () => {
+  const to = chatId => ({ chatId, root: '/w/web' }), blocks = blocksOf([{ id: 'a', at: 1, text: '하나', state: 'done', result: '끝', endedAt: 2, to: to('x') }, { id: 'b', at: 3, text: '둘', state: 'working', to: to('x') }, { id: 'c', at: 4, text: '셋', state: 'working', to: to('y') }, { id: 'd', at: 5, text: '넷', state: 'routing' }]);
+  assert.deepEqual(blocks.map((block, index) => sameChat(blocks[index - 1], block)), [false, true, false, false]);
 });
 
 test('a request can go to any chat or to a new one in any project; the second guess is offered first', () => {
   const view = state([], [chat('one'), chat('two')]), options = targetOptions(view, 'two');
   assert.deepEqual(options.map(item => item.value), ['c:two', 'c:one', 'p:/w/web', 'p:/w/api']);
+  assert.deepEqual(targetOptions(view, 'two', '/w/api').map(item => item.value).slice(2), ['p:/w/api', 'p:/w/web']);
   assert.deepEqual([targetInput('c:two'), targetInput('p:/w/api'), targetInput('auto')], [{ chatId: 'two' }, { root: '/w/api' }, undefined]);
   assert.deepEqual(placeOf(view, { root: '/w/api', fresh: true }), { project: 'api', title: '새 채팅' });
 });

@@ -54,8 +54,9 @@ export function parseBtwOutput(agent, stdout) {
   return { ok: true, text: stdout.replace(ANSI, '').trim(), costUsd: null };
 }
 
-export function runBtw({ agent = 'claude', executable = agent, executableArgs = [], sessionId, model, effort, question, cwd, env = {}, spawnProcess = spawnAgent, timeoutMs = 120_000, signal }) {
-  const { args: own, input } = buildBtwCommand({ agent, sessionId, model, effort, prompt: btwPrompt(question) });
+// `prompt`: sent as it is, for a one-shot question that is no side question of a chat (desk/router.js backup).
+export function runBtw({ agent = 'claude', executable = agent, executableArgs = [], sessionId, model, effort, question, prompt = btwPrompt(question), cwd, env = {}, spawnProcess = spawnAgent, timeoutMs = 120_000, signal }) {
+  const { args: own, input } = buildBtwCommand({ agent, sessionId, model, effort, prompt });
   const args = [...executableArgs, ...own];
   return new Promise((resolve, reject) => {
     let stdout = '', stderr = '', done = false, proc;

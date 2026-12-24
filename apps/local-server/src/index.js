@@ -65,7 +65,8 @@ import { createAgentSettings, SAVED_EFFORTS } from './agent-settings.js';
 import { readClaudeDefaults } from './claude-defaults.js';
 import { TASK_AGENTS, createTaskStarter } from './task-dispatch.js';
 import { createDeskHost } from './desk/host.js';
-import { createRouter, routerArgs } from './desk/router.js';
+import { createRouter, routerArgs, ROUTER_PROMPT } from './desk/router.js';
+import { runBtw } from './chat-btw.js';
 import { killAgentTree } from './agent-tree.js';
 import { createTaskQueue, taskCap } from './task-queue.js';
 import { toolsFor, callTool } from './orchestration/tools.js';
@@ -410,7 +411,7 @@ const ledger = createUsageLedger({ root: path.join(dataRoot, 'usage-ledger'), de
 // The window's active project (app-state.json), for what runs with no project of its own (a global Command's terminal, its tool list and `ade` steps).
 // chatConcurrency: 설정 › 채팅 › 동시에 일하는 채팅 수, the cap of the queue of tasks sent with 새 작업 보내기 (task-queue.js), made just below the chats.
 let chatConcurrency = taskCap(undefined), taskQueue = null;
-let defaultChatBypass = false;
+let defaultChatBypass = false, defaultChatMode;
 let activeProjectId = '', terminalShell = '', feedbackAgentTool = true, claudeSyncedPlugins = true, mcpTrust = {};
 // 채팅 › 입력 › 다음 메시지 제안, 채팅 › 오래 걸리는 작업 › 한도 초기화 뒤 이어서 하기, 일하는 동안 잠자기 방지.
 let promptSuggestions = true, limitResume = false, keepAwake = true, interactiveUi = true;
@@ -419,7 +420,7 @@ let orchSettings = orchestrationSettings();
 // How much run history the scheduler keeps (docs/SCHEDULER.md "보관"): the store reads this object on each write, so a change applies at once.
 const schedRetention = { ...RETENTION };
 function applyAppState(state) {
-  defaultChatBypass = state?.settings?.chatDefaultPermission === 'bypassPermissions';
+  defaultChatMode = state?.settings?.chatDefaultPermission; defaultChatBypass = defaultChatMode === 'bypassPermissions';
   activeProjectId = typeof state?.activeProjectId === 'string' ? state.activeProjectId : '';
   if (feedbackAgentTool !== (state?.settings?.feedbackAgentTool !== false)) { feedbackAgentTool = !feedbackAgentTool; applyMcpServers(); }
   claudeSyncedPlugins = state?.settings?.claudeSyncedPlugins !== false; // read at every start of a Claude child (chatLaunchFiles `syncedOff`)
@@ -794,15 +795,33 @@ const taskTimer = setInterval(() => { taskQueue.poke(); deskHost.tick(); }, 15_0
 // The desk (desk/, docs/DESK.md): one place the user speaks to; each message is sorted to one of their chats and sent there as their own words. Its short
 // sorting call runs on the Claude account new chats start with, in a folder of its own, so no project's settings or instructions are read.
 const tabOf = (project, id) => { const holds = pane => !pane ? false : Array.isArray(pane.children) ? pane.children.some(holds) : pane.id === id; return (project.state.ui?.paneTabs ?? []).find(tab => holds(tab.pane)); };
+// The Providers a new chat of the desk may run on, each on the account new chats start with, and how the usage of that account's plan is read.
+async function deskProviders(project) {
+  const { missing } = await checkAgents();
+  return (await Promise.all(['claude', 'codex', 'grok'].filter(agent => !missing.includes(agent)).map(async agent => {
+    const account = project ? await startAccount(project, agent) : agentKeys.defaultId(agent), entry = agentKeys.status().agents[agent]?.accounts.find(item => item.id === account);
+    if (!entry || agentKeys.unusable(agent, account)) return null;
+    const paid = entry.kind === 'key';
+    return { agent, paid, read: async () => paid ? [] : (await orchUsage(agent, account)).windows };
+  }))).filter(Boolean);
+}
 const deskHost = createDeskHost({
   router: createRouter({ spawn() {
     const cwd = path.join(dataRoot, 'desk'); fsSync.mkdirSync(cwd, { recursive: true });
     const env = { ...process.env, ...chatEnv('claude')() }; for (const [name, value] of Object.entries(env)) if (value === undefined) delete env[name];
     const child = spawnAgent('claude', [...chatArgs('claude')(), ...routerArgs()], { cwd, env, shell: false, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
     return { child, kill: () => killAgentTree(child) };
+  },
+  // Claude could not sort (its plan is used up, or it is not signed in): Codex does, without keeping a process.
+  async backup(input) {
+    const cwd = path.join(dataRoot, 'desk'); fsSync.mkdirSync(cwd, { recursive: true });
+    return (await runBtw({ agent: 'codex', executableArgs: chatArgs('codex')(), env: chatEnv('codex'), prompt: `${ROUTER_PROMPT}\n\n${input}`, cwd, timeoutMs: 30_000 })).answer;
   } }),
   lent: { projects, dataRoot, readJson, writeJson, recent: () => readJson(path.join(dataRoot, 'recent.json'), []).catch(() => []), openProject: root => openProject(root), openChat: (project, input) => route('chat/open', input, project),
     inTab: (project, id) => Boolean(tabOf(project, id)), full: async starting => chatConcurrency > 0 && await workingChats() + starting >= chatConcurrency,
+    providers: deskProviders,
+    // As the window does (ChatPane.tsx): Claude's own default is in its settings file, only Bypass is named for it.
+    startMode: agent => agent !== 'claude' || defaultChatBypass ? defaultChatMode : undefined,
     fresh: chat => chat.setInteractiveUi(interactiveUi), started: info => tellTasks({ started: info }), validImages: chatImagesOk, validPreviews: chatPreviews,
     tell: counts => { for (const socket of clients) if (!socket.workspaceContract || socket.plugin === 'mooner-remote') send(socket, { type: 'desk/changed', ...counts }); },
     // What Orchestrator V1 keeps, for the switch to V2 (desk/from-v1.js). Its orchestrators' chats are closed then: their conversations stay.
@@ -2579,9 +2598,8 @@ async function route(action, input, project, plugin = null) {
     }
     // A picture or video the chat shows, for a remote device that cannot reach /chat-media (remote-media.js).
     case 'chat/media': {
-      const chat = project.chats.get(text(input.id, '채팅 ID', 128));
-      if (!chat) throw fault('NOT_FOUND', '채팅이 없습니다.', 404);
-      return remoteMedia.read(await openChatMedia(chat, text(input.path, '미디어 경로', 4096)), input);
+      const id = text(input.id, '채팅 ID', 128), wanted = text(input.path, '미디어 경로', 4096), chat = project.chats.get(id);
+      return remoteMedia.read(await (chat ? openChatMedia(chat, wanted) : openClosedChatMedia(project.directory, id, wanted)), input);
     }
     // A picture or video file of the project (the media tab), for a remote device that cannot reach /project-media. The remote plugin only.
     case 'project/media': return remoteMedia.read(await openProjectMedia(project.runtime.workspace, text(input.path, '미디어 경로', 4096)), input);
@@ -2993,11 +3011,23 @@ async function chatArtifactsOf(input) {
   return chatArtifacts(chat.messages(ids), { home: os.homedir(), cwd: chat.state().cwd || chat.cwd });
 }
 
+// The path inside a chat's own capture folder (ADE_MEDIA_DIR), or null. That folder is read as a workspace of its own, so the same refusals apply: no ..,
+// no links, pictures and videos only.
+function captureOf(mediaDir, wanted) {
+  const inside = mediaDir && path.isAbsolute(wanted) && path.relative(mediaDir, wanted);
+  return inside && inside !== '..' && !inside.startsWith(`..${path.sep}`) && !path.isAbsolute(inside) ? inside : null;
+}
+// A chat that is not open now (its tab was closed, or MoonerADE has just started) still has the captures it made: the V2 screen keeps showing its
+// reports. Only that folder is read; a file of the folder it worked in needs the chat itself.
+async function openClosedChatMedia(directory, chatId, wanted) {
+  const mediaDir = path.join(chatFolder(directory, chatId), 'media'), capture = captureOf(mediaDir, wanted);
+  if (!capture || !await fs.stat(mediaDir).then(stat => stat.isDirectory(), () => false)) throw fault('NOT_FOUND', '채팅을 찾을 수 없습니다.', 404);
+  return openProjectMedia(new LocalWorkspace(mediaDir), capture);
+}
 // The picture or video a chat names, opened for reading. The HTTP route and the remote `chat/media` action share it, so both refuse the same things.
 async function openChatMedia(chat, wanted) {
-  // The chat's own capture folder (ADE_MEDIA_DIR) is read as a workspace of its own, so the same refusals apply: no .., no links, pictures and videos only.
-  const inside = chat.mediaDir && path.isAbsolute(wanted) && path.relative(chat.mediaDir, wanted);
-  if (inside && inside !== '..' && !inside.startsWith(`..${path.sep}`) && !path.isAbsolute(inside)) return openProjectMedia(new LocalWorkspace(chat.mediaDir), inside);
+  const capture = captureOf(chat.mediaDir, wanted);
+  if (capture) return openProjectMedia(new LocalWorkspace(chat.mediaDir), capture);
   const workspace = new LocalWorkspace(chat.cwd);
   // Claude can enter a nested worktree mid-chat. Its reported path must still be inside the original workspace.
   const active = chat.state().cwd;
@@ -3006,9 +3036,11 @@ async function openChatMedia(chat, wanted) {
 }
 async function serveChatMedia(request, response, params) {
   if (!authenticated(request)) throw fault('UNAUTHORIZED', '로컬 인증이 필요합니다.', 401);
-  const chat = projects.get(params.get('projectId'))?.chats.get(params.get('chatId'));
-  if (!chat) throw fault('NOT_FOUND', '채팅을 찾을 수 없습니다.', 404);
-  await sendMedia(request, response, await openChatMedia(chat, text(params.get('path'), '미디어 경로')));
+  const projectId = params.get('projectId'), chatId = params.get('chatId'), chat = projects.get(projectId)?.chats.get(chatId);
+  // The project itself may not be open yet either, so its folder comes from the id (a SHA-256, see openProject).
+  if (!chat && !/^[a-f0-9]{64}$/.test(projectId ?? '')) throw fault('NOT_FOUND', '채팅을 찾을 수 없습니다.', 404);
+  const wanted = text(params.get('path'), '미디어 경로');
+  await sendMedia(request, response, await (chat ? openChatMedia(chat, wanted) : openClosedChatMedia(path.join(dataRoot, projectId), chatId, wanted)));
 }
 
 // The editor's image viewer: a project file by its path from the project folder (the chat route above resolves against a chat's folder).

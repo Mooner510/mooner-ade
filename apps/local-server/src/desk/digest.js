@@ -5,6 +5,8 @@ import { userSaid } from '../user-words.js';
 const flat = value => String(value ?? '').replace(/\s+/g, ' ').trim();
 const clip = (value, max) => value.length > max ? `${value.slice(0, max - 1)}…` : value;
 export const answerOf = event => event.kind === 'message' && event.role !== 'user' && !event.parentToolUseId ? (event.blocks ?? []).filter(block => block?.type === 'text').map(block => block.text ?? '').join('\n').trim() : '';
+// A line that names a file the chat made for the user (chat-prompt, scheduler/artifacts.js).
+export const namesFiles = text => /^[ \t>*-]*ADE_ARTIFACT[:=]/m.test(text);
 const FORM = /```ui\s[\s\S]*?\[\s*"form"/;
 // An answer that ends by asking the user to choose (a form card): the next request waits for that answer. A closing "~할까요?" is an offer, not a stop.
 export const asksBack = text => FORM.test(String(text ?? ''));
@@ -15,7 +17,9 @@ export function outcomeOf(events, since) {
   if (at < 0) return null;
   const end = events[at]; let text = end.status === 'success' ? String(end.text ?? '').trim() : '';
   for (let i = at - 1; !text && i >= 0 && events[i].kind !== 'result' && events[i].kind !== 'user'; i--) text = answerOf(events[i]);
-  return { status: end.status, text };
+  const files = [];
+  for (let i = at - 1; i >= 0 && events[i].kind !== 'result' && events[i].kind !== 'user'; i--) if (events[i].id && namesFiles(answerOf(events[i]))) files.unshift(events[i].id);
+  return { status: end.status, text, ...(files.length && { files }) };
 }
 
 export function digestChat(events, { recent = 3 } = {}) {

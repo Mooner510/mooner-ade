@@ -19,7 +19,7 @@ The words "그리고", "추가로", "또한" at the start continue a chat the us
 
 For each item give:
 - to: the id of the chat, "new", or "ask".
-- alt: the second best id or "new" ("" when nothing else fits).
+- alt: the second best id or "new" ("" when nothing else fits). With "ask": the likeliest one, never "".
 - project: the project name (for "new" the project the subject belongs to).
 - kind: "fix" (corrects, narrows, answers or adds a condition to what that chat does now), "add" (another job), "ask" (a question or a status check), "stop" (cancel it), "ship" (commit, PR, merge, deploy, release).
 - text: only when you split: the user's own words of this part, copied exactly.
@@ -65,7 +65,7 @@ export function parseRoute(answer, { chats, projects, text }) {
   const items = (Array.isArray(value?.items) ? value.items : []).filter(item => item && typeof item === 'object').slice(0, 8).map(item => {
     const chat = byShort.get(String(item.to ?? '')), alt = byShort.get(String(item.alt ?? '')) ?? (item.alt === 'new' ? 'new' : ''), project = projects.includes(item.project) ? item.project : '';
     const to = chat ?? (item.to === 'new' && project ? 'new' : 'ask');
-    return { to, alt: alt === to ? '' : alt, project: chat ? chats.find(one => one.chatId === chat).project : project, kind: KINDS.includes(item.kind) ? item.kind : 'add', ...(typeof item.text === 'string' && item.text.trim() && { text: item.text.trim() }) };
+    return { to, alt: item.to === 'new' && to === 'ask' ? 'new' : alt === to ? '' : alt, project: chat ? chats.find(one => one.chatId === chat).project : project, kind: KINDS.includes(item.kind) ? item.kind : 'add', ...(typeof item.text === 'string' && item.text.trim() && { text: item.text.trim() }) };
   });
   if (!items.length) throw fault('AGENT_PROTOCOL', '배정 답을 읽지 못했습니다.', 502);
   const bare = part => part.replace(/\s+/g, ''), whole = bare(text);
@@ -79,7 +79,8 @@ export function parseRoute(answer, { chats, projects, text }) {
 
 // spawn() -> a child process speaking Claude Code's stream-json, started for this and nothing else. One request at a time; the process is replaced after
 // `perProcess` answers (its conversation grows) and ended after `idleMs` without one.
-export function createRouter({ spawn, now = Date.now, limits = ROUTER, onSpend = () => {} }) {
+// backup(input) -> the answer of another Provider (text), for the second try: Claude's plan may be used up.
+export function createRouter({ spawn, backup = null, now = Date.now, limits = ROUTER, onSpend = () => {} }) {
   let live = null, idle = null, chain = Promise.resolve(), closed = false;
   function drop(entry = live) {
     if (!entry) return;
@@ -127,8 +128,8 @@ export function createRouter({ spawn, now = Date.now, limits = ROUTER, onSpend =
   return {
     // Started ahead of the first message (the desk is on screen), so that message does not wait for the CLI.
     warm() { if (closed) return; try { ready(); rest(); } catch { /* the first message says why */ } },
-    route(context) {
-      const run = async () => { const started = now(), items = parseRoute(await once(routerInput(context)), context); return { items, ms: now() - started }; };
+    route(context, again = false) {
+      const run = async () => { const started = now(), input = routerInput(context), items = parseRoute(await (again && backup ? backup(input) : once(input)), context); return { items, ms: now() - started }; };
       const next = chain.then(run, run); chain = next.catch(() => {}); return next;
     },
     stop() { closed = true; clearTimeout(idle); drop(); }

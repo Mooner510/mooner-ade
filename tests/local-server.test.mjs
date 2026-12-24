@@ -234,6 +234,16 @@ test('chat media serves files from the chat workspace with authentication and by
   assert.equal((await get(join(captures, '..', 'media', 'shot.png'))).status, 200, 'a normalised path inside the folder is the same file');
   assert.equal((await get(`${captures}/../x.png`)).status, 400, 'no way out of the folder with ..');
   assert.equal((await get(join(captures, '..', '..', 'other', 'media', 'shot.png'))).status, 400, 'another chat\'s folder is outside');
+  // A chat that is not open: its captures only, by its own id.
+  await call('chat/close', { id: chatId });
+  assert.deepEqual(Buffer.from(await (await get(join(captures, 'shot.png'))).arrayBuffer()), bytes, 'a closed chat still shows its captures');
+  assert.equal((await get(join(captures, 'notes.txt'))).status, 415);
+  for (const [path, chat = chatId] of [[image], [join(repo, 'src', image)], [join(captures, '..', 'meta.json')], [join(captures, 'shot.png'), 'unknown']]) {
+    assert.equal((await fetch(url(path, chat), { headers: { Cookie: cookie } })).status, 404, `a closed chat reads nothing else: ${path}`);
+  }
+  assert.equal((await fetch(url(join(captures, 'shot.png'), '../media'), { headers: { Cookie: cookie } })).status, 400);
+  assert.equal((await fetch(`${origin}/chat-media?${new URLSearchParams({ projectId: '../x', chatId, path: join(captures, 'shot.png') })}`, { headers: { Cookie: cookie } })).status, 404);
+  await call('chat/open', { id: chatId, path: 'src' });
   const missing = await get('missing.png');
   assert.equal(missing.status, 404);
   assert.equal((await missing.json()).error.message, '미디어 파일이 없습니다.', 'the reason shown in the chat must not carry the ENOENT path');

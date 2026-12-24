@@ -79,13 +79,51 @@ test('a new subject becomes a new chat; past the limit of working chats it waits
   assert.equal((await r.get(two)).state, 'working');
 });
 
-test('when it cannot tell, or the sorting call fails, the user picks; nothing is lost', async t => {
-  const r = await rig(t), chat = r.fake('aaaa1111', '사이드바');
-  const unsure = await r.say('이거 고쳐줘', { to: 'ask' }), broken = await r.say('저것도', new Error('로그인이 필요합니다.'));
-  assert.equal((await r.get(unsure)).state, 'choose');
-  assert.deepEqual([(await r.get(broken)).state, (await r.get(broken)).reason], ['choose', '로그인이 필요합니다.']);
-  await r.desk.move(unsure, { chatId: 'aaaa1111' });
-  assert.equal(chat.sent[0].text, '이거 고쳐줘');
+test('when it cannot tell, the user is not asked: words about something go to the likeliest chat, a job of its own gets a new one', async t => {
+  const r = await rig(t), side = r.fake('aaaa1111', '사이드바'), pay = r.fake('bbbb2222', '결제', 'api');
+  const named = await r.say('제목은 영어로', { to: 'ask', alt: 'bbbb2222', kind: 'fix' });
+  assert.deepEqual([(await r.get(named)).state, (await r.get(named)).guess, pay.sent[0].text], ['working', true, '제목은 영어로']);
+  await r.say('이것도', { to: 'ask', kind: 'fix' }); // nothing named: the chat just spoken to, not the first of the list
+  assert.deepEqual([pay.sent.at(-1).text, side.sent.length], ['이것도', 0]);
+  const job = await r.say('로그 정리해줘', { to: 'ask', alt: 'aaaa1111', kind: 'add', project: 'api' });
+  assert.deepEqual([(await r.get(job)).guess, r.started[0].root, side.sent.length], [true, '/w/api', 0]);
+  const moved = await r.desk.move(job, { chatId: 'aaaa1111' });
+  assert.deepEqual([moved.guess, side.sent[0].text], [undefined, '로그 정리해줘']);
+});
+
+test('what a wrong guess could not take back is asked, with the likeliest chats; with one chat there is nothing to ask', async t => {
+  const r = await rig(t), one = r.fake('aaaa1111', '사이드바');
+  assert.equal((await r.get(await r.say('머지해줘', { to: 'ask', kind: 'ship' }))).to.chatId, 'aaaa1111');
+  await r.end(one); r.fake('bbbb2222', '결제');
+  const ship = await r.say('배포해줘', { to: 'ask', alt: 'bbbb2222', kind: 'ship' }), stop = await r.say('그만', { to: 'ask', kind: 'stop' });
+  assert.deepEqual([(await r.get(ship)).state, (await r.get(ship)).picks], ['choose', ['bbbb2222', 'aaaa1111']]);
+  assert.deepEqual([(await r.get(stop)).state, one.interrupts], ['choose', 0]);
+});
+
+test('Claude could not sort: Codex is asked on the second try only', async () => {
+  const asked = [], router = createRouter({ spawn: () => { throw new Error('한도'); }, backup: async input => { asked.push(input); return '{"items":[{"to":"new","project":"web","kind":"add"}]}'; } });
+  const context = { chats: [], projects: ['web'], text: '새 화면' };
+  await assert.rejects(router.route(context), /한도/); assert.equal(asked.length, 0);
+  assert.equal((await router.route(context, true)).items[0].to, 'new'); assert.match(asked[0], /새 화면/);
+  router.stop();
+});
+
+test('a request says why its chat runs on another Provider, and what it was answered with', async t => {
+  const r = await rig(t), start = r.host.start;
+  r.host.start = async input => ({ ...await start(input), agent: 'codex', why: 'Claude 5시간 한도를 90% 써서 Codex에 맡겼습니다.' });
+  const id = await r.say('결제 화면', { to: 'new', kind: 'add' }), chat = r.chats.get('new-1'); chat.state = () => ({ status: chat.status, model: 'gpt-6-sol', effort: 'medium' });
+  assert.deepEqual([(await r.get(id)).to.agent, (await r.get(id)).to.why], ['codex', undefined]); assert.match((await r.get(id)).why, /90%/);
+  await r.end(chat); assert.deepEqual((await r.get(id)).ran, { model: 'gpt-6-sol', effort: 'medium' });
+});
+
+test('the sorting call is tried once more before the user picks; nothing is lost', async t => {
+  const r = await rig(t), chat = r.fake('aaaa1111', '사이드바'), down = () => new Error('로그인이 필요합니다.');
+  r.answers.push(down()); const again = await r.say('줄여줘', { to: 'aaaa1111' });
+  assert.equal((await r.get(again)).state, 'working');
+  await r.end(chat); r.answers.push(down()); const broken = await r.say('저것도', down());
+  assert.deepEqual([(await r.get(broken)).state, (await r.get(broken)).reason, (await r.get(broken)).picks], ['choose', '로그인이 필요합니다.', ['aaaa1111']]);
+  await r.desk.move(broken, { chatId: 'aaaa1111' });
+  assert.equal(chat.sent.at(-1).text, '저것도');
 });
 
 test('an answer to a chat skips the sorting; pictures reach the chat and are deleted after', async t => {
@@ -152,13 +190,13 @@ test('going back on finished work reaches the chat that did it, also after its t
   assert.equal(r.chats.get(chatId).sent[0].text, '결제 화면 원래대로 돌려줘');
 });
 
-test('the list survives a restart; one that was being sorted is asked about, not sent twice', async t => {
+test('the list survives a restart; one that was being sorted is sorted again, one that was being sent is asked about', async t => {
   const r = await rig(t), chat = r.fake('aaaa1111', '사이드바');
   await r.say('줄여줘', { to: 'aaaa1111', kind: 'add' }); const next = await r.say('색도', { to: 'aaaa1111', kind: 'add' });
   await r.desk.stop();
-  const file = path.join(r.dir, 'desk.json'), data = JSON.parse(await fs.readFile(file, 'utf8')); data.requests.push({ id: 'x', at: 5, text: '배정 중', state: 'routing' }); await fs.writeFile(file, JSON.stringify(data));
-  const again = r.make(); await again.begin();
-  assert.deepEqual((await again.list()).map(item => item.state), ['working', 'waiting', 'choose']);
+  const file = path.join(r.dir, 'desk.json'), data = JSON.parse(await fs.readFile(file, 'utf8')); data.requests.push({ id: 'x', at: 5, text: '배정 중', state: 'routing' }, { id: 'y', at: 6, text: '보내는 중', state: 'routing', to: { projectId: 'web', root: '/w/web', chatId: 'aaaa1111' } }); r.answers.push({ to: 'new', kind: 'add' }); await fs.writeFile(file, JSON.stringify(data));
+  const again = r.make(); await again.begin(); for (let i = 0; i < 4; i++) { await turn(); await again.seen([]); }
+  assert.deepEqual((await again.list()).map(item => item.state), ['working', 'waiting', 'working', 'choose']);
   assert.equal(chat.sent.length, 1); assert.ok(next);
   await again.stop();
 });
@@ -265,4 +303,42 @@ test('a chat in a few lines: first and latest requests, the ends of its last ans
   const turnsOf = [said('하나', 1), answer('하나 끝'), { kind: 'result', status: 'success', text: '', at: 3 }, said('둘', 5), answer('둘 하는 중')];
   assert.deepEqual([outcomeOf(turnsOf, 1), outcomeOf(turnsOf, 5)], [{ status: 'success', text: '하나 끝' }, null]);
   assert.deepEqual(named([{ root: '/a/web' }, { root: '/b/web' }, { root: '/a/api' }]).map(item => item.name), ['a/web', 'b/web', 'api']);
+});
+
+test('a long answer: the list carries its beginning, the whole is asked for; the files it names are kept with it', async t => {
+  const r = await rig(t), chat = r.fake('aaaa1111', '보고서'), text = `${'가'.repeat(9000)}\nADE_ARTIFACT: /w/web/report.html`;
+  const id = await r.say('보고서 써줘', { to: 'aaaa1111' });
+  r.desk.onChatEvent('web', 'aaaa1111', { kind: 'message', role: 'assistant', id: 'm1', blocks: [{ type: 'text', text }] });
+  await r.end(chat, text);
+  const item = await r.get(id);
+  assert.deepEqual([item.result.length, item.cut, item.files], [8000, true, ['m1']]);
+  assert.equal((await r.desk.answer(id)).text, text);
+});
+
+test('words said in the chat itself: on the list and into the bundle for a chat the desk opened, not for the user\'s own', async t => {
+  const r = await rig(t), own = r.fake('aaaa1111', '내 채팅');
+  await r.say('결제 화면 만들어줘', { to: 'new', kind: 'add' });
+  const chat = r.chats.get('new-1');
+  r.desk.onChatEvent('web', 'new-1', { kind: 'user', text: '결제 화면 만들어줘', at: 1002 }); await r.calm(); // the desk's own message
+  await r.end(chat, '만들었습니다'); const before = r.landed.length;
+  chat.status = 'working'; r.desk.onChatEvent('web', 'new-1', { kind: 'user', text: '버튼은 파랗게', at: 200_000 }); await r.calm();
+  chat.status = 'idle'; r.desk.onChatEvent('web', 'new-1', { kind: 'result', status: 'success', text: '파랗게 했습니다', at: 200_001 }); await r.calm();
+  const list = await r.desk.list();
+  assert.deepEqual(list.map(item => [item.text, item.state, item.result, item.seen === true]), [['결제 화면 만들어줘', 'done', '만들었습니다', false], ['버튼은 파랗게', 'done', '파랗게 했습니다', true]]);
+  assert.equal(r.landed.length, before + 1);
+  own.status = 'working'; r.desk.onChatEvent('web', 'aaaa1111', { kind: 'user', text: '이건 내 채팅', at: 200_002 });
+  r.desk.onChatEvent('web', 'new-1', { kind: 'user', text: '/compact', at: 200_003 }); await r.calm();
+  assert.equal((await r.desk.list()).length, 2);
+});
+
+test('stopped at the plan\'s limit: said why, and done when the chat goes on by itself', async t => {
+  const r = await rig(t), chat = r.fake('aaaa1111', '사이드바'); chat.agent = 'claude';
+  const id = await r.say('줄여줘', { to: 'aaaa1111' });
+  chat.state = () => ({ status: chat.status, limitWait: { on: true, resetsAt: 5e12 } });
+  await r.end(chat, '', 'failed');
+  let item = await r.get(id);
+  assert.deepEqual([item.state, item.reason, item.limit], ['failed', 'Claude 사용 한도에 닿아 멈췄습니다.', { on: true, at: 5e12 }]);
+  await r.end(chat, '줄였습니다');
+  item = await r.get(id);
+  assert.deepEqual([item.state, item.result, item.reason, item.limit], ['done', '줄였습니다', undefined, undefined]);
 });

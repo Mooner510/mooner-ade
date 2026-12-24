@@ -36,32 +36,55 @@
 .desk-acts { display: inline-flex; flex-wrap: wrap; justify-content: flex-end; margin-right: -7px; } .desk-acts:empty { display: none; }
 .desk-place { display: inline-flex; align-items: baseline; gap: 6px; min-width: 0; max-width: min(320px, 100%); padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; }
 .desk-place b { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 550; color: var(--fg); }
-.desk-place span { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
 button.desk-place { cursor: pointer; } button.desk-place:hover { background: none; } button.desk-place:hover b { text-decoration: underline; text-underline-offset: 3px; }
 .desk-need .desk-place { flex: 1; max-width: none; }
-.desk-act, .desk-meta .desk-pick > summary { display: inline-flex; align-items: center; gap: 4px; height: 22px; padding: 0 7px; border: 0; border-radius: 6px; background: none; color: var(--muted); font: inherit; font-size: 12px; white-space: nowrap; cursor: pointer; }
+.desk-act, .desk-view .desk-pick > summary { display: inline-flex; align-items: center; gap: 4px; height: 22px; padding: 0 7px; border: 0; border-radius: 6px; background: none; color: var(--muted); font: inherit; font-size: 12px; white-space: nowrap; cursor: pointer; }
 /* a framed one next to plain ones */
 .desk-act.main { height: 26px; padding: 0 10px; box-shadow: inset 0 0 0 1px var(--border-strong); color: var(--fg); }
-.desk-act:hover, .desk-meta .desk-pick > summary:hover { background: var(--hover); color: var(--fg); }
-.desk-said[data-state=choose] .desk-meta .desk-pick > summary { background: var(--raised); color: var(--fg); box-shadow: inset 0 0 0 1px var(--border-strong); }
+.desk-act:hover, .desk-view .desk-pick > summary:hover { background: var(--hover); color: var(--fg); }
+.desk-choice { max-width: 220px; } .desk-choice > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.desk-said[data-state=choose] .desk-acts { gap: 4px; align-items: center; margin-right: 0; } .desk-said[data-state=choose] .desk-acts > .desk-act:last-child:not(.main) { margin-right: -7px; }
+.desk-view .desk-said[data-state=choose] .desk-pick > summary { height: 26px; padding: 0 10px; background: var(--raised); color: var(--fg); box-shadow: inset 0 0 0 1px var(--border-strong); }
 
-/* what a chat answered */
+/* what a chat answered: who speaks stands over the words on the left, away from what the user says on the right; the buttons are under them */
 .desk-reply { min-width: 0; display: flex; flex-direction: column; gap: 6px; }
-.desk-reply > header { display: flex; flex-wrap: nowrap; align-items: center; gap: 7px; min-width: 0; font-size: 12.5px; color: var(--muted); }
-.desk-reply > header > .icon { flex: none; color: var(--muted); }
-.desk-reply > header b { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; color: var(--fg); }
-.desk-reply > header > span:not(.icon, .desk-state) { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.desk-reply > header > .desk-state { flex: none; font-size: 12px; }
-.desk-reply > header time { flex: none; margin-left: auto; font-variant-numeric: tabular-nums; font-size: 11.5px; }
-/* the files a request changed, and the way into the user's folder */
-.desk-reply > .desk-changed { margin: 4px 0 0; }
-.desk-changed-head { display: flex; flex-wrap: wrap; align-items: center; min-width: 0; }
-.desk-changed-head > .tc-head { flex: 1 1 auto; width: auto; min-width: 0; min-height: 36px; } .desk-changed-head > .tc-head > .icon:last-child { color: var(--muted); }
-.desk-changed-head > .desk-act { flex: none; margin: 5px 6px 5px 0; }
-.desk-here { flex: none; display: inline-flex; align-items: center; gap: 4px; padding-right: 10px; font-size: 12px; color: var(--muted); } .desk-here > .icon { color: var(--add); }
-.desk-reply > footer { display: flex; gap: 2px; margin-left: -7px; }
+.desk-reply > header { display: flex; flex-wrap: wrap; align-items: center; gap: 0 10px; min-width: 0; font-size: 12px; line-height: 20px; color: var(--muted); }
+.desk-reply > header > .desk-place { max-width: min(380px, 100%); } .desk-reply > header > .desk-place b { font-weight: 600; }
+.desk-reply > header > .desk-state { font-size: 12px; } .desk-reply > header time { font-variant-numeric: tabular-nums; }
+.desk-reply > footer { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 0; margin-left: -7px; font-size: 12px; color: var(--muted); }
+.desk-reply > footer > .desk-act.main { margin: 0 6px 0 7px; } .desk-reply > footer > .desk-act.main + .desk-act.main { margin-left: 0; }
+/* finished work: a report, one sheet of its own */
+.desk-reply[data-report] { gap: 10px; padding: 12px 16px 10px; border: 1px solid var(--border); border-radius: 12px; background: color-mix(in srgb, var(--fg) 2.5%, transparent); }
+.desk-reply[data-report] > header { padding-bottom: 8px; border-bottom: 1px solid var(--border); }
+.desk-reply[data-report] .desk-answer :is(h1, h2, h3) { margin: 16px 0 6px; font-size: 13px; font-weight: 650; line-height: 20px; color: var(--fg); border: 0; padding: 0; }
+/* what a chat runs on */
+.desk-brand[data-agent=claude] { --brand: var(--brand-claude); } .desk-brand[data-agent=codex] { --brand: var(--brand-codex); } .desk-brand[data-agent=grok] { --brand: var(--brand-grok); } .desk-brand[data-agent=cursor] { --brand: var(--brand-cursor); }
+.desk-brand > .icon { flex: none; color: var(--brand, var(--muted)); }
+.desk-runs { flex: none; display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; color: var(--muted); }
+.desk-runs b { font-weight: 550; } .desk-runs em { display: inline-flex; align-items: center; gap: 2px; font-style: normal; }
+/* a chat at work: what it says stands where the answer will */
+.desk-live .desk-now, .desk-why { margin: 0; }
+.desk-why { font-size: 12px; line-height: 18px; color: var(--muted); }
+.desk-say { max-height: 168px; overflow: hidden; display: flex; flex-direction: column; justify-content: flex-end; } .desk-say > * { flex: none; }
+.desk-now { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: 12.5px; line-height: 20px; color: var(--muted); }
+.desk-now .chat-spin { flex: none; width: 11px; height: 11px; } .desk-now .desk-dot { flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--ask); }
+.desk-now b { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 550; color: var(--fg); font-variant-numeric: tabular-nums; }
+.desk-now span { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* the files it made: one row of chips, each opens on a press */
+.desk-scroll .desk-reply .chat-artifacts { margin: 0; padding: 0; min-width: 0; } .desk-reply .chat-artifacts > .sched-artifacts { padding-top: 0; } .desk-reply .sched-artifacts-title { display: none; }
+/* the files it changed, and the change itself under each */
+.desk-changes { min-width: 0; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; background: var(--surface); }
+.desk-changes > header { display: flex; align-items: center; gap: 8px; min-width: 0; height: 32px; padding: 0 5px 0 10px; font-size: 12.5px; color: var(--muted); }
+.desk-changes > header > b { font-weight: 600; color: var(--fg); white-space: nowrap; } .desk-changes > header > .icon { flex: none; } .desk-changes > header > .spacer { flex: 1; } .desk-changes > header > .icon-btn { flex: none; width: 24px; height: 24px; }
+.desk-changes > * + .desk-change { border-top: 1px solid var(--border); }
+.desk-change-row { display: flex; align-items: center; gap: 6px; min-width: 0; padding-right: 5px; } .desk-change-row > .tc-file { flex: 1; min-width: 0; min-height: 32px; border-radius: 0; } .desk-change-row > .icon-btn { flex: none; width: 24px; height: 24px; } .desk-changes > header + .desk-change .desk-change-row, .desk-change + .desk-change .desk-change-row { padding-right: 0; }
+.desk-change[data-open] > .desk-change-row { background: color-mix(in srgb, var(--fg) 3%, transparent); }
+.desk-diff-in { border-top: 1px solid var(--border); } .desk-diff-in .diff-view-bar { display: none; } .desk-diff-in .chat-diff { max-height: 320px; border: 0; border-radius: 0; }
+.desk-changes > .tc-more { margin: 0; padding: 6px 10px; border-top: 1px solid var(--border); }
+.desk-here { flex: none; display: inline-flex; align-items: center; gap: 4px; font-size: 12px; color: var(--muted); } .desk-here > .icon { color: var(--add); }
 .desk-answer { position: relative; min-width: 0; }
-.desk-answer[data-cut] .desk-answer-body { max-height: 320px; overflow: hidden; mask-image: linear-gradient(#000 calc(100% - 64px), transparent); }
+.desk-answer[data-cut] .desk-answer-body { max-height: 460px; overflow: hidden; mask-image: linear-gradient(#000 calc(100% - 64px), transparent); }
+.desk-answer[data-cut][data-tall] .desk-answer-body { max-height: 1100px; }
 .desk-more { display: flex; align-items: center; gap: 4px; margin: 4px auto 0; padding: 2px 9px; border: 0; border-radius: 6px; background: none; color: var(--muted); font-size: 12px; }
 .desk-more[aria-expanded=true] .icon { transform: rotate(180deg); }
 .desk-more:hover { background: var(--hover); color: var(--fg); }
@@ -74,6 +97,14 @@ button.desk-place { cursor: pointer; } button.desk-place:hover { background: non
 .desk-need > header { display: flex; flex-wrap: nowrap; align-items: center; gap: 7px; margin: 0 2px 6px; font-size: 12.5px; color: var(--muted); }
 .desk-need > header > .icon { flex: none; }
 .desk-turns { flex: none; margin-left: auto; display: inline-flex; align-items: center; gap: 2px; font-variant-numeric: tabular-nums; }
+/* the finished work, on its way into the user's folder: one line over the composer */
+.desk-ready { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; min-width: 0; padding: 0 2px; font-size: 12.5px; line-height: 20px; }
+.desk-readies { flex: none; display: flex; flex-direction: column; gap: 4px; padding-top: 8px; }
+.desk-ready > .icon { flex: none; color: var(--add); } .desk-ready[data-failed] > .icon { color: var(--warn); }
+.desk-ready > p { flex: 1 1 120px; min-width: 0; margin: 0; overflow-wrap: anywhere; }
+.desk-ready[data-failed] > p { flex-basis: calc(100% - 24px); }
+.desk-ready[data-failed] > .desk-pick { margin-left: auto; }
+.desk-untarget { flex: none; width: 24px; height: 24px; margin-left: -2px; }
 .desk-pictures { display: flex; flex-wrap: wrap; gap: 6px; }
 .desk-pictures > span { position: relative; }
 .desk-pictures img { display: block; width: 52px; height: 52px; object-fit: cover; border-radius: 8px; border: 1px solid var(--border); }
@@ -82,46 +113,58 @@ button.desk-place { cursor: pointer; } button.desk-place:hover { background: non
 .desk-target > summary { max-width: min(280px, 52cqw); }
 
 /* the chats beside it */
-.desk-side { flex: none; width: 288px; box-sizing: border-box; padding: 14px 12px 20px; border-left: 1px solid var(--border); overflow-y: auto; font-size: 12.5px; }
-.desk-side h3 { display: flex; align-items: center; gap: 6px; margin: 0 6px 6px; font-size: 12px; font-weight: 600; color: var(--muted); }
-.desk-side ul ~ h3, .desk-none ~ h3 { margin-top: 18px; }
-.desk-side h3 small { font-size: 11.5px; font-weight: 500; font-variant-numeric: tabular-nums; }
-.desk-side h3 button { display: inline-flex; align-items: center; gap: 4px; margin-left: -4px; padding: 0 4px 0 0; border: 0; background: none; color: inherit; font: inherit; }
+.desk-side { flex: none; width: 304px; box-sizing: border-box; padding: 14px 10px 20px; border-left: 1px solid var(--border); overflow-y: auto; font-size: 12.5px; }
+.desk-side h3 { display: flex; align-items: center; margin: 0 8px 6px; font-size: 12px; font-weight: 600; line-height: 20px; color: var(--muted); }
+.desk-side ul ~ h3 { margin-top: 20px; }
+.desk-side h3 button { display: inline-flex; align-items: center; gap: 3px; padding: 0; border: 0; background: none; color: inherit; font: inherit; }
 .desk-side h3 button:hover { background: none; color: var(--fg); }
-.desk-side > .desk-none { margin: 0 6px; }
 .desk-side ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
-.desk-side > ul > li { min-width: 0; padding: 6px; border-radius: 8px; }
-.desk-side > ul > li[data-state=ask] { background: color-mix(in srgb, var(--ask) 9%, transparent); }
-.desk-chat { display: flex; align-items: flex-start; gap: 4px; min-width: 0; }
-.desk-chat > button:first-child { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
-.desk-chat > button:first-child:hover { background: none; } .desk-chat > button:first-child:hover b { text-decoration: underline; text-underline-offset: 3px; }
-.desk-chat-name { display: flex; align-items: center; gap: 7px; min-width: 0; line-height: 20px; }
-.desk-chat-name .icon { flex: none; color: var(--muted); } .desk-chat-name .chat-spin { width: 11px; height: 11px; margin: 0 1px; }
-.desk-chat-name b { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 550; color: var(--fg); }
-.desk-chat small { display: flex; gap: 6px; min-width: 0; padding-left: 20px; font-size: 11.5px; line-height: 17px; color: var(--muted); }
-.desk-chat small em { font-style: normal; color: var(--ask); }
-.desk-doing { padding-left: 20px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; line-height: 18px; color: var(--muted); }
-.desk-side .icon-btn { flex: none; width: 22px; height: 22px; opacity: 0; }
-.desk-side li:is(:hover, :focus-within) .icon-btn { opacity: 1; }
-@media (hover: none) { .desk-side .icon-btn { opacity: 1; } }
-.desk-wait { display: flex; align-items: center; gap: 6px; min-width: 0; margin-top: 3px; padding-left: 20px; line-height: 22px; color: var(--muted); }
-.desk-wait > .icon { flex: none; }
-.desk-wait > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.desk-wait small { margin-left: 6px; font-size: 11.5px; }
-.desk-bundle p { display: flex; align-items: baseline; gap: 6px; min-width: 0; margin: 0; line-height: 20px; }
-.desk-bundle p b { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 550; color: var(--fg); }
-.desk-bundle p small { flex: none; font-variant-numeric: tabular-nums; font-size: 11.5px; color: var(--muted); }
-.desk-bundle .desk-refused { display: block; margin: 4px 0 0; color: var(--warn); font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; }
-.desk-bundle-acts { display: flex; flex-wrap: wrap; gap: 6px; margin: 7px 0 4px; }
-.desk-bundle summary { display: inline-flex; align-items: center; gap: 3px; margin-left: -3px; line-height: 22px; font-size: 12px; color: var(--muted); cursor: pointer; list-style: none; }
-.desk-bundle summary:hover { color: var(--fg); } .desk-bundle summary::-webkit-details-marker { display: none; }
-.desk-bundle details[open] summary .icon { transform: rotate(90deg); }
-.desk-bundle ol { margin: 2px 0 6px; padding-left: 18px; color: var(--muted); line-height: 1.55; } .desk-bundle ol li { overflow-wrap: anywhere; }
-.desk-bundle code { display: block; margin: 0 0 4px; font-size: 11.5px; color: var(--muted); overflow-wrap: anywhere; }
-.desk-bundle details > div { display: flex; flex-direction: column; align-items: flex-start; margin-left: -7px; }
+.desk-side li { position: relative; min-width: 0; border-radius: 8px; }
+.desk-side li:is(:hover, :focus-within) { background: var(--hover); }
+.desk-side li[data-state=ask] { background: color-mix(in srgb, var(--ask) 9%, transparent); }
+.desk-side li > button:first-child { display: flex; flex-direction: column; gap: 1px; width: 100%; min-width: 0; padding: 6px 8px; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.desk-chat-name { display: flex; align-items: center; gap: 7px; width: 100%; min-width: 0; line-height: 20px; }
+.desk-chat-name b { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 550; color: var(--fg); }
+.desk-chat-name .chat-spin { flex: none; width: 11px; height: 11px; } .desk-chat-name em { flex: none; font-style: normal; font-size: 11.5px; color: var(--ask); }
+.desk-chat-info { display: flex; flex-wrap: wrap; align-items: center; gap: 0 10px; width: 100%; min-width: 0; padding-left: 23px; box-sizing: border-box; font-size: 11.5px; line-height: 17px; color: var(--muted); }
+.desk-chat-name small { flex: 0 0 auto; max-width: 84px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11.5px; color: var(--muted); }
+.desk-side li > .icon-btn { position: absolute; top: 5px; right: 6px; width: 22px; height: 22px; background: var(--raised); opacity: 0; }
+.desk-side li:is(:hover, :focus-within) > .icon-btn { opacity: 1; }
+@media (hover: none) { .desk-side li > .icon-btn { opacity: 1; background: none; } .desk-side li .desk-chat-name { padding-right: 30px; box-sizing: border-box; } }
+.desk-side > .desk-act { display: flex; } .desk-all { margin: 2px 0 0 1px; }
 .desk-act:disabled { opacity: .55; cursor: default; }
-.desk-clear { margin: 18px 0 0 -1px; }
+.desk-clear { margin: 18px 0 0 1px; }
 .desk-side-toggle, .desk-scrim { display: none; }
+
+/* a chat's context and cost, and the plans */
+.desk-meter { flex: 1; min-width: 0; display: block; height: 4px; border-radius: 2px; background: color-mix(in srgb, var(--fg) 12%, transparent); overflow: hidden; } .desk-meter > i { display: block; height: 100%; border-radius: 2px; }
+.desk-load-row { display: inline-flex; align-items: center; gap: 10px; font-variant-numeric: tabular-nums; white-space: nowrap; } .desk-load-row b { font-weight: 500; }
+.desk-plans { margin: 0 8px; display: flex; flex-direction: column; gap: 4px; } .desk-plans[data-open] { gap: 10px; }
+.desk-plans h4 { display: flex; align-items: center; margin: 0; font-size: 12px; font-weight: 550; line-height: 20px; color: var(--fg); }
+.desk-plans h4 small { margin-left: auto; font-size: 11.5px; font-weight: 500; color: var(--muted); }
+.desk-plan-name { flex: none; display: inline-flex; align-items: center; gap: 7px; color: var(--fg); } p > .desk-plan-name { width: 66px; }
+.desk-plans p { display: flex; flex-wrap: wrap; align-items: center; column-gap: 8px; margin: 0; font-size: 12px; line-height: 20px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.desk-plans p > span:not(.desk-plan-name, .desk-paid) { flex: none; width: 36px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11.5px; } .desk-paid { margin-left: auto; font-size: 11.5px; }
+.desk-plans p > b { flex: none; width: 34px; font-weight: 550; text-align: right; } .desk-plans p > small { flex: 1 0 100%; margin: -3px 0 2px; padding-left: 44px; box-sizing: border-box; font-size: 11px; line-height: 15px; }
+.desk-plans .desk-total { justify-content: space-between; } .desk-plans .desk-total > * { width: auto !important; } .desk-total b { color: var(--fg); }
+
+/* a made file is called by its name here, not by its folder in ADE's own data */
+.desk-reply .sched-art-tools > code { display: none; }
+
+/* beside the conversation: a chat, or what a request changed */
+.desk-body[data-peek] > .desk-side:not([data-open]) { display: none; }
+.desk-peek { position: relative; flex: none; width: 54%; min-width: 380px; max-width: calc(100% - 420px); display: flex; flex-direction: column; min-height: 0; border-left: 1px solid var(--border); background: var(--surface); }
+.desk-peek[data-sized] { width: var(--desk-peek-w); } .desk-peek > .panel-resizer { left: 0; }
+.desk-peek > header { flex: none; display: flex; flex-wrap: nowrap; align-items: center; gap: 7px; height: 38px; padding: 0 8px 0 14px; border-bottom: 1px solid var(--border); font-size: 12.5px; }
+.desk-peek > header > .icon { flex: none; color: var(--muted); } .desk-peek > header > .desk-brand { flex: none; display: inline-flex; }
+.desk-peek > header > b { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; } .desk-peek > header > small { flex: 0 0 auto; max-width: 30%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: 12px; }
+.desk-peek > header > .spacer { flex: 1; } .desk-peek > header > .icon-btn { flex: none; }
+.desk-peek-body { flex: 1; min-height: 0; display: flex; }
+.desk-peek-body > .chat-pane { flex: 1; min-width: 0; border: 0; border-radius: 0; }
+.desk-peek-body > .chat-pane > .pane-tools, .desk-peek-body .chat-providers, .desk-peek-body .chat-bottom-space, .desk-peek-body .chat-dock::before { display: none; }
+.desk-diff { flex: 1; min-width: 0; display: flex; flex-direction: column; } .desk-diff > .tc-files { flex: none; max-height: 32%; overflow-y: auto; border-bottom: 1px solid var(--border); }
+.desk-diff > .tc-files > [data-on] { background: var(--raised); }
+.desk-diff-view { flex: 1; min-height: 0; display: flex; flex-direction: column; } .desk-diff-view > * { flex: 1; min-height: 0; }
 
 /* Narrow (a small window, another PC's window, a phone): the chats open over the conversation from the button above it. */
 @container desk (max-width: 900px) {
@@ -131,14 +174,12 @@ button.desk-place { cursor: pointer; } button.desk-place:hover { background: non
   .desk-side[data-open] { display: block; }
   .desk-scrim { display: block; position: absolute; z-index: 6; inset: 33px 0 0; padding: 0; border: 0; border-radius: 0; background: rgb(0 0 0 / .28); } .desk-scrim:hover { background: rgb(0 0 0 / .28); }
 }
+@container desk (max-width: 900px) { .desk-peek, .desk-peek[data-sized] { position: absolute; z-index: 8; inset: 0; width: auto; min-width: 0; max-width: none; border-left: 0; } .desk-peek > .panel-resizer { display: none; } }
 @container desk (max-width: 560px) {
   .desk-dock { padding: 0 10px calc(10px + env(safe-area-inset-bottom, 0px)); }
-  .desk-scroll > .desk-thread { padding: 14px 12px 24px; }
-  .desk-act, .desk-meta .desk-pick > summary { height: 30px; } .desk-meta { line-height: 24px; }
-  /* what went wrong with an answer takes a line of its own: beside the name it left the name no room */
-  .desk-reply > header:has(> .desk-state[data-tone=warn], > .desk-state[data-tone=fail]) { flex-wrap: wrap; row-gap: 0; } .desk-reply > header > .desk-state:is([data-tone=warn], [data-tone=fail]) { order: 1; flex: 1 0 100%; }
-  .desk-reply > header:has(> .desk-state[data-tone=warn], > .desk-state[data-tone=fail]) > b { flex: 0 1 auto; max-width: calc(100% - 130px); }
-  .desk-act.main { height: 32px; } .desk-meta .desk-state { min-height: 24px; }
+  .desk-scroll > .desk-thread { padding: 14px 12px 24px; } .desk-reply[data-report] { padding: 10px 12px 8px; }
+  .desk-act, .desk-view .desk-pick > summary { height: 30px; } .desk-meta { line-height: 24px; }
+  .desk-act.main, .desk-view .desk-said[data-state=choose] .desk-pick > summary { height: 32px; } .desk-meta .desk-state { min-height: 24px; }
   .desk-side .icon-btn { width: 34px; height: 34px; }
 }
 
