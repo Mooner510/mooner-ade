@@ -268,3 +268,18 @@ test('branch build: the workflow keeps the newest complete build per branch and 
   // Just published: it is kept and every other build of its branch goes.
   assert.deepEqual(stalePreBuilds([...list, release('prb-0.7.0-beta29.pre.92', 'feat/x', 0)], { branches, now, keep: 'prb-0.7.0-beta29.pre.92' }).filter(tag => tag.includes('pre.9') || tag.includes('pre.88')).sort(), ['prb-0.7.0-beta29.pre.88', 'prb-0.7.0-beta29.pre.90']);
 });
+
+test('branch build: a run that got only one platform leaves the other platform its newest build', () => {
+  const now = Date.parse('2026-12-30T00:00:00Z'), win = 'MoonerADE-win32-x64.zip', mac = 'MoonerADE-darwin-arm64.zip', branches = ['master'];
+  const tag = run => `pre-0.7.0-beta44.pre.${run}`;
+  const release = (run, ...names) => ({ tag_name: tag(run), name: 'master', created_at: new Date(now - 60_000).toISOString(), assets: names.map(name => ({ name })) });
+  const list = [release(250, win, mac), release(251, win, mac), release(252, win), release(253, win)];
+  const stale = stalePreBuilds(list, { branches, now, keep: tag(253) });
+  assert.deepEqual([...stale].sort(), [tag(250), tag(252)], 'the last build with a macOS zip stays beside the newest one');
+  assert.deepEqual(stalePreBuilds(list, { branches, now }).sort(), [tag(250), tag(252)], 'the daily sweep decides the same');
+  const left = list.filter(item => !stale.includes(item.tag_name));
+  assert.equal(pickBranchBuild(left, { asset: win, branch: 'master' }).version, '0.7.0-beta44.pre.253');
+  assert.equal(pickBranchBuild(left, { asset: mac, branch: 'master' }).version, '0.7.0-beta44.pre.251');
+  assert.deepEqual(stalePreBuilds([...left, release(254, win, mac)], { branches, now, keep: tag(254) }).sort(), [tag(251), tag(253)], 'a build with both platforms replaces both');
+  assert.deepEqual(stalePreBuilds([...left, release(254, mac)], { branches, now, keep: tag(254) }), [tag(251)], 'and the other way round: only macOS came');
+});

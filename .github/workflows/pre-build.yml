@@ -1,10 +1,11 @@
 name: Pre-beta build
 # Builds a branch of this repository for the settings rows "pre-beta 받기" and "이 브랜치 따라가기" (installed through the normal update path):
 # master on every push to master, and any branch by hand (input `branch`). Docs-only pushes and the "chore: release" commit (Release.yml builds
-# that one) start nothing. A push build cancels the build still running (the next build's tidy step removes any half-made release it left).
+# that one) start nothing. A push build cancels the build still running; a platform that one already attached stays until the next build.
 # Tags: master is pre-<package.json version>.pre.<run number> (the only pre build an app without branch builds reads); any other branch is
 # prb-<version>.pre.<run> with the branch name as the release title, so those apps never take it for master's. Neither tag starts with a digit,
-# so the stable and beta channels never see them. Kept: the newest build of each branch; a deleted branch's builds and branch builds older than
+# so the stable and beta channels never see them. Each platform is attached as soon as it is built (pre-build-platform.yml), and an app takes only a
+# build with its own platform's zip. Kept: the newest build of each branch and platform; a deleted branch's builds and branch builds older than
 # 14 days are removed (scripts/pre-builds.mjs, after each build and once a day). Release.yml (v* tags) is not involved.
 # Only a branch (refs/heads/*) is built, never a commit id or a pull request ref (a fork's code would run here).
 # The built code never holds a token that can write: the build job reads only, and the release is created and filled by jobs that run
@@ -63,87 +64,29 @@ jobs:
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
           echo "platforms=$platforms" >> "$GITHUB_OUTPUT"
-  # Runs the branch's code: read-only token, no write credential in .git, and the signing certificate only for master.
+  # One pre-build-platform.yml per platform: it builds and attaches its own files, so neither platform waits for the other (GitHub often has no macOS
+  # machine for a while). The write permission is for its publish job; its build job, which runs the branch's code, takes a read-only token.
   build:
     needs: create
     strategy:
       fail-fast: false
       matrix:
         os: ${{ fromJSON(needs.create.outputs.platforms) }}
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
-    permissions:
-      contents: read
-    env:
-      ADE_SIGN_IDENTITY: MoonerADE Code Signing
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ needs.create.outputs.sha }}
-          persist-credentials: false
-      - name: Import the macOS signing certificate
-        if: runner.os == 'macOS' && startsWith(needs.create.outputs.tag, 'pre-')
-        env:
-          P12: ${{ secrets.MACOS_SIGN_P12 }}
-          P12_PASSWORD: ${{ secrets.MACOS_SIGN_P12_PASSWORD }}
-        run: |
-          [ -n "$P12" ] || { echo "::error::Secret MACOS_SIGN_P12 is missing (docs/MAC_SIGNING.md); an ad hoc build would reset every user's privacy grants"; exit 1; }
-          keychain="$RUNNER_TEMP/sign.keychain-db"; password=$(uuidgen)
-          printf '%s' "$P12" | base64 --decode > "$RUNNER_TEMP/sign.p12"
-          security create-keychain -p "$password" "$keychain"
-          security set-keychain-settings -lut 3600 "$keychain"
-          security unlock-keychain -p "$password" "$keychain"
-          security import "$RUNNER_TEMP/sign.p12" -k "$keychain" -P "$P12_PASSWORD" -T /usr/bin/codesign
-          security set-key-partition-list -S apple-tool:,apple: -s -k "$password" "$keychain" > /dev/null
-          # codesign refuses a self-made certificate nobody trusts, so trust it (for code signing) on this runner.
-          security find-certificate -c "$ADE_SIGN_IDENTITY" -p "$keychain" > "$RUNNER_TEMP/sign.pem"
-          sudo security add-trusted-cert -d -r trustRoot -p codeSign -k "$keychain" "$RUNNER_TEMP/sign.pem"
-          security list-keychains -d user -s "$keychain" $(security list-keychains -d user | tr -d '"')
-          security find-identity -v -p codesigning | grep -F "$ADE_SIGN_IDENTITY"
-          rm -f "$RUNNER_TEMP/sign.p12"
-      - uses: actions/setup-node@v6
-        with:
-          node-version: '24'
-      - run: corepack enable
-      - run: pnpm install --frozen-lockfile
-      # The build reads the version from package.json (it ends up in the app and decides the update order); only this CI copy is changed.
-      - run: |
-          node -e "const fs=require('fs'),p=JSON.parse(fs.readFileSync('package.json','utf8'));p.version=process.env.TAG.replace(/^pr[eb]-/,'');fs.writeFileSync('package.json',JSON.stringify(p,null,2)+String.fromCharCode(10))"
-        env:
-          TAG: ${{ needs.create.outputs.tag }}
-      # Builds and zips only (ADE_RELEASE_UPLOAD=0); the publish job attaches the files.
-      - run: node scripts/build-release.mjs
-        env:
-          ADE_RELEASE_UPLOAD: '0'
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: build-${{ matrix.os }}
-          path: |
-            apps/desktop/dist/MoonerADE-*.zip
-            apps/desktop/dist/MoonerADE-*.json
-          if-no-files-found: error
-          retention-days: 1
-          compression-level: 0
-  # Attaches what the build jobs made. Runs no code of the built branch.
-  publish:
-    needs: [create, build]
-    runs-on: ubuntu-latest
     permissions:
       contents: write
-    steps:
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          pattern: build-*
-          path: out
-          merge-multiple: true
-      - env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAG: ${{ needs.create.outputs.tag }}
-        run: gh release upload "$TAG" out/* --repo "$GITHUB_REPOSITORY" --clobber
-  # A build that failed or was cancelled removes its own half-made release, so the previous build of that branch stays; a published one
-  # removes what it replaces (scripts/pre-builds.mjs, from master's checkout).
+    uses: ./.github/workflows/pre-build-platform.yml
+    with:
+      os: ${{ matrix.os }}
+      sha: ${{ needs.create.outputs.sha }}
+      tag: ${{ needs.create.outputs.tag }}
+    secrets:
+      MACOS_SIGN_P12: ${{ secrets.MACOS_SIGN_P12 }}
+      MACOS_SIGN_P12_PASSWORD: ${{ secrets.MACOS_SIGN_P12_PASSWORD }}
+  # Once every platform is done or given up. A release that got at least one platform stays and removes what it replaces (scripts/pre-builds.mjs, from
+  # master's checkout, keeps an older build only for a platform this one lacks). A release that got none is removed, so the previous build of that
+  # branch stays.
   tidy:
-    needs: [create, build, publish]
+    needs: [create, build]
     if: ${{ always() && needs.create.result == 'success' }}
     runs-on: ubuntu-latest
     permissions:
@@ -155,15 +98,16 @@ jobs:
       - env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ needs.create.outputs.tag }}
-          PUBLISHED: ${{ needs.publish.result }}
+          BUILD: ${{ needs.build.result }}
         run: |
-          if [ "$PUBLISHED" = success ]; then
-            node scripts/pre-builds.mjs --keep "$TAG"
-          else
+          zips="$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '[.assets[] | select(.state == "uploaded") | .name | select(endswith(".zip"))] | join(" ")')"
+          if [ -z "$zips" ]; then
             gh release delete "$TAG" --repo "$GITHUB_REPOSITORY" --yes --cleanup-tag
             echo "::error::A pre build failed; $TAG was removed and the previous build of that branch stays."
             exit 1
           fi
+          node scripts/pre-builds.mjs --keep "$TAG"
+          [ "$BUILD" = success ] || echo "::warning::$TAG has only $zips; the apps of the other platform keep the build before it."
   # Once a day: a deleted branch's builds and branch builds older than 14 days go even when nothing is built.
   sweep:
     if: github.event_name == 'schedule'
