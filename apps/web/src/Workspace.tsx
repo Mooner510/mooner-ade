@@ -76,7 +76,9 @@ export type WorkspaceHandle = { requestClose(forceAsk?: boolean): Promise<boolea
   // Selects a tab (and one of its panes) and moves the keyboard into it: the next-attention key and the palette's tab search.
   reveal(tabId: string, paneId?: string): void;
   // A plugin's notice about a chat or terminal: open it (false when this project has no such pane) / mark it as needing the person until they focus it.
-  openPane(id: string): boolean; flagPane(id: string): void };
+  openPane(id: string): boolean; flagPane(id: string): void;
+  // The person read this chat's answer somewhere else (the desk): its "finished" mark goes; a question it still asks stays.
+  readPane(id: string): void };
 // when: the key only counts in that situation (Ctrl+Tab while an editor has the focus); otherwise it goes on to the field or the shell.
 // Commands whose key also works while a plugin's frame has the focus.
 const FRAME_KEYS = /^(?:(?:next|prev)Tab2?|tab\d|pane\d|focus(?:Next|Prev)|(?:next|prev)Project|project\d|(?:next|prev)Attention|focusSidebar|palette2?)$/;
@@ -505,7 +507,7 @@ export const Workspace = memo(forwardRef<WorkspaceHandle, WorkspaceProps>(functi
   }
   // A chat turn's change card asks for a diff tab (TurnChanges.tsx): only this project's workspace opens it.
   useEffect(() => {
-    const open = (event: Event) => { const detail = (event as CustomEvent<{ projectId: string; spec: string }>).detail; if (detail?.projectId === projectId && typeof detail.spec === 'string' && detail.spec.startsWith('diff:')) { preloadMonaco(); setZoom(''); openEditorTab(detail.spec); } };
+    const open = (event: Event) => { const detail = (event as CustomEvent<{ projectId: string; spec: string }>).detail; if (detail?.projectId === projectId && typeof detail.spec === 'string' && detail.spec.startsWith('diff:')) { event.preventDefault(); preloadMonaco(); setZoom(''); openEditorTab(detail.spec); } };
     window.addEventListener(OPEN_DIFF_EVENT, open); return () => window.removeEventListener(OPEN_DIFF_EVENT, open);
   });
   function openProjectFile(path: string, location?: FileLocation, userSelected = false) {
@@ -704,6 +706,7 @@ export const Workspace = memo(forwardRef<WorkspaceHandle, WorkspaceProps>(functi
       commitTabs(next);
     },
     openPane: id => !!tabOf(id) && focusCommandTarget(id), flagPane: noticePane,
+    readPane: id => { reportSeen(id); setAttention(previous => { if (previous[id] !== 'done') return previous; const { [id]: _gone, ...rest } = previous; return rest; }); },
     selectPane: (tabId, paneId) => { selectTab(tabId); setFocusLeaf(paneId); recordFocusedFile(); }, closeTab: (id, skipConfirmation) => run(() => closePaneTab(id, skipConfirmation)), closeTabs: ids => run(() => closePaneTabs(ids)), newTab: () => run(() => newTab()), renameTab: id => run(() => renamePaneTab(id)), launcher: () => run(() => pickLauncher('tab')),
     async requestClose(forceAsk = false) {
       const projectId = refs.project.current?.id; if (!projectId) return true; // not loaded yet: nothing runs, and this branch never draws the confirm dialog

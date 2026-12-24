@@ -64,6 +64,9 @@ import { chatLaunchFiles } from './chat-launch-files.js';
 import { createAgentSettings, SAVED_EFFORTS } from './agent-settings.js';
 import { readClaudeDefaults } from './claude-defaults.js';
 import { TASK_AGENTS, createTaskStarter } from './task-dispatch.js';
+import { createDeskHost } from './desk/host.js';
+import { createRouter, routerArgs } from './desk/router.js';
+import { killAgentTree } from './agent-tree.js';
 import { createTaskQueue, taskCap } from './task-queue.js';
 import { toolsFor, callTool } from './orchestration/tools.js';
 import { mcpConnection } from './scheduler/mcp-http.js';
@@ -410,7 +413,7 @@ let chatConcurrency = taskCap(undefined), taskQueue = null;
 let defaultChatBypass = false;
 let activeProjectId = '', terminalShell = '', feedbackAgentTool = true, claudeSyncedPlugins = true, mcpTrust = {};
 // 채팅 › 입력 › 다음 메시지 제안, 채팅 › 오래 걸리는 작업 › 한도 초기화 뒤 이어서 하기, 일하는 동안 잠자기 방지.
-let promptSuggestions = true, limitResume = false, keepAwake = true;
+let promptSuggestions = true, limitResume = false, keepAwake = true, interactiveUi = true;
 // The orchestration mode's app-wide defaults (docs/ORCHESTRATOR.md), as saved in the app settings.
 let orchSettings = orchestrationSettings();
 // How much run history the scheduler keeps (docs/SCHEDULER.md "보관"): the store reads this object on each write, so a change applies at once.
@@ -422,6 +425,7 @@ function applyAppState(state) {
   claudeSyncedPlugins = state?.settings?.claudeSyncedPlugins !== false; // read at every start of a Claude child (chatLaunchFiles `syncedOff`)
   promptSuggestions = state?.settings?.promptSuggestions !== false;
   limitResume = state?.settings?.limitResume === true;
+  interactiveUi = state?.settings?.interactiveUi !== false; // for the chats the server itself opens for the desk
   keepAwake = state?.settings?.keepAwake !== false; tellAwake();
   terminalShell = typeof state?.settings?.terminalShell === 'string' ? state.settings.terminalShell : '';
   mcpTrust = state?.settings?.mcpTrust ?? {};
@@ -708,7 +712,7 @@ async function openChat(project, id, { cwd, agent, defaults }) {
       const chat = project.chats.get(id), dir = chat?.usageDir?.();
       return verifyUsage?.(provider) ?? usage.status(provider, { ...options, project, account: chat?.accountId?.() ?? undefined, ...(dir && { dir }) });
     }, acpModels: agent === 'grok' ? dir => grokModels.bind(grokModels.key(dir, agentKeys.signature(agent))) : null,
-    onEvent: event => { if (event.kind === 'tool_result' || event.kind === 'result') wakatime.markAiActivity(); chatEventOut(project, id, event); orchRunners.onChatEvent(project.id, id, event); schedExecutor.onChatEvent(project.id, id, event); orchInbox.onChatEvent(project.id, id, event); orchAutopost.onChatEvent(project.id, id, event); orchArtifacts.onChatEvent(project.id, id, event); if (!project.internal) orchClaims.onChatEvent(project.id, id, event); }, onState: (state, patch) => { broadcast(project, { type: 'chat/state', id, state }, patch && { type: 'chat/state', id, state: patch, patch: true }); readWatch.touch('chats'); taskQueue?.poke(); if ((state.role === 'runner' || state.role === 'orchestrator') && state.orch) orchGroup.touch(state.orch); if (state.role === 'orchestrator' && state.orch) void orchAutoName.touch(state.orch, { chatTitle: project.chats.get(id)?.ownTitle?.() ?? state.chatTitle }); },
+    onEvent: event => { if (event.kind === 'tool_result' || event.kind === 'result') wakatime.markAiActivity(); chatEventOut(project, id, event); orchRunners.onChatEvent(project.id, id, event); schedExecutor.onChatEvent(project.id, id, event); orchInbox.onChatEvent(project.id, id, event); orchAutopost.onChatEvent(project.id, id, event); orchArtifacts.onChatEvent(project.id, id, event); if (!project.internal) { orchClaims.onChatEvent(project.id, id, event); deskHost.onChatEvent(project.id, id, event); } }, onState: (state, patch) => { broadcast(project, { type: 'chat/state', id, state }, patch && { type: 'chat/state', id, state: patch, patch: true }); readWatch.touch('chats'); taskQueue?.poke(); if (!project.internal) deskHost.onChatState(id, state); if ((state.role === 'runner' || state.role === 'orchestrator') && state.orch) orchGroup.touch(state.orch); if (state.role === 'orchestrator' && state.orch) void orchAutoName.touch(state.orch, { chatTitle: project.chats.get(id)?.ownTitle?.() ?? state.chatTitle }); },
     // A runner takes no message while a spending rule of its orchestrator covers it (orchestration/limits.js).
     guard: () => { const chat = project.chats.get(id); return chat?.role?.() === 'runner' ? orchLimits.guard(chat.orch(), id) : undefined; },
     prepare: chatLaunchFiles(dataRoot, { syncedOff: () => !claudeSyncedPlugins, preload: context => schedExecutor.preload(context.projectId, context.chatId) }), recover: () => checkAgents({ force: true }), defaults, chatText, onPlanHandoff: input => handOffPlan(project, id, input),
@@ -747,6 +751,10 @@ async function handOffPlan(project, fromId, { text, target }) {
   broadcast(project, { type: 'plugin/chat', id, agent: target.agent, cwd });
   return { id, agent: target.agent };
 }
+// The pictures of a message, from a chat's composer or the desk's: what may be sent, and the small previews the thread shows (anything malformed is dropped).
+const IMAGE_MIMES = ['image/png', 'image/jpeg', 'image/gif', 'image/webp'];
+const chatImagesOk = images => images.length <= MAX_CHAT_IMAGES && images.every(image => image && IMAGE_MIMES.includes(image.mime) && typeof image.data === 'string' && image.data.length <= MAX_IMAGE_BASE64 && /^[A-Za-z0-9+/=]+$/.test(image.data));
+const chatPreviews = (previews, count) => (Array.isArray(previews) ? previews : []).slice(0, count).filter(url => typeof url === 'string' && url.length <= MAX_PREVIEW_CHARS && /^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(url));
 // "새 작업 보내기" (task-dispatch.js): the chat opens through the same `chat/open` a window uses, in the project opened for it (it joins the recent list
 // like any project opened from a window). The windows add its tab without moving to it (`task/changed` `started`).
 const startTask = createTaskStarter({
@@ -778,7 +786,27 @@ async function workingChats() {
 }
 taskQueue = createTaskQueue({ file: path.join(dataRoot, 'task-queue.json'), onChange: (tasks, news) => tellTasks({ tasks, ...news }),
   host: { cap: () => chatConcurrency, working: workingChats, exists: root => fs.stat(root).then(info => info.isDirectory(), () => false), start: startTask } });
-const taskTimer = setInterval(() => taskQueue.poke(), 15_000); taskTimer.unref();
+const taskTimer = setInterval(() => { taskQueue.poke(); deskHost.tick(); }, 15_000); taskTimer.unref();
+// The desk (desk/, docs/DESK.md): one place the user speaks to; each message is sorted to one of their chats and sent there as their own words. Its short
+// sorting call runs on the Claude account new chats start with, in a folder of its own, so no project's settings or instructions are read.
+const tabOf = (project, id) => { const holds = pane => !pane ? false : Array.isArray(pane.children) ? pane.children.some(holds) : pane.id === id; return (project.state.ui?.paneTabs ?? []).find(tab => holds(tab.pane)); };
+const deskHost = createDeskHost({
+  router: createRouter({ spawn() {
+    const cwd = path.join(dataRoot, 'desk'); fsSync.mkdirSync(cwd, { recursive: true });
+    const env = { ...process.env, ...chatEnv('claude')() }; for (const [name, value] of Object.entries(env)) if (value === undefined) delete env[name];
+    const child = spawnAgent('claude', [...chatArgs('claude')(), ...routerArgs()], { cwd, env, shell: false, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
+    return { child, kill: () => killAgentTree(child) };
+  } }),
+  lent: { projects, dataRoot, readJson, writeJson, recent: () => readJson(path.join(dataRoot, 'recent.json'), []).catch(() => []), openProject: root => openProject(root), openChat: (project, input) => route('chat/open', input, project),
+    inTab: (project, id) => Boolean(tabOf(project, id)), full: async starting => chatConcurrency > 0 && await workingChats() + starting >= chatConcurrency,
+    fresh: chat => chat.setInteractiveUi(interactiveUi), started: info => tellTasks({ started: info }), validImages: chatImagesOk, validPreviews: chatPreviews,
+    tell: counts => { for (const socket of clients) if (!socket.workspaceContract || socket.plugin === 'mooner-remote') send(socket, { type: 'desk/changed', ...counts }); },
+    // What Orchestrator V1 keeps, for the switch to V2 (desk/from-v1.js). Its orchestrators' chats are closed then: their conversations stay.
+    v1: () => ({ store: orchStore, runners: orchRunners, queue: orchQueue, rules: orchRules, stopOrchestrators: async () => {
+      const home = [...projects.values()].find(project => project.internal);
+      if (home) for (const entry of await orchStore.list()) await orchHost.closeChat(home, entry, false).catch(() => {});
+    } }) }
+});
 // 일하는 동안 잠자기 방지: the app holds the PC awake while an agent works in a chat or a terminal or a workflow runs (desktop/src/keep-awake.js).
 // Waiting for the user's answer is not work. A look every 10 s is enough: sleep comes after minutes of nobody at the PC.
 let awakeTold = false;
@@ -842,7 +870,9 @@ function orchChanged(events = []) {
 // stays as it is, and turning the plugin on picks it all up (startOrchestration). Later changes come with the plugin config (configurePlugins).
 // The app says it when it starts the server (ADE_ORCHESTRATOR, read below); the verify session's plugins say it with their first config, before the server
 // listens. A server with neither (tests, a server run by hand) keeps the mode on, as before.
-let orchOn = verifyPluginsEnabled ? false : orchestratorEnv !== 'off', orchStarted = false;
+// Orchestrator V2, the desk, is on exactly while V1 is off (docs/DESK.md): one switch, so the two never work at the same time.
+let orchOn = verifyPluginsEnabled ? false : orchestratorEnv !== 'off', orchStarted = false, deskReady = false;
+const turnDesk = () => deskHost.setOn(!orchOn).catch(error => console.warn(`오케스트레이터 V2를 전환하지 못했습니다: ${error.message}`));
 function setOrchOn(on) {
   const was = orchOn;
   orchOn = on;
@@ -850,6 +880,7 @@ function setOrchOn(on) {
   // Turned on again: what came due while it was off runs now.
   else if (on && !was) void orchQueue.tick().catch(() => {});
   if (was !== on) orchChanged();
+  if (deskReady) void turnDesk();
 }
 // An orchestrator made before 0.7.0-beta9 started on opus with high effort, the old default. Once, it moves to what the settings name now, unless the
 // user picked that model in the settings or changed the chat's own model since (then it is not the old default). `model-moved.json` lists the ones done.
@@ -2027,9 +2058,8 @@ async function route(action, input, project, plugin = null) {
   if (action === 'chat/peers') {
     const scope = input.scope === 'all' ? [...projects.values()] : project ? [project] : [];
     // The sidebar tab that holds each chat (a chat's id is its pane's id), from the saved layout: tabId lets an agent use a tab id where it would use a chat id.
-    const holds = (pane, id) => !pane ? false : Array.isArray(pane.children) ? pane.children.some(child => holds(child, id)) : pane.id === id;
     return Promise.all(scope.flatMap(item => [...item.chats.entries()].map(async ([id, chat]) => {
-      const state = chat.state(), tab = (item.state.ui?.paneTabs ?? []).find(candidate => holds(candidate.pane, id));
+      const state = chat.state(), tab = tabOf(item, id);
       // For its orchestrator's own message to a runner, which quotes the user on that runner's work only (orchestration/words.js).
       const taskWords = chat.role?.() === 'runner' ? await orchRunners.quotesFor(chat.orch(), id).catch(() => []) : undefined;
       return { ...(taskWords && { taskWords }), id, ...(tab && { tabId: tab.id, ...(tab.title && { tabTitle: tab.title }) }), projectId: item.id, project: path.basename(item.root), agent: chat.agent, sessionId: state.sessionId || '', title: state.chatTitle || '', status: state.status, cwd: chat.cwd, permissionMode: chat.agent === 'grok' && state.runEverything === true ? 'bypassPermissions' : state.permissionMode, lastUser: chat.lastUserInstruction?.() ?? null, lastUsers: chat.recentUserInstructions?.() ?? [] };
@@ -2065,6 +2095,8 @@ async function route(action, input, project, plugin = null) {
   if (action.startsWith('sched/')) return schedRoute(action, input, plugin);
   // 새 작업 보내기: the window's own requests (no plugin or remote contract has them).
   if (action.startsWith('task/') && plugin !== null) throw fault('NOT_FOUND', '지원하지 않는 작업입니다.', 404);
+  // The desk (desk/): the user's own requests, from a window or from their device through the built-in remote plugin.
+  if (action.startsWith('desk/')) { if (plugin !== null && plugin !== 'mooner-remote') throw fault('NOT_FOUND', '지원하지 않는 작업입니다.', 404); return deskHost.route(action, input); }
   // What the project's next new chat would start on, per agent, read without opening the project: the CLI's own settings for Claude and Codex, the project's
   // last pick (last-picks.json) for Grok Build. A folder that is gone is said here,
   // before anything is typed. The id comes from the open project or the recent list, never from the caller.
@@ -2618,10 +2650,9 @@ async function route(action, input, project, plugin = null) {
       const chat = project.chats.get(input.id);
       if (!chat) throw fault('NOT_FOUND', '채팅을 찾을 수 없습니다.', 404);
       const images = Array.isArray(input.images) ? input.images : [];
-      const mimes = ['image/png', 'image/jpeg', 'image/gif', 'image/webp'];
-      if (images.length > MAX_CHAT_IMAGES || images.some(image => !image || !mimes.includes(image.mime) || typeof image.data !== 'string' || image.data.length > MAX_IMAGE_BASE64 || !/^[A-Za-z0-9+/=]+$/.test(image.data))) throw fault('INVALID_INPUT', `이미지는 ${MAX_CHAT_IMAGES}장 이하의 PNG/JPEG/GIF/WebP만 보낼 수 있습니다.`);
+      if (!chatImagesOk(images)) throw fault('INVALID_INPUT', `이미지는 ${MAX_CHAT_IMAGES}장 이하의 PNG/JPEG/GIF/WebP만 보낼 수 있습니다.`);
       // Small JPEG thumbnails the chat shows in the thread (the full images only go to the agent). Anything malformed is just dropped.
-      const previews = (Array.isArray(input.previews) ? input.previews : []).slice(0, images.length).filter(url => typeof url === 'string' && url.length <= MAX_PREVIEW_CHARS && /^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(url));
+      const previews = chatPreviews(input.previews, images.length);
       // `by: 'ade'`: a canned request from the window (a button). It goes as the user's click but is not the user's own words,
       // so it is not quoted to other agents or listed as a request. A plugin is marked by the server whatever it says.
       chat.setInteractiveUi(input.interactiveUi, input.worktreeGuide);
@@ -3046,7 +3077,7 @@ const server = http.createServer(async (request, response) => {
       const wideBody = url.pathname.startsWith('/api/feedback/image/') || url.pathname === '/api/files/upload' || (verifyPlugins && url.pathname === '/api/verify/plugins/uploadZip');
       const fileWrite = url.pathname === '/api/files/write';
       if (fileWrite && !authenticated(request)) throw fault('UNAUTHORIZED', '로컬 인증이 필요합니다.', 401);
-      const input = await body(request, url.pathname === '/api/chat/send' || url.pathname === '/api/sched/decide' ? MAX_CHAT_SEND_BODY :
+      const input = await body(request, url.pathname === '/api/chat/send' || url.pathname === '/api/desk/send' || url.pathname === '/api/sched/decide' ? MAX_CHAT_SEND_BODY :
         fileWrite ? bufferLimits.MAX_STRING_LENGTH : wideBody ? 12 * 1024 * 1024 : undefined);
       let value;
       if (url.pathname === '/api/auth') {
@@ -3604,6 +3635,7 @@ if (!process.env.NODE_TEST_CONTEXT && process.env.ADE_NO_AGENT_PROBE !== '1') {
 }
 origin = `http://127.0.0.1:${server.address().port}`;
 taskQueue.begin(); // the queue starts what waits only now: the server answers and knows the chats that work
+deskReady = true; void turnDesk();
 void watchFeedback();
 console.log(`무너에이드: ${origin}/#token=${bootstrap}`);
 let closing = false;
@@ -3620,7 +3652,7 @@ async function syncSessionsBeforeExit() {
 // `keep: false` (the user quit the app): chats end instead of being left to the next server. Anything else (update, dev reload, background) keeps them.
 // `quit`: the app itself quits (not a dev reload or an update that replaces only this server): processes the scheduler left running end with it.
 async function shutdown({ keep = true, clearChatText = !keep, quit = true } = {}) {
-  if (closing) return; closing = true; taskQueue.stop(); clearInterval(taskTimer); clearInterval(awakeTimer); clearInterval(sshTimer); clearInterval(remoteTimer); clearInterval(wakatimeTimer); clearInterval(lockTimer); clearInterval(pasteTimer); clearInterval(pluginBufferTimer); feedbackQueue.stop(); feedbackProgress?.stop();
+  if (closing) return; closing = true; taskQueue.stop(); await deskHost.stop().catch(() => {}); clearInterval(taskTimer); clearInterval(awakeTimer); clearInterval(sshTimer); clearInterval(remoteTimer); clearInterval(wakatimeTimer); clearInterval(lockTimer); clearInterval(pasteTimer); clearInterval(pluginBufferTimer); feedbackQueue.stop(); feedbackProgress?.stop();
   clearInterval(chatTextTimer);
   await chatText.stop(clearChatText).catch(error => console.warn(`채팅 임시 파일 정리 실패: ${error.message}`));
   void schedEngine.stop(); // no new runs; what runs now is ended just below

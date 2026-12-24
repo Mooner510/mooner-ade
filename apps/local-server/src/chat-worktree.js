@@ -20,7 +20,7 @@ export function samePath(a, b) {
 }
 const inside = (parent, child) => { const rel = path.relative(path.resolve(parent), path.resolve(child)); return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel)); };
 
-async function git(cwd, args, { ok = [0], maxOutputBytes = 4 * 1024 * 1024, timeoutMs = 120_000 } = {}) {
+export async function git(cwd, args, { ok = [0], maxOutputBytes = 4 * 1024 * 1024, timeoutMs = 120_000 } = {}) {
   const result = await processes.exec('git', args, { cwd, env: GIT_ENV, maxOutputBytes, timeoutMs });
   if (!ok.includes(result.exitCode)) throw Object.assign(fault('GIT_FAILED', (result.stderr || result.stdout).trim().split('\n').slice(-6).join('\n') || `git ${args[0]} 실패`, 409), { exitCode: result.exitCode });
   return result;

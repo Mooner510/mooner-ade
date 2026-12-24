@@ -31,9 +31,9 @@ export const ProjectList = memo(function ProjectList({ board, selected, onSelect
   </section>;
 });
 
-// The project's own say on the context rules, or none: the app-wide setting (설정 > 오케스트레이션) decides then.
+// The project's own say on the context rules, or none: the app-wide setting (설정 > 오케스트레이터) decides then.
 type ProjectMode = ContextMode | 'inherit';
-const MODES: { id: ProjectMode; label: string; tip: string }[] = [{ id: 'inherit', label: '전체 설정', tip: '설정 > 오케스트레이션의 맥락 묶음을 따릅니다' }, { id: 'off', label: '끔', tip: '예전 방식 그대로: 작업의 맥락 없이 시작하고, 일하는 러너에게 보낸 말은 바로 끼어듭니다' }, { id: 'auto', label: '자동', tip: '우편함, 작업의 맥락, 이어 쓸지 새로 띄울지 조언' }, { id: 'pack', label: '묶음', tip: '자동에 더해 새로 띄울 러너를 이유 없이 이어 보내지 못하게 하고 같은 폴더는 차례로 돌립니다' }];
+const MODES: { id: ProjectMode; label: string; tip: string }[] = [{ id: 'inherit', label: '전체 설정', tip: '설정 > 오케스트레이터의 맥락 묶음을 따릅니다' }, { id: 'off', label: '끔', tip: '예전 방식 그대로: 작업의 맥락 없이 시작하고, 일하는 러너에게 보낸 말은 바로 끼어듭니다' }, { id: 'auto', label: '자동', tip: '우편함, 작업의 맥락, 이어 쓸지 새로 띄울지 조언' }, { id: 'pack', label: '묶음', tip: '자동에 더해 새로 띄울 러너를 이유 없이 이어 보내지 못하게 하고 같은 폴더는 차례로 돌립니다' }];
 type Saved = { root: string; notes: string; worktree: Rule; contextMode?: ProjectMode };
 // The notes are the runners' words about this project: read in the chat of its latest runner, so a relative path opens and a picture shows (ChatSurface).
 const notesSource = (board: Board, root: string): ChatSource | null => {

@@ -1403,6 +1403,17 @@ export function createRunners({ store, host, now = Date.now, newId = randomUUID,
       void Promise.resolve(host.slotFreed?.(orchId)).catch(() => {});
       return { runner: runner.id };
     },
+    // Orchestrator V2 takes over what V1 had open (desk/from-v1.js): the runner is one of the user's own chats from now on, whoever made it. `detached` keeps it from
+    // being tidied away or given work if V1 is turned on again. Nobody is told: V1 is off by then. Its chat has to be open, or its role stays in its record.
+    async release(orchId, runnerId) {
+      const runner = await find(orchId, runnerId), chat = host.chat(runner.projectId, runner.chatId);
+      byChat.delete(key(runner.projectId, runner.chatId)); stalled.delete(runner.id); liveLines.forget(key(runner.projectId, runner.chatId));
+      await letGo(runner, chat);
+      if (runner.budget) await chat?.setLimit?.(null).catch(() => {}); // the budget was the orchestrator's check on it
+      await patch(orchId, runner.id, { state: 'archived', closedAt: now(), detached: true });
+      await host.released?.(orchId, runner.id);
+      await store.journal(orchId, { kind: 'runner_detach', runner: runner.id, by: 'v2' });
+    },
     isRunner: (projectId, chatId) => byChat.has(key(projectId, chatId)),
     // The runners at work now (a turn under way, or one that waits on an approval): a task none of them is on is not in progress (blocked.js sweep).
     async busy(orchId) {

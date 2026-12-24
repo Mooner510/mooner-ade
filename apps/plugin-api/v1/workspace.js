@@ -142,6 +142,8 @@ const events = new Map(Object.entries({
   'chat/state': 'id state patch',
   // The PC's own update: its progress, the countdown before the restart and the restart itself (updater.js), for every device.
   'app/update': 'state',
+  // The desk changed (docs/DESK.md): how many things wait for the user, whether an answer is unread, and `off` while Orchestrator V1 is used instead (the server sends it to the remote plugin alone).
+  'desk/changed': 'needs news off',
   error: 'error',
   'feedback/changed': 'id',
   fs: 'paths',

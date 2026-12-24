@@ -27,6 +27,9 @@ import { visibleSections, type Section } from './settings-sections';
 import { KeyGuide } from './KeyGuide';
 import { bindKeyGuide, bindSettingsSection, openKeyGuide, openSettingsSection } from './app-events';
 import { attentionTargets, nextAttention } from './attention-nav';
+import { DeskView } from './desk/DeskView';
+import { OPEN_DIFF_EVENT } from './TurnChanges';
+import { deskHere, onDeskChanged, ORCH_VERSION, useDesk, useDeskState } from './desk/store';
 import { treeKey, type TreeRow } from './tree-nav';
 import { useWindowAttention } from './window-attention';
 import { toast } from './toast';
@@ -189,6 +192,8 @@ function useHub(enabled: boolean, onSettings: (changed: Partial<Settings>) => vo
       if (message.type === 'plugin/console') { if (isRemote) remoteConsoleEvent(message.event); return; }
       // …and 새 작업 보내기 (task-dispatch.ts): a task became a chat (its tab is added without moving there), or its send failed after it started.
       if (message.type === 'task/changed') { tellTaskNews(message); return; }
+      // …and the desk (desk/store.ts): its requests or a chat of theirs changed.
+      if (message.type === 'desk/changed') { onDeskChanged(message); return; }
       if (message.type === 'usage/changed') {
         if ((message.provider === 'claude' || message.provider === 'codex' || message.provider === 'grok') && typeof message.account === 'string') refreshUsageMeters(message.provider, message.account);
         return;
@@ -422,7 +427,7 @@ function WelcomeFeedback({ settings, setSettings, open, setOpen, inHeader = fals
 function Shell() {
   useClipboardInbox();
   const [ready, setReady] = useState(false), [booted, setBooted] = useState(false), [bootError, setBootError] = useState('');
-  const [entries, setEntries] = useState<Entry[]>([]), [activeRoot, setActiveRoot] = useState('');
+  const [entries, setEntries] = useState<Entry[]>([]), [activeRoot, setRoot] = useState('');
   const [status, setStatus] = useState<Record<string, WorkspaceStatus>>({});
   const [requestedFile, setRequestedFile] = useState<{ root: string; path: string; location: FileLocation }>();
   const clearFileRequest = useCallback((request: { path: string; location: FileLocation }) => {
@@ -505,8 +510,14 @@ function Shell() {
   // The two screens of the app (docs/ORCHESTRATOR.md). A remote device has the orchestration mode when its PC's remote plugin lets it ask for it;
   // which screen it shows is its own (orchestration/remote.ts), the orchestrators and their settings are the PC's.
   // The scheduler is the third screen (docs/SCHEDULER.md); a device that may not read it stays on the others.
-  const mode = settings.appMode === 'orchestration' ? (orchKept ? 'orchestration' : 'ade') : settings.appMode === 'scheduler' ? (schedHere ? 'scheduler' : 'ade') : 'ade';
-  const orchestrating = mode === 'orchestration', scheduling = mode === 'scheduler', modes = orchShown || schedHere;
+  // The desk (docs/DESK.md) is not a mode of its own in the sidebar: it is the first row above the projects, which stay where they are.
+  // It is Orchestrator V2, and V1 is the orchestration mode: only one of the two is on at the PC (desk/Versions.tsx), so only one is ever shown.
+  const deskShown = !useDeskState().off && deskHere && !orchShown;
+  const mode = settings.appMode === 'orchestration' ? (orchKept ? 'orchestration' : 'ade') : settings.appMode === 'scheduler' ? (schedHere ? 'scheduler' : 'ade') : settings.appMode === 'desk' && deskShown ? 'desk' : 'ade';
+  const orchestrating = mode === 'orchestration', scheduling = mode === 'scheduler', modes = orchShown || schedHere, atDesk = mode === 'desk', inAde = mode === 'ade' || atDesk;
+  const desk = useDesk(booted && deskHere, atDesk), deskSeen = useRef(false); if (atDesk) deskSeen.current = true;
+  // Going to a project or a tab leaves the desk.
+  const setActiveRoot = useCallback((root: string) => { setRoot(root); setSettings(all => all.appMode === 'desk' ? { ...all, appMode: 'ade' } : all); }, []);
   const sched = useScheduler(booted && schedHere), schedNeeds = needsOf(sched.state);
   const [schedSelected, setSchedSelected] = useState(() => { try { return localStorage.getItem('ade-sched-selected') ?? ''; } catch { return ''; } });
   const selectSched = useCallback((id: string) => { setSchedSelected(id); try { localStorage.setItem('ade-sched-selected', id); } catch { /* private mode */ } }, []);
@@ -521,6 +532,12 @@ function Shell() {
     addEventListener('ade:orch-open', open);
     return () => removeEventListener('ade:orch-open', open);
   }, [selectOrch, setMode, orchShown]);
+  // The settings switched to the other orchestrator (desk/Versions.tsx): its screen comes to the front.
+  useEffect(() => {
+    const show = (event: Event) => { setSettingsOpen(false); setMode((event as CustomEvent<1 | 2>).detail === 1 ? 'orchestration' : 'desk'); };
+    addEventListener(ORCH_VERSION, show);
+    return () => removeEventListener(ORCH_VERSION, show);
+  }, [setMode]);
   // A workflow, an issue DB or an issue shown from elsewhere (a quick-run button's menu, a run's issue link) (scheduler/QuickRun.tsx): the scheduler screen with it.
   useEffect(() => {
     const show = (event: Event) => { const id = (event as CustomEvent<string>).detail; if (typeof id !== 'string' || !schedHere) return; selectSched(id); setMode('scheduler'); };
@@ -584,7 +601,7 @@ function Shell() {
       if (isRemote) setSettings(all => ({ ...all, ...deviceView() }));
       setSplash(remoteClient !== 'phone' && Boolean(loaded?.onboarded));
       const open: Entry[] = saved.openProjects || [], active = open.find(entry => entry.id === saved.activeProjectId)?.root ?? open[0]?.root ?? '';
-      commit(open); setActiveRoot(active); setReady(true); setBooted(true);
+      commit(open); setRoot(active); setReady(true); setBooted(true);
       checkChangelog(Boolean(saved.settings));
     }).catch(cause => setBootError(errorText(cause)));
   }, [checkChangelog]);
@@ -593,8 +610,8 @@ function Shell() {
     void api<Recent[]>('recent').then(setRecent).catch(() => {});
   }, [booted]);
   useEffect(() => {
-    if (bootError || (booted && (!entries.length || orchestrating || scheduling))) phoneScreenReady();
-  }, [bootError, booted, entries.length, orchestrating, scheduling]);
+    if (bootError || (booted && (!entries.length || orchestrating || scheduling || atDesk))) phoneScreenReady();
+  }, [bootError, booted, entries.length, orchestrating, scheduling, atDesk]);
   useEffect(() => {
     const theme = themeById(settings.theme), root = document.documentElement;
     root.dataset.theme = theme.id; root.dataset.scheme = theme.scheme; syncMonacoTheme(theme.id);
@@ -731,7 +748,18 @@ function Shell() {
     } catch (cause) { report(cause); }
   }
   const openRunnerRef = useRef(openRunner); openRunnerRef.current = openRunner;
+  // Answers read at the desk are read: their tabs lose the mark.
+  const onDeskRead = useCallback((chats: string[]) => { for (const handle of handles.current.values()) for (const id of chats) handle.readPane(id); }, []);
   const onOpenRunner = useCallback((runner: Parameters<typeof openRunner>[0]) => { void openRunnerRef.current(runner); }, []);
+  // A file a desk's request changed: its project comes up with the diff in the editor. A project that is only opening now listens a moment later.
+  const onDeskDiff = useCallback(async (root: string, spec: string) => {
+    try {
+      const opened = await api<{ id: string; root: string }>('project/open', { path: root }), existing = entriesRef.current.find(entry => entry.id === opened.id || entry.root === opened.root);
+      if (!existing) commit([...entriesRef.current, { root: opened.root, id: opened.id }]);
+      setActiveRoot(existing?.root ?? opened.root); setMode('ade');
+      for (let i = 0; i < 40; i++) { await new Promise(resolve => setTimeout(resolve, 100)); if (!window.dispatchEvent(new CustomEvent(OPEN_DIFF_EVENT, { cancelable: true, detail: { projectId: opened.id, spec } }))) return; }
+    } catch (cause) { report(cause); }
+  }, []);
   async function openEntry(action: string, input: object, file?: { folder: string; path: string; location: FileLocation }) {
     try {
       const opened = await api<{ id: string; root: string }>(action, input);
@@ -777,7 +805,7 @@ function Shell() {
     // Closing a project you are not looking at leaves you where you were. Closing the one on screen moves to its neighbour.
     const watching = activeRootRef.current;
     const fallback = rest[Math.min(index, rest.length - 1)]?.root ?? '';
-    setActiveRoot(watching !== root && rest.some(entry => entry.root === watching) ? watching : fallback);
+    setRoot(watching !== root && rest.some(entry => entry.root === watching) ? watching : fallback);
     void api<Recent[]>('recent').then(setRecent).catch(() => {});
   }, [report]);
   // ---- 새 작업 보내기 (task-dispatch.ts, docs/CHAT_MODE_FEATURES.md §3): project → AI 에이전트 → request, sent without leaving the screen in front ----
@@ -952,6 +980,7 @@ function Shell() {
       }
       list.push({ id: `proj:${entry.root}`, kind: 'project', label: project, icon: 'folder', detail: entry.root, run: () => setActiveRoot(entry.root) });
     }
+    if (deskShown) list.push({ id: 'desk', kind: 'project', label: '오케스트레이터 V2', icon: 'hub', run: () => setMode('desk') });
     list.push(...schedPaletteEntries(entriesRef.current.map(entry => entry.root)));
     for (const plugin of pluginsRef.current?.plugins ?? []) {
       if (!plugin.id) continue;
@@ -960,7 +989,7 @@ function Shell() {
       for (const command of plugin.palette ?? []) list.push({ id: `plug:${id}:${command.id}`, kind: 'command', label: command.label, icon: 'plugin', detail: plugin.name, search: plugin.name,
         run: () => pluginsBridge()?.action(id, command.id, {}).catch((error: unknown) => pushError('plugins', `${plugin.name}: ${errorText(error)}`)) });
     }
-    for (const section of visibleSections(remoteClient === 'phone', isRemote, orchSettingsHere, orchShown)) list.push({ id: `set:${section.id}`, kind: 'setting', label: `설정: ${section.label}`, icon: section.icon, run: () => openSettingsSection(section.id) });
+    for (const section of visibleSections(remoteClient === 'phone', isRemote, orchSettingsHere || deskHere, orchShown || deskHere)) list.push({ id: `set:${section.id}`, kind: 'setting', label: `설정: ${section.label}`, icon: section.icon, run: () => openSettingsSection(section.id) });
     return list;
   };
   const paletteHost = useMemo<PaletteHost>(() => ({ entries: () => paletteEntries.current() }), []);
@@ -1075,7 +1104,7 @@ function Shell() {
     { id: 'palette2', label: '명령 팔레트(F1)', hidden: true, run: openWelcomePalette }
   ];
   welcomeCommands.current = welcomeList.map(command => ({ ...command, keys: appKey(appKeysOf(settings), command.id) }));
-  const welcome = booted && !entries.length && !orchestrating && !scheduling;
+  const welcome = booted && !entries.length && !orchestrating && !scheduling && !atDesk;
   useEffect(() => {
     if (!welcome) return;
     // The same rules as the workspace's handler (Workspace.tsx): the tour and a capture keep the keys, a dialog too (except the capture key), and so does a field's own Ctrl+letter.
@@ -1096,7 +1125,7 @@ function Shell() {
     if (choice === 'yes') closeRemote?.();
   };
   const welcomeQuickDialog = welcomeQuick && createPortal(<QuickInput key={welcomeQuick.key} request={welcomeQuick.request} onClose={() => setWelcomeQuick(current => current?.key === welcomeQuick.key ? null : current)} />, document.body);
-  if (!entries.length && !(booted && (orchestrating || scheduling))) return booted ? <><main className="welcome" inert={touring}>{(mobile || remoteClient === 'phone') && <IconButton icon="settings" label="설정" className="welcome-settings" onClick={() => setSettingsOpen('default')} />}<PickerCard {...picking} /><WelcomeFeedback settings={settings} setSettings={setSettings} open={welcomeFeedback} setOpen={setWelcomeFeedback} /><div className="welcome-links">{canRemotePc && <button type="button" className="welcome-remote" onClick={() => setRemotePcOpen(true)}><Icon name="laptop" /> 다른 PC에 접속</button>}{orchShown && <button type="button" className="welcome-remote welcome-orch" title="할 일을 말하면 AI 에이전트 여러 개가 나눠 맡아 일합니다" onClick={() => setMode('orchestration')}><Icon name="hub" /> 오케스트레이션 모드{orchNeeds > 0 && <em className="mode-count">{orchNeeds}</em>}</button>}{schedHere && <button type="button" className="welcome-remote welcome-orch" title="스크립트와 AI 채팅을 버튼이나 정해 둔 때에 실행합니다" onClick={() => setMode('scheduler')}><Icon name="clock" /> 스케줄러</button>}</div><AppUpdate compact={false} /></main><WelcomeClipBar connection={connection} onOpen={() => setSettingsOpen('plugins')} /><ErrorCorner scope="shell" />{tutorial}{animTipCard}{settingsModal}{changelogModal}{remotePcModal}{welcomeQuickDialog}{keyGuideModal}</> : <div className="shell">{bootError ? <div role="alert" className="boot-error"><b>시작하지 못했습니다</b><p>{bootError}</p><button type="button" onClick={() => location.reload()}>다시 시도</button></div> : remoteClient === 'phone' && <p role="status" className="remote-boot">PC 화면을 불러오는 중…</p>}</div>;
+  if (!entries.length && !(booted && (orchestrating || scheduling || atDesk))) return booted ? <><main className="welcome" inert={touring}>{(mobile || remoteClient === 'phone') && <IconButton icon="settings" label="설정" className="welcome-settings" onClick={() => setSettingsOpen('default')} />}<PickerCard {...picking} /><WelcomeFeedback settings={settings} setSettings={setSettings} open={welcomeFeedback} setOpen={setWelcomeFeedback} /><div className="welcome-links">{canRemotePc && <button type="button" className="welcome-remote" onClick={() => setRemotePcOpen(true)}><Icon name="laptop" /> 다른 PC에 접속</button>}{orchShown && <button type="button" className="welcome-remote welcome-orch" title="할 일을 말하면 AI 에이전트 여러 개가 나눠 맡아 일합니다" onClick={() => setMode('orchestration')}><Icon name="hub" /> 오케스트레이션 모드{orchNeeds > 0 && <em className="mode-count">{orchNeeds}</em>}</button>}{schedHere && <button type="button" className="welcome-remote welcome-orch" title="스크립트와 AI 채팅을 버튼이나 정해 둔 때에 실행합니다" onClick={() => setMode('scheduler')}><Icon name="clock" /> 스케줄러</button>}</div><AppUpdate compact={false} /></main><WelcomeClipBar connection={connection} onOpen={() => setSettingsOpen('plugins')} /><ErrorCorner scope="shell" />{tutorial}{animTipCard}{settingsModal}{changelogModal}{remotePcModal}{welcomeQuickDialog}{keyGuideModal}</> : <div className="shell">{bootError ? <div role="alert" className="boot-error"><b>시작하지 못했습니다</b><p>{bootError}</p><button type="button" onClick={() => location.reload()}>다시 시도</button></div> : remoteClient === 'phone' && <p role="status" className="remote-boot">PC 화면을 불러오는 중…</p>}</div>;
 
   // The sidebar rows in screen order, for the arrow keys (tree-nav.ts) and the one row that is the Tab stop.
   const treeRows: (TreeRow & { key: string })[] = entries.flatMap(entry => {
@@ -1135,16 +1164,19 @@ function Shell() {
       {/* The switch between the two screens sits above everything in the sidebar; what waits on the user in the orchestration mode shows on it from either side. */}
       {modes && (compact
         ? <div className="mode-switch mode-switch-compact">
-          {mode !== 'ade' && <IconButton icon="layers" label="ADE 모드로" onClick={() => setMode('ade')} />}
+          {!inAde && <IconButton icon="layers" label="ADE 모드로" onClick={() => setMode('ade')} />}
           {orchShown && !orchestrating && <IconButton icon="hub" label={orchNeeds ? `오케스트레이션 모드로, 확인 필요 ${orchNeeds}개` : '오케스트레이션 모드로'} count={orchNeeds} onClick={() => setMode('orchestration')} />}
           {schedHere && !scheduling && <IconButton icon="clock" label={schedNeeds ? `스케줄러로, 확인 필요 ${schedNeeds}개` : '스케줄러로'} count={schedNeeds} onClick={() => setMode('scheduler')} />}
         </div>
         : <div className="mode-switch" role="tablist" aria-label="모드">
           {/* Three screens do not fit as words in the sidebar: the one in front is named, the others are their icons (named on hover). */}
-          <button type="button" role="tab" aria-selected={mode === 'ade'} aria-label="ADE" data-tip="ADE" onClick={() => setMode('ade')}><span className="mode-ico"><Icon name="layers" size={14} /></span>{(mode === 'ade' || !(orchShown && schedHere)) && <span className="mode-label">ADE</span>}</button>
+          <button type="button" role="tab" aria-selected={inAde} aria-label="ADE" data-tip="ADE" onClick={() => setMode('ade')}><span className="mode-ico"><Icon name="layers" size={14} /></span>{(inAde || !(orchShown && schedHere)) && <span className="mode-label">ADE</span>}</button>
           {orchShown && <button type="button" role="tab" aria-selected={orchestrating} aria-label="오케스트레이션" data-tip="오케스트레이션" onClick={() => setMode('orchestration')}><span className="mode-ico mode-ico-hub"><Icon name="hub" size={12} />{orchNeeds > 0 && <em className="mode-count" aria-label={`확인 필요 ${orchNeeds}개`}>{orchNeeds > 99 ? '99+' : orchNeeds}</em>}</span>{(orchestrating || !schedHere) && <span className="mode-label">오케스트레이션</span>}</button>}
           {schedHere && <button type="button" role="tab" aria-selected={scheduling} aria-label="스케줄러" data-tip="스케줄러" onClick={() => setMode('scheduler')}><span className="mode-ico"><Icon name="clock" size={14} />{schedNeeds > 0 && <em className="mode-count" aria-label={`확인 필요 ${schedNeeds}개`}>{schedNeeds > 99 ? '99+' : schedNeeds}</em>}</span>{(scheduling || !orchShown) && <span className="mode-label">스케줄러</span>}</button>}
         </div>)}
+      {deskShown && inAde && (compact
+        ? <div className="desk-row-compact"><IconButton icon="hub" label={desk.needs ? `오케스트레이터 V2, 확인 필요 ${desk.needs}개` : '오케스트레이터 V2'} count={desk.needs} pressed={atDesk} onClick={() => { setMode('desk'); if (mobile) setDrawer(false); }} /></div>
+        : <button type="button" className="desk-row" aria-current={atDesk ? 'page' : undefined} onClick={() => { setMode('desk'); if (mobile) setDrawer(false); }}><Icon name="hub" size={15} /><span>오케스트레이터 <small>V2</small></span>{desk.needs > 0 ? <em aria-label={`확인 필요 ${desk.needs}개`}>{desk.needs > 99 ? '99+' : desk.needs}</em> : desk.news && !atDesk ? <i className="attn-dot" aria-label="새 결과" /> : null}</button>)}
       <div className={`projects-head${scheduling ? ' sched-head' : ''}`}>
         {!compact && <strong>{orchestrating ? '오케스트레이터' : scheduling ? '스케줄러' : '프로젝트'}</strong>}<span className="spacer" />
         {!compact && (scheduling ? schedEditable && <IconButton icon="plus" label="새 워크플로" onClick={newWorkflow} /> : orchestrating
@@ -1159,7 +1191,7 @@ function Shell() {
         onDrop={event => { if (!projectDrag) return; event.preventDefault(); const last = entries[entries.length - 1]; if (last && last.root !== projectDrag) { moveProject(projectDrag, last.root, true); haptic('generic'); } setProjectDrag(''); setProjectDrop(null); }}
         onDragLeave={event => { if (projectDrag && !event.currentTarget.contains(event.relatedTarget as Node | null)) setProjectDrop(null); }}>
         {entries.map((entry, index) => {
-          const item = status[entry.root] || idle, name = item.name || shortName(entry.root), selected = entry.root === current, open = !folded.has(entry.root);
+          const item = status[entry.root] || idle, name = item.name || shortName(entry.root), selected = !atDesk && entry.root === current, open = !folded.has(entry.root);
           const asking = item.tabs.some(tab => tab.asking);
           const owner = () => handles.current.get(entry.root);
           const hint = [name, entry.root, showAppKey(appKeysOf(settings), `project${Math.min(index + 1, 9)}`)].filter(Boolean).join('\n');
@@ -1350,6 +1382,12 @@ function Shell() {
           <WelcomeFeedback settings={settings} setSettings={setSettings} open={orchFeedback} setOpen={setOrchFeedback} inHeader />
           {canRemotePc && <IconButton icon="laptop" tip="header" label="다른 PC에 접속" className="bar-icon" onClick={openRemotePc} />}
           <ErrorCorner scope="scheduler" inHeader />
+          <IconButton icon="chart" tip="header" label="사용 기록" className="bar-icon" onClick={openUsage} />
+          <IconButton icon="settings" tip="header" label={pluginUpdates ? `설정 (플러그인 업데이트 ${pluginUpdates}개)` : '설정'} count={pluginUpdates} keys={showAppKey(appKeysOf(settings), 'settings')} className="bar-icon" onClick={onOpenSettings} />
+        </div>} />}
+      {deskShown && (atDesk || deskSeen.current) && <DeskView active={atDesk} state={desk.state} error={desk.error} settings={settings} report={report} onOpen={onOpenRunner} onDiff={onDeskDiff} onRead={onDeskRead} onMenu={() => setDrawer(open => !open)} headerTools={atDesk && <div className="bar-tools" role="group" aria-label="패널과 설정">
+          {canRemotePc && <IconButton icon="laptop" tip="header" label="다른 PC에 접속" className="bar-icon" onClick={openRemotePc} />}
+          <ErrorCorner scope="desk" inHeader />
           <IconButton icon="chart" tip="header" label="사용 기록" className="bar-icon" onClick={openUsage} />
           <IconButton icon="settings" tip="header" label={pluginUpdates ? `설정 (플러그인 업데이트 ${pluginUpdates}개)` : '설정'} count={pluginUpdates} keys={showAppKey(appKeysOf(settings), 'settings')} className="bar-icon" onClick={onOpenSettings} />
         </div>} />}
