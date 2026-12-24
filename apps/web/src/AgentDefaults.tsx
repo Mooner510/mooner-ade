@@ -37,7 +37,7 @@ export function AgentDefaults({ agent, settings }: { agent: 'claude' | 'codex'; 
   return <>
     <h4 className="setting-group">기본값</h4>
     <p className="setting-note">새 채팅과 터미널의 {cli}가 같은 값을 씁니다. 여기서 바꾸든 {cli}에서 바꾸든 양쪽에 바로 적용됩니다.</p>
-    <Row title="모델" hint="채팅에서 모델을 바꾸면 이 값도 바뀝니다. 이미 시작한 대화는 쓰던 모델을 유지합니다.">
+    <Row title="모델" hint="새 채팅은 이 모델로 시작합니다. 채팅에서 바꾼 모델은 그 채팅에만 적용되고 이 값은 그대로입니다.">
       <ModelSelect agent={agent} call={api} label={`${cli} 기본 모델`} defaultLabel="기본 모델" value={values.model ?? ''} onChange={model => settings.set(agent, { model: model || null })} /></Row>
     <Row title="Effort" hint={agent === 'claude' ? '높을수록 오래 생각하고 비용이 늘어납니다. 모델마다 따로 저장됩니다. ‘최대’는 채팅에서 그 채팅에만 쓸 수 있습니다.' : '높을수록 오래 생각하고 비용이 늘어납니다.'}>
       <EffortSelect agent={agent} call={api} label={`${cli} 기본 Effort`} model={concrete} only={levels} defaultLabel="모델 기본값" value={claude ? savedEffort(claude, concrete) : values.effort ?? ''}

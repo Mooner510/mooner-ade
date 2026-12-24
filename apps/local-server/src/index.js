@@ -61,7 +61,7 @@ import { createRemoteUi, listFolders, gzipReply, cachedReply, CACHED_ACTIONS } f
 import { createLazyOutput, filledMessage, head, MAX_REPLY } from './lazy-output.js';
 import { terminalAsks, terminalTitle } from './terminal-question.js';
 import { chatLaunchFiles } from './chat-launch-files.js';
-import { createAgentSettings, SAVED_EFFORTS } from './agent-settings.js';
+import { createAgentSettings } from './agent-settings.js';
 import { readClaudeDefaults } from './claude-defaults.js';
 import { TASK_AGENTS, createTaskStarter } from './task-dispatch.js';
 import { createDeskHost } from './desk/host.js';
@@ -689,14 +689,6 @@ async function rememberPick(project, chat, pick) {
   const file = path.join(project.directory, 'last-picks.json'), all = await readJson(file, {}).catch(() => ({}));
   const merged = Object.fromEntries(Object.entries({ ...all[chat.agent], ...pick }).filter(([, value]) => value != null));
   await writeJson(file, { ...all, [chat.agent]: merged }).catch(() => {});
-}
-// A model or an effort picked in a chat is the default from then on, in the CLI's own settings: what the CLI's /model and /effort do. A chat with a role keeps its own.
-// "max" is for this chat only, as in the CLI; a new model keeps the effort that is saved for it.
-async function shareModelPick(chat, { model, effort }) {
-  if (chat.role() || !['claude', 'codex'].includes(chat.agent)) return;
-  const patch = { ...(model !== undefined && { model }) };
-  if (effort === null ? model === undefined : effort !== undefined && (chat.agent === 'codex' || SAVED_EFFORTS.includes(effort))) { patch.effort = effort; if (chat.agent === 'claude') patch.effortModel = chat.concreteModel() ?? undefined; }
-  if (Object.keys(patch).length) await agentSettings.set(chat.agent, patch, chat.settingsDir()).catch(error => console.warn(`고른 모델을 CLI 설정에 저장하지 못했습니다: ${error.message}`));
 }
 async function openChat(project, id, { cwd, agent, defaults }) {
   const chat = await openChatSession({ directory: project.directory, id, projectId: project.id, cwd, agent, env: chatEnv(agent), executableArgs: chatArgs(agent), procHost: chatProcHost,
@@ -2282,6 +2274,8 @@ async function route(action, input, project, plugin = null) {
   if (action === 'agent/update-check') return cliUpdater(input.agent).check(input.force === true);
   if (action === 'agent/update') return cliUpdater(input.agent).update();
   if (action === 'readiness') return cachedReadiness(project?.root || os.homedir(), input.force === true);
+  // The settings pages (AI 툴, the orchestrators, the scheduler) pick a model for every project and ask for the list with none: what a chat in the home folder is offered.
+  if (!project && action === 'chat/models' && input.projectId === undefined) project = { chats: new Map(), runtime: { workspace: { root: os.homedir() } } };
   if (!project) throw fault('NOT_FOUND', '프로젝트를 먼저 여세요.', 404);
   // ADE's own project (the orchestrators' home) holds chats and nothing else: no terminal, no file, no Git, no worktree, no shell command.
   if (project.internal && !INTERNAL_ACTIONS.has(action)) throw fault('FORBIDDEN', '이 프로젝트에서는 할 수 없는 작업입니다.', 403);
@@ -2551,7 +2545,8 @@ async function route(action, input, project, plugin = null) {
           if (!(await fs.stat(cwd)).isDirectory()) throw fault('INVALID_INPUT', '폴더를 선택하세요.');
           const agent = input.agent === undefined ? 'claude' : input.agent, defaults = input.defaults && typeof input.defaults === 'object' ? input.defaults : {};
           // What was last picked in this project (the mode, the sandbox; Grok Build's model) wins over the default; openChatSession only applies it to a new chat, and only what the agent supports.
-          // Claude's and Codex's model and effort are not kept per project: a pick is saved in the CLI's own settings (chat/set), where a new chat of either finds it.
+          // Claude's and Codex's model and effort come from no pick: a new chat starts on the default the user set (Settings, or the CLI's own /model), and what is
+          // picked in a chat stays in that chat (chat/set).
           const last = (await readJson(path.join(project.directory, 'last-picks.json'), {}).catch(() => ({})))[agent];
           // A new chat starts on the account named here (the new-chat menu, or a plugin per job), else on the one Settings > AI 툴 names for new chats.
           // It is copied into the chat, which keeps it from then on whatever the setting becomes. `auth` ('login' | 'key') is the older way to name one.
@@ -2738,9 +2733,10 @@ async function route(action, input, project, plugin = null) {
       // A runner's extra folders stay inside its orchestrator's projects unless the user adds one in the window (orchestration/access.js).
       if (plugin && input.addDirs !== undefined && chat.role?.() === 'runner') { const own = await orchStore.config(chat.orch()); for (const dir of Array.isArray(input.addDirs) ? input.addDirs : []) await extraFolder(dir, { settings: orchSettings, config: own }); }
       await chat.set({ auth: input.auth, account: input.account, configOption: input.configOption, model: input.model, effort: input.effort, worktree: input.worktree, addDirs: input.addDirs, permissionMode: input.permissionMode, sandbox: input.sandbox, network: input.network, runEverything: input.runEverything });
-      // Remembered per project and agent for the next new chat: the mode, and the model with its effort as a pair (a new model drops the old effort,
-      // like the chat itself does). The mode (bypassPermissions too), the sandbox and its network switch, and Run Everything (Grok Build's bypass) are
-      // remembered as the user last set them. A model the CLI rejects is forgotten on the next start.
+      // Remembered per project and agent for the next new chat: the mode (bypassPermissions too), the sandbox and its network switch, and Run Everything (Grok
+      // Build's bypass) as the user last set them, and Grok Build's model with its effort as a pair (a new model drops the old effort, like the chat itself
+      // does; one the CLI rejects is forgotten on the next start). Claude's and Codex's model and effort have a default in Settings, the CLI's own: a pick here
+      // is for this chat only. (Saved as the default, it silently changed what every new chat and a plain CLI start on.)
       const pick = {}, ok = value => typeof value === 'string' && value.length <= 200;
       if (ok(input.permissionMode)) { pick.permissionMode = input.permissionMode; pick.modeAt = Date.now(); }
       if (input.sandbox !== undefined) pick.sandbox = ok(input.sandbox) ? input.sandbox : null;
@@ -2749,7 +2745,7 @@ async function route(action, input, project, plugin = null) {
       if (chat.agent === 'grok') {
         if (input.model !== undefined) { pick.model = ok(input.model) ? input.model : null; pick.effort = ok(input.effort) ? input.effort : null; }
         else if (input.effort !== undefined) pick.effort = ok(input.effort) ? input.effort : null;
-      } else if (plugin === null || plugin === 'mooner-remote') await shareModelPick(chat, input); // the user's own pick, not a plugin's
+      }
       await rememberPick(project, chat, pick);
       return {};
     }

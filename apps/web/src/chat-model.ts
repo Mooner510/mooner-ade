@@ -833,6 +833,10 @@ export function modelValue(model: string | null, aliases: Record<string, string>
   const one = /\[1m\]$/i.test(model), base = model.replace(/\[1m\]$/i, ''), alias = base.toLowerCase();
   return `${(ALIASES.includes(alias) && aliases[alias]) || base}${one ? '[1m]' : ''}`;
 }
+// The menu row a chat is on: the model it has, else the one its CLI starts with. '' while neither is known (the button then says so): the first row of the menu
+// (Fable) used to stand there, as if somebody had chosen it.
+export const modelOnMenu = (models: (string | null | undefined)[], rows: string[], aliases: Record<string, string>): string =>
+  models.map(model => modelValue(model ?? null, aliases)).find(value => value && rows.includes(value)) ?? '';
 export const efforts = ['low', 'medium', 'high', 'xhigh', 'max'];
 // `extra-high` is the same step as `xhigh`; Thinking is a separate switch and must not be treated as Effort.
 export const effortLevel = (value: string | null | undefined) => {

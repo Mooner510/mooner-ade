@@ -11,8 +11,8 @@ import { editClaudeSettings, replaceFile } from './settings-file.js';
 const OLD_DEFAULT_K = 200; // what ADE's own setting held when nobody had changed it: not a choice to carry over (adopt)
 
 // The settings ADE and the CLIs both have. There is one value of each, in the CLI's own user file (Claude Code: settings.json, Codex: config.toml): ADE's
-// Settings read and write that file, a pick in a chat saves there like the CLI's own /model and /effort do, and a change made with the CLI or by hand shows
-// in ADE a moment later (watch). ADE keeps no copy, so there is nothing to follow or to override.
+// Settings read and write that file, and a change made with the CLI or by hand shows in ADE a moment later (watch). ADE keeps no copy, so there is nothing to
+// follow or to override. A model or an effort picked in a chat is not written here: it is that chat's own, and the default is only what the user set as such.
 //   agent-settings.json (this app's) only holds what makes that safe: when the permission mode last changed (a mode last picked in a project gives way to a
 //   newer default), and the stricter mode ADE had before the two became one.
 const FILES = { claude: 'settings.json', codex: 'config.toml' };
@@ -175,7 +175,7 @@ export function createAgentSettings({ file, folderOf, homes = null, onChange = (
   let record = { version: 2, permission: {} }, timer = null;
   const values = { claude: readClaudeValues(), codex: readCodexValues() }, queue = serial();
   const save = () => replaceFile(file, JSON.stringify(record));
-  const pathOf = (agent, folder = folderOf(agent)) => path.join(folder, FILES[agent]);
+  const pathOf = agent => path.join(folderOf(agent), FILES[agent]);
   // Only a file that reads as it should replaces what is known: one that is being saved this moment must not look like settings that were taken away.
   async function readNow(agent) {
     let text = '';
@@ -212,14 +212,13 @@ export function createAgentSettings({ file, folderOf, homes = null, onChange = (
       const { claude, codex } = values;
       return { claude: { ...claude, startMode: api.startMode(), file: pathOf('claude') }, codex: { ...codex, file: pathOf('codex') } };
     },
-    // `folder`: another folder than the plain CLI's, for a chat of a project whose .envrc names its own.
-    set: (agent, patch, folder = folderOf(agent)) => queue(async () => {
+    set: (agent, patch) => queue(async () => {
       if (!FILES[agent] || !patch || typeof patch !== 'object') throw fault('INVALID_INPUT', '설정을 확인하세요.');
       const bad = () => { throw fault('INVALID_INPUT', '설정 값을 확인하세요.'); };
       if (patch.model !== undefined && patch.model !== null && !(typeof patch.model === 'string' && MODEL.test(patch.model))) bad();
       if (patch.effort !== undefined && patch.effort !== null && !(agent === 'claude' ? SAVED_EFFORTS.includes(patch.effort) : typeof patch.effort === 'string' && LEVEL.test(patch.effort))) bad();
       if (agent === 'codex') {
-        const target = pathOf(agent, folder);
+        const target = pathOf(agent);
         let text = '';
         try { text = await fs.readFile(target, 'utf8'); } catch (error) { if (error.code !== 'ENOENT') throw error; }
         let next = text;
@@ -232,7 +231,7 @@ export function createAgentSettings({ file, folderOf, homes = null, onChange = (
         if (patch.cacheTtl !== undefined && !CACHE_TTLS.includes(patch.cacheTtl)) bad();
         for (const name of ['connectors', 'idleCompact']) if (patch[name] !== undefined && typeof patch[name] !== 'boolean') bad();
         if (patch.idleCompactMinK !== undefined && !validMinK(patch.idleCompactMinK)) bad();
-        await editClaudeSettings(folder, settings => writeClaudeValues(settings, patch)).catch(error => { throw fault('INVALID_INPUT', error.message); });
+        await editClaudeSettings(folderOf(agent), settings => writeClaudeValues(settings, patch)).catch(error => { throw fault('INVALID_INPUT', error.message); });
         // The same mode picked again is a choice too: it ends what was kept, and the modes last picked in projects.
         if (patch.permissionMode !== undefined) { record.permission = { seen: patch.permissionMode, at: Date.now() }; await save(); }
       }

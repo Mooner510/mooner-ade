@@ -284,18 +284,22 @@ test('project media serves picture files of the project to the editor viewer, an
   }
 });
 
-test('a new chat starts with the mode last picked in the project, and with the model and effort last picked anywhere (the CLI settings)', async t => {
+test('a new chat starts with the mode last picked in the project, and with the default model and effort whatever was picked in other chats', async t => {
   const { call } = await boot(t);
   const defaults = { permissionMode: 'plan' }, opened = async id => { let { state } = await call('chat/open', { id, agent: 'claude', defaults }); for (let left = 50; left && !state.model; left--) { await new Promise(resolve => setTimeout(resolve, 50)); ({ state } = await call('chat/open', { id, agent: 'claude' })); } return state; };
   assert.equal((await call('chat/open', { id: 'a', agent: 'claude', defaults })).state.permissionMode, 'plan');
+  await call('agent-settings/set', { agent: 'claude', values: { model: 'haiku', effort: 'low' } });
   await call('chat/set', { id: 'a', permissionMode: 'auto' });
-  await call('chat/set', { id: 'a', model: 'haiku' });
-  await call('chat/set', { id: 'a', effort: 'low' });
+  await call('chat/set', { id: 'a', model: 'opus' });
+  await call('chat/set', { id: 'a', effort: 'high' });
   const b = await opened('b');
   assert.deepEqual([b.permissionMode, b.model, b.effort], ['auto', 'haiku', 'low']);
   await call('chat/set', { id: 'b', model: 'sonnet' }); // an effort belongs to its model: this one has none saved
+  let effort; for (let left = 50; left && effort !== null; left--) { ({ effort } = (await call('chat/open', { id: 'b', agent: 'claude' })).state); await new Promise(resolve => setTimeout(resolve, 50)); }
+  assert.equal(effort, null);
   const c = await opened('c');
-  assert.deepEqual([c.permissionMode, c.model, c.effort], ['auto', 'sonnet', null]);
+  assert.deepEqual([c.permissionMode, c.model, c.effort], ['auto', 'haiku', 'low']);
+  assert.deepEqual([(await opened('a')).model, (await opened('b')).model], ['opus', 'sonnet'], 'each chat keeps its own');
   assert.equal((await call('chat/open', { id: 'd', agent: 'codex', defaults })).state.permissionMode, 'plan', 'per agent');
 });
 
@@ -1093,7 +1097,7 @@ test('the older agent-keys API still answers and adds a key that new chats start
   assert.equal((await api('agent-accounts/status')).cacheTtl, '1h');
 });
 
-test('settings shared with the CLIs: new chats start on them, an open one follows, and a pick in a chat is saved there', async t => {
+test('settings shared with the CLIs: new chats start on them, an open one follows, and a pick in a chat is only that chat\'s', async t => {
   const { api, data, repo } = await boot(t, {}, { seed: async folder => {
     await mkdir(join(folder, 'cli-claude'));
     await writeFile(join(folder, 'cli-claude', 'settings.json'), JSON.stringify({ permissions: { defaultMode: 'plan' }, model: 'claude-sonnet-5-5', modelSettings: { 'claude-sonnet-5-5': { effortLevel: 'low' } } }));
@@ -1111,14 +1115,34 @@ test('settings shared with the CLIs: new chats start on them, an open one follow
   // Changed with the CLI: the chat that waits for its first message starts with it.
   await writeFile(file, JSON.stringify({ ...await saved(), model: 'claude-haiku-5-5', permissions: { defaultMode: 'acceptEdits' } }));
   await until(async () => { const now = await state('one'); return now.permissionMode === 'acceptEdits' && now.model === 'claude-haiku-5-5' && now.effort === null; });
-  // Picked in a chat: the default from then on; the mode stays the project's own.
+  // Picked in a chat: that chat's alone. The default stays what was set, for the next new chat and for a plain CLI; only the mode is the project's from then on.
   await call('chat/set', { id: 'one', model: 'claude-opus-5-5', effort: null });
   await call('chat/set', { id: 'one', effort: 'high' });
   await call('chat/set', { id: 'one', permissionMode: 'default' });
   const now = await saved();
-  assert.deepEqual([now.model, now.modelSettings['claude-opus-5-5'].effortLevel, now.modelSettings['claude-sonnet-5-5'].effortLevel, now.permissions.defaultMode], ['claude-opus-5-5', 'high', 'low', 'acceptEdits']);
-  assert.equal((await state('two')).permissionMode, 'default');
-  assert.deepEqual((await api('task/picks', { root: repo })).picks.claude, { model: 'claude-opus-5-5', effort: 'high' }, '새 작업 보내기 names the same model');
+  assert.deepEqual([now.model, now.modelSettings, now.permissions.defaultMode], ['claude-haiku-5-5', { 'claude-sonnet-5-5': { effortLevel: 'low' } }, 'acceptEdits']);
+  await until(async () => { const two = await state('two'); return two.model === 'claude-haiku-5-5' && two.effort === null && two.permissionMode === 'default'; });
+  assert.deepEqual((await api('task/picks', { root: repo })).picks.claude, { model: 'claude-haiku-5-5', effort: null }, '새 작업 보내기 names the same model');
+  // Codex: the same, with its config.toml. Its one saved effort goes for whatever model a chat is put on.
+  await mkdir(join(data, 'cli-codex'), { recursive: true });
+  const config = join(data, 'cli-codex', 'config.toml'), toml = 'model = "gpt-6"\nmodel_reasoning_effort = "high"\n';
+  await writeFile(config, toml);
+  const codex = async id => (await call('chat/open', { id, agent: 'codex' })).state, shows = async (id, ...want) => { const now = await codex(id); return now.model === want[0] && now.effort === want[1]; };
+  await until(() => shows('codex-one', 'gpt-6', 'high'));
+  await call('chat/set', { id: 'codex-one', model: 'gpt-6-luna' });
+  await until(() => shows('codex-one', 'gpt-6-luna', 'high'));
+  await until(() => shows('codex-two', 'gpt-6', 'high'));
+  assert.equal(await readFile(config, 'utf8'), toml);
+  // The default set in Settings holds for every new chat after it, whatever is picked in a chat meanwhile; the chat that has a pick keeps it.
+  await api('agent-settings/set', { agent: 'claude', values: { model: 'claude-sonnet-5-5' } });
+  await call('chat/set', { id: 'two', model: 'claude-fable-5-2' });
+  await until(async () => { const next = await state('next'); return next.model === 'claude-sonnet-5-5' && next.effort === 'low'; });
+  assert.deepEqual([(await saved()).model, (await state('one')).model, (await state('two')).model], ['claude-sonnet-5-5', 'claude-opus-5-5', 'claude-fable-5-2']);
+  // An effort is kept per model: a chat on a model of its own shows (and starts with) the one saved for that model, not the default model's.
+  assert.equal((await state('two')).effort, null);
+  await api('agent-settings/set', { agent: 'claude', values: { effort: 'medium', effortModel: 'claude-fable-5-2' } });
+  await until(async () => (await state('two')).effort === 'medium');
+  assert.deepEqual([(await state('one')).effort, (await state('next')).effort], ['high', 'low']);
   // Changed in Settings: also over what was last picked in the project.
   await api('agent-settings/set', { agent: 'claude', values: { permissionMode: 'plan' } });
   assert.deepEqual([(await state('three')).permissionMode, (await saved()).permissions.defaultMode], ['plan', 'plan']);
@@ -1127,6 +1151,21 @@ test('settings shared with the CLIs: new chats start on them, an open one follow
   // Bypass as Claude's default mode: saved to the CLI's file, and a new chat starts in it.
   await api('agent-settings/set', { agent: 'claude', values: { permissionMode: 'bypassPermissions' } });
   assert.deepEqual([(await state('four')).permissionMode, (await saved()).permissions.defaultMode], ['bypassPermissions', 'bypassPermissions']);
+});
+
+test('the settings pages get the model list of a new chat without naming a project', async t => {
+  const { api, call } = await boot(t, {}, { seed: async folder => {
+    const lists = join(folder, 'cli-claude', 'cache', 'model-catalog');
+    await mkdir(lists, { recursive: true });
+    await writeFile(join(folder, 'cli-claude', 'settings.json'), JSON.stringify({ model: 'opus' }));
+    await writeFile(join(lists, 'one-cc.json'), JSON.stringify({ version: 1, fetchedAt: Date.now(), staleAt: Date.now() + 86_400_000, catalog: { config: { models: [{ id: 'claude-opus-5-6', name: 'Opus 5.6', section: 'main' }, { id: 'claude-opus-5-5', name: 'Opus 5.5', section: 'overflow' }] } } }));
+  } });
+  const own = await call('chat/models', { agent: 'claude' }), settings = await api('chat/models', { agent: 'claude' });
+  assert.ok(own.catalog.length > 1); // the newest list there is: this one, or the developer's own
+  assert.deepEqual(settings, own);
+  // A project that is not open, and everything else, still gets no answer.
+  await api('chat/models', { agent: 'claude', projectId: 'closed' }, 404);
+  await api('chat/commands', {}, 404);
 });
 
 test('a streaming chat reaches a window as joined text pieces and state patches', { skip: process.platform === 'win32' }, async t => {

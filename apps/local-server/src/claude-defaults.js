@@ -6,8 +6,9 @@ import { readSettingsFile } from './settings-file.js';
 // What a plain `claude` would start with: the user's settings.json, then the project's .claude/settings.json and settings.local.json (later wins).
 // A new chat passes no --model/--effort/--permission-mode, so the CLI applies these itself; this read only lets the status line show the same values
 // before the first init event. Nothing is stored by this app. Managed (enterprise) settings are not read, as in claude-auto-compact.js.
-// `concrete(model)`: the model an alias stands for; Claude Code keeps an effort per model.
-export async function readClaudeDefaults(configDir, cwd, env = process.env, concrete = model => model) {
+// `concrete(model)`: the model an alias stands for; Claude Code keeps an effort per model. `own`: the model a chat was put on itself, instead of the default:
+// the effort is then the one saved for that model.
+export async function readClaudeDefaults(configDir, cwd, env = process.env, concrete = model => model, own = null) {
   const found = {}, layers = [];
   for (const file of [path.join(configDir, 'settings.json'), ...cwd ? [path.join(cwd, '.claude', 'settings.json'), path.join(cwd, '.claude', 'settings.local.json')] : []]) {
     const parsed = await readSettingsFile(file);
@@ -16,7 +17,8 @@ export async function readClaudeDefaults(configDir, cwd, env = process.env, conc
     layers.push(parsed);
     if (typeof parsed?.permissions?.defaultMode === 'string') found.permissionMode = parsed.permissions.defaultMode;
   }
-  for (const layer of layers) found.effort = effortOf(layer, found.model, concrete(found.model)) ?? found.effort;
+  const runs = own ?? found.model;
+  for (const layer of layers) found.effort = effortOf(layer, runs, concrete(runs)) ?? found.effort;
   for (const layer of layers) if (typeof layer.env?.CLAUDE_CODE_EFFORT_LEVEL === 'string') found.effort = layer.env.CLAUDE_CODE_EFFORT_LEVEL;
   if (env.CLAUDE_CODE_EFFORT_LEVEL) found.effort = env.CLAUDE_CODE_EFFORT_LEVEL;
   const mode = found.permissionMode ? uiPermissionMode(found.permissionMode) : null;
