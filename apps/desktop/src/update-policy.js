@@ -106,8 +106,9 @@ export function branchBuildState(picked, current, currentBranch) {
   return 'older';
 }
 
-// The pre builds the workflow removes (.github/workflows/pre-build.yml, scripts/pre-builds.mjs): per branch only the newest complete build
-// stays; a branch that no longer exists and a branch build older than `maxAgeMs` go entirely (master's newest always stays). A release
+// The pre builds the workflow removes (.github/workflows/pre-build.yml, scripts/pre-builds.mjs): per branch the newest build of each platform
+// stays. A run publishes each platform by itself, so the newest build can lack one whose machine never came; the apps of that platform still need
+// the build before it. A branch that no longer exists and a branch build older than `maxAgeMs` go entirely (master's newest always stay). A release
 // without any zip that is younger than `buildingMs` may still be uploading and is left alone. `keep`: the tag just published.
 export const PRE_BUILD_MAX_AGE_MS = 14 * 24 * 60 * 60 * 1000;
 export function stalePreBuilds(releases, { branches, now, keep = null, maxAgeMs = PRE_BUILD_MAX_AGE_MS, buildingMs = 2 * 60 * 60 * 1000 }) {
@@ -116,22 +117,24 @@ export function stalePreBuilds(releases, { branches, now, keep = null, maxAgeMs 
     const tag = typeof release?.tag_name === 'string' ? release.tag_name : '';
     if (!tag.startsWith(PRE_TAG_PREFIX) && !tag.startsWith(BRANCH_TAG_PREFIX)) continue;
     const branch = preBuildBranch(release), version = preVersion(tag);
-    const complete = (release.assets ?? []).some(item => /\.zip$/.test(item.name ?? ''));
+    const zips = (release.assets ?? []).map(item => item.name ?? '').filter(name => name.endsWith('.zip')), complete = zips.length > 0;
     const age = now - Date.parse(release.created_at ?? release.published_at ?? 0);
-    if (tag === keep) { groups.set(branch, { ...(groups.get(branch) ?? {}), kept: tag }); continue; }
+    if (tag === keep) { groups.set(branch, { ...(groups.get(branch) ?? {}), kept: zips }); continue; }
     if (!complete && age < buildingMs) continue;
     if (!branch || !VERSION_PATTERN.test(version) || !isPreBuild(version) || !complete) { drop.add(tag); continue; }
     const group = groups.get(branch) ?? { builds: [] };
-    (group.builds ??= []).push({ tag, version, age });
+    (group.builds ??= []).push({ tag, version, age, zips });
     groups.set(branch, group);
   }
   for (const [branch, group] of groups) {
     const builds = (group.builds ?? []).sort((a, b) => compareVersions(b.version, a.version));
     const gone = branch !== 'master' && !known.has(branch);
-    builds.forEach((build, index) => {
-      const newest = index === 0 && !group.kept;
-      if (gone || !newest || (branch !== 'master' && build.age > maxAgeMs)) drop.add(build.tag);
-    });
+    const newer = new Set(group.kept ?? []);
+    for (const build of builds) {
+      const needed = build.zips.some(name => !newer.has(name));
+      for (const name of build.zips) newer.add(name);
+      if (gone || !needed || (branch !== 'master' && build.age > maxAgeMs)) drop.add(build.tag);
+    }
   }
   return [...drop];
 }
