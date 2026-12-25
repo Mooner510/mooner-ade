@@ -2,6 +2,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { ATTRIBUTION_OFF } from './agent-signature.js';
 import { LEAN_SETTINGS, syncedOffSettings } from './claude-lean.js';
+import { claudeMemorySettings } from './claude-memory.js';
 import { chatPrompt } from './chat-prompt.js';
 import { guardSettings } from './orchestration/write-guard.js';
 import { writeIfChanged, writeShared } from './file-util.js';
@@ -67,8 +68,9 @@ export function chatLaunchFiles(dataRoot, { syncedOff = () => false, preload = (
     const hooks = guardSettings(context.guardRoots).hooks?.PreToolUse ?? [];
     const synced = syncedOff() ? await syncedOffSettings(context.configDir).catch(() => ({})) : {};
     const lean = context.leanContext ? LEAN_SETTINGS : {};
+    const memory = await claudeMemorySettings({ home: context.accountHome, configDir: context.configDir, cwd: context.cwd }).catch(() => ({}));
     const skillOverrides = { ...lean.skillOverrides, ...synced.skillOverrides };
-    const settingsFile = await writeShared(shared, 'claude-settings', '.json', JSON.stringify({ ...ATTRIBUTION_OFF, ...lean, ...(Object.keys(skillOverrides).length && { skillOverrides }), ...(synced.enabledPlugins && { enabledPlugins: synced.enabledPlugins }), ...(Object.keys(permissions).length && { permissions }), ...context.compactSettings, ...(hooks.length && { hooks: { PreToolUse: hooks } }), ...roleSettings(context.role) }));
+    const settingsFile = await writeShared(shared, 'claude-settings', '.json', JSON.stringify({ ...ATTRIBUTION_OFF, ...lean, ...memory, ...(Object.keys(skillOverrides).length && { skillOverrides }), ...(synced.enabledPlugins && { enabledPlugins: synced.enabledPlugins }), ...(Object.keys(permissions).length && { permissions }), ...context.compactSettings, ...(hooks.length && { hooks: { PreToolUse: hooks } }), ...roleSettings(context.role) }));
     const strict = context.role === 'orchestrator' ? { strictMcp: true } : {};
     if (!servers.length) return { settingsFile, promptFile, ...strict };
     const mcpFile = path.join(root, 'claude-mcp.json');
