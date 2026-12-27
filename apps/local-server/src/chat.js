@@ -555,10 +555,10 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
   const shellStarts = new Map();
   let snapTurn = false, snapAfterSeq = 0;
   const noteTurnEdge = () => {
+    if (meta.side) return; // it changes nothing: what changes in the folder during its turn is the main chat's work
     // An orchestrator changes no file itself and its folder is ADE's own (an empty one in the data folder): nothing to snapshot, and a data
     // folder that happens to sit inside a repository must not have that whole repository snapshotted on every turn.
-    // A side chat changes nothing either: what changes in the folder during its turn is the main chat's work.
-    if (!turnSnaps || closed || meta.role === 'orchestrator' || meta.side || turnOpen === snapTurn) return;
+    if (!turnSnaps || closed || meta.role === 'orchestrator' || turnOpen === snapTurn) return;
     snapTurn = turnOpen;
     if (turnOpen) {
       snapAfterSeq = reopened ? seq - 1 : seq; // a background turn opens after its first event was emitted
