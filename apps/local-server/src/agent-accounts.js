@@ -120,6 +120,7 @@ export function createAgentAccounts({ file, legacyFile = null, sealer = null, ho
   const requireAgent = agent => { if (!KEY_AGENTS.includes(agent)) throw fault('INVALID_INPUT', '잘못된 에이전트입니다.'); };
   const requireUnlocked = () => { if (locked) throw fault('SECRETS_LOCKED', '키체인이 잠겨 있어 계정을 바꿀 수 없습니다. 잠금을 푼 뒤 다시 시도하세요.', 409); };
   // One login is one account. Signing in again to one that was signed out brings it back (its id, name and chats stay), on the new folder.
+  // (To one that is not: login-folders.js renew, before any of the add functions here is asked. `renewed` on what they return: no account was added.)
   const returning = (agent, identity) => identity?.accountKey ? list(agent).find(account => account.signedOut && keyOf(account) === identity.accountKey) ?? null : null;
   const comeBack = async (agent, account, { home, identity, inPlace = false, viaVariable = false }) => {
     delete account.signedOut; delete account.inPlace; delete account.viaVariable; delete account.link;
@@ -279,6 +280,15 @@ export function createAgentAccounts({ file, legacyFile = null, sealer = null, ho
       agents[agent].want = null;
       await save();
     },
+    // A new login for an account that has one, in a folder that is the account's from now on (login-folders.js renew, when it cannot be put in the old one's place).
+    async renewedIn(agent, id, { home, identity }) {
+      await ensureUnlocked();
+      const account = list(agent).find(item => item.id === id);
+      if (account.inPlace) setSecret(agent, id, undefined); // the CLI's login, kept to be given back: not the one it goes on with
+      await comeBack(agent, account, { home, identity });
+      await save();
+      return { ...publicAccount(agent, account), renewed: true };
+    },
     // The account 'cli' in a saved chat means, once that is known; `sure`: only when it is that very login.
     movedId: (agent, { sure = false } = {}) => { const moved = agents[agent]?.moved; return moved && (!sure || moved.sure) ? moved.id : null; },
     // No login is registered (and the user removed none): a chat runs on whatever the CLI is set up with, and has no account to name.
@@ -334,7 +344,7 @@ export function createAgentAccounts({ file, legacyFile = null, sealer = null, ho
       await ensureUnlocked();
       if (!validId(id) || typeof home !== 'string' || !home) throw fault('INVALID_INPUT', '잘못된 Codex 계정입니다.');
       const back = returning('codex', identity);
-      if (back) { await comeBack('codex', back, { home, identity }); if (link) back.link = link; await save(); return publicAccount('codex', back); }
+      if (back) { await comeBack('codex', back, { home, identity }); if (link) back.link = link; await save(); return { ...publicAccount('codex', back), renewed: true }; }
       if (identity?.accountKey && list('codex').some(account => account.identity?.accountKey === identity.accountKey)) throw fault('ACCOUNT_EXISTS', '이미 등록된 ChatGPT 계정입니다.', 409);
       const clean = cleanAccount('codex', { id, kind: 'codex-login', label: text(label, 60) || autoLabel('codex', 'codex-login', identity, 'ChatGPT 계정'), hint: text(identity?.email || identity?.plan, 80), addedAt: now(), identity, home, link });
       register('codex', clean);
@@ -346,7 +356,7 @@ export function createAgentAccounts({ file, legacyFile = null, sealer = null, ho
       await ensureUnlocked();
       if (!validId(id) || typeof home !== 'string' || !home) throw fault('INVALID_INPUT', '잘못된 Claude 계정입니다.');
       const back = returning('claude', identity);
-      if (back) { await comeBack('claude', back, { home, identity }); await save(); return publicAccount('claude', back); }
+      if (back) { await comeBack('claude', back, { home, identity }); await save(); return { ...publicAccount('claude', back), renewed: true }; }
       if (identity?.accountKey && list('claude').some(account => account.identity?.accountKey === identity.accountKey)) throw fault('ACCOUNT_EXISTS', `이미 등록된 구독 계정입니다${identity.org ? ` (${identity.org})` : ''}. 같은 이메일이어도 조직이 다르면 따로 추가할 수 있습니다.`, 409);
       const clean = cleanAccount('claude', { id, kind: 'claude-login', label: text(label, 60) || autoLabel('claude', 'claude-login', identity, '구독 계정'), hint: text(identity?.email || identity?.plan, 80), addedAt: now(), identity, home });
       register('claude', clean);
