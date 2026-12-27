@@ -8,7 +8,7 @@ export const CHAT_KEY_GROUPS = { input: '채팅 입력창', thread: '채팅 대�
 
 const GROUP_OF: Partial<Record<ChatKeyId, string>> = {
   cardAllow: CHAT_KEY_GROUPS.card, cardAllowMore: CHAT_KEY_GROUPS.card, cardMore: CHAT_KEY_GROUPS.card,
-  turnPrev: CHAT_KEY_GROUPS.thread, turnNext: CHAT_KEY_GROUPS.thread, threadTop: CHAT_KEY_GROUPS.thread, threadBottom: CHAT_KEY_GROUPS.thread, find: CHAT_KEY_GROUPS.thread, copyAnswer: CHAT_KEY_GROUPS.thread, copyCode: CHAT_KEY_GROUPS.thread,
+  turnPrev: CHAT_KEY_GROUPS.thread, turnNext: CHAT_KEY_GROUPS.thread, threadTop: CHAT_KEY_GROUPS.thread, threadBottom: CHAT_KEY_GROUPS.thread, find: CHAT_KEY_GROUPS.thread, copyAnswer: CHAT_KEY_GROUPS.thread, copyCode: CHAT_KEY_GROUPS.thread, sideChat: CHAT_KEY_GROUPS.thread,
 };
 
 /** The settings group of a bindable chat key (설정 › 단축키). */

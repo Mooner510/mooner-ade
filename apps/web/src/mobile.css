@@ -132,7 +132,7 @@
   /* ---- workbench: one pane at a time, panels cover it ---- */
   .workbench { padding: 0; }
   .pane-tools .icon-btn[aria-label="최대화"], .pane-tools .icon-btn[aria-label="원래 크기로"], .group-actions .icon-btn[aria-label="최대화"], .group-actions .icon-btn[aria-label="원래 크기로"] { display: none; }
-  .pane-tools { height: 34px; }
+  .pane-tools, .side-chat > header { height: 34px; }
   /* The note that the PTY has another device's size sits above the key row, not over it. */
   .terminal-pane:has(> .term-keys) > .pane-size-note { bottom: 56px; }
   .pane-tools .icon-btn { min-width: 32px; min-height: 30px; }

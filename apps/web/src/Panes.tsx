@@ -27,7 +27,8 @@ import { MediaViewer } from './MediaViewer';
 import { isSvgFile, mediaKind } from './media-file';
 import { Icon, IconButton, SplitButton, type IconName } from './Icon';
 import { CacheTimer, type ClaudeCache } from './CacheTimer';
-import { ChatPane, type ChatCtx } from './ChatPane';
+import type { ChatCtx } from './ChatPane';
+import { ChatWithSides } from './SideChat';
 import { ConsolePane } from './ConsolePane';
 import { PhoneTerminal } from './PhoneTerminal';
 import { PluginIcon, usePluginsState, type PluginInfo } from './PluginSettings';
@@ -1009,7 +1010,7 @@ const PaneContent = memo(function PaneContent(props: Props & { leaf: Leaf }) {
   const { leaf, focus, zoom, visible, editor, chat, onFocus, onZoom } = props;
   const focused = focus === leaf.id, zoomed = zoom === leaf.id;
   if (leaf.kind === 'editor') return <EditorGroup leaf={leaf} focused={focused} zoomed={zoomed} visible={visible && (!zoom || zoomed)} ctx={editor} onFocus={onFocus} onZoom={onZoom} />;
-  if (leaf.kind === 'chat') return <ChatPane leaf={leaf} focused={focused} zoomed={zoomed} visible={visible} ctx={chat} onFocus={onFocus} onZoom={onZoom} onSplit={props.onSplit} />;
+  if (leaf.kind === 'chat') return <ChatWithSides leaf={leaf} focused={focused} zoomed={zoomed} visible={visible} ctx={chat} onFocus={onFocus} onZoom={onZoom} onSplit={props.onSplit} />;
   if (leaf.kind === 'console') return <ConsolePane leaf={leaf} focused={focused} visible={visible && (!zoom || zoomed)} settings={editor.settings} onFocus={onFocus} onClose={props.onClose} />;
   if (leaf.kind === 'panel') return <PluginPanelPane leaf={leaf} projectId={props.projectId} focused={focused} zoomed={zoomed} visible={visible && (!zoom || zoomed)} onFocus={onFocus} onZoom={onZoom} onClose={props.onClose} />;
   if (leaf.kind === 'launcher') return <LauncherPane onModeChange={props.onModeChange} shell={editor.settings.terminalShell} mode={editor.settings.defaultMode}

@@ -4,6 +4,7 @@ import { ATTRIBUTION_OFF } from './agent-signature.js';
 import { LEAN_SETTINGS, syncedOffSettings } from './claude-lean.js';
 import { claudeMemorySettings } from './claude-memory.js';
 import { chatPrompt } from './chat-prompt.js';
+import { sideGuardSettings } from './side-guard.js';
 import { guardSettings } from './orchestration/write-guard.js';
 import { writeIfChanged, writeShared } from './file-util.js';
 import { chatMcpServers, deniedMcpTools, mcpHttpHeaders, mcpHttpServer } from './terminal-sessions.js';
@@ -63,8 +64,8 @@ export function chatLaunchFiles(dataRoot, { syncedOff = () => false, preload = (
     const denied = deniedMcpTools(servers), allowed = servers.filter(server => server.autoApprove).map(server => `mcp__${server.name}`);
     const deny = [...denied, ...(context.role === 'orchestrator' ? ORCHESTRATOR_DENY : [])];
     const permissions = { ...(allowed.length && { allow: allowed }), ...(deny.length && { deny }) };
-    // A runner has the write guard's hook.
-    const hooks = guardSettings(context.guardRoots).hooks?.PreToolUse ?? [];
+    // A runner has the write guard's hook, a side chat the one that lets it only read (side-guard.js).
+    const hooks = (context.side ? sideGuardSettings() : guardSettings(context.guardRoots)).hooks?.PreToolUse ?? [];
     const synced = syncedOff() ? await syncedOffSettings(context.configDir).catch(() => ({})) : {};
     const lean = context.leanContext ? LEAN_SETTINGS : {};
     const memory = await claudeMemorySettings({ home: context.accountHome, configDir: context.configDir, cwd: context.cwd }).catch(() => ({}));

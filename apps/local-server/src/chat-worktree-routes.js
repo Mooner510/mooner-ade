@@ -27,6 +27,7 @@ async function infoOf(chat) {
 async function owners(project) {
   const list = [];
   for (const [id, chat] of project.chats) {
+    if (chat.role?.() === 'side') continue; // it only reads there, beside the chat that is listed
     const info = chat.worktreeInfo?.(); if (info) list.push({ path: info.path, chatId: id, title: chat.state().chatTitle || '', open: true, inside: info.inside });
   }
   const root = path.join(project.directory, 'chat');
@@ -141,6 +142,8 @@ export async function chatWorktreeRoute(action, input, project) {
         }
         if (input.discard !== true && (info.status?.dirty ?? 0) > 0) throw fault('WORKTREE_DIRTY', 'worktree에 커밋하지 않은 변경이 있습니다. 먼저 합치거나, 버리기를 고르세요.', 409);
         if (info.inside) await chat.leaveWorktree();
+        // A side chat's idle process still stands in the folder, and Windows does not remove a folder something stands in.
+        for (const side of chat.sides?.() ?? []) await project.chats.get(side.id)?.releaseAccount();
         const done = await removeWorktree(info, { deleteBranch: input.deleteBranch === true, discard: input.discard === true });
         const after = await chat.forgetWorktree({ path: info.path, branch: info.branch, branchDeleted: done.branchDeleted, discarded: input.discard === true, by: by(input) });
         return { ...done, info: after };

@@ -25,6 +25,7 @@ async function liveSessions(dir) {
   }
   return live;
 }
+const SIDE = Symbol('side chat'); // its session belongs to the chat beside it (chat-side.js): neither a chat to open nor a conversation to import
 // ADE chats that already continue a given CLI session, so the list opens that chat instead of importing a second copy.
 async function chatsBySession(directory) {
   const bySession = new Map(), root = path.join(directory, 'chat');
@@ -32,7 +33,7 @@ async function chatsBySession(directory) {
     if (!entry.isDirectory()) continue;
     try {
       const meta = JSON.parse(await fs.readFile(path.join(root, entry.name, 'meta.json'), 'utf8'));
-      if ((meta?.agent ?? 'claude') === 'claude' && typeof meta.sessionId === 'string') bySession.set(meta.sessionId, entry.name);
+      if ((meta?.agent ?? 'claude') === 'claude' && typeof meta.sessionId === 'string') bySession.set(meta.sessionId, meta.side ? SIDE : entry.name);
     } catch { /* unreadable chat folder */ }
   }
   return bySession;
@@ -76,6 +77,7 @@ export async function listCliSessions({ directory, cwd, configDirs }) {
   // Copies stay in config-directory order so the project's account still takes precedence.
   const groups = [...candidates.values()].map(copies => ({ copies, newest: Math.max(...copies.map(item => item.stat.mtimeMs)) })).sort((a, b) => b.newest - a.newest);
   for (const { copies, newest } of groups) {
+    if (bySession.get(copies[0].sessionId) === SIDE) continue;
     if (sessions.length === MAX_LISTED && newest < sessions.at(-1).updatedAt) break;
     for (const { file, sessionId, stat, live } of copies) {
       try {

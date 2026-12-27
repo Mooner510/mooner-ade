@@ -33,8 +33,8 @@ export function cardKeyAllowed(action: CardAction, place: KeyPlace, { now, shown
   return now - shownAt >= CARD_GRACE_MS;
 }
 
-export type ThreadAction = 'turnPrev' | 'turnNext' | 'top' | 'bottom' | 'find' | 'copyAnswer' | 'copyCode' | 'pageUp' | 'pageDown';
-const THREAD_KEYS = ['turnPrev', 'turnNext', 'threadTop', 'threadBottom', 'find', 'copyAnswer', 'copyCode'] as const;
+export type ThreadAction = 'turnPrev' | 'turnNext' | 'top' | 'bottom' | 'find' | 'copyAnswer' | 'copyCode' | 'sideChat' | 'pageUp' | 'pageDown';
+const THREAD_KEYS = ['turnPrev', 'turnNext', 'threadTop', 'threadBottom', 'find', 'copyAnswer', 'copyCode', 'sideChat'] as const;
 export type ThreadKeyId = typeof THREAD_KEYS[number];
 /** The conversation action of a key press (bindable ids via `is`, plus plain PageUp/PageDown). */
 export function threadKeyAction(event: KeyLike, is: (id: ThreadKeyId) => boolean): ThreadAction | null {

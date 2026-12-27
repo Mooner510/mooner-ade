@@ -552,7 +552,7 @@ export function createChatProtocol(agent, { write, emit, fail, trusted = () => [
         // A thread keeps the provider it was started with and resumes with it, so switching between the login and an API key (Settings > AI 툴) would not
         // reach an existing chat, and a chat started with the key could not resume once its provider is gone. Resume with the provider configured now.
         const provider = meta.resumeAt || meta.sessionId ? await request('config/read', { includeLayers: false }).then(result => result?.config?.model_provider || 'openai', () => null) : null;
-        const response = await request(meta.resumeAt ? 'thread/fork' : meta.sessionId ? 'thread/resume' : 'thread/start', {
+        const response = await request(meta.resumeAt || meta.fork ? 'thread/fork' : meta.sessionId ? 'thread/resume' : 'thread/start', { // a side chat (chat-side.js) forks the whole thread: no lastTurnId
           ...params, ...(provider && { modelProvider: provider }), ...(instructions && { developerInstructions: instructions }), ...(meta.sessionId && { threadId: meta.sessionId }), ...(meta.resumeAt && { lastTurnId: meta.resumeAt }), ...(meta.sessionId && { excludeTurns: true }) });
         sessionId = response.thread.id;
         if (response.reasoningEffort !== undefined) emit({ kind: 'settings', effort: response.reasoningEffort });

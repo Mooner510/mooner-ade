@@ -61,6 +61,8 @@ export type ChatState = {
   segmentTitles?: ChatSegmentTitles; chatTitle?: string;
   // The orchestration mode (docs/ORCHESTRATOR.md): its role, `adopted` when the user handed this chat over, and ADE's proposal to hand it over.
   role?: 'orchestrator' | 'runner'; orch?: string; group?: OrchGroup; adopted?: boolean;
+  // Side chats (SideChat.tsx): `side` in one of them, `sides` in the chat they belong to. One without a title has not been asked anything yet.
+  side?: boolean; sides?: { id: string; title: string }[];
   turnStartedAt?: number | null;
   liveTasks?: string[]; // Claude: the Agent calls whose subagent runs in the current child process
   handoff?: boolean; // a handoff_wait call waits for the user to run a server script (local server chat.js fold)
@@ -1564,7 +1566,8 @@ export const chatKeyDefs = [
   // Chat-wide keys (chat-keys.ts): the approval/plan/question card while one waits, and moving through the conversation. Matched with shortcuts.ts `matches`, so `mod` is ⌘ on a Mac.
   { id: 'cardAllow', label: '카드: 허용 / 승인 / 답변 보내기', keys: 'mod+enter' }, { id: 'cardAllowMore', label: '카드: 이 세션에서 허용 / 편집 허용으로 승인', keys: 'mod+alt+enter' }, { id: 'cardMore', label: '카드: 허용 방식 메뉴 / 계획 수정 요청', keys: 'alt+enter' },
   { id: 'turnPrev', label: '이전 요청으로 이동', keys: '' }, { id: 'turnNext', label: '다음 요청으로 이동', keys: '' }, { id: 'threadTop', label: '대화 맨 위로', keys: 'mod+home' }, { id: 'threadBottom', label: '대화 맨 아래로', keys: 'mod+end' },
-  { id: 'find', label: '대화 안 찾기', keys: 'mod+f' }, { id: 'copyAnswer', label: '마지막 답변 복사', keys: 'mod+shift+c' }, { id: 'copyCode', label: '마지막 코드 블록 복사', keys: 'alt+shift+c' }
+  { id: 'find', label: '대화 안 찾기', keys: 'mod+f' }, { id: 'copyAnswer', label: '마지막 답변 복사', keys: 'mod+shift+c' }, { id: 'copyCode', label: '마지막 코드 블록 복사', keys: 'alt+shift+c' },
+  { id: 'sideChat', label: '사이드 채팅 열기/닫기 (선택한 글이 있으면 그 글에 대해 묻기)', keys: 'mod+;' }
 ] as const;
 export type ChatKeyId = typeof chatKeyDefs[number]['id'];
 export const chatKey = (overrides: Record<string, string> | undefined, id: ChatKeyId) => overrides?.[id] || chatKeyDefs.find(def => def.id === id)!.keys;

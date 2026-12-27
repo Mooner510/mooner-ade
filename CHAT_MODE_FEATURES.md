@@ -38,6 +38,7 @@ ChatPane.tsx  ──WebSocket/RPC──▶  chat.js (세션·상태·저장)  �
 | 스티어링 되돌리기(↑) · Esc로 중단 후 바로 보내기 | ✅ | ❌ | ❌ |
 | 과거 지점 분기(Branch) | ✅ | ✅ | ❌ |
 | 과거 지점 되돌리기(Rewind) | ✅ | ✅ | ❌ |
+| 사이드 채팅(옆 창에서 이어서 묻기, 읽기 전용) | ✅ | ✅ | ❌ |
 | 이미지 입력 | ✅ | ✅ (모델별) | ✅ (ACP가 허용할 때) |
 | 추가 작업 폴더(`--add-dir`) | ✅ (최대 8개) | ✅ | ❌ |
 | 워크트리 격리(시작·진입·나가기·합치기·해제, §20) | ✅ | ✅ | 대화 시작 전에만 (시작한 폴더에서만 이어 가므로 대화 중 이동 불가) |
@@ -125,6 +126,12 @@ API 키는 설정 › AI 툴 › Claude Code·Codex 탭에서 한 곳에만 등�
   - 목록은 서버 `files/list`가 `git ls-files -co --exclude-standard`로 만듭니다(추적 파일 + 무시되지 않은 미추적 파일, 최대 5만 개). 경로는 프로젝트 루트 검사(`workspace.resolve`)를 거치고, git 저장소가 아니면 빈 목록입니다(코드 주석의 알려진 제한).
 - **다음 메시지 제안**: 답변이 끝나면 CLI가 이어서 보낼 만한 말을 하나 보내고, 빈 입력창에 흐린 글씨로 보입니다. Tab(또는 오른쪽 버튼)으로 입력창에 채우며 바로 보내지는 않습니다. 글자를 치거나 다음 턴이 시작되면 사라집니다. Claude는 `--prompt-suggestions`(턴 뒤의 `prompt_suggestion` 메시지), Codex는 `thread/prediction/updated` 알림을 씁니다. 기록에는 남지 않습니다(`chat.js`의 `noteSuggestion`). 러너와 오케스트레이터에는 켜지 않습니다. 설정 › 채팅 › 입력에서 끄며, 답변마다 사용량을 조금 더 씁니다.
 - **인용해서 답하기**: 대화의 글을 마우스로 선택하면 옆에 버튼이 뜨고, 누르면 `> ` 인용으로 이 채팅의 입력창에 들어갑니다(`ChatQuote.tsx`). 같은 선택은 아래 "선택 영역을 채팅으로 보내기" 단축키로도 보냅니다. 터치로 선택할 때는 기기의 선택 메뉴와 겹쳐 버튼을 띄우지 않습니다.
+- **사이드 채팅** (`SideChat.tsx`, `chat-side.js`, Claude와 Codex): 본 대화를 아는 채로 옆 창에서 이어서 묻습니다. 여기서 주고받은 말은 본 대화에 들어가지 않고, 본 대화가 응답하는 중에도 열고 물을 수 있습니다.
+  - 여는 법: 글을 선택하면 뜨는 버튼의 **옆에서 묻기**(고른 글이 인용으로 들어감), `mod+;`(선택한 글이 있으면 그 글로 묻고, 없으면 창을 열고 닫음), 채팅 머리의 말풍선 버튼. 첫 답을 받은 대화에서만 나옵니다.
+  - 채팅마다 8개까지, 질문이 탭 이름이 됩니다. 창을 닫아도 내용은 남고, 휴지통은 묻고 지웁니다. 본 채팅을 닫으면 함께 끝나고 다시 열면 돌아옵니다. 사이드바, 이전 대화 목록, 에이전트 버스에는 나오지 않습니다.
+  - 읽기 전용입니다. Claude는 `side-guard.js`가 도구 호출마다 막고(권한 모드나 사용자의 허용 규칙과 관계없이), Codex는 읽기 전용 샌드박스에서 읽는 명령만 허용합니다. MCP 도구와 서브에이전트도 막습니다.
+  - 첫 질문을 보낼 때 본 대화의 세션을 복제합니다(Claude `--resume … --fork-session`, Codex `thread/fork`). 모델, 도구 목록, 지침이 본 대화와 같아 프롬프트 캐시를 이어 씁니다. 그래서 도구는 목록에서 빼지 않고 호출할 때 막습니다. 모델과 Effort는 창 안에서 따로 바꿀 수 있습니다.
+  - `/btw`는 가벼운 모델이 한 번 답하고 끝나는 카드이고, 사이드 채팅은 본 대화의 모델로 여러 번 이어집니다.
 - **선택 영역을 채팅으로 보내기** (`mod+Shift+L`, 명령 팔레트 "선택 영역을 채팅으로 보내기", 각 위치의 우클릭 메뉴 "채팅으로 보내기"): 편집기·diff·터미널·파일 트리·Git 그래프에서 고른 것을 채팅 입력창에 **채우기만** 합니다(보내지 않음). 입력창에 글이 있으면 뒤에 붙이고(참조는 한 칸 띄워, 코드 블록은 새 문단으로) 입력창 끝에 포커스를 둡니다. 단축키는 설정 › 단축키의 `sendToChat`.
   - 형식: 편집기 선택은 `@src/a.ts#10-20`(한 줄이면 `#10`, 선택이 없으면 `@src/a.ts`). Claude Code의 IDE 확장이 선택 영역에 넣는 @-언급 표기(`@app.ts#5-10`)를 그대로 쓰며, Codex·Grok Build에도 같은 글자로 갑니다. 파일 트리는 `@경로`(폴더는 `@폴더/`) 여러 개, 공백이 있으면 `@"경로"`. 터미널 선택은 "터미널 출력 (제목 · 폴더):" 아래 코드 블록이고, 400줄을 넘으면 앞 80줄과 뒤 300줄만 남기고 가운데를 "… (N줄 생략) …"으로 줄입니다(4만 자를 넘는 긴 줄도 앞뒤만). 그래도 64KiB를 넘는 메시지는 위의 "긴 채팅 메시지" 경로를 따릅니다.
   - diff(편집기의 diff 탭·Git 그래프의 diff 미리 보기·채팅의 Edit 카드): 줄을 골랐으면 그 줄을 "`@경로` (커밋 abc1234, 변경 전/후, 10-20행):" 아래 코드 블록으로, 고르지 않았으면 파일의 패치(`diff` 코드 블록, 앞뒤 3줄)로 넣습니다. 패치가 300줄을 넘으면 패치 대신 `@경로`, 바뀐 줄 위치(변경 후 기준)와 `git show <커밋> -- <경로>`(두 커밋은 `git diff a b`, 작업 트리 대비는 `git diff a`)를 적습니다. 작업 트리 대비 diff의 변경 후 쪽 선택은 파일 그 자체라 `@경로#줄`입니다. Edit 카드는 고친 부분만 보여 주므로 줄 번호를 적지 않습니다.
@@ -751,6 +758,7 @@ API 키는 설정 › AI 툴 › Claude Code·Codex 탭에서 한 곳에만 등�
 | 채팅 worktree(git 작업, 라우트, 화면) | `apps/local-server/src/chat-worktree.js`, `chat-worktree-routes.js`, `chat.js`(`relocate`·`refreshWorktree`), `apps/web/src/ChatWorktree.tsx`, `chat-worktree.ts`, `chat-worktree.css` |
 | 채팅 탭 화면 | `apps/web/src/ChatPane.tsx` |
 | 질문 카드 | `apps/web/src/QuestionCard.tsx` |
+| 사이드 채팅(창과 탭, 시작점과 규칙, 읽기 전용 판정) | `apps/web/src/SideChat.tsx`, `apps/local-server/src/chat-side.js`, `side-guard.js` (연결은 `chat.js`의 `meta.side`·`meta.sides`) |
 | 채팅 키(카드·대화 이동·찾기·복사)와 안내 | `apps/web/src/ChatKeys.tsx`, `chat-keys.ts`(판정), `ChatFind.tsx`·`chat-find.ts`(찾기), `chat-slash.ts`(슬래시 순서), `chat-hints.ts`(팁·안내문·시작 화면 문구), `chat-key-guide.ts`(키 목록), `chat-keys.css` |
 | 채팅별 제한(상태줄 버튼과 설정 패널) | `apps/web/src/LimitButton.tsx`, 서버 `chat.js`의 `setLimit`, 규칙 `chat-limit.js` |
 | 세션 통계 모달 | `apps/web/src/ChatStats.tsx` |
