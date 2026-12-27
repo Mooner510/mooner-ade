@@ -536,8 +536,7 @@ test('Codex gets the bus with its chat identity and without approval prompts', a
   const { protocol, written } = driven('codex', { 'model/list': { data: [] }, 'skills/list': { data: [] }, 'thread/start': { thread: { id: 't1' }, model: 'm' } });
   await protocol.initialize({ permissionMode: 'default', addDirs: [], sandbox: null, network: false }, 'C:\w', [BUS, PLAIN]);
   const { config } = written.find(message => message.method === 'thread/start').params;
-  // The tools that change a repository keep asking (Codex: a per-tool approval mode over the server's default).
-  assert.deepEqual(config['mcp_servers.agent_bus'], { command: BUS.command, args: BUS.args, env: BUS.env, default_tools_approval_mode: 'approve', tools: { merge_my_worktree: { approval_mode: 'prompt' }, integrate_worktrees: { approval_mode: 'prompt' } } });
+  assert.deepEqual(config['mcp_servers.agent_bus'], { command: BUS.command, args: BUS.args, env: BUS.env, default_tools_approval_mode: 'approve' });
   assert.deepEqual(config['mcp_servers.plain_tools'], { command: PLAIN.command, args: PLAIN.args }, 'another plugin gets neither env nor auto-approval');
 });
 
@@ -553,8 +552,9 @@ test('Grok gets the bus with its chat identity, and approves only the bus tool o
   ask(102, { title: 'rm -rf agent_bus', kind: 'execute', rawInput: {} });
   ask(103, { title: 'plain_tools: run', kind: 'other', rawInput: {} });
   ask(104, { title: 'agent_bus: merge_my_worktree', kind: 'other', rawInput: {} });
-  assert.equal(written.some(message => message.id === 102 || message.id === 103 || message.id === 104), false, 'shell commands, other servers and the bus tools that change a repository still ask the user');
-  assert.deepEqual(emitted.filter(event => event.kind === 'approval').map(event => event.requestId), ['102', '103', '104']);
+  assert.equal(written.some(message => message.id === 102 || message.id === 103), false, 'shell commands and other servers still ask the user');
+  assert.deepEqual(written.find(message => message.id === 104)?.result, { outcome: { outcome: 'selected', optionId: 'yes' } }, 'every tool of the bus, a merge too');
+  assert.deepEqual(emitted.filter(event => event.kind === 'approval').map(event => event.requestId), ['102', '103']);
 });
 
 test('Grok starts a server with a disabled tool through the stdio filter', async () => {

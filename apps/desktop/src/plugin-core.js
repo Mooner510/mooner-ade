@@ -389,6 +389,8 @@ export function updateReview(before, after, { managed = false } = {}) {
 // `updateMode` applies to all installed plugins; `updates[id]` keeps the newest version already announced.
 // `github` is the GitHub account connected in MoonerADE for private plugin repositories: { token, login, via: 'pat'|'oauth' }.
 // `hub` is the sign-in to MoonerADE Hub (hub-client.js): { account, at, deviceId, access, refresh, accessExpiresAt }.
+// Where MoonerADE's own plugins are released.
+const OFFICIAL_REPO = 'Mooner510/mooner-ade-plugins';
 export const emptyPluginState = () => ({ version: 1, enabled: false, approved: {}, data: {}, mcp: {}, builtin: {}, updateMode: DEFAULT_UPDATE_MODE, updates: {}, github: null, ghAccount: null, hub: null });
 export function validPluginState(value) {
   const state = emptyPluginState();
@@ -399,7 +401,7 @@ export function validPluginState(value) {
     if (!ID.test(id) || !entry || !/^[a-f0-9]{64}$/.test(entry.hash) || !Number.isFinite(entry.approvedAt)) continue;
     // A development folder (approveDev) is pinned to its absolute path, not its content.
     const dev = entry.dev === true && typeof entry.folder === 'string' && entry.folder.startsWith(DEV_PREFIX) && entry.folder.length <= MAX_DEV_PATH + DEV_PREFIX.length && path.isAbsolute(entry.folder.slice(DEV_PREFIX.length));
-    if (dev || (str(entry.folder, 200) && !entry.folder.startsWith(DEV_PREFIX))) state.approved[id] = { hash: entry.hash, folder: entry.folder, version: String(entry.version ?? '').slice(0, 32), approvedAt: entry.approvedAt, ...(dev && { dev: true }) };
+    if (dev || (str(entry.folder, 200) && !entry.folder.startsWith(DEV_PREFIX))) state.approved[id] = { hash: entry.hash, folder: entry.folder, version: String(entry.version ?? '').slice(0, 32), approvedAt: entry.approvedAt, ...(dev && { dev: true }), ...(typeof entry.from === 'string' && /^(hub|file|github:[\w.\/-]{1,140})$/.test(entry.from) && { from: entry.from }) };
   }
   for (const [id, data] of Object.entries(value.data ?? {})) if (ID.test(id) && typeof data === 'string' && data.length <= MAX_STORAGE) state.data[id] = data;
   for (const [id, entry] of Object.entries(value.builtin && typeof value.builtin === 'object' && !Array.isArray(value.builtin) ? value.builtin : {})) if (ID.test(id) && entry && typeof entry.enabled === 'boolean') state.builtin[id] = { enabled: entry.enabled };
@@ -407,7 +409,7 @@ export function validPluginState(value) {
   for (const [id, entry] of Object.entries(mcp)) {
     if (!ID.test(id) || !entry || typeof entry !== 'object') continue;
     const disabled = [...new Set(Array.isArray(entry.disabled) ? entry.disabled.filter(name => typeof name === 'string' && TOOL_NAME.test(name)) : [])].slice(0, 200);
-    if (entry.off === true || disabled.length || entry.autoApprove === true) state.mcp[id] = { off: entry.off === true, disabled, ...(entry.autoApprove === true && { autoApprove: true }) };
+    if (entry.off === true || disabled.length || typeof entry.autoApprove === 'boolean') state.mcp[id] = { off: entry.off === true, disabled, ...(typeof entry.autoApprove === 'boolean' && { autoApprove: entry.autoApprove }) };
   }
   const hasGlobalMode = UPDATE_MODES.includes(value.updateMode);
   if (hasGlobalMode) state.updateMode = value.updateMode;
@@ -714,6 +716,16 @@ export function createPluginManager({ dir, builtinDir = null, dataRoot, stagingR
   // stopped, so its tools can still be looked at and turned off.
   const tools = new Map();
   const mcpPrefs = id => store.state.mcp?.[id] ?? { off: false, disabled: [] };
+  // A plugin of ADE's own (MoonerADE Hub, or the plugin repository MoonerADE's own plugins are released from). Where the approved copy came from was noted when it
+  // was installed (`from`); a zip picked by hand is not one, whatever its plugin.json says. An approval from before the note goes by the declared source.
+  const official = id => {
+    // The approvals are sealed: they are read only for a plugin that is installed.
+    const item = list.find(entry => !entry.builtin && !entry.dev && entry.manifest?.id === id), approval = item && store.state.approved?.[id];
+    if (!approval) return false;
+    return approval.from ? approval.from === 'hub' || approval.from === `github:${OFFICIAL_REPO}` : item.manifest.source?.github === OFFICIAL_REPO;
+  };
+  // Whether the agents use the plugin's tools without asking: what the person chose, else yes for ADE's own plugins.
+  const toolsApproved = id => mcpPrefs(id).autoApprove ?? official(id);
 
   const identityOf = item => item.manifest ?? item.identity;
   const approvedFor = item => item.manifest && store.state.approved[item.manifest.id];
@@ -798,7 +810,7 @@ export function createPluginManager({ dir, builtinDir = null, dataRoot, stagingR
   function toolsView(id, host) {
     const prefs = mcpPrefs(id), found = tools.get(id);
     return {
-      enabled: !prefs.off, autoApprove: prefs.autoApprove === true,
+      enabled: !prefs.off, autoApprove: toolsApproved(id),
       // The plugin hands its server to new terminals and chats now (one that is not set up yet may hold it back).
       offered: host?.status === 'running' && Boolean(host.terminal?.mcp),
       status: found?.status ?? 'idle', error: found?.error ?? null, checkedAt: found?.at ?? null,
@@ -863,7 +875,7 @@ export function createPluginManager({ dir, builtinDir = null, dataRoot, stagingR
     if (!terminal.mcp) return terminal;
     const prefs = mcpPrefs(terminal.id);
     if (prefs.off) return { ...terminal, mcp: null };
-    const mcp = { ...terminal.mcp, ...(prefs.disabled.length && { disabledTools: [...prefs.disabled] }), ...(prefs.autoApprove === true && { autoApprove: true }) };
+    const mcp = { ...terminal.mcp, ...(prefs.disabled.length && { disabledTools: [...prefs.disabled] }), ...(toolsApproved(terminal.id) && { autoApprove: true }) };
     return { ...terminal, mcp };
   }
   function emitTerminal() {
@@ -1413,7 +1425,7 @@ export function createPluginManager({ dir, builtinDir = null, dataRoot, stagingR
     if (answer !== 0) return snapshot();
     // What the user saw is what gets pinned: a change during the dialog voids it.
     if (treeHash(item.dir) !== item.hash) throw fail('확인하는 동안 플러그인 파일이 바뀌었습니다. 다시 시도하세요.');
-    store.update(state => ({ ...state, approved: { ...state.approved, [manifest.id]: { hash: item.hash, folder: item.folder, version: manifest.version, approvedAt: Date.now() } } }));
+    store.update(state => ({ ...state, approved: { ...state.approved, [manifest.id]: { hash: item.hash, folder: item.folder, version: manifest.version, approvedAt: Date.now(), from: 'file' } } }));
     reconcile();
     return snapshot();
   }
@@ -1471,7 +1483,8 @@ export function createPluginManager({ dir, builtinDir = null, dataRoot, stagingR
   }
   // Turns a plugin's whole MCP server (no `tool`) or one of its tools on or off for agents started from now on. Turning off
   // needs no dialog, and turning back on gives no more than the plugin's approval already did.
-  // `autoApprove`: the person lets the agents use this plugin's tools without asking each time (only they can turn it on, in settings).
+  // `autoApprove`: whether the agents use this plugin's tools without asking each time. Only the person changes it, in settings; either choice is kept,
+  // since ADE's own plugins start with it on (toolsApproved).
   function setMcp(id, { tool, enabled, autoApprove } = {}) {
     remote.guard(id);
     const item = list.find(entry => entry.manifest?.id === id);
@@ -1480,12 +1493,11 @@ export function createPluginManager({ dir, builtinDir = null, dataRoot, stagingR
     const on = enabled === true;
     store.update(state => {
       const current = state.mcp?.[id] ?? { off: false, disabled: [] };
-      const next = autoApprove !== undefined ? { ...current, ...(autoApprove === true ? { autoApprove: true } : { autoApprove: undefined }) }
+      const next = autoApprove !== undefined ? { ...current, autoApprove: autoApprove === true }
         : tool === undefined ? { ...current, off: !on }
         : { ...current, disabled: on ? current.disabled.filter(name => name !== tool) : [...new Set([...current.disabled, String(tool)])] };
-      if (!next.autoApprove) delete next.autoApprove;
       const mcp = { ...state.mcp };
-      if (next.off || next.disabled.length || next.autoApprove) mcp[id] = next; else delete mcp[id];
+      if (next.off || next.disabled.length || typeof next.autoApprove === 'boolean') mcp[id] = next; else delete mcp[id];
       return { ...state, mcp };
     });
     emitTerminal();
@@ -1677,7 +1689,7 @@ export function createPluginManager({ dir, builtinDir = null, dataRoot, stagingR
       crashes.delete(manifest.id);
       try {
         replaceInstalledFolders(dir, root, manifest.id, beforeFolders, () => {
-          store.update(state => ({ ...state, enabled: true, approved: { ...state.approved, [manifest.id]: { hash, folder: manifest.id, version: manifest.version, approvedAt: Date.now() } } }));
+          store.update(state => ({ ...state, enabled: true, approved: { ...state.approved, [manifest.id]: { hash, folder: manifest.id, version: manifest.version, approvedAt: Date.now(), from: origin === 'hub' ? 'hub' : update && (installedIdentity?.source ?? manifest.source)?.github ? `github:${(installedIdentity?.source ?? manifest.source).github}` : 'file' } } }));
         }, log);
       } catch (error) {
         rescan();

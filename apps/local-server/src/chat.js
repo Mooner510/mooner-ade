@@ -32,7 +32,7 @@ import { claudeLiveCost } from './claude-live-cost.js';
 import { readClaudeDefaults } from './claude-defaults.js';
 import { leanClaudeEnv } from './claude-lean.js';
 import { shellsNow } from './shells.js';
-import { chatMcpServers } from './terminal-sessions.js';
+import { chatMcpServers, givenAndApproved } from './terminal-sessions.js';
 import { cleanTodos, isTodoTool, TODO_PROMPT, TODO_SERVER, todosDone } from './chat-todos.js';
 import { chatPrompt } from './chat-prompt.js';
 import { createChatTextStore } from './chat-text.js';
@@ -988,6 +988,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
         // A tool the user allowed for this chat is answered here, without a card. The CLI's own allow rule cannot do this alone: an `ask` rule in the user's settings
         // (or a hook) beats every allow rule, and the CLI then offers no suggestion at all, so the request would come back each time.
         // An MCP tool says which server it belongs to: the card offers to trust it, and a tool the user trusted in the settings is answered here the same way.
+        // So is a tool of ADE's own servers and plugins: the CLI allows them by a rule, but Plan mode asks for every MCP tool that is not read-only whatever the rules say.
         if (event.phase === 'request' && agent === 'claude' && !event.questions && claudeMcp(event.tool)) event.mcp = claudeMcp(event.tool);
         // The CLI's own files (cli-own-files.js): Plan mode's plan file, and its memory in any mode. The CLI allows them itself, so asking the user is only noise.
         if (agent === 'claude' && !protocol && event.phase === 'request') {
@@ -999,7 +1000,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
             return;
           }
         }
-        if (event.phase === 'request' && agent === 'claude' && !protocol && !event.questions && (toolAllowedForChat(event.tool) || isTrusted(trusted(), event.mcp))) {
+        if (event.phase === 'request' && agent === 'claude' && !protocol && !event.questions && (toolAllowedForChat(event.tool) || isTrusted(trusted(), event.mcp) || givenAndApproved({ role: meta.role, agent }, event.mcp))) {
           void write(approvalLine(event.requestId, { allow: true, input: event.input })).catch(() => {});
           return;
         }

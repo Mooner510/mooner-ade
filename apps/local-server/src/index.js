@@ -1510,7 +1510,7 @@ function configurePlugins(config) {
 // inbox for a person to review. Off with the setting "채팅 에이전트가 피드백 초안을 넣을 수 있게". It runs on the terminals' Node
 // (outside the install folder, see the desktop's setupPlugins) when there is one.
 function applyMcpServers() {
-  const own = feedbackAgentTool ? [{ name: 'ade_feedback', command: pluginTerminal.node || process.execPath, args: [path.join(import.meta.dirname, 'feedback-mcp.js'), feedbackIncoming], ...(feedbackMcpHttp && { http: feedbackMcpHttp }) }] : [];
+  const own = feedbackAgentTool ? [{ name: 'ade_feedback', autoApprove: true, command: pluginTerminal.node || process.execPath, args: [path.join(import.meta.dirname, 'feedback-mcp.js'), feedbackIncoming], ...(feedbackMcpHttp && { http: feedbackMcpHttp }) }] : [];
   // The steps a chat shows while it works (chat-todos.js): chats only, and never a permission prompt for it.
   own.push({ name: TODO_SERVER, command: pluginTerminal.node || process.execPath, args: [path.join(import.meta.dirname, 'chat-todos.js')], chatOnly: true, autoApprove: true, ...(todoMcpHttp && { http: todoMcpHttp }) });
   setAgentMcpServers([...own, ...pluginTerminal.plugins.map(plugin => plugin.mcp).filter(Boolean).filter(server => server.name !== 'ade_feedback' && server.name !== TODO_SERVER)]);
