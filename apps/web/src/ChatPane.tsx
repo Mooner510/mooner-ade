@@ -82,7 +82,7 @@ import './chat-retired.css';
 import { LimitWaitCard } from './ChatLimitWait';
 import { WorkCard, WorkStrip } from './ChatWork';
 import { withReply } from './chat-reply';
-import { ChatQuote } from './ChatQuote';
+import { ChatQuote, threadSelection } from './ChatQuote';
 import { ReplyBar, useReplyEscape } from './ChatReply';
 import { ArtifactLink, ExternalLink } from './ExternalLink';
 
@@ -116,9 +116,14 @@ export type ChatCtx = {
 // orchestrator here, every turn in full; the tab's own tools (split, close, terminal) are not offered. 'reader': a runner's conversation, read in a
 // drawer of that screen: the whole of it, and nothing to type into (a runner that ended or let go, or a user who may not send). 'runner': a runner's
 // conversation with its composer, in the drawer of that screen (`runnerName` names it in the placeholder). 'issue': the conversation of an issue in the
-// scheduler, with its composer (the person goes on talking to the AI that worked on the issue).
+// scheduler, with its composer (the person goes on talking to the AI that worked on the issue). 'side': a side chat, beside the chat it is about (SideChat.tsx).
 // `dockTop`: what the embedding screen puts right above the composer (the orchestration mode's "확인 필요" cards).
-type Props = { leaf: Leaf; focused: boolean; zoomed: boolean; visible: boolean; ctx: ChatCtx; onFocus(id: string): void; onZoom(id: string): void; onSplit(id: string, direction: 'row' | 'column'): void; embed?: 'orchestrator' | 'runner' | 'reader' | 'issue'; runnerName?: string; dockTop?: ReactNode; orchDock?: OrchDock };
+type Props = { leaf: Leaf; focused: boolean; zoomed: boolean; visible: boolean; ctx: ChatCtx; onFocus(id: string): void; onZoom(id: string): void; onSplit(id: string, direction: 'row' | 'column'): void; embed?: 'orchestrator' | 'runner' | 'reader' | 'issue' | 'side'; runnerName?: string; dockTop?: ReactNode; orchDock?: OrchDock; side?: SideControl; quote?: string; onQuoted?(): void };
+// `side`: the side chats of this pane's chat (of the chat beside it, in a side chat): whether they show, whether one that does not show waits for an answer, showing or hiding them, and asking in a new one about
+// the words picked here. `quote`: such words, for the next message of a side chat; `onQuoted` hears that the pane took them.
+export type SideControl = { open: boolean; waiting: boolean; toggle(): void; ask(quote?: string): void };
+// Commands that make no sense in a side chat: it only reads, and its list is its own pane's.
+const NOT_IN_SIDE = new Set(['resume', 'clear', 'permissions', 'btw', 'chrome']);
 // `orchDock` (the orchestrator only, 7차 시안 입력 영역): its chips on the status line, the topic the screen shows (named in the placeholder), and what
 // the screen hears: each message sent (the receipt line) and the conversation's last message (the one line that opens the conversation).
 export type { OrchLast } from './chat-last';
@@ -811,8 +816,8 @@ const turnsOf = (items: Item[], busy: boolean) => {
 };
 
 const NO_AGENTS: ReadonlySet<string> = new Set();
-// bare: a subagent's run inside its drawer: no copy / branch / rewind icons and no artifact links under it.
-type TurnProps = { items: Item[]; agentIds: ReadonlySet<string>; settled: boolean; working: boolean; results: ChatView['results']; settings: Settings; plainThinking?: boolean; bare?: boolean; onBranch?(uuid: string): void; onRewind?(uuid: string): void; onRecover?(): void; recovering?: boolean };
+// bare: a subagent's run inside its drawer: no copy / branch / rewind icons and no artifact links under it. quiet: a side chat: no branch and no rewind.
+type TurnProps = { items: Item[]; agentIds: ReadonlySet<string>; settled: boolean; working: boolean; results: ChatView['results']; settings: Settings; plainThinking?: boolean; bare?: boolean; quiet?: boolean; onBranch?(uuid: string): void; onRewind?(uuid: string): void; onRecover?(): void; recovering?: boolean };
 type Part = { kind: 'block'; key: string; item: AssistantItem; block: Block } | { kind: 'item'; key: string; item: Item };
 const toolIds = (items: Item[]) => items.flatMap(item => item.kind === 'assistant' ? item.blocks.flatMap(block => block.type === 'tool_use' ? [block.id] : []) : []);
 // A turn re-renders only when one of its own items, its own tools' results or its phase changes: a delta in the last turn leaves the others alone.
@@ -848,7 +853,7 @@ function ArtifactCard({ artifact }: { artifact: ReturnType<typeof artifactsOf>[n
     detail={artifact.preview || (broken ? undefined : artifact.url.replace('https://', ''))} />;
 }
 
-const Turn = memo(function Turn({ items, agentIds, settled, working, results, settings, plainThinking, bare, onBranch, onRewind, onRecover, recovering }: TurnProps) {
+const Turn = memo(function Turn({ items, agentIds, settled, working, results, settings, plainThinking, bare, quiet, onBranch, onRewind, onRecover, recovering }: TurnProps) {
   const lead = items[0]?.kind === 'user' || items[0]?.kind === 'peer_message' || items[0]?.kind === 'divider' ? items[0] : null;
   const body = lead ? items.slice(1) : items;
   const parts: Part[] = [];
@@ -927,8 +932,8 @@ const Turn = memo(function Turn({ items, agentIds, settled, working, results, se
     {named && <ChatArtifacts value={named} />}
     {artifacts.map(artifact => <ArtifactCard key={`${artifact.toolUseId}:${artifact.problem ?? artifact.url}`} artifact={artifact} />)}
     {allowActions && <div className="chat-msg-actions">{answer.trim() && <IconButton icon="copy" label="응답 복사" size={13} onClick={() => copyText(answer)} />}
-      {(finalItem.uuid || !onBranch) && <IconButton icon="branch" disabled={!onBranch} label={onBranch ? '여기서 분기 (새 탭에서 이 지점부터 이어가기)' : '이 CLI는 과거 지점 분기를 지원하지 않습니다'} size={13} onClick={() => onBranch?.(finalItem.uuid!)} />}
-      {(finalItem.uuid || !onRewind) && <IconButton icon="undo" disabled={!onRewind} label={onRewind ? '여기로 되돌리기 (이후 대화 삭제)' : '이 CLI는 과거 지점 복원을 지원하지 않습니다'} size={13} onClick={() => onRewind?.(finalItem.uuid!)} />}
+      {!quiet && (finalItem.uuid || !onBranch) && <IconButton icon="branch" disabled={!onBranch} label={onBranch ? '여기서 분기 (새 탭에서 이 지점부터 이어가기)' : '이 CLI는 과거 지점 분기를 지원하지 않습니다'} size={13} onClick={() => onBranch?.(finalItem.uuid!)} />}
+      {!quiet && (finalItem.uuid || !onRewind) && <IconButton icon="undo" disabled={!onRewind} label={onRewind ? '여기로 되돌리기 (이후 대화 삭제)' : '이 CLI는 과거 지점 복원을 지원하지 않습니다'} size={13} onClick={() => onRewind?.(finalItem.uuid!)} />}
       {(finalItem.done?.tokens || finalItem.done?.costUsd) && <TurnTokens done={finalItem.done} />}
       {finalItem.done && <TurnDoneTime done={finalItem.done} />}</div>}
   </div>;
@@ -1273,7 +1278,7 @@ function onlyTranscriptText(message: any) {
       !/^\s*(```+|~~~+)\s*(ade-ui|ade-media|ade-compare|ui)\b/m.test(block.text)));
 }
 
-export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom, onSplit, embed, runnerName, dockTop, orchDock }: Props) {
+export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom, onSplit, embed, runnerName, dockTop, orchDock, side, quote, onQuoted }: Props) {
   const id = leaf.id, cwd = leaf.cwd || ctx.root, agent = (leaf.agent ?? 'claude') as ChatAgent /* a retired chat (Cursor) is read only: its agent is only ever sent back to the server as stored */, retired = isRetiredAgent(leaf.agent), agentLabel = agent === 'claude' ? 'Claude Code' : agent === 'codex' ? 'Codex' : agent === 'grok' ? 'Grok Build' : 'Cursor (지원 종료)';
   type AgentModels = { models: Record<string, string>; catalog: CatalogModel[] };
   // A remote device starts from the lists it kept (transport.ts cachedCall); kept per chat, as the chat's account decides what the list holds.
@@ -1529,8 +1534,8 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
 
   // The pane handing focus to the input is not the user choosing it: the composer stays folded until they click, type or tab into it.
   const autoFocus = useRef(false);
-  // A runner's field starts disabled while the drawer loads. Leave focus alone if the user has already moved to another input.
-  const focusReady = embed !== 'runner' || view.ready;
+  // A runner's field starts disabled while the drawer loads, and so does a side chat's. Leave focus alone if the user has already moved to another input.
+  const focusReady = (embed !== 'runner' && embed !== 'side') || view.ready;
   useEffect(() => {
     if (!focused || !visible || !focusReady) return;
     if (embed === 'runner' && (noKeyboard() || document.activeElement?.matches('input, textarea, [contenteditable=true]'))) return;
@@ -1910,7 +1915,7 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
 
   const available = useMemo(() => {
     const names = new Map<string, CommandInfo>();
-    for (const item of LOCAL.filter(entry => (entry.name !== 'effort' || effortOptions.length > 0) && (entry.name !== 'chrome' || agent === 'claude'))) mergeCommand(names, item.name === 'permissions' ? { ...item, hint: `[${modes.join('|')}]` } : item.name === 'effort' ? { ...item, hint: `[${effortOptions.join('|')}]` } : item);
+    for (const item of LOCAL.filter(entry => !(embed === 'side' && NOT_IN_SIDE.has(entry.name)) && (entry.name !== 'effort' || effortOptions.length > 0) && (entry.name !== 'chrome' || agent === 'claude'))) mergeCommand(names, item.name === 'permissions' ? { ...item, hint: `[${modes.join('|')}]` } : item.name === 'effort' ? { ...item, hint: `[${effortOptions.join('|')}]` } : item);
     for (const item of commands) mergeCommand(names, item);
     for (const item of state.commandInfo ?? []) mergeCommand(names, item);
     for (const name of state.slashCommands) {
@@ -2066,6 +2071,7 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
   }
   async function runLocal(name: string, argument: string): Promise<boolean> {
     if (locked && ['model', 'effort', 'permissions'].includes(name)) { note(`지금은 설정을 바꿀 수 없습니다. ${locked}`); return true; }
+    if (embed === 'side' && NOT_IN_SIDE.has(name)) { note(name === 'clear' ? '새로 물으려면 위의 +로 새 사이드 채팅을 여세요.' : '사이드 채팅에서는 쓸 수 없는 명령입니다.'); return true; }
     switch (name) {
       case 'resume': await resume(); return true;
       case 'stats':
@@ -2496,6 +2502,9 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
     lastJump.current = { key: nodes[at].dataset.userKey ?? '', at: Date.now() };
     release(); nodes[at].scrollIntoView({ behavior: calm() ? 'auto' : 'smooth', block: 'start' }); syncPin();
   };
+  // A side chat starts as a copy of this conversation, so there must be one, on an agent that can copy it. After a /clear the ones it had still open.
+  const sideOn = Boolean(side) && can('chat/side') && (embed === 'side' || (!embed && !retired && (agent === 'claude' || agent === 'codex') && Boolean(view.state.sessionId || view.state.sides?.length)));
+  useEffect(() => { if (!quote) return; setReply(quote); onQuoted?.(); focusEnd(box); }, [quote]);
   const runThread = (action: ThreadAction) => {
     const root = scroller.current;
     if (action === 'turnPrev' || action === 'turnNext') jumpTurn(action === 'turnPrev' ? -1 : 1);
@@ -2503,6 +2512,7 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
     else if (action === 'top') { if (!root) return; release(); setTurnLimit(limit => Math.max(limit, turns.length)); requestAnimationFrame(() => root.scrollTo({ top: 0, behavior: calm() ? 'auto' : 'smooth' })); }
     else if (action === 'pageUp' || action === 'pageDown') { if (!root) return; if (action === 'pageUp') release(); root.scrollBy({ top: (action === 'pageUp' ? -1 : 1) * root.clientHeight * 0.85, behavior: calm() ? 'auto' : 'smooth' }); }
     else if (action === 'find') setFind(value => value + 1);
+    else if (action === 'sideChat') { const picked = embed ? null : threadSelection(thread.current); if (picked && sideOn) { side!.ask(picked.text); getSelection()?.removeAllRanges(); } else if (sideOn) side!.toggle(); }
     else { const copied = action === 'copyAnswer' ? lastAnswer(turns, agentIds) : lastCode(turns); if (copied) copyText(copied); else toast('block', action === 'copyAnswer' ? '복사할 답변이 없습니다' : '복사할 코드 블록이 없습니다'); }
   };
   const composerKey = usePaneKeys({ pane: paneRef, active: focused && visible, cardId: view.approvals[0]?.requestId ?? '', overrides: ctx.settings.chatKeys, card: cardActions, onThread: runThread });
@@ -2582,6 +2592,7 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
       <span className="pane-actions">
         {!embed && !isMobile() && <PaneQuickBar where="pane" />}
         {/* Buttons that cannot work right now are hidden, not dimmed. */}
+        {sideOn && !embed && <IconButton icon="sideChat" tip="header" className={side!.waiting ? 'side-toggle waiting' : 'side-toggle'} label={side!.waiting ? '사이드 채팅이 답을 기다립니다' : `사이드 채팅${view.state.sides?.length ? ` ${view.state.sides.length}개` : ''} (본 대화에 남기지 않고 묻기)`} keys={keyName('sideChat')} pressed={side!.open} count={view.state.sides?.length} onClick={side!.toggle} />}
         {noKeyboard() && <IconButton icon="search" tip="header" label="대화에서 찾기" onClick={() => runThread('find')} />}
         {view.state.sessionId && <IconButton icon="chart" tip="header" label="세션 통계 (/stats)" className={hint === 'stats' ? 'hint-anchor' : ''} onClick={() => { hintSeen('stats'); setStatsOpen(true); }} />}
         {view.state.status === 'idle' && <IconButton icon="terminal" tip="header" label={view.state.sessionId ? '터미널로 전환 (같은 세션 이어가기)' : '터미널로 전환 (새 터미널 열기)'} className={hint === 'tocli' ? 'hint-anchor' : ''} onClick={() => { hintSeen('tocli'); ctx.toTerminal(id, !view.state.sessionId); }} />}
@@ -2599,12 +2610,12 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
       onKeyDown={event => { if (['PageUp', 'PageDown', 'ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key)) { windowBlurred.current = false; readingTool.current = false; } if (['PageUp', 'ArrowUp', 'Home'].includes(event.key)) release(); }} onPointerDown={event => { if (event.pointerType === 'mouse' && event.target === event.currentTarget) { windowBlurred.current = false; readingTool.current = false; release(); } }}>
       {find > 0 && <div className="chat-find-wrap"><ChatFind thread={thread} scroller={scroller} version={`${view.items.length}:${view.items.at(-1)?.key}:${turnLimit}:${view.state.status}`} hidden={hiddenTurns} focusKey={find} onLoadAll={() => setTurnLimit(turns.length)} onReveal={release} onClose={() => { setFind(0); box.current?.focus({ preventScroll: true }); }} /></div>}
       {pin && <div className="chat-pin-wrap"><button type="button" className="chat-pin" aria-label="요청한 내용으로 이동" title={keyName('turnPrev') ? `요청한 내용으로 이동 (${keyName('turnPrev')})` : '요청한 내용으로 이동'} onClick={() => { jumpToUser(pin.key); setPicked('keyturn'); }}><Icon name="arrowUp" size={14} /><span>{pin.text}</span></button></div>}
-      <ChatQuote thread={thread} scroller={scroller} enabled={visible && !retired && !readOnly && embed !== 'reader'} onReply={quote => { setReply(quote); focusEnd(box); }} />
+      <ChatQuote thread={thread} scroller={scroller} enabled={visible && !retired && !readOnly && embed !== 'reader'} onReply={quote => { setReply(quote); focusEnd(box); }} onAside={sideOn && !embed ? side!.ask : undefined} />
       <div className="chat-thread" ref={thread}>
         {openError && <div className="chat-msg error" role="alert"><Icon name="alert" size={14} /><span>{openError}</span></div>}
         {hiddenTurns > 0 && <button type="button" className="chat-earlier" onClick={showEarlier}>이전 대화 {hiddenTurns}개 더 보기</button>}
         {hiddenTurns === 0 && history.more && <button type="button" className="chat-earlier" onClick={loadOlder}>이전 대화 더 보기</button>}
-        <TurnFilesContext.Provider value={turnFiles}>{renderedTurns.map((items, index) => { const current = index === renderedTurns.length - 1; return <Turn key={items[0].key} items={items} agentIds={agentIds} settled={!current || !busy} working={current && busy} results={view.results} settings={ctx.settings} plainThinking={agent === 'claude'} onBranch={embed || caps?.branch === false ? undefined : branch} onRewind={caps?.rewind === false ? undefined : rewind} onRecover={state.recoverable ? recoverSession : undefined} recovering={recovering} />; })}</TurnFilesContext.Provider>
+        <TurnFilesContext.Provider value={turnFiles}>{renderedTurns.map((items, index) => { const current = index === renderedTurns.length - 1; return <Turn key={items[0].key} items={items} agentIds={agentIds} settled={!current || !busy} working={current && busy} results={view.results} settings={ctx.settings} plainThinking={agent === 'claude'} quiet={embed === 'side'} onBranch={embed || caps?.branch === false ? undefined : branch} onRewind={caps?.rewind === false ? undefined : rewind} onRecover={state.recoverable ? recoverSession : undefined} recovering={recovering} />; })}</TurnFilesContext.Provider>
         {rewindAsk && <FilePlanDialog mode={{ kind: 'rewind', uuid: rewindAsk, changes: rewindChanges(view.items, rewindAsk) }} ctx={turnFiles} onClose={() => setRewindAsk('')} />}
         {!empty && <ChatStatusRow active={busy} visible={visible} turnStartedAt={state.turnStartedAt} effort={state.effort} tokens={view.thinkingTokens} label={view.compacting ? '컨텍스트를 압축하는 중… 대화가 길수록 오래 걸립니다' : activityLabel || (state.configuring ? '설정을 적용하는 중' : busy ? setupActivity(view.items) : '')} />}
         {view.steers.map(item => { const bus = parseBusMessages(item.text), notice = bus ? null : parseAdeNotice(item.text); return notice ? <div className="chat-msg user" key={item.uuid}><UserMessageBubble text={item.text} className="bus"><NoticeCard notice={notice} /></UserMessageBubble></div> : bus ? <div className="chat-msg user" key={item.uuid}><UserMessageBubble text={item.text} className="bus"><BusCards messages={bus} /></UserMessageBubble></div> : <div className="chat-msg user" key={item.uuid}><UserImages previews={item.previews} count={item.images} /><UserMessageBubble text={item.text} className="steer" markdown={false}><small className="chat-steer">{item.held ? heldSteerLabel(item.held) : steerLabel(caps?.cancelSteer !== false, embed === 'orchestrator')}</small><span className="chat-bubble-plain">{item.text}</span></UserMessageBubble></div>; })}
@@ -2620,7 +2631,7 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
     {modelsOpen && <ModelsModal projectId={ctx.projectId} current={modelValue(selectedModel, aliases)} call={ctx.call} agent={agent} id={id} fallback={catalog} aliases={aliases} settings={ctx.settings} onSettingsChange={ctx.onSettingsChange} onClose={() => setModelsOpen(false)} onPick={value => { setModelsOpen(false); void chooseModel(value).catch(ctx.fail); }} />}
     <div className="chat-start-slot chat-greeting" inert={!startScreen} aria-hidden={!startScreen}>
       {runnerName !== undefined ? <div><p className="orch-drawer-empty">아직 메시지가 없습니다.</p></div> :
-      <div><div className="chat-empty"><h2><span className="chat-empty-mark"><Icon name={agent} size={32} /></span><span className="chat-empty-text">{greeting.split(/(?<=[.?!])\s+/).map(line => <span key={line}>{line}</span>)}</span></h2>{embed === 'orchestrator' && <p className="chat-empty-hint">하고 싶은 일을 적어 주세요. 작업으로 나눠 러너에게 맡기고, 진행은 보드에 보여 드립니다.<br />예: "결제 모듈의 실패 테스트를 고쳐 줘"</p>}</div></div>}
+      <div><div className="chat-empty"><h2><span className="chat-empty-mark"><Icon name={agent} size={32} /></span><span className="chat-empty-text">{(embed === 'side' ? '본 대화를 알고 있어요. 무엇이든 물어보세요.' : greeting).split(/(?<=[.?!])\s+/).map(line => <span key={line}>{line}</span>)}</span></h2>{embed === 'side' && <p className="chat-empty-hint">여기서 묻고 답한 내용은 본 대화에 들어가지 않습니다.<br />파일은 읽기만 하고 고치지 않습니다.</p>}{embed === 'orchestrator' && <p className="chat-empty-hint">하고 싶은 일을 적어 주세요. 작업으로 나눠 러너에게 맡기고, 진행은 보드에 보여 드립니다.<br />예: "결제 모듈의 실패 테스트를 고쳐 줘"</p>}</div></div>}
     </div>
     <div className="chat-dock">
       {away && <button type="button" className="chat-jump" aria-label="맨 아래로 이동" title={`맨 아래로 (${keyName('threadBottom')})`} onClick={() => { jumpToEnd(); setPicked('keyturn'); }}><Icon name="arrowDown" size={16} /></button>}
@@ -2663,7 +2674,7 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
             <Icon name="file" size={16} />
             <span className="chat-command-head"><b>내 기기에서 파일 선택</b></span>
           </button></li>}</ul>}
-        {reply && <ReplyBar quote={reply} onCancel={() => { setReply(''); box.current?.focus({ preventScroll: true }); }} />}
+        {reply && <ReplyBar quote={reply} label={embed === 'side' ? '인용' : undefined} onCancel={() => { setReply(''); box.current?.focus({ preventScroll: true }); }} />}
         {isShellDraft(text) && <p className="chat-command-args chat-shell-mode" role="status"><code>!</code><span>{noKeyboard() ? '셸 모드: 보내면 터미널 명령어로 실행' : `셸 모드: ${ctx.settings.chatSendKey === 'mod-enter' ? 'Cmd/Ctrl+Enter' : 'Enter'}로 터미널 명령어 실행`}</span></p>}
         {pasteRefs.notice}
         {commandDraft && <p className="chat-command-args stacked" role="status"><code>{commandDraft.hint}</code>{commandDraft.description ? <span>{commandDraft.description}</span> : null}</p>}
@@ -2673,7 +2684,7 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
         <div className="chat-input-row">
         <div className={`chat-input-field${commandHead ? ' has-command' : ''}`}>
         {commandHead && <div className="chat-input-mirror" aria-hidden ref={inputMirror}><span className="chat-input-command">{commandHead}</span>{`${text.slice(commandHead.length)} `}</div>}
-        <textarea ref={box} rows={1} value={shownDraft(text)} onScroll={event => { if (inputMirror.current) inputMirror.current.scrollTop = event.currentTarget.scrollTop; }} placeholder={reply ? '답장 쓰기' : guess || composerPlaceholder({ runnerName, oneLine, busy, stash: Boolean(stash || stashImages.length), foldIn, agent, modSend: ctx.settings.chatSendKey === 'mod-enter', tips: ctx.settings.tips && !isRemote && embed !== 'issue', turns: turns.length, noKeyboard: noKeyboard(), orchestrator: embed === 'orchestrator', topic: orchDock?.topic }, keyName)} aria-label="메시지 입력" disabled={!view.ready && !openError}
+        <textarea ref={box} rows={1} value={shownDraft(text)} onScroll={event => { if (inputMirror.current) inputMirror.current.scrollTop = event.currentTarget.scrollTop; }} placeholder={reply ? embed === 'side' ? '이 부분에 대해 묻기' : '답장 쓰기' : guess || (embed === 'side' && !busy && !stash && !stashImages.length ? '본 대화에 대해 묻기' : '') || composerPlaceholder({ runnerName, oneLine, busy, stash: Boolean(stash || stashImages.length), foldIn, agent, modSend: ctx.settings.chatSendKey === 'mod-enter', tips: ctx.settings.tips && !isRemote && embed !== 'issue', turns: turns.length, noKeyboard: noKeyboard(), orchestrator: embed === 'orchestrator', topic: orchDock?.topic }, keyName)} aria-label="메시지 입력" disabled={!view.ready && !openError}
           onFocus={() => { if (!autoFocus.current) setCompact(false); }} onBlur={compactLater} onPointerDown={() => setCompact(false)}
           onChange={event => { ctx.keepChatAfterMerge?.(id); const next = shellBang(text) + event.target.value; if (!stash && text.trim().length >= 20 && !event.target.value.trim()) setPicked('keystash'); setText(next); setCaret(event.target.selectionStart + shellBang(next).length); }} onSelect={event => setCaret(event.currentTarget.selectionStart + shellBang(text).length)}
           onPaste={event => { const files = clipboardFiles(event.clipboardData); if (files.some(file => file.type.startsWith('image/'))) { event.preventDefault(); void attach(files); } pasteRefs.onPaste(event); }}
@@ -2702,7 +2713,7 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
               } else event.currentTarget.blur();
               return;
             }
-            if (event.key === 'Tab' && event.shiftKey && !event.altKey && !event.metaKey && !event.ctrlKey) { event.preventDefault(); hintSeen('keymode'); const next = nextMode(modes, state.permissionMode); if (next && next !== state.permissionMode) void chooseMode(next).catch(ctx.fail); return; }
+            if (event.key === 'Tab' && event.shiftKey && !event.altKey && !event.metaKey && !event.ctrlKey && embed !== 'side') { event.preventDefault(); hintSeen('keymode'); const next = nextMode(modes, state.permissionMode); if (next && next !== state.permissionMode) void chooseMode(next).catch(ctx.fail); return; }
             if (matches.length) {
               if (plain && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) { event.preventDefault(); setMenuAt(index => (index + (event.key === 'ArrowDown' ? 1 : -1) + matches.length) % matches.length); return; }
               // Enter on a command typed out in full that takes no argument (/usage, /cost…) runs it at once instead of only completing it.
@@ -2756,7 +2767,7 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
         <button type="button" className="chat-attach" title="이미지/파일 첨부" aria-label="첨부" onClick={() => void ctx.pick('무엇을 첨부할까요?', ([{ id: 'image', label: '이미지', icon: 'image', detail: 'PNG, JPEG, GIF, WebP. 5MB를 넘으면 조금 줄여 보냅니다' }, ...(isRemote || typeof navigator.clipboard?.read === 'function' ? [{ id: 'clipboard', label: '클립보드 이미지', icon: 'paste', detail: '복사해 둔 이미지를 바로 붙입니다' }] : []), { id: 'file', label: '파일', icon: 'file', detail: '경로(@)를 넣어 에이전트가 직접 읽게 합니다' }] as QuickItem[])).then(choice => { if (choice === 'image') imageInput.current?.click(); else if (choice === 'file') fileInput.current?.click(); else if (choice === 'clipboard') void attachClipboardImage(); })}><Icon name="plus" size={16} /></button>
         <input ref={imageInput} type="file" accept="image/png,image/jpeg,image/gif,image/webp" multiple hidden onChange={event => { void attach([...(event.target.files ?? [])]); event.target.value = ''; }} />
         <input ref={fileInput} type="file" multiple hidden onChange={event => { void attach([...(event.target.files ?? [])]); event.target.value = ''; }} />
-        <span className="fit-mode">{modeDd}{sandboxDd}</span>{planFlowCtl && !forcePanel && <span className="fit-inline">{planFlowCtl}</span>}{bypassBtn && !forcePanel && <span className="fit-inline">{bypassBtn}</span>}<span className="fit-note">{noteItems}</span>
+        {embed === 'side' ? <span className="chat-foot-note" title="사이드 채팅은 파일을 고치거나 명령으로 무언가를 바꾸지 않습니다">읽기 전용</span> : <span className="fit-mode">{modeDd}{sandboxDd}</span>}{planFlowCtl && !forcePanel && <span className="fit-inline">{planFlowCtl}</span>}{bypassBtn && !forcePanel && <span className="fit-inline">{bypassBtn}</span>}<span className="fit-note">{noteItems}</span>
         <span className="drag-space" />{!embed && !isMobile() && <PaneQuickBar where="composer" />}
         {isAcpAgent(agent) ? <button type="button" className="chat-model acp-model" disabled={Boolean(locked)} title={locked || '모델'} aria-haspopup="dialog" aria-label="모델 선택" onClick={() => { refreshModels(); setModelsOpen(true); }}><span className="dd-label" style={{ color: modelAppearance(selectedModel, agent).color }}>{displayModel(selectedModel, agent)}</span><Icon name="chevronDown" size={14} /></button> : <Dropdown labelOnlyTip label="모델" className={`chat-model${hint === 'keymodel' ? ' hint-anchor' : ''}`} value={resolvedModelValue} placeholder="기본 모델" options={modelChoices} onOpen={refreshModels} onChange={model => { if (model === MORE_MODELS) setModelsOpen(true); else void chooseModel(model).then(pickedBy('keymodel'), ctx.fail); }} />}
         {effortCtl}{!forcePanel && <span className="fit-inline">{optionItems}</span>}{tuneButton}

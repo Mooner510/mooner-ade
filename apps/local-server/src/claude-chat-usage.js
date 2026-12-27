@@ -40,7 +40,8 @@ export async function readClaudeUsageEvents(file) {
 }
 
 // Older stream logs contain early assistant snapshots. The CLI keeps final request usage in its transcript and sidechain files.
-export async function recoverClaudeUsage(events, { configDir, cwd, sessionId }) {
+// `since`: a side chat's session is a copy of another chat's up to this moment; what was spent before it is that chat's (chat-side.js).
+export async function recoverClaudeUsage(events, { configDir, cwd, sessionId, since = 0 }) {
   const sessions = new Map(), requests = new Map(), snapshots = new Map(), costs = new Map(), results = new Map();
   for (const event of events) if (event.sessionId && (event.kind === 'session' || event.kind === 'result')) {
     if (event.usageInherited) continue;
@@ -75,7 +76,7 @@ export async function recoverClaudeUsage(events, { configDir, cwd, sessionId }) 
             if (seq !== undefined && tokens) snapshots.set(seq, tokens);
           }
           const message = entry.type === 'assistant' && entry.message;
-          if (!message?.id || !message.usage || message.model === '<synthetic>') continue;
+          if (!message?.id || !message.usage || message.model === '<synthetic>' || Date.parse(entry.timestamp) < since) continue;
           const usage = message.usage;
           const tokens = { input: usage.input_tokens, output: usage.output_tokens, cacheRead: usage.cache_read_input_tokens, cacheCreate: usage.cache_creation_input_tokens };
           const previous = requests.get(message.id);

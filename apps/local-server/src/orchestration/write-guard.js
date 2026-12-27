@@ -37,11 +37,11 @@ export async function guardDecision(input, roots, { env = process.env, scratch =
 }
 
 // Claude runs a command hook through a shell (Git Bash on Windows), so every word is quoted for a POSIX shell and paths use forward slashes.
-const word = value => `'${value.replaceAll('\\', '/').replaceAll("'", "'\"'\"'")}'`;
+export const shellWord = value => `'${value.replaceAll('\\', '/').replaceAll("'", "'\"'\"'")}'`;
 export function guardSettings(roots, { node = process.execPath, script = import.meta.filename } = {}) {
   const list = [...new Set((Array.isArray(roots) ? roots : []).filter(item => typeof item === 'string' && path.isAbsolute(item)))].slice(0, GUARD_ROOTS);
   if (!list.length) return {};
-  return { hooks: { PreToolUse: [{ matcher: GUARD_TOOLS, hooks: [{ type: 'command', command: [node, script, ...list].map(word).join(' ') }] }] } };
+  return { hooks: { PreToolUse: [{ matcher: GUARD_TOOLS, hooks: [{ type: 'command', command: [node, script, ...list].map(shellWord).join(' ') }] }] } };
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

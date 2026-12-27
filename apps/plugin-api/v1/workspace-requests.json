@@ -58,6 +58,8 @@
     "chat/shell-skip": "id runId on",
     "chat/shell-stop": "id runId",
     "chat/spend": "id since",
+    "chat/side": "id newId",
+    "chat/side-close": "id sideId",
     "chat/stats": "id since",
     "chat/stop-task": "id toolUseId",
     "chat/to-terminal": "id force",

@@ -4054,7 +4054,7 @@ textarea.git-message { font: 12.5px var(--mono); resize: vertical; white-space: 
 dialog.image-modal { width: fit-content; height: fit-content; }
 .pane-layout .split-slot[data-leaf] :is(.pane-tools, .tab-strip) { cursor: grab; touch-action: none; user-select: none; }
 .pane-content[data-pane-drag-source] { z-index: 6; scale: .25; }
-.pane-content[data-pane-drag-source] > section { border-color: var(--accent); filter: blur(3px); }
+.pane-content[data-pane-drag-source] > :is(section, .chat-host) { border-color: var(--accent); filter: blur(3px); }
 @media (prefers-reduced-motion: no-preference) {
   .pane-layout[data-pane-dragging] .pane-content { transition-property: width, height, translate, scale; transition-duration: 220ms; transition-timing-function: cubic-bezier(.2,.85,.3,1.12); }
   .pane-layout[data-pane-dragging] .pane-content[data-pane-drag-source] { transition-property: width, height, scale; }

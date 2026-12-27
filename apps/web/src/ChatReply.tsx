@@ -4,10 +4,10 @@ import { flatQuote } from './chat-reply';
 import { Icon, IconButton } from './Icon';
 import './chat-reply.css';
 
-export function ReplyBar({ quote, to, onCancel }: { quote: string; to?: string; onCancel(): void }) {
+export function ReplyBar({ quote, to, label = '답장', onCancel }: { quote: string; to?: string; label?: string; onCancel(): void }) {
   return <div className="chat-replying" role="status"><Icon name="reply" size={14} />
-    <p><span><b>답장</b>{to && <> {to}</>}</span><span title={quote}>{flatQuote(quote)}</span></p>
-    <IconButton icon="x" label="답장 취소 (Esc)" onClick={onCancel} /></div>;
+    <p><span><b>{label}</b>{to && <> {to}</>}</span><span title={quote}>{flatQuote(quote)}</span></p>
+    <IconButton icon="x" label={`${label} 취소 (Esc)`} onClick={onCancel} /></div>;
 }
 
 // While a reply is open Esc takes it back wherever the focus is in `pane`, before anything else there reads the key: in a chat it would stop the running turn.

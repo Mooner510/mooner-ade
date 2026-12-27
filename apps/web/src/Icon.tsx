@@ -90,6 +90,7 @@ const glyphs = {
   tool: 'build',
   keyboard: 'keyboard',
   chat: 'chat_bubble',
+  sideChat: 'forum',
   enter: 'keyboard_return',
   chart: 'monitoring',
   laptop: 'laptop_mac',

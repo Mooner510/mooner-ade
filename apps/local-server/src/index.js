@@ -68,6 +68,7 @@ import { TASK_AGENTS, createTaskStarter } from './task-dispatch.js';
 import { createDeskHost } from './desk/host.js';
 import { createRouter, routerArgs, ROUTER_PROMPT } from './desk/router.js';
 import { runBtw } from './chat-btw.js';
+import { SIDE_LIMIT } from './chat-side.js';
 import { killAgentTree } from './agent-tree.js';
 import { createTaskQueue, taskCap } from './task-queue.js';
 import { toolsFor, callTool } from './orchestration/tools.js';
@@ -739,13 +740,23 @@ async function openChat(project, id, { cwd, agent, defaults }) {
   project.chats.set(id, chat);
   return chat;
 }
+// The chats that count against a project's 16: a runner is counted by its orchestrator (orchestration/runners.js), a side chat by the chat it belongs to (chat-side.js).
+const tabChats = project => [...project.chats.values()].filter(chat => !['runner', 'side'].includes(chat.role())).length + project.openingChats;
+// A side chat that ends with its chat: `forget` drops what was said too. The meta of a dropped one stays behind, so the list of plain CLI conversations knows its session is not one of them.
+async function closeSide(project, id, forget) {
+  const side = project.chats.get(id); project.chats.delete(id);
+  await side?.close();
+  if (!forget) return;
+  const root = chatFolder(project.directory, id);
+  for (const name of await fs.readdir(root).catch(() => [])) if (name !== 'meta.json') await fs.rm(path.join(root, name), { recursive: true, force: true }).catch(() => {});
+}
 // A stored chat opened again for the agent bus (route `chat/wake`), on everything it had: its own folder, account, model and mode (chat.js reads them back).
 async function wakeChat(project, id) {
   return project.chatOpen(async () => {
     if (project.chats.has(id)) return { id };
     const stored = await closedChat({ directory: project.directory, id });
     if (!stored) throw fault('NOT_FOUND', '채팅을 찾을 수 없습니다.', 404);
-    if ([...project.chats.values()].filter(chat => chat.role() !== 'runner').length + project.openingChats >= 16) throw fault('CHAT_LIMIT', '프로젝트당 최대 16개 채팅을 지원합니다.');
+    if (tabChats(project) >= 16) throw fault('CHAT_LIMIT', '프로젝트당 최대 16개 채팅을 지원합니다.');
     const meta = JSON.parse(await fs.readFile(path.join(chatFolder(project.directory, id), 'meta.json'), 'utf8'));
     const cwd = typeof meta.cwd === 'string' && await fs.stat(meta.cwd).then(info => info.isDirectory(), () => false) ? meta.cwd : project.root;
     project.openingChats++;
@@ -759,7 +770,7 @@ async function wakeChat(project, id) {
 async function handOffPlan(project, fromId, { text, target }) {
   const source = project.chats.get(fromId);
   if (!source) throw fault('NOT_FOUND', '채팅을 찾을 수 없습니다.', 404);
-  const open = [...project.chats.values()].filter(chat => chat.role() !== 'runner').length + project.openingChats;
+  const open = tabChats(project);
   if (open >= 16) throw fault('CHAT_LIMIT', '프로젝트당 최대 16개 채팅을 지원합니다. 채팅을 닫은 뒤 다시 시도하세요.');
   const account = await startAccount(project, target.agent);
   if (!account) throw fault('API_KEY_MISSING', 'API 키가 등록되어 있지 않습니다. 설정 → AI 툴에서 등록하세요.', 409);
@@ -991,7 +1002,7 @@ async function orchChat(orchId) {
   const home = await orchHome();
   return home.chats.get(entry.chatId) ?? orchHost.openChat(home, entry);
 }
-const orchMember = (projectId, chatId) => { const chat = projects.get(projectId)?.chats.get(chatId), role = chat?.role?.() ?? ''; return role ? { role, orchId: chat.orch() } : null; };
+const orchMember = (projectId, chatId) => { const chat = projects.get(projectId)?.chats.get(chatId), role = chat?.role?.() ?? ''; return role && role !== 'side' ? { role, orchId: chat.orch() } : null; };
 const orchGroupChat = async orchId => { const entry = await orchStore.get(orchId), home = [...projects.values()].find(project => project.internal); return home?.chats.get(entry?.chatId); };
 const orchGroup = createGroup({ store: orchStore, host: {
   chat: (projectId, chatId) => projects.get(projectId)?.chats.get(chatId),
@@ -2110,7 +2121,7 @@ async function route(action, input, project, plugin = null) {
     const closed = input.closed === true && plugin === 'agent-bus' ? (await Promise.all(scope.filter(item => !item.internal).map(async item => (await closedChats({ directory: item.directory, open: id => item.chats.has(id) }))
       .map(({ updatedAt, ...chat }) => ({ ...chat, projectId: item.id, project: path.basename(item.root), status: 'closed', lastUsedAt: updatedAt, lastUser: null, lastUsers: [], ...(chat.agent === 'claude' && { cache: { at: updatedAt, ttl: 3600 } }) }))))).flat() : [];
     // The sidebar tab that holds each chat (a chat's id is its pane's id), from the saved layout: tabId lets an agent use a tab id where it would use a chat id.
-    const open = await Promise.all(scope.flatMap(item => [...item.chats.entries()].map(async ([id, chat]) => {
+    const open = await Promise.all(scope.flatMap(item => [...item.chats.entries()].filter(([, chat]) => chat.role?.() !== 'side').map(async ([id, chat]) => {
       const state = chat.state(), tab = tabOf(item, id);
       // For its orchestrator's own message to a runner, which quotes the user on that runner's work only (orchestration/words.js).
       const taskWords = chat.role?.() === 'runner' ? await orchRunners.quotesFor(chat.orch(), id).catch(() => []) : undefined;
@@ -2576,8 +2587,9 @@ async function route(action, input, project, plugin = null) {
       // Cursor is no longer supported: a chat stored with it opens to be read, but a new one cannot be made.
       if (!chat && input.agent === 'cursor' && !(await fs.stat(path.join(chatFolder(project.directory, id), 'meta.json')).then(() => true, () => false))) throw fault('INVALID_INPUT', 'Cursor는 더 이상 지원하지 않아 새 채팅을 만들 수 없습니다.');
       if (!chat) {
-        // Runners are counted by their orchestrator (orchestration/runners.js), not against the project's own chats.
-        if ([...project.chats.values()].filter(open => open.role() !== 'runner').length + project.openingChats >= 16) throw fault('CHAT_LIMIT', '프로젝트당 최대 16개 채팅을 지원합니다.');
+        // A stored side chat opens whatever the count: its own chat limits how many it has.
+        const side = [...project.chats.values()].some(open => open.sides().some(item => item.id === id));
+        if (!side && tabChats(project) >= 16) throw fault('CHAT_LIMIT', '프로젝트당 최대 16개 채팅을 지원합니다.');
         project.openingChats++;
         try {
           const cwd = input.path ? await workspace.resolve(text(input.path, '경로')).catch(async error => (await projectWorktree(project, input.path)) ?? Promise.reject(error)) : workspace.root;
@@ -2613,6 +2625,8 @@ async function route(action, input, project, plugin = null) {
           if (input.show === true) broadcast(project, { type: 'plugin/chat', id, agent, cwd, ...(input.background === true && { background: true }) });
         } finally { project.openingChats--; }
       }
+      // A side chat that was answering when the app went away left its agent running (chat.js detach). No pane may be showing it, so its chat takes it back.
+      for (const side of chat.sides()) if (!project.chats.has(side.id) && await fs.stat(path.join(chatFolder(project.directory, side.id), 'live.json')).then(() => true, () => false)) await openChat(project, side.id, { cwd: chat.cwd, agent: chat.agent }).catch(() => {});
       if (readingSchedulerChat(project.id, id)) await chat.forceSchedulerCompact();
       if (input.agent !== undefined && chat.agent !== input.agent) throw fault('INVALID_INPUT', '저장된 대화의 에이전트가 다릅니다.');
       // `outline`: a device that saves data asks for the newest turns only (the older ones come with `chat/history` as it scrolls up).
@@ -2716,6 +2730,11 @@ async function route(action, input, project, plugin = null) {
       // `by: 'ade'`: a canned request from the window (a button). It goes as the user's click but is not the user's own words,
       // so it is not quoted to other agents or listed as a request. A plugin is marked by the server whatever it says.
       chat.setInteractiveUi(input.interactiveUi, input.worktreeGuide);
+      if (chat.role() === 'side') {
+        const main = [...project.chats.values()].find(item => item.sides().some(side => side.id === input.id));
+        try { chat.startSideAt(main?.sideSeed().side); } catch { /* the main chat was cleared meanwhile: the side chat begins with what it was opened on */ }
+        await main?.nameSide(input.id, input.text);
+      }
       const prompt = typeof input.text === 'string' ? pluginPrompt(input.text, pluginSlash, chat.state().slashCommands) : undefined;
       return await chat.send(input.text, images.map(({ mime, data }) => ({ mime, data })), { steer: input.steer === true, artifact: input.artifact === true, previews, clientMessageId: input.clientMessageId, ...(prompt && { prompt }), ...(plugin && plugin !== 'mooner-remote' ? { by: 'plugin' } : input.by === 'ade' && { by: 'ade' }) }) ?? {};
     }
@@ -2741,6 +2760,22 @@ async function route(action, input, project, plugin = null) {
       if (!hash(input.to) || (input.from != null && !hash(input.from))) throw fault('INVALID_INPUT', '스냅샷이 올바르지 않습니다.');
       return chat.turnFile({ from: input.from ?? null, to: input.to, path: input.path, original: input.original });
     }
+    // A side chat of this chat (chat-side.js): made here with the id the window gave it, then opened like any stored chat. The main chat may be working.
+    case 'chat/side': return project.chatOpen(async () => {
+      const chat = project.chats.get(input.id), id = text(input.newId, '채팅 ID', 128);
+      if (!chat) throw fault('NOT_FOUND', '채팅을 찾을 수 없습니다.', 404);
+      if (chat.sides().length >= SIDE_LIMIT) throw fault('CHAT_LIMIT', `사이드 채팅은 채팅마다 ${SIDE_LIMIT}개까지 열 수 있습니다. 쓰지 않는 것을 지우고 다시 시도하세요.`, 409);
+      await seedChat({ directory: project.directory, id, events: [], meta: chat.sideSeed() });
+      await chat.setSides(list => [...list, { id }]);
+      return { id };
+    });
+    case 'chat/side-close': return project.chatOpen(async () => {
+      const chat = project.chats.get(input.id);
+      if (!chat?.sides().some(side => side.id === input.sideId)) throw fault('NOT_FOUND', '사이드 채팅을 찾을 수 없습니다.', 404);
+      await chat.setSides(list => list.filter(side => side.id !== input.sideId));
+      await closeSide(project, input.sideId, true);
+      return {};
+    });
     // /btw works whatever the chat is doing: no idle check, the question runs in its own process.
     case 'chat/btw': {
       const chat = project.chats.get(input.id);
@@ -2854,7 +2889,11 @@ async function route(action, input, project, plugin = null) {
       const chat = project.chats.get(input.id);
       // A runner shown in a tab: closing the tab only takes it off the screen. Its orchestrator parks or retires it (runner_close).
       if (chat?.role() === 'runner') return {};
-      if (chat) { project.chats.delete(input.id); await chat.close({ forget: input.forget === true, ...(typeof input.archiveAs === 'string' && { archiveAs: input.archiveAs }) }); }
+      if (chat) {
+        // Its side chats go with it: they end, and come back with it from the history (a forgotten chat takes them along).
+        for (const side of chat.sides()) await closeSide(project, side.id, input.forget === true);
+        project.chats.delete(input.id); await chat.close({ forget: input.forget === true, ...(typeof input.archiveAs === 'string' && { archiveAs: input.archiveAs }) });
+      }
       return {};
     }
     // Concrete model behind each alias (see resolveModels). Cached for an hour.
