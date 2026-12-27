@@ -139,7 +139,7 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
     if (text === 'approval' || text === 'question') {
       requestId = `approval-${count}`;
       if (text === 'question') send({ id: requestId, method: acp ? 'cursor/ask_question' : 'item/tool/requestUserInput', params: { threadId: sessionId, questions: acp ? [{ id: 'q1', prompt: '선택', options: [{ id: 'a', label: 'A' }] }] : [{ id: 'q1', question: '선택', options: [{ label: 'A' }] }] } });
-      else send({ id: requestId, method: acp ? 'session/request_permission' : 'item/commandExecution/requestApproval', params: acp ? { sessionId, toolCall: { title: 'Bash', rawInput: { command: 'pwd' } }, options: [{ optionId: 'allow', kind: 'allow_once' }, { optionId: 'always', kind: 'allow_always' }, { optionId: 'deny', kind: 'reject_once' }] } : { threadId: sessionId, itemId: 'tool-1', command: 'pwd', availableDecisions: ['accept', 'acceptForSession', 'decline'] } });
+      else send({ id: requestId, method: acp ? 'session/request_permission' : 'item/commandExecution/requestApproval', params: acp ? { sessionId, toolCall: { title: 'Bash', rawInput: { command: 'pwd' } }, options: [{ optionId: 'allow', kind: 'allow_once' }, { optionId: 'always', kind: 'allow_always' }, { optionId: 'deny', kind: 'reject_once' }] } : { threadId: sessionId, itemId: 'tool-1', command: 'pwd', availableDecisions: process.env.FAKE_CODEX_CHOICES ? JSON.parse(process.env.FAKE_CODEX_CHOICES) : ['accept', 'acceptForSession', 'decline'] } });
     } else finish();
   } else if (raw.method === 'thread/compact/start') {
     turnId = `compact-${++count}`; reply(raw.id, {}); notify('turn/started', { threadId: sessionId, turn: { id: turnId } });
