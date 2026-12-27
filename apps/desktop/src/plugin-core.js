@@ -695,7 +695,7 @@ export async function probeMcpHttp({ url, token, timeoutMs = 15_000, fetchImpl =
 // probeCredential() resolves which login this PC has for GitHub ({ via } or null), for the settings page only.
 // clientId: the GitHub App / OAuth App MoonerADE signs in with (device flow); null offers token connection only.
 // openExternal(url) opens GitHub's sign-in page in the browser.
-export function createPluginManager({ dir, builtinDir = null, dataRoot, stagingRoot = path.join(dataRoot, '..', 'plugin-staging'), store, spawnHost: spawnProcess, ask: askWindow, extractZip = createZipExtractor(), nodeBinary, terminalNode = nodeBinary, appVersion = '0.0.0', onChange = () => {}, onTerminal = () => {}, onFeedback = () => {}, onConsole = () => {}, onClipboard = () => {}, remoteLinks = null, toServer = () => false, notify = () => {}, probeMcp = options => options.http ? probeMcpHttp(options.http) : probeMcpTools({ ...options, clientVersion: appVersion }), github = null, hub = null, probeCredential = async () => null, appActions = async () => { throw fail('이 MoonerADE에서는 쓸 수 없는 요청입니다.', 'UNSUPPORTED'); }, clientId = null, openExternal: openWindow = () => {}, stateError = () => null, onRemoteStep = () => {}, firstCheckMs = FIRST_CHECK_MS, checkEveryMs = CHECK_EVERY_MS, hubEveryMs = HUB_CHECK_EVERY_MS, selfUpdateWaitMs = 2 * 60_000, log = console, registry = pluginApi, builtinUpdates = null, builtinBadAfterMs = RESTART_WINDOW_MS + 2000, builtinFirst = {} }) {
+export function createPluginManager({ dir, builtinDir = null, dataRoot, stagingRoot = path.join(dataRoot, '..', 'plugin-staging'), store, spawnHost: spawnProcess, ask: askWindow, extractZip = createZipExtractor(), nodeBinary, terminalNode = nodeBinary, appVersion = '0.0.0', onChange = () => {}, onTerminal = () => {}, onFeedback = () => {}, onConsole = () => {}, onClipboard = () => {}, remoteLinks = null, circle = null, toServer = () => false, notify = () => {}, probeMcp = options => options.http ? probeMcpHttp(options.http) : probeMcpTools({ ...options, clientVersion: appVersion }), github = null, hub = null, probeCredential = async () => null, appActions = async () => { throw fail('이 MoonerADE에서는 쓸 수 없는 요청입니다.', 'UNSUPPORTED'); }, clientId = null, openExternal: openWindow = () => {}, stateError = () => null, onRemoteStep = () => {}, firstCheckMs = FIRST_CHECK_MS, checkEveryMs = CHECK_EVERY_MS, hubEveryMs = HUB_CHECK_EVERY_MS, selfUpdateWaitMs = 2 * 60_000, log = console, registry = pluginApi, builtinUpdates = null, builtinBadAfterMs = RESTART_WINDOW_MS + 2000, builtinFirst = {} }) {
   let list = [], closing = false;
   const hosts = new Map(); // id -> running host
   // The same steps from a device connected through the remote-access plugin (plugin-remote.js): what they confirm is asked there. `ask` and
@@ -842,7 +842,9 @@ export function createPluginManager({ dir, builtinDir = null, dataRoot, stagingR
   }
   // Hands one submission to the plugin that can send it now and resolves its answer. Never rejects and never leaves a request hanging.
   function sendHost(host, message, done) {
-    host.child.send(host.contract.host.encode(message, { apiVersions: registry.versions }), done);
+    const sent = host.contract.host.encode(message, { apiVersions: registry.versions });
+    // `circle`: this app takes part in what the remote-access plugin arranges between the user's own PCs (onCircle). Between the two of them, so no part of the plugin API.
+    host.child.send(message.type === 'init' && host.id === REMOTE_PLUGIN && circle ? { ...sent, features: [...sent.features, 'circle'] } : sent, done);
   }
   function submitFeedback({ meta, images }) {
     const status = feedbackStatus(), host = status.ok ? hosts.get(status.plugin) : null;
@@ -963,7 +965,7 @@ export function createPluginManager({ dir, builtinDir = null, dataRoot, stagingR
     host.feedback = null;
   }
   function onHostExit(host, code) {
-    if (host.id === 'mooner-remote' && hosts.get(host.id) === host) { busDevices.clear(); pushPeers(); remoteConsole.watching = false; dropRemoteConfirms(); remote.dropAll(); }
+    if (host.id === 'mooner-remote' && hosts.get(host.id) === host) { busDevices.clear(); pushPeers(); remoteLinked = false; remoteConsole.watching = false; dropRemoteConfirms(); remote.dropAll(); }
     for (const { reject } of host.pending.values()) reject(fail('플러그인이 종료되었습니다.', 'PLUGIN_STOPPED'));
     host.pending.clear();
     endFeedback(host, '플러그인이 종료되었습니다.');
@@ -1004,6 +1006,7 @@ export function createPluginManager({ dir, builtinDir = null, dataRoot, stagingR
     // The agent bus across PCs: only the built-in agent bus and the remote plugin take part, each with its own messages.
     if (message.type === 'peerbus' && host.id === 'agent-bus' && host.item.builtin) { onBusMessage(host, message); return; }
     if (host.id === 'mooner-remote' && (message.type === 'bus/devices' || message.type === 'bus/in' || message.type === 'bus/out-result')) { onRemotePluginBus(host, message); return; }
+    if (host.id === REMOTE_PLUGIN && CIRCLE_MESSAGES.has(message.type)) { onCircle(host, message); return; }
     // The remote-access plugin says it reached the Hub: an update of it asked from a phone stays (see selfUpdate).
     if (message.type === 'remote/online' && host.id === 'mooner-remote') { selfUpdateOnline(host); return; }
     // Console tabs on a remote device: whether one is open, and what it asks of a console plugin.
@@ -1126,6 +1129,65 @@ export function createPluginManager({ dir, builtinDir = null, dataRoot, stagingR
       peerIn({ id: `d:${message.deviceId}`, ...busDevices.get(message.deviceId) }, message.action, message.input ?? {}).then(value => answer(true, { value }), error => answer(false, { error: { message: String(error?.message ?? error).slice(0, 300), code: error?.code ?? 'ERROR' } }));
     }
   }
+  // ---- the user's own PCs, and one sign-in per PC (docs/REMOTE_UI.md "내 PC끼리 자동 연결") ------------------------------------
+  // Only the remote-access plugin, which holds the phones' pairings. `circle` (remote-circle.js through plugins.js) is this app's half: it connects to the
+  // PCs the user's phone vouched for. A sign-in made in one role of this PC (that plugin, "다른 PC에 접속", the plugin market) gives the others theirs.
+  const CIRCLE_MESSAGES = new Set(['circle/link', 'circle/card', 'circle/hosts', 'sibling/enroll', 'sibling/result']);
+  const HUB_ID = /^[\w-]{1,64}$/, NOISE_KEY = /^[A-Za-z0-9+/]{43}=$/, SIBLING_WAIT_MS = 20_000;
+  const siblingAsks = new Map();
+  let siblingId = 0, remoteLinked = false;
+  function onCircle(host, message) {
+    if (!circle) return;
+    const answer = (type, work) => {
+      if (!Number.isSafeInteger(message.id)) return;
+      Promise.resolve().then(work).catch(() => null).then(value => { if (host.child?.connected) sendHost(host, { type, id: message.id, ok: Boolean(value), ...(value ? { value } : { error: { code: 'FAILED' } }) }); });
+    };
+    if (message.type === 'circle/link') {
+      remoteLinked = message.linked === true;
+      circle.link({ linked: remoteLinked, fresh: message.fresh === true, account: typeof message.account === 'string' ? message.account.slice(0, 64) : null });
+      if (remoteLinked && message.fresh === true) void marketSignIn();
+    } else if (message.type === 'circle/card') answer('circle/card', () => circle.card());
+    else if (message.type === 'circle/hosts') {
+      const hosts = (Array.isArray(message.hosts) ? message.hosts.slice(0, 16) : []).filter(item => HUB_ID.test(item?.hostId ?? '') && NOISE_KEY.test(item?.hostKey ?? ''))
+        .map(item => ({ hostId: item.hostId, hostKey: item.hostKey, name: cleanName(item.name) || 'PC' }));
+      circle.hosts(hosts, (Array.isArray(message.gone) ? message.gone.slice(0, 64) : []).filter(id => typeof id === 'string' && HUB_ID.test(id)));
+    } else if (message.type === 'sibling/enroll') {
+      const input = { kind: 'host', name: cleanName(message.name), key: String(message.key ?? '') };
+      answer('sibling/result', async () => NOISE_KEY.test(input.key) ? await circle.sibling(input).catch(() => null) ?? await marketSibling(input) : null);
+    } else {
+      const waiting = siblingAsks.get(message.id);
+      if (!waiting) return;
+      siblingAsks.delete(message.id); clearTimeout(waiting.timer);
+      waiting.resolve(message.ok === true && message.value && typeof message.value === 'object' ? message.value : null);
+    }
+  }
+  // null when the plugin is not there, not linked, or answers no.
+  function askRemoteSibling(input) {
+    const host = liveHost(REMOTE_PLUGIN);
+    if (!host || !remoteLinked) return Promise.resolve(null);
+    return new Promise(resolve => {
+      const id = ++siblingId, timer = setTimeout(() => { siblingAsks.delete(id); resolve(null); }, SIBLING_WAIT_MS);
+      timer.unref?.();
+      siblingAsks.set(id, { resolve, timer });
+      sendHost(host, { type: 'sibling/enroll', id, ...input });
+    });
+  }
+  const marketSibling = input => hub?.available && hubSignedIn() && !hubBlocked() ? hub.enrollSibling(input).catch(() => null) : Promise.resolve(null);
+  // A sign-in for "다른 PC에 접속" (kind `desktop`) from whichever other role of this PC has one.
+  const sibling = async input => await askRemoteSibling(input) ?? await marketSibling(input);
+  // The plugin market, the same way. true when it is signed in afterwards.
+  async function marketSignIn() {
+    if (!hub?.available || !store.available || hubBlocked()) return false;
+    if (hubSignedIn()) return true;
+    try {
+      if (!await hub.signInWith(async input => await askRemoteSibling(input) ?? await circle?.sibling(input).catch(() => null))) return false;
+    } catch { return false; }
+    hubDevice = null; hubError = null; changed();
+    void hubCatalog({ force: true }).catch(() => {});
+    void runRound();
+    return true;
+  }
+  const circleChanged = () => { const host = liveHost(REMOTE_PLUGIN); if (circle && host) sendHost(host, { type: 'circle/changed' }); };
   // ---- workspace sessions (plugins that declared `workspace`) --------------------------------------------------------
   // The server owns the sessions. The host identity and API come from the approved package.
   // A plugin of API v6 that declared only `scheduler` gets sessions too; the server keeps them to the scheduler (local-server pluginApi).
@@ -2147,6 +2209,7 @@ export function createPluginManager({ dir, builtinDir = null, dataRoot, stagingR
     if (hubSignedIn()) return snapshot();
     // A browser on another device cannot come back to this PC (loop): there the code is typed. A sign-in this PC's own browser holds is given up for it.
     const away = Boolean(remote.current());
+    if (await marketSignIn()) return { ...snapshot(), message: 'MoonerADE Hub에 로그인했습니다.' };
     if (hubDevice && hubDevice.expiresAt > Date.now() && !(away && hubDevice.loop)) { openExternal(hubDevice.verifyUrl); return snapshot(); }
     const started = await hub.deviceStart({ code: away });
     hubDevice = started; hubError = null;
@@ -2212,7 +2275,7 @@ export function createPluginManager({ dir, builtinDir = null, dataRoot, stagingR
   }
 
   // `remotePlugins`: the plugins page of a device, for the verification session, whose driver stands in for the remote-access plugin.
-  return { remotePlugins: remote, snapshot, rescan, refresh: () => changed(), storageRecovered, restart, revertBuiltin, setEnabled, setBuiltin, approve, revoke, action, consoleRequest, setMcp, refreshTools, installZip, droppedZips, close, emitTerminal, fromServer, serverReset, feedbackStatus, submitFeedback, queryFeedbackStatus, sendClipboard, stageClipboard, remoteDevices, peerIn, linksChanged: pushPeers,
+  return { sibling, circleChanged, remotePlugins: remote, snapshot, rescan, refresh: () => changed(), storageRecovered, restart, revertBuiltin, setEnabled, setBuiltin, approve, revoke, action, consoleRequest, setMcp, refreshTools, installZip, droppedZips, close, emitTerminal, fromServer, serverReset, feedbackStatus, submitFeedback, queryFeedbackStatus, sendClipboard, stageClipboard, remoteDevices, peerIn, linksChanged: pushPeers,
     startUpdates, checkUpdates, installUpdate: id => installUpdate(id), setUpdateMode, connectGithub, disconnectGithub, signInGithub, cancelSignIn, probeGithub, selectGithubAccount, runUpdateRound: runRound,
     hubCatalog, installFromHub, signInHub, cancelHubSignIn, signOutHub, approveDev, reloadDev, devDirs };
 }
