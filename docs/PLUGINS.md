@@ -489,8 +489,12 @@ xterm 터미널을 그립니다. 글꼴, 색, 커서 같은 설정은 앱의 터
 | MoonerADE → 플러그인 | `{type:'console', op:'pty', run, cols, rows}`: 터미널을 엽니다. `run`은 탭이 정하고, 크기는 1~500입니다 |
 | | `{type:'console', op:'input', run, data}`: 탭에서 사람이 입력한 키(UTF-8 텍스트, 64 KiB 이하). Ctrl-C는 `\x03`이라 `signal`이 필요 없습니다 |
 | | `{type:'console', op:'resize', run, cols, rows}`: 탭 크기가 바뀌었습니다 |
+| | `{type:'console', op:'attach', run, since?}`: 연결이 끊겼던 기기가 열어 둔 터미널로 돌아왔습니다. `since`는 그 기기가 이미 받은 출력의 글자 수(처음부터 센 값)입니다. 이 요청을 모르는 플러그인은 무시해도 됩니다 |
+| | `password`(`value` 없이): `prompt`의 버튼을 눌렀습니다. 플러그인이 저장한 값을 터미널에 입력합니다 |
 | | `signal`(`TERM`)은 탭을 닫을 때 쏩니다 |
 | 플러그인 → MoonerADE | 명령 모드와 같은 `phase`, `started`, `out`(`fd`는 항상 1, 서버가 stderr를 합칩니다), `exit`, `error`, `link` |
+| | `prompt`: 터미널이 비밀번호를 기다립니다. `saved: true`면 탭이 저장된 비밀번호를 입력하는 버튼을 보이고, `retry`가 있으면 저장된 값이 거부됐다고 알립니다. 값은 탭에 보내지 않습니다 |
+| | `{type:'console', run, op:'replay', offset, append, data}`: `attach`에 대한 답. `data`는 `offset`번째 글자부터의 출력입니다. `append`가 거짓이면 화면을 비우고 다시 그립니다. 여러 개로 나눠 보낼 수 있고, 새 출력보다 먼저 모두 보냅니다. 모르는 `run`에는 `error`로 답합니다 |
 
 플러그인이 터미널을 잠그면, 잠긴 동안 온 `input`은 쌓아 두지 말고 버립니다. 잠그지 않고, 화면이 포커스가 아니고 출력도 없을 때 세션을 끊을 수도 있습니다. 그때 `exit`의 `signal`을 `IDLE`로 보내면 탭은 그 화면이 다시 포커스될 때 새 터미널을 엽니다.
 

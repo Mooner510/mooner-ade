@@ -146,6 +146,11 @@ test('v2 adds the console tab: manifest, init features, events to the window and
   assert.throws(() => consoleRequest({ op: 'input', run: 'r1', data: 'x'.repeat(64 * 1024 + 1) }));
   assert.throws(() => consoleRequest({ op: 'input', run: 'r1', data: 7 }));
   assert.throws(() => consoleRequest({ op: 'input', run: 'bad id', data: 'x' }));
+  // A device that lost its link picks its terminal up where it left it.
+  assert.deepEqual(consoleRequest({ op: 'attach', run: 'r1', since: 12, extra: 1 }), { type: 'console', op: 'attach', run: 'r1', since: 12 });
+  assert.deepEqual(consoleRequest({ op: 'attach', run: 'r1' }), { type: 'console', op: 'attach', run: 'r1' });
+  assert.throws(() => consoleRequest({ op: 'attach', run: 'bad id' }));
+  assert.deepEqual(consoleEvent({ run: 'r1', op: 'replay', offset: 12, append: true, data: 'x', extra: 1 }), { run: 'r1', op: 'replay', offset: 12, append: true, data: 'x' });
   assert.deepEqual(consoleRequest({ op: 'run', run: 'r1', command: 'uptime' }), { type: 'console', op: 'run', run: 'r1', command: 'uptime' });
   assert.deepEqual(consoleRequest({ op: 'password', run: 'r1', save: true }), { type: 'console', op: 'password', run: 'r1' }, 'save only with a typed value');
   assert.throws(() => consoleRequest({ op: 'password', run: 'r1', value: 'a\nb' }));

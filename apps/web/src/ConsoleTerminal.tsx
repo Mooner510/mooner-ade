@@ -26,8 +26,10 @@ export function ConsoleTerminal({ plugin, link, running, focused, settings }: { 
   const present = useScreenPresent(focused), presentRef = useRef(present);
   settingsRef.current = settings;
   presentRef.current = present;
+  // sudo waits for the password on this terminal: `saved` offers the one kept in the plugin's settings, `wrong` says it was refused.
+  const [prompt, setPrompt] = useState<'saved' | 'wrong' | null>(null);
   const [status, setStatus] = useState<Status>({ state: 'opening' }), [now, setNow] = useState(Date.now());
-  const change = (next: Status) => { statusRef.current = next.state; setStatus(next); };
+  const change = (next: Status) => { statusRef.current = next.state; setStatus(next); if (next.state !== 'running') setPrompt(null); };
   const send = (request: ConsoleRequest) => sendConsole(plugin, request);
 
   // Ends the session in the screen (not on the server: the plugin already knows, or was told to stop).
@@ -58,6 +60,7 @@ export function ConsoleTerminal({ plugin, link, running, focused, settings }: { 
       const id = run.current;
       if (!id) { if (statusRef.current === 'ended' && data === '\r') open(); return; }
       if (statusRef.current !== 'running') return;
+      if (!/^\x1b[[\]P]/.test(data)) setPrompt(null);
       for (let at = 0; at < data.length; at += INPUT_CHUNK) void send({ op: 'input', run: id, data: data.slice(at, at + INPUT_CHUNK) })?.catch(() => {});
     });
     terminal.onResize(({ cols, rows }) => { if (run.current && statusRef.current === 'running') void send({ op: 'resize', run: run.current, cols, rows })?.catch(() => {}); });
@@ -65,7 +68,8 @@ export function ConsoleTerminal({ plugin, link, running, focused, settings }: { 
       if (event.plugin !== plugin || !('run' in event) || event.op === 'command' || event.run !== run.current) return;
       if (event.op === 'started') change({ state: 'running' });
       else if (event.op === 'phase') { if (statusRef.current === 'opening') change({ state: 'opening', phase: event.phase }); }
-      else if (event.op === 'out') terminal.write(event.data);
+      else if (event.op === 'out') { setPrompt(null); terminal.write(event.data); }
+      else if (event.op === 'prompt') setPrompt(event.saved ? 'saved' : event.retry ? 'wrong' : null);
       else if (event.op === 'exit' && event.signal === 'IDLE') {
         if (run.current !== event.run) return;
         run.current = null;
@@ -119,6 +123,9 @@ export function ConsoleTerminal({ plugin, link, running, focused, settings }: { 
     : locked ? isRemote ? '잠겨 있습니다. 키를 누르면 확인을 묻습니다' : '잠겨 있습니다. 키를 누르면 MoonerADE 확인 창이 열립니다' : null;
   return <>
     <div ref={host} className="xterm-host" />
+    {prompt && <div className="console-term-note" data-tone={prompt === 'wrong' ? 'warn' : undefined}>{prompt === 'saved'
+      ? <button type="button" className="primary" onClick={() => { if (run.current) void send({ op: 'password', run: run.current })?.catch(() => {}); setPrompt(null); term.current?.focus(); }}>저장된 비밀번호 입력</button>
+      : <span>저장된 비밀번호가 맞지 않습니다. 플러그인 설정에서 바꿀 수 있습니다</span>}</div>}
     {note && <div className="console-term-note" data-tone={locked ? 'warn' : undefined}>{status.state === 'opening' && <span className="icon-spin" aria-hidden="true" />}<span>{note}</span></div>}
   </>;
 }

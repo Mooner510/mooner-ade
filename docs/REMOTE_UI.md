@@ -111,6 +111,17 @@ MoonerADE 안드로이드 앱(`mooner-webapps/apps/ade`)은 PC가 이 화면을 
   - 질문 여부(`asking`)는 7501 보고가 있으면 그것을 따른다. 없으면 출력의 마지막 4KB에서 이스케이프 코드를 지운 뒤 페이지와 같은 표시로 판정한다(`terminal-question.js`, 근사치).
   - 사이드바의 작업 중, 질문, 완료 표시는 그대로 유지된다.
 
+### 앱 터미널
+
+폰 앱은 터미널을 스스로 그린다(키 툴바, 제스처, 스니펫). 앱이 시작 URL에 `nativeTerminal=1`을 알리면 이 화면은 폰에서 터미널을 그리지 않는다(`transport.ts`의 `openNativeTerminal`). 이전 폰 앱에서는 지금까지처럼 이 화면이 그린다.
+
+- 터미널이 앞으로 오면 `PhoneTerminal.tsx`가 한 번 앱에 넘긴다. 그 자리에는 "터미널 열기" 버튼만 남고, 뒤로 가기로 돌아왔을 때 다시 저절로 열리지 않는다.
+  - 프로젝트 터미널: `{ k: 'open-terminal', projectId, root, id, command? }`. `command`는 아직 입력하지 않은 에이전트 실행 명령이고, 앱이 첫 출력 뒤에 입력한다.
+  - 콘솔 탭(관리자 셸): `{ k: 'open-console', plugin, name }`. 앱이 `console/request`로 직접 셸을 연다.
+- 데이터 절약은 연결 하나를 이 화면과 앱이 함께 쓴다. 앱은 `lazy: true` 재전송을 받은 터미널 중 보고 있는 것만 `terminal/watch`를 켜고, 이 화면으로 돌아올 때 끈다.
+- 앱은 터미널을 앞으로 가져올 때 `terminal/resize`에 `claim: true`를 붙여 폰 크기로 맞춘다.
+- 이 화면이 가려진 동안의 요청은 `REMOTE_HIDDEN`으로 거절되지만, 방금 연 탭을 저장하는 `ui/layout`은 통과한다.
+
 ### UI 파일
 
 - `ui/manifest { known }`이 지금 버전과 같으면 `{ version, unchanged: true }`만 돌려준다(파일 1,000여 개의 목록을 접속마다 받지 않는다).

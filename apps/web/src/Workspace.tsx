@@ -410,6 +410,7 @@ export const Workspace = memo(forwardRef<WorkspaceHandle, WorkspaceProps>(functi
     if (command && !UI_COMMAND_BLOCKED.has(id)) run(async () => { await command.run(); });
   }
   const refresh = useCallback(async () => { const state = await call<Snapshot>('snapshot'); setProject(state); return state; }, [call]);
+  const takeCommand = useCallback((id: string) => { const command = refs.pending.current.get(id); refs.pending.current.delete(id); return command; }, []);
   const send = useCallback((message: object) => hub.send({ ...message, projectId: refs.project.current?.id }), [hub]);
   // A dialog that replaces another one cancels it: its caller (e.g. a terminal holding an Enter back) would otherwise wait forever.
   const openQuick = (request: QuickRequest) => { refs.quickRequest.current?.resolve(null); refs.quickRequest.current = request; setQuick({ key: ++refs.quickKey.current, request }); };
@@ -1844,7 +1845,7 @@ export const Workspace = memo(forwardRef<WorkspaceHandle, WorkspaceProps>(functi
   const { onModeChange } = paneControls;
   const paneProps = {
     ...paneControls, send, bus: bus.current, live, cwds, titles, agentOf, ssh: sshSet, working, attention, caches,
-    onAgentWorking, onAgentResolved: clearAttention, onTitle, editor: editorCtx, chat: chatCtx, projectId: project?.id ?? ''
+    onAgentWorking, onAgentResolved: clearAttention, onTitle, editor: editorCtx, chat: chatCtx, projectId: project?.id ?? '', projectRoot: project?.root ?? root, takeCommand
   };
 
   useEffect(() => {

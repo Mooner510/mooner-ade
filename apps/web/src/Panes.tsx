@@ -1,6 +1,6 @@
 import { TERMINAL_KEYS, useMobile, withCtrl } from './mobile';
 import { PaneQuickBar } from './scheduler/QuickRun';
-import { can, dataSaver, remoteHaptic } from './transport';
+import { can, dataSaver, remoteHaptic, openNativeTerminal } from './transport';
 import { edgeHaptic, haptic } from './haptic';
 import { filePaths, quoteShellPath } from './upload';
 import { appKeysOf, showAppKey } from './shortcuts';
@@ -29,6 +29,7 @@ import { Icon, IconButton, SplitButton, type IconName } from './Icon';
 import { CacheTimer, type ClaudeCache } from './CacheTimer';
 import { ChatPane, type ChatCtx } from './ChatPane';
 import { ConsolePane } from './ConsolePane';
+import { PhoneTerminal } from './PhoneTerminal';
 import { PluginIcon, usePluginsState, type PluginInfo } from './PluginSettings';
 import { useConsolePlugins } from './console-events';
 import { PluginPanelPane } from './PluginPanelPane';
@@ -122,7 +123,9 @@ type Props = {
   tabId: string; pane: Pane; visible: boolean; onLayout(tabId: string, pane: Pane): void; send(message: object): boolean; bus: TerminalBus; live: Set<string>; cwds: Record<string, string>; titles: Record<string, string>; agentOf(id: string): Agent | undefined; onAgent(id: string, agent: Agent): void; onAgentEvent(id: string, kind: AgentEventKind): void; onAgentResolved(id: string): void; onAgentWorking(id: string, working: boolean): void; ssh: Set<string>; working: Set<string>; attention: Record<string, AgentEventKind>; caches: Record<string, ClaudeCache>; focus: string; zoom: string;
   onFocus(id: string): void; onZoom(id: string): void; onSplit(id: string, direction: 'row' | 'column'): void; onClose(id: string): void; onTitle(id: string, title: string): void; onLaunch(id: string, command: string): void; onToChat(id: string): void; onModeChange(mode: AgentMode): void; editor: EditorCtx; chat: ChatCtx;
   // Whose workspace this is (a plugin's panel, PluginPanelPane).
-  projectId: string;
+  projectId: string; projectRoot: string;
+  // The launch command still waiting to be typed into terminal `id` (claude, codex): whoever takes it types it.
+  takeCommand(id: string): string | undefined;
 };
 
 export { launchers } from './launchers';
@@ -186,7 +189,9 @@ export const xtermOptions = (settings: Settings) => ({
 });
 const fontStack = (settings: Settings) => terminalFontStack(settings.terminalFont);
 
-function TerminalPane({ id, send, followUpInput, confirmSend, bus, visible, live, cwds, titles, agentOf, onAgent, onAgentEvent, onAgentResolved, onAgentWorking, ssh: sshSet, working: workingSet, attention, caches, focused, zoomed, onFocus, onZoom, onSplit, onClose, onToChat, onTitle, settings, chat }: Pick<Props, 'send' | 'followUpInput' | 'confirmSend' | 'bus' | 'visible' | 'live' | 'cwds' | 'titles' | 'agentOf' | 'onAgent' | 'onAgentEvent' | 'onAgentResolved' | 'onAgentWorking' | 'ssh' | 'working' | 'attention' | 'caches' | 'onFocus' | 'onZoom' | 'onSplit' | 'onClose' | 'onToChat' | 'onTitle' | 'chat'> & { id: string; focused: boolean; zoomed: boolean; settings: Settings }) {
+function TerminalPane({ id, send, followUpInput, confirmSend, bus, visible: shown, live, cwds, titles, agentOf, onAgent, onAgentEvent, onAgentResolved, onAgentWorking, ssh: sshSet, working: workingSet, attention, caches, focused, zoomed, onFocus, onZoom, onSplit, onClose, onToChat, onTitle, settings, chat, projectId, projectRoot, takeCommand }: Pick<Props, 'projectId' | 'projectRoot' | 'takeCommand' | 'send' | 'followUpInput' | 'confirmSend' | 'bus' | 'visible' | 'live' | 'cwds' | 'titles' | 'agentOf' | 'onAgent' | 'onAgentEvent' | 'onAgentResolved' | 'onAgentWorking' | 'ssh' | 'working' | 'attention' | 'caches' | 'onFocus' | 'onZoom' | 'onSplit' | 'onClose' | 'onToChat' | 'onTitle' | 'chat'> & { id: string; focused: boolean; zoomed: boolean; settings: Settings }) {
+  // The phone app draws this terminal itself: here it is never on screen (no output is asked for, no size sent), only its card is.
+  const visible = shown && !openNativeTerminal;
   const host = useRef<HTMLDivElement>(null), isSsh = sshSet.has(id), identity = agentOf(id);
   const [restored] = useState(() => createClaudeFollowUp(loadFollowUps(id))), followUp = useRef(restored);
   const [editing, setEditing] = useState<{ id: number; text: string } | null>(null), editingRef = useRef(false);
@@ -722,9 +727,10 @@ function TerminalPane({ id, send, followUpInput, confirmSend, bus, visible, live
         <SplitButton keys={{ row: showAppKey(appKeysOf(settings), 'splitRight'), column: showAppKey(appKeysOf(settings), 'splitDown') }} onSplit={direction => onSplit(id, direction)} />
         <IconButton icon={zoomed ? 'minimize' : 'maximize'} tip="header" label={zoomed ? '원래 크기로' : '최대화'} keys={showAppKey(appKeysOf(settings), 'zoom')} onClick={() => onZoom(id)} />
         <IconButton icon="x" label="터미널 종료" onClick={() => onClose(id)} /></span></div>
-    <div ref={host} className="xterm-host" />
+    <div ref={host} className="xterm-host" hidden={Boolean(openNativeTerminal)} />
+    {openNativeTerminal && <PhoneTerminal id={id} front={shown && focused} target={() => ({ k: 'open-terminal', projectId, root: projectRoot, id, command: takeCommand(id) })} />}
     {sendMenu}
-    {mobile && !exited && <div className="term-keys" role="toolbar" aria-label="터미널 보조 키" onPointerDown={event => event.preventDefault() /* keep the keyboard and focus on the terminal */}>
+    {mobile && !exited && !openNativeTerminal && <div className="term-keys" role="toolbar" aria-label="터미널 보조 키" onPointerDown={event => event.preventDefault() /* keep the keyboard and focus on the terminal */}>
       {TERMINAL_KEYS.map(key => <button key={key.id} type="button" aria-label={key.aria} aria-pressed={key.ctrl ? ctrl : undefined}
         onClick={event => {
           const terminal = term.current; if (!terminal) return;
@@ -1004,7 +1010,7 @@ const PaneContent = memo(function PaneContent(props: Props & { leaf: Leaf }) {
   const focused = focus === leaf.id, zoomed = zoom === leaf.id;
   if (leaf.kind === 'editor') return <EditorGroup leaf={leaf} focused={focused} zoomed={zoomed} visible={visible && (!zoom || zoomed)} ctx={editor} onFocus={onFocus} onZoom={onZoom} />;
   if (leaf.kind === 'chat') return <ChatPane leaf={leaf} focused={focused} zoomed={zoomed} visible={visible} ctx={chat} onFocus={onFocus} onZoom={onZoom} onSplit={props.onSplit} />;
-  if (leaf.kind === 'console') return <ConsolePane leaf={leaf} focused={focused} settings={editor.settings} onFocus={onFocus} onClose={props.onClose} />;
+  if (leaf.kind === 'console') return <ConsolePane leaf={leaf} focused={focused} visible={visible && (!zoom || zoomed)} settings={editor.settings} onFocus={onFocus} onClose={props.onClose} />;
   if (leaf.kind === 'panel') return <PluginPanelPane leaf={leaf} projectId={props.projectId} focused={focused} zoomed={zoomed} visible={visible && (!zoom || zoomed)} onFocus={onFocus} onZoom={onZoom} onClose={props.onClose} />;
   if (leaf.kind === 'launcher') return <LauncherPane onModeChange={props.onModeChange} shell={editor.settings.terminalShell} mode={editor.settings.defaultMode}
     hidden={editor.settings.agentsOff} nudge={editor.settings.chatTipPending} id={leaf.id} focused={focused} onFocus={onFocus} onClose={props.onClose} onLaunch={props.onLaunch} />;

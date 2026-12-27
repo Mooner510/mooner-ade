@@ -132,7 +132,7 @@ export type ConsoleRequest = { op: 'warm' } | { op: 'focus'; id: string; on: boo
 // `link` is the connection to the server (no run); `until` is when the console locks again (epoch ms).
 export type ConsoleLink = { state: 'connecting' | 'ready' | 'down' | 'off'; who?: string; text?: string; until?: number; pty?: boolean };
 export type ConsoleEvent = { plugin: string } & (({ op: 'link' } & ConsoleLink) | ({ run: string } & ({ op: 'started' } | { op: 'phase'; phase: 'confirm' | 'connect' } | { op: 'prompt'; saved?: boolean; retry?: 'wrong' | 'saved-wrong' }
-  | { op: 'out'; fd: 1 | 2; data: string } | { op: 'exit'; code: number | null; signal: string | null; timedOut: boolean; durationMs: number | null } | { op: 'error'; message: string }))
+  | { op: 'out'; fd: 1 | 2; data: string } | { op: 'replay'; offset: number; append: boolean; data: string } | { op: 'exit'; code: number | null; signal: string | null; timedOut: boolean; durationMs: number | null } | { op: 'error'; message: string }))
   // Remote devices only (MoonerADE adds them for the remote-access plugin): a command run from anywhere, and a confirmation for the device to answer.
   | { op: 'command'; run: string; command: string } | { op: 'confirm'; id: string; message: string; detail: string; confirmLabel: string } | { op: 'confirmed'; id: string });
 const pathForFile = () => (window as unknown as { adeDesktop?: { pathForFile?(file: File): string } }).adeDesktop?.pathForFile;

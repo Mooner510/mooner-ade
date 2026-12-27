@@ -39,6 +39,9 @@ export function consoleEvent(message) {
     // `saved`: the plugin holds a password it can use. `retry`: the last one was refused (a saved one is dropped by the plugin).
     case 'prompt': return { run, op: 'prompt', ...(message.saved === true && { saved: true }), ...(RETRIES.includes(message.retry) && { retry: message.retry }) };
     case 'out': return typeof message.data === 'string' && message.data ? { run, op: 'out', fd: message.fd === 2 ? 2 : 1, data: message.data.slice(0, MAX_OUT) } : null;
+    // A terminal picked up again (`attach`): what was printed from character `offset` on. The first one starts the screen over unless `append`.
+    case 'replay': return typeof message.data === 'string' && Number.isSafeInteger(message.offset) && message.offset >= 0
+      ? { run, op: 'replay', offset: message.offset, append: message.append === true, data: message.data.slice(0, MAX_OUT) } : null;
     case 'exit': return { run, op: 'exit', code: Number.isInteger(message.code) ? message.code : null,
       signal: typeof message.signal === 'string' && /^[A-Z]{2,10}$/.test(message.signal) ? message.signal : null,
       timedOut: message.timedOut === true, durationMs: Number.isFinite(message.durationMs) && message.durationMs >= 0 ? Math.round(message.durationMs) : null };
@@ -69,6 +72,8 @@ export function consoleRequest(request) {
   }
   // The terminal mode: one long-lived run on a pseudo terminal. Every byte of `input` is what the person typed in the tab.
   if (request.op === 'pty') return { type: 'console', op: 'pty', run, ...termSize(request) };
+  // A device whose link dropped comes back to its terminal; `since` is how many characters of its output it already has.
+  if (request.op === 'attach') return { type: 'console', op: 'attach', run, ...(Number.isSafeInteger(request.since) && request.since >= 0 && { since: request.since }) };
   if (request.op === 'resize') return { type: 'console', op: 'resize', run, ...termSize(request) };
   if (request.op === 'input') {
     if (typeof request.data !== 'string' || !request.data || Buffer.byteLength(request.data) > MAX_INPUT) throw fail('입력이 비었거나 너무 깁니다.');
