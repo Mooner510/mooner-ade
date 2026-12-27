@@ -41,7 +41,7 @@ try {
     dependencies, bundleDependencies: ['node-pty', 'ws']
   }, null, 2));
 
-  // These are fixed CLI arguments on Windows, where npm is a .cmd file.
+  // nosemgrep: javascript.lang.security.audit.spawn-shell-true.spawn-shell-true -- Windows needs a shell to run npm.cmd; every argument is a fixed string
   const pack = spawnSync('npm', ['pack', '--ignore-scripts', '--json', '--cache', '.npm-cache'], {
     cwd: stage, encoding: 'utf8', shell: process.platform === 'win32'
   });
