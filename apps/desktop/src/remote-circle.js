@@ -7,7 +7,8 @@
 const LOCKED_MS = 30_000, RETRY_MS = [60_000, 5 * 60_000, 30 * 60_000];
 
 // `canRead()`: a quiet look at whether the sealed store opens (it must never bring up the keychain approval). `changed()`: what `card` answers may be
-// different now. `adopted({ gone, rekeyed })`: the pairings changed.
+// different now. `adopted({ gone, rekeyed })`: a list was taken. Nothing may be new in it, but the phone names only
+// PCs that know this one by now, so a link one of them turned away before is worth another try.
 export function createRemoteCircle({ remote, ask, canRead = () => true, changed = () => {}, adopted = () => {}, setTimer = setTimeout, clearTimer = clearTimeout }) {
   let linked = false, account = null, pending = null, joining = null, timer = null, failures = 0, closed = false;
   const usable = () => canRead() && !remote.locked;
@@ -37,7 +38,7 @@ export function createRemoteCircle({ remote, ask, canRead = () => true, changed 
     const list = pending;
     pending = null;
     if (!list || !same()) return;
-    try { const result = remote.adoptHosts(list.hosts, list.gone); if (result) adopted(result); }
+    try { const result = remote.adoptHosts(list.hosts, list.gone); adopted(result ?? { gone: [], rekeyed: [] }); }
     catch { pending = list; again(LOCKED_MS); }
   }
   return {

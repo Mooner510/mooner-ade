@@ -37,7 +37,7 @@ test('a linked PC signs this app in without a browser, and what the phone brings
   assert.equal(keepsLink(host), true);
   assert.equal(log.adopted.length, 2);
   circle.hosts([pc('host-b', 1, 'B')], []);
-  assert.equal(log.adopted.length, 2, 'nothing new, nothing restarted');
+  assert.deepEqual(log.adopted.slice(2), [{ gone: [], rekeyed: [] }], 'nothing new: only links that had ended are tried again');
 });
 
 test('a link to a PC the phone introduced really connects with the key it brought', async t => {
