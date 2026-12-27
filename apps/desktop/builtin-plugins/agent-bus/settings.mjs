@@ -7,8 +7,7 @@ export const DEFAULTS = Object.freeze({
   scope: 'project', claude: true, codex: true, delivery: 'steer', broadcast: true, autoApprove: true,
   maxLength: 8000, queueSeconds: 300, logContent: false,
   // PCs connected through 원격 접속 whose chats the agents here may list and message, and that may message these chats (peer id -> on or off). A PC with
-  // no entry is off, except one connected for message only (scope `peer`), which is on: the person who approved that connection asked for exactly this
-  // (see pcEnabled). An explicit entry, either way, is the person's choice and wins.
+  // no entry is on: the person connected it to this one, and a second switch on both PCs only got in the way (2026-12-27). An entry is their choice and wins.
   remotePcs: Object.freeze({})
 });
 const LIMITS = { maxLength: [200, 50_000], queueSeconds: [10, 3600] };
@@ -16,9 +15,8 @@ const CHOICES = { scope: ['project', 'all'], delivery: ['steer', 'idle'] };
 export const PEER_ID = /^[\w:.-]{1,80}$/, MAX_PCS = 32; // ids, and one PC can have two (pcs.mjs)
 // { peerId: boolean } with only valid ids and at most MAX_PCS entries; anything else is dropped.
 const cleanPcs = value => Object.fromEntries(Object.entries(value && typeof value === 'object' && !Array.isArray(value) ? value : {}).filter(([id, on]) => PEER_ID.test(id) && typeof on === 'boolean').slice(0, MAX_PCS));
-// Whether the chats of the PC `id` take part. `scope` is what the connection says about it ('peer': message only, on until the person turns it off;
-// anything else, such as a PC that controls this one: off until the person turns it on).
-export const pcEnabled = (settings, id, scope) => typeof settings?.remotePcs?.[id] === 'boolean' ? settings.remotePcs[id] : scope === 'peer';
+// Whether the chats of the PC `id` take part: on until the person turns it off, whatever the connection allows.
+export const pcEnabled = (settings, id) => settings?.remotePcs?.[id] !== false;
 
 // A saved value is trusted no further than its type and range; anything else falls back to the default.
 export function cleanSettings(value) {

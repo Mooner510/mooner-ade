@@ -123,10 +123,10 @@ test('the host opens its workspace session again after the server restarted', as
 
 test('the host asks the app for the connected PCs, shows a row for each, lists their chats, and answers what a PC asks of it', async t => {
   const host = spawnHost(t);
-  host.init({ settings: { remotePcs: { 'h:B': true } } });
+  host.init({ settings: { remotePcs: { 'd:C': false } } });
   const offered = await host.next(message => message.type === 'terminal');
   await host.next(message => message.type === 'ready');
-  // The app says which PCs are connected: each becomes a row on the settings page (off unless it was turned on), and is remembered.
+  // The app says which PCs are connected: each becomes a row on the settings page (on unless it was turned off), and is remembered.
   host.child.send({ type: 'peerbus', op: 'pcs', pcs: [{ id: 'h:B', name: 'PC-B' }, { id: 'd:C', name: 'PC-C' }, { id: 'bad id', name: 'x' }] });
   const view = (await host.next(message => message.type === 'view' && message.view.lists?.[0]?.items.length === 2)).view;
   assert.deepEqual(view.lists[0].items.map(item => [item.label, item.tag.text, item.actions.map(action => action.id)]), [['PC-B', '연결됨', ['pc-check', 'pc-off']], ['PC-C', '꺼짐', ['pc-on']]]);

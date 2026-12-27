@@ -181,12 +181,11 @@ export function createBus({ api, remote = null, files = null, settings = DEFAULT
     for (const pc of known) if (PEER_ID.test(String(pc?.id)) && !all.has(pc.id)) all.set(pc.id, pc);
     const peers = [];
     const pcs = await Promise.all(groupPcs([...all.values()]).map(async ({ members }) => {
-      const on = routeOrder(members.filter(pc => pcEnabled(config, pc.id, pc.scope)), connected), live = on.filter(pc => connected.has(pc.id)), up = members.some(pc => connected.has(pc.id));
+      const on = routeOrder(members.filter(pc => pcEnabled(config, pc.id)), connected), live = on.filter(pc => connected.has(pc.id)), up = members.some(pc => connected.has(pc.id));
       const base = (pc, enabled) => ({ id: oneLine(pc.id, 80), pc: oneLine(pcName(pc.name), 60) || oneLine(pc.id, 80), ...(pc.scope === 'peer' && { access: 'message-only' }), enabled });
-      // Off because a person turned it off, or because it has no message link and nobody turned it on: the way out differs, so the hint does.
-      if (!on.length) return { ...base(routeOrder(members, connected)[0], false), state: 'off', hint: members.every(pc => pc.scope !== 'peer')
-        ? `Off for the agent bus on this PC, and no message link is on between the two PCs${up ? ' (only a remote window connects them)' : ''}. Do not ask the user to close or reopen the window. The lasting fix is the message link, turned on at the PC that opens the window: there in Settings, Plugins, Agent bus (에이전트 버스), the row of the other PC, 메시지 연결 켜기 (or 다른 PC에 접속, 메시지 연결). 켜기 in the row on this PC works only while a window is open.`
-        : 'Turned off for the agent bus on this PC. The user can turn it on in ADE: Settings, Plugins, Agent bus (에이전트 버스), the row of that PC, 켜기.' };
+      // Connected PCs are on by themselves, so off means a person turned it off here.
+      if (!on.length) return { ...base(routeOrder(members, connected)[0], false), state: 'off',
+        hint: 'The user turned this PC off for the agent bus on this PC. They can turn it on in ADE: Settings, Plugins, Agent bus (에이전트 버스), the row of that PC, 켜기.' };
       if (!live.length) {
         const pc = on[0];
         if (listError) return { ...base(pc, true), state: 'lookup_failed', error: listError, hint: 'ADE could not ask which PCs are connected right now. Try list_peers again.' };
@@ -204,7 +203,7 @@ export function createBus({ api, remote = null, files = null, settings = DEFAULT
       }
       if (!won) {
         const code = errorCode(failed.error), at = base(failed.pc, true);
-        if (code === 'REMOTE_OFF') return { ...at, state: 'off_on_other_pc', hint: 'The other PC has this PC switched off in its own agent bus settings, so it shows no chat. Its user has to turn it on there: Settings, Plugins, Agent bus (에이전트 버스), the row of this PC, 켜기. If that page shows no row for any PC, the ADE there is too old to show it: update it, or close the remote window it has open on this PC and keep only the message link, which is on by itself.' };
+        if (code === 'REMOTE_OFF') return { ...at, state: 'off_on_other_pc', hint: 'The other PC has this PC switched off in its own agent bus settings, so it shows no chat. Updating the ADE there turns it on by itself unless the user switched it off; otherwise they turn it on there: Settings, Plugins, Agent bus (에이전트 버스), the row of this PC, 켜기.' };
         if (code === 'BAD_REPLY') return { ...at, state: 'lookup_failed', error: code, hint: 'The PC answered in a form this ADE does not understand. Both PCs may need the same ADE version.' };
         return { ...at, state: 'lookup_failed', error: code, hint: code === 'REMOTE_DISCONNECTED' || code === 'NOT_CONNECTED' ? 'The connection closed while asking. Try list_peers again.' : 'Asking this PC for its chats failed. Try list_peers again; if it keeps failing, the user should check the connection (Settings, Plugins, Agent bus, the row of that PC, 연결 확인).' };
       }
@@ -231,7 +230,7 @@ export function createBus({ api, remote = null, files = null, settings = DEFAULT
   // `back` is 'ok', an error code, or 'old' when the other PC (or the plugin in between) does not know the question.
   async function checkPc(ids) {
     const list = ((value) => Array.isArray(value) ? value : [])(await remote.list()).filter(pc => ids.includes(pc?.id));
-    const live = routeOrder(list.filter(pc => pcEnabled(config, pc.id, pc.scope)), new Set(list.map(pc => pc.id)));
+    const live = routeOrder(list.filter(pc => pcEnabled(config, pc.id)), new Set(list.map(pc => pc.id)));
     if (!live.length) return { state: list.length ? 'off' : 'not_connected' };
     let last = null;
     for (const pc of live) {
@@ -246,8 +245,8 @@ export function createBus({ api, remote = null, files = null, settings = DEFAULT
     return last;
   }
   // `withRemote`: whether to ask the other PCs too, or a function of the chats here that says so.
-  async function roster(self, { withRemote = true } = {}) {
-    const all = await api('chat/peers', { projectId: self.projectId, scope: config.scope });
+  async function roster(self, { withRemote = true, closed = false } = {}) {
+    const all = await api('chat/peers', { projectId: self.projectId, scope: config.scope, ...(closed && { closed: true }) });
     const list = Array.isArray(all) ? all : [];
     const me = list.find(peer => peer.id === self.chatId && peer.projectId === self.projectId);
     const others = list.filter(peer => peer !== me && config[peer.agent] === true);
@@ -268,7 +267,8 @@ export function createBus({ api, remote = null, files = null, settings = DEFAULT
     const lower = token.toLowerCase();
     const steps = [peer => peer.id === token, peer => token.length >= 4 && peer.id.startsWith(token), peer => peer.tabId === token, peer => Boolean(peer.tabTitle) && peer.tabTitle.toLowerCase() === lower, peer => peer.sessionId === token, peer => token.length >= 4 && Boolean(peer.sessionId?.startsWith(token)), peer => peer.title && peer.title.toLowerCase() === lower, peer => peer.agent === lower];
     for (const match of steps) {
-      const found = others.filter(match);
+      // A name that an open chat and closed ones share means the open one.
+      const all = others.filter(match), open = all.filter(peer => peer.status !== 'closed'), found = open.length ? open : all;
       if (found.length === 1) return found[0];
       if (found.length > 1) throw new BusError(`"${token}" matches more than one chat (${found.map(peer => `${peer.id.slice(0, 8)} ${peer.agent}${peer.title ? ` "${oneLine(peer.title, 40)}"` : ''}`).join(', ')}). Use the full id from list_peers.`, 'AMBIGUOUS');
     }
@@ -298,7 +298,7 @@ export function createBus({ api, remote = null, files = null, settings = DEFAULT
     if (!wanted.length || wanted.length > 8) throw new BusError('"to" needs 1 to 8 chats (ids, titles or "all").', 'INVALID_INPUT');
     if (wanted.some(item => item === 'all' || item === '*')) {
       if (!config.broadcast) throw new BusError('Sending to "all" is turned off in the ADE plugin settings. Name the chats instead.', 'BROADCAST_OFF');
-      const here = others.filter(peer => !peer.remote);
+      const here = others.filter(peer => !peer.remote && peer.status !== 'closed');
       if (!here.length) throw new BusError('There is no other chat to send to.', 'NO_PEERS');
       return here; // "all" stays on this PC; name a chat of another PC to message it
     }
@@ -307,6 +307,15 @@ export function createBus({ api, remote = null, files = null, settings = DEFAULT
     if (targets.length > 1 && targets.some(peer => peer.remote)) throw new BusError('A chat on another PC can only be messaged on its own. Send to that one chat (its id from list_peers) in a call of its own.', 'ONE_REMOTE_CHAT');
     return targets;
   }
+  // A chat that was closed is opened again (as a tab behind the others) before its message is written, since the header needs what only an open chat has.
+  async function awake(target) {
+    if (target.remote || target.status !== 'closed') return target;
+    await api('chat/wake', { projectId: target.projectId, id: target.id });
+    const list = await api('chat/peers', { projectId: target.projectId, scope: 'project' });
+    const found = (Array.isArray(list) ? list : []).find(peer => peer.id === target.id && peer.projectId === target.projectId);
+    if (!found) throw new BusError('That chat could not be opened again.', 'NOT_FOUND');
+    return found;
+  }
   // 'sent', or 'busy' when it has to wait. A running turn takes a message in when the agent supports it (Claude, Codex); the
   // "after the response" setting waits for the chat to be idle.
   async function attempt(target, body) {
@@ -314,7 +323,7 @@ export function createBus({ api, remote = null, files = null, settings = DEFAULT
       // `body` is the payload for the other PC: it builds the message itself and decides whether the chat can take it now.
       // One connection may be gone (or refuse) while the other one of the same PC is up. Only an answer that says the message never went out moves on to the
       // next: after a drop or a timeout it may have arrived, and it must not arrive twice. A PC turned off here since is not used any more.
-      const routes = (target.routes ?? [{ id: target.hostId, scope: target.pcScope }]).filter(route => pcEnabled(config, route.id, route.scope));
+      const routes = (target.routes ?? [{ id: target.hostId, scope: target.pcScope }]).filter(route => pcEnabled(config, route.id));
       if (!routes.length) throw new BusError('Messaging with this PC is turned off in the ADE plugin settings.', 'REMOTE_OFF');
       let last = null;
       for (const route of routes) {
@@ -340,7 +349,7 @@ export function createBus({ api, remote = null, files = null, settings = DEFAULT
 
   async function peers(self) {
     checkSelf(self);
-    const { me, others, pcs } = await roster(self);
+    const { me, others, pcs } = await roster(self, { closed: true });
     return { self: describe(me), peers: others.map(describe), pcs };
   }
 
@@ -360,7 +369,7 @@ export function createBus({ api, remote = null, files = null, settings = DEFAULT
     if (!text) throw new BusError('"message" is empty.', 'INVALID_INPUT');
     if (text.length > config.maxLength) throw new BusError(`The message is ${text.length} characters; the limit is ${config.maxLength}. Write long content to a file and send its path.`, 'TOO_LONG');
     const attachments = cleanFiles(attached);
-    const { me, others, pcs } = await roster(self, { withRemote: here => needsRemote(to, here) }), targets = targetsFor(to, others, pcs);
+    const { me, others, pcs } = await roster(self, { closed: true, withRemote: here => needsRemote(to, here) }), targets = targetsFor(to, others, pcs);
     // Files travel only to chats of another PC (chats of this PC share its disk: send the path). A mixed list is refused whole, so nothing goes out halfway.
     if (attachments.length && targets.some(target => !target.remote)) throw new BusError('"files" can only be sent to chats on another PC. Chats on this PC can read the same files: send the path in the message.', 'INVALID_INPUT');
     const t = now(), senderKey = keyOf(self.projectId, self.chatId), pairKeys = targets.map(target => `${senderKey}>${keyOf(target.projectId, target.id, target.hostId)}`);
@@ -371,12 +380,7 @@ export function createBus({ api, remote = null, files = null, settings = DEFAULT
     }
     pairKeys.forEach((pair, index) => sent.set(pair, [...recents[index], t]));
     const results = [];
-    for (const target of targets) {
-      // To another PC: the facts about this chat go over and the other PC writes the message (formatMessage) itself, from what it knows of its own chat.
-      // What an orchestrator may hand to this chat (docs/ORCHESTRATOR.md), from the roles the local server read out of both chats' own records: its own
-      // runner works for it, an ordinary chat takes work from it only when the user turned that on for the orchestrator. Anything else is coordination.
-      const relation = me.role !== 'orchestrator' || target.remote ? '' : target.role === 'runner' && target.orch === me.orch ? 'runner' : !target.role && me.delegates === true ? 'delegate' : '';
-      const body = target.remote ? { to: { projectId: target.projectId, id: target.id }, text, from: fromOf(me, t), ...(attachments.length && { files: attachments }) } : formatMessage({ from: relation === 'runner' ? { ...me, lastUser: null, lastUsers: target.taskWords ?? [] } : me, to: target, text, now: t, relation, finish: relation ? me.finish ?? '' : '', standing: relation ? me.standing ?? null : null });
+    for (let target of targets) {
       // A scheduled step is the user's own standing instruction: it is not asked about the cache again.
       const minutes = target.remote || self.scheduler === true ? null : coldMinutes(target, t);
       if (minutes !== null && !confirmed(`${senderKey}>${keyOf(target.projectId, target.id)}`, text, t)) {
@@ -384,6 +388,13 @@ export function createBus({ api, remote = null, files = null, settings = DEFAULT
         results.push({ to: target.id, agent: target.agent, status: 'cache_expired', note: coldNote(target.id, minutes) });
         continue;
       }
+      try { target = await awake(target); }
+      catch (error) { settle(record(me, target, 'queued', { length: text.length }), 'failed', oneLine(error?.message, 120)); results.push({ to: target.id, agent: target.agent, status: 'failed', error: oneLine(error?.message, 200) }); continue; }
+      // To another PC: the facts about this chat go over and the other PC writes the message (formatMessage) itself, from what it knows of its own chat.
+      // What an orchestrator may hand to this chat (docs/ORCHESTRATOR.md), from the roles the local server read out of both chats' own records: its own
+      // runner works for it, an ordinary chat takes work from it only when the user turned that on for the orchestrator. Anything else is coordination.
+      const relation = me.role !== 'orchestrator' || target.remote ? '' : target.role === 'runner' && target.orch === me.orch ? 'runner' : !target.role && me.delegates === true ? 'delegate' : '';
+      const body = target.remote ? { to: { projectId: target.projectId, id: target.id }, text, from: fromOf(me, t), ...(attachments.length && { files: attachments }) } : formatMessage({ from: relation === 'runner' ? { ...me, lastUser: null, lastUsers: target.taskWords ?? [] } : me, to: target, text, now: t, relation, finish: relation ? me.finish ?? '' : '', standing: relation ? me.standing ?? null : null });
       const entry = record(me, target, 'queued', { length: text.length, ...(target.remote && { pc: target.pc }), ...(attachments.length && { files: attachments.length }), ...(config.logContent && { preview: oneLine(text, 120) }) });
       try {
         const status = await attempt(target, body);
@@ -475,8 +486,8 @@ ${note.trim()}` : '';
   // and the chats that take part are the ones the settings allow. The message is written here, so the other PC cannot word the ADE verified lines.
   async function incoming(peer, action, input = {}) {
     const known = Boolean(peer) && PEER_ID.test(String(peer.id));
-    if (known && !pcEnabled(config, peer.id, peer.scope)) { refused.set(peer.id, now()); onChange(); }
-    if (!known || !pcEnabled(config, peer.id, peer.scope)) throw new BusError('Messaging with this PC is turned off in the ADE plugin settings.', 'REMOTE_OFF');
+    if (known && !pcEnabled(config, peer.id)) { refused.set(peer.id, now()); onChange(); }
+    if (!known || !pcEnabled(config, peer.id)) throw new BusError('Messaging with this PC is turned off in the ADE plugin settings.', 'REMOTE_OFF');
     // Set from the connection by the app, never read from the request. A message-only PC's word about what its user typed is not taken at all.
     const peerOnly = peer.scope === 'peer';
     refused.delete(peer.id);
@@ -487,15 +498,15 @@ ${note.trim()}` : '';
       if (!remote) return { check: 1, ok: false, code: 'UNSUPPORTED' };
       try { await askChats(peer.id); return { check: 1, ok: true }; } catch (error) { return { check: 1, ok: false, code: errorCode(error) }; }
     }
-    const all = await api('chat/peers', { scope: 'all' });
+    const all = await api('chat/peers', { scope: 'all', closed: true });
     const here = (Array.isArray(all) ? all : []).filter(item => config[item.agent] === true);
     if (action === 'peers') return here.map(item => ({ id: item.id, projectId: item.projectId, project: item.project, ...(item.tabId && { tabId: item.tabId, ...(item.tabTitle && { tabTitle: item.tabTitle }) }), sessionId: item.sessionId, title: item.title, agent: item.agent, status: item.status }));
     if (action !== 'send') throw new BusError('Unknown request.', 'INVALID_INPUT');
     const text = typeof input.text === 'string' ? input.text.trim() : '', from = input.from, to = input.to;
     if (!text || text.length > config.maxLength) throw new BusError(`The message is empty or longer than ${config.maxLength} characters.`, 'INVALID_INPUT');
     if (typeof to?.id !== 'string' || typeof to.projectId !== 'string' || typeof from?.id !== 'string' || !AGENTS.includes(from.agent)) throw new BusError('Invalid message.', 'INVALID_INPUT');
-    const target = here.find(item => item.id === to.id && item.projectId === to.projectId);
-    if (!target) throw new BusError('That chat is not open on this PC.', 'NOT_FOUND');
+    let target = here.find(item => item.id === to.id && item.projectId === to.projectId);
+    if (!target) throw new BusError('That chat is not on this PC, or its project is not open there.', 'NOT_FOUND');
     const t = now(), pair = `${peer.id}>${oneLine(from.id, 128)}>${keyOf(target.projectId, target.id)}`, { wait, recents } = rateOf([pair], t);
     if (wait) { record(from, target, 'rejected', { reason: 'rate', length: text.length, pc: peer.name }); throw new BusError('The other PC is messaging this chat too often.', 'RATE_LIMIT'); }
     const quotes = (Array.isArray(from.lastUsers) ? from.lastUsers : []).slice(0, 3).filter(item => typeof item?.text === 'string' && item.text).map(item => ({ text: item.text.slice(0, 4000), at: Number.isFinite(item.at) ? item.at : t }));
@@ -507,6 +518,7 @@ ${note.trim()}` : '';
     if (working && config.delivery === 'idle') return { status: 'busy' };
     // Decided here, by the PC whose chat it is: a cold cache holds the first message; the same one from the same chat within CONFIRM_MS goes through.
     if (coldMinutes(target, t) !== null && !confirmed(pair, text, t)) { record(who, target, 'rejected', { reason: 'cache', length: text.length, pc: peer.name }); return { status: 'cold' }; }
+    target = await awake(target);
     const saved = attachments.length ? await files.save(peer, attachments) : [];
     const body = formatMessage({ from: who, to: target, text, now: t, pc: peer.name, peerOnly, files: saved });
     const logged = () => record(who, target, 'queued', { length: text.length, pc: peer.name, ...(saved.length && { files: saved.length }), ...(config.logContent && { preview: oneLine(text, 120) }) });

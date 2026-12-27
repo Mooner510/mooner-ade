@@ -14,9 +14,9 @@ import { GITHUB_WEB, isNewer, compareVersions, parseSums, parseVersion, readBody
 
 export const BUILTIN_IDS = Object.freeze(['ade-control', 'agent-bus', 'orchestrator', 'scheduler']);
 export const BUILTIN_REPO = 'Mooner510/mooner-ade-builtin-plugins';
-// The internal requests a built-in may use (chat-worktree-routes.js BUILTIN, plugin-core.js peerbus and app/restart) are frozen as contract 1.
+// The internal requests a built-in may use (chat-worktree-routes.js BUILTIN, plugin-core.js peerbus and app/restart) are frozen by number. 2 added `chat/wake`.
 // A change that breaks them raises the number and ships in the app first; a built-in of a number outside min..max is not taken.
-export const HOST_CONTRACT = Object.freeze({ min: 1, max: 1 });
+export const HOST_CONTRACT = Object.freeze({ min: 1, max: 2 });
 export const FIRST_CHECK_MS = 60_000;
 export const CHECK_EVERY_MS = 10 * 60_000;
 const MAX_CATALOG = 256 * 1024, MAX_ZIP = 8 * 1024 * 1024, KEEP_OLD = 1;

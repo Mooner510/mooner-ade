@@ -86,7 +86,7 @@ test('peers lists the other chats of the project and leaves out agents that are 
   const { self, peers } = await bus.peers(me('claude-1'));
   assert.equal(self.title, 'Backend');
   assert.deepEqual(peers.map(peer => peer.id), ['claude-2'], 'not itself, not the turned-off Codex, not another project');
-  assert.deepEqual(calls[0].input, { projectId: 'p1', scope: 'project' });
+  assert.deepEqual(calls[0].input, { projectId: 'p1', scope: 'project', closed: true });
   bus.setSettings({ scope: 'all', codex: true });
   assert.deepEqual((await bus.peers(me('claude-1'))).peers.map(peer => peer.id), ['claude-2', 'codex-1', 'codex-x']);
   assert.equal(calls.at(-1).input.scope, 'all');

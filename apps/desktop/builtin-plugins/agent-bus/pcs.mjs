@@ -35,7 +35,7 @@ const tag = (tone, text) => ({ tone, text });
 const noAnswer = code => /TIMEOUT/.test(code);
 // What an answer (or none) of the other PC means. `code`: the error code of a request to it.
 function trouble(code) {
-  if (code === 'REMOTE_OFF') return { tag: tag('warn', '그 PC에서 꺼짐'), detail: '그 PC의 설정 → 플러그인 → 에이전트 버스에서 이 PC를 켜세요. 거기에 PC 목록이 없으면 그 PC의 MoonerADE를 업데이트하세요. 그 전에는 그 PC에 열어 둔 이 PC의 원격 창을 닫고 메시지 연결만 남기면 됩니다.' };
+  if (code === 'REMOTE_OFF') return { tag: tag('warn', '그 PC에서 꺼짐'), detail: '그 PC에서 이 PC를 껐습니다. 끈 적이 없다면 그 PC의 MoonerADE를 업데이트하고, 직접 껐다면 그 PC의 설정 → 플러그인 → 에이전트 버스에서 켜세요.' };
   if (code === 'BUS_OFF') return { tag: tag('warn', '그 PC에서 꺼짐'), detail: '그 PC의 에이전트 버스가 꺼져 있습니다. 그 PC의 설정 → 플러그인에서 켜세요.' };
   if (noAnswer(code)) return { tag: tag('error', '응답 없음'), detail: '연결은 되어 있지만 그 PC가 답하지 않습니다. 절전에서 막 깨어났다면 잠시 뒤 다시 확인하세요.' };
   return { tag: tag('error', '확인 실패'), detail: `그 PC에 물어보지 못했습니다(${code}). 다시 확인해도 같으면 두 PC의 MoonerADE와 원격 접속 플러그인을 업데이트하세요.` };
@@ -44,17 +44,13 @@ function trouble(code) {
 // One PC's row. `state`: { settings, connected: Set of ids, links: Map id -> { state, reason } of the message links this PC keeps, or null when the app does
 // not tell, health: id -> { out, back, at } (bus.mjs), refused: id -> time a request of that PC was refused because it is off here, clock }.
 export function pcRow(group, { settings, connected, links = null, health = () => null, refused = () => 0, clock }) {
-  const { members } = group, on = members.filter(item => pcEnabled(settings, item.id, item.scope)), up = members.filter(item => connected.has(item.id));
+  const { members } = group, on = members.filter(item => pcEnabled(settings, item.id)), up = members.filter(item => connected.has(item.id));
   const host = members.find(item => item.id.startsWith('h:')), link = host && links?.get(host.id);
   const mixed = on.length > 0 && on.length < members.length, canKeep = Boolean(links && host && !link && !members.some(item => item.scope === 'peer'));
   const row = (mark, detail, buttons) => ({ id: rowId(group), label: group.name, tag: mark, detail, actions: [...buttons, ...(up.length ? [] : [BUTTON.forget])].filter(Boolean).slice(0, 4) });
   if (!on.length) {
     const at = Math.max(0, ...members.map(item => refused(item.id)));
-    // A pairing with control and no message link: "off" is only half of it, since turning it on works just while a window is open. Say so, and which button lasts.
-    const windowOnly = members.every(item => item.scope !== 'peer'), how = !windowOnly ? '켜면 두 PC의 에이전트가 서로의 채팅에 메시지를 보낼 수 있습니다.'
-      : canKeep ? '메시지 연결이 없습니다. 메시지 연결을 켜면 창 없이도 이어지고, 켜기만 누르면 원격 창이 열려 있을 때만 됩니다.'
-      : '메시지 연결이 없습니다. 켜면 원격 창이 열려 있을 때만 됩니다. 창 없이 쓰려면 그 PC의 "다른 PC에 접속"에서 이 PC의 메시지 연결을 켜세요.';
-    return row(tag('info', '꺼짐'), `${how}${at ? ` ${clock(at)}에 그 PC가 보낸 요청을 거절했습니다.` : ''}`, [canKeep && BUTTON.keep, canKeep ? { ...BUTTON.on, primary: false } : BUTTON.on]);
+    return row(tag('info', '꺼짐'), `켜면 두 PC의 에이전트가 서로의 채팅에 메시지를 보낼 수 있습니다.${at ? ` ${clock(at)}에 그 PC가 보낸 요청을 거절했습니다.` : ''}`, [BUTTON.on]);
   }
   const live = routeOrder(on, connected).filter(item => connected.has(item.id));
   if (up.length && !live.length) return row(tag('warn', '일부만 켜짐'), `지금 이어진 ${up[0].scope === 'peer' ? '메시지 연결' : '원격 창'}에서는 꺼져 있습니다. 모두 켜면 바로 쓸 수 있습니다.`, [BUTTON.all, BUTTON.off]);

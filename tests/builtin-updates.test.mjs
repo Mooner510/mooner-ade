@@ -328,17 +328,17 @@ test('"revert" goes back to the copy in the app and does not take that version a
   assert.throws(() => manager.revertBuiltin('agent-bus'), /앱에 들어 있는 버전/);
 });
 
-// ---- hostContract 1 ---------------------------------------------------------------------------------------------------
+// ---- hostContract 2 ---------------------------------------------------------------------------------------------------
 // The internal requests of the built-ins (what the local server answers for them beyond the plugin API) are the contract a downloaded copy is held to.
 // Adding one is for a new number: raise HOST_CONTRACT.max and set `hostContract` in the plugin that needs it (an older app then refuses that copy).
 // Removing or changing one breaks the copies already out: raise HOST_CONTRACT.min and ship the app before the plugins.
 const FROZEN = {
   'ade-control': ['chat/peers', 'sched/caller', 'settings/get', 'settings/patch', 'ui/command'],
-  'agent-bus': ['chat/peers', 'chat/worktree/check', 'chat/worktree/diff', 'chat/worktree/integrate', 'chat/worktree/list', 'chat/worktree/merge', 'chat/worktree/status', 'sched/caller'],
+  'agent-bus': ['chat/peers', 'chat/wake', 'chat/worktree/check', 'chat/worktree/diff', 'chat/worktree/integrate', 'chat/worktree/list', 'chat/worktree/merge', 'chat/worktree/status', 'sched/caller'],
   'orchestrator': ['orch/tool', 'orch/tools'],
   'scheduler': ['sched/cron/preview', 'sched/db/create', 'sched/db/delete', 'sched/db/get', 'sched/db/list', 'sched/db/update', 'sched/db/view/delete', 'sched/db/view/upsert', 'sched/draft/exec', 'sched/draft/get', 'sched/draft/remove', 'sched/draft/save', 'sched/home', 'sched/issue/ack', 'sched/issue/ask', 'sched/issue/attach', 'sched/issue/find', 'sched/issue/get', 'sched/issue/note', 'sched/issue/remove', 'sched/issue/result', 'sched/issue/save', 'sched/list', 'sched/placement/delete', 'sched/placement/reorder', 'sched/placement/upsert', 'sched/proc/stop', 'sched/procs', 'sched/run', 'sched/run-log', 'sched/runs', 'sched/schedule/delete', 'sched/schedule/upsert', 'sched/session/reset', 'sched/sessions', 'sched/state', 'sched/state/clear', 'sched/stop', 'sched/tools', 'sched/wait', 'sched/workflow/delete', 'sched/workflow/get', 'sched/workflow/patch', 'sched/workflow/upsert']
 };
-test('hostContract 1 freezes the internal requests of the four built-ins', () => {
+test('hostContract 2 freezes the internal requests of the four built-ins', () => {
   for (const id of BUILTIN_IDS) assert.deepEqual(builtinRequests(id), FROZEN[id], `${id}: the list changed; read the comment above FROZEN`);
 });
 

@@ -46,6 +46,7 @@ import { readCodexConversation } from './cli-conversations.js';
 import { createAcpModelCache } from './acp-model-cache.js';
 import { pickGrokModelList, readGrokInstalledCatalog } from './grok-models.js';
 import { readSessionStats, sessionFiles, withSubagents } from './chat-stats.js';
+import { closedChat, closedChats } from './closed-chats.js';
 import { chatFolder, openChatSession, listChatSessions, listCommands, collectCommandMetadata, seedChat, seedFromTranscript, resolveModels, probeInit, probeAgentModels, readModelCatalog, claudeCatalogScope, refreshModelCatalog, fetchApiModelCatalog } from './chat.js';
 import { DEFAULT_K, validMinK } from './chat-idle-compact.js';
 import { resolveAgentCommand, resolveTerminalCommand, spawnAgent } from './agent-spawn.js';
@@ -727,6 +728,21 @@ async function openChat(project, id, { cwd, agent, defaults }) {
     account: () => accounts('claude', project).then(found => found.from === 'direnv' ? found.dir : '') });
   project.chats.set(id, chat);
   return chat;
+}
+// A stored chat opened again for the agent bus (route `chat/wake`), on everything it had: its own folder, account, model and mode (chat.js reads them back).
+async function wakeChat(project, id) {
+  return project.chatOpen(async () => {
+    if (project.chats.has(id)) return { id };
+    const stored = await closedChat({ directory: project.directory, id });
+    if (!stored) throw fault('NOT_FOUND', '채팅을 찾을 수 없습니다.', 404);
+    if ([...project.chats.values()].filter(chat => chat.role() !== 'runner').length + project.openingChats >= 16) throw fault('CHAT_LIMIT', '프로젝트당 최대 16개 채팅을 지원합니다.');
+    const meta = JSON.parse(await fs.readFile(path.join(chatFolder(project.directory, id), 'meta.json'), 'utf8'));
+    const cwd = typeof meta.cwd === 'string' && await fs.stat(meta.cwd).then(info => info.isDirectory(), () => false) ? meta.cwd : project.root;
+    project.openingChats++;
+    try { await openChat(project, id, { cwd, agent: stored.agent, defaults: {} }); } finally { project.openingChats--; }
+    broadcast(project, { type: 'plugin/chat', id, agent: stored.agent, cwd, background: true });
+    return { id };
+  });
 }
 // 계획서 전달 (chat-plan.js): the chat the user chose for building an approved plan starts on the model they named, in the same folder, with the plan and a digest as its
 // first message (`by: 'ade'`: a canned request, not the user's own words). Windows with the project add it as a tab, like a chat a plugin opened.
@@ -2076,13 +2092,23 @@ async function route(action, input, project, plugin = null) {
   // Grok Build has no auto/bypass mode of its own; its Run Everything switch (every permission request is allowed) is what bypassPermissions means for the bus.
   if (action === 'chat/peers') {
     const scope = input.scope === 'all' ? [...projects.values()] : project ? [project] : [];
+    // `closed` (the bus): the newest chats that are not open, too. A Claude chat's cache is taken to have run out an hour after it was last used, so the
+    // bus asks before it wakes an old conversation (bus.mjs coldMinutes) without opening it first.
+    const closed = input.closed === true && plugin === 'agent-bus' ? (await Promise.all(scope.filter(item => !item.internal).map(async item => (await closedChats({ directory: item.directory, open: id => item.chats.has(id) }))
+      .map(({ updatedAt, ...chat }) => ({ ...chat, projectId: item.id, project: path.basename(item.root), status: 'closed', lastUsedAt: updatedAt, lastUser: null, lastUsers: [], ...(chat.agent === 'claude' && { cache: { at: updatedAt, ttl: 3600 } }) }))))).flat() : [];
     // The sidebar tab that holds each chat (a chat's id is its pane's id), from the saved layout: tabId lets an agent use a tab id where it would use a chat id.
-    return Promise.all(scope.flatMap(item => [...item.chats.entries()].map(async ([id, chat]) => {
+    const open = await Promise.all(scope.flatMap(item => [...item.chats.entries()].map(async ([id, chat]) => {
       const state = chat.state(), tab = tabOf(item, id);
       // For its orchestrator's own message to a runner, which quotes the user on that runner's work only (orchestration/words.js).
       const taskWords = chat.role?.() === 'runner' ? await orchRunners.quotesFor(chat.orch(), id).catch(() => []) : undefined;
       return { ...(taskWords && { taskWords }), id, ...(tab && { tabId: tab.id, ...(tab.title && { tabTitle: tab.title }) }), projectId: item.id, project: path.basename(item.root), agent: chat.agent, sessionId: state.sessionId || '', title: state.chatTitle || '', status: state.status, cwd: chat.cwd, permissionMode: chat.agent === 'grok' && state.runEverything === true ? 'bypassPermissions' : state.permissionMode, lastUser: chat.lastUserInstruction?.() ?? null, lastUsers: chat.recentUserInstructions?.() ?? [] };
     })));
+    return [...open, ...closed];
+  }
+  // The bus opens a closed chat again to deliver a message to it: it comes back as a tab, without moving the user to it.
+  if (action === 'chat/wake') {
+    if (plugin !== 'agent-bus' || !project) throw fault('NOT_FOUND', '지원하지 않는 작업입니다.', 404);
+    return wakeChat(project, text(input.id, '채팅 ID', 128));
   }
   // The orchestration mode's tools (docs/ORCHESTRATOR.md), asked by the built-in orchestrator plugin for the chat that called it. The chat's role
   // (and the orchestrator it belongs to) is read from the chat's own record here, never taken from the plugin or the agent: a chat with no role
