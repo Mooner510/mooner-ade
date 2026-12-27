@@ -263,7 +263,7 @@ MoonerADE 안드로이드 앱(`mooner-webapps/apps/ade`)은 PC가 이 화면을 
 
 - 단위: `tests/remote-link.test.mjs`(가짜 Hub와 가짜 상대 PC, 연결 요청의 QR 승인 뒤 페어링, 거부, 취소, 예전 플러그인, 바뀐 PC 키), `tests/remote-ui-proxy.test.mjs`(실제 `remote-ui.js`가 호스트), `tests/remote-bridge.test.mjs`, `tests/noise.test.mjs`.
 - 실제 앱: `node scripts/verify/t-remote-pc.mjs --plugins <mooner-ade-plugins>`. 격리된 Electron(별도 `ADE_USER_DATA_DIR`·`ADE_DATA_DIR`·`HOME`, Chromium mock keychain, 브라우저 없음)이 이 PC, 일회용 ADE 서버와 가짜 Hub가 다른 PC 역할이다. 로그인, 대화상자의 연결 요청(QR 코드 표시, 폰 승인 뒤 그 비밀로 페어링), 링크 페어링, 창, 초록 테두리(모달 포함), 네트워크 차단, 프로젝트·터미널 열기, 터미널에 끌어 놓은 파일의 업로드와 그 PC 경로 입력, 닫기, 연결 해제를 확인한다. `apps/web/dist`가 필요하다(`pnpm --filter @mooner/ade-web build`).
-- 내 PC끼리 자동 연결: `node scripts/verify/t-my-pcs.mjs --hub <mooner-ade-hub> --plugins <mooner-ade-plugins> [--shots <폴더>]`(약 30초). 격리된 Electron 두 대, 실제 플러그인, 로컬 Hub, 폰 역할 하나로 로그인 한 번과 페어링만 한 뒤 양방향 에이전트 메시지, 닫힌 채팅 깨우기, 원격 창, 해제 전파를 확인한다.
+- 내 PC끼리 자동 연결: `node scripts/verify/t-my-pcs.mjs --hub <mooner-ade-hub> --plugins <mooner-ade-plugins> [--shots <폴더>]`(약 30초). 격리된 Electron 두 대, 실제 플러그인, 로컬 Hub, 폰 역할 하나로 로그인 한 번과 페어링만 한 뒤 양방향 에이전트 메시지, 닫힌 채팅 깨우기, 원격 창, 해제 전파를 확인한다. `--android`를 붙이면 폰 역할 대신 에뮬레이터의 진짜 폰 앱(debug, `-PhubUrl=http://127.0.0.1:47213`으로 빌드)이 로그인하고 페어링한다.
 
 ## 폰 종단 테스트 (실제 폰, 지문·실제 Hub 로그인·AI 사용 없이)
 

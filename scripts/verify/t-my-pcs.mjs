@@ -5,6 +5,7 @@
 //   the phone = this app's own link code signed in as a phone, introducing the PCs in the phone app's order (CircleSync.kt, mooner-webapps).
 // Nothing touches the installed app, the real ~/.claude, the Keychain or the real Hub, and no browser or AI is used.
 // Usage: node scripts/verify/t-my-pcs.mjs --hub <mooner-ade-hub> --plugins <mooner-ade-plugins> [--shots <dir>]   (needs apps/web/dist)
+//   --android: the real phone app instead (a debug build installed on ANDROID_SERIAL, made with -PhubUrl=http://127.0.0.1:47213; it is signed in and paired by this).
 import { spawn } from 'node:child_process';
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
@@ -17,6 +18,7 @@ const { dir: rigDir, freePort, hubApprove, hubBinary, stagePlugin, startHub, ROO
 
 const argv = process.argv.slice(2), opt = (name, fallback) => { const at = argv.indexOf(name); return at < 0 ? fallback : argv[at + 1]; };
 const hubDir = resolve(opt('--hub', join(ROOT, '../mooner-ade-hub'))), pluginsDir = resolve(opt('--plugins', join(ROOT, '../mooner-ade-plugins'))), shots = opt('--shots', '');
+const android = argv.includes('--android');
 const results = [], cleanups = [];
 const assert = (value, message) => { if (!value) throw new Error(typeof message === 'string' ? message : JSON.stringify(message)); };
 // Each step needs the one before it.
@@ -29,7 +31,7 @@ const temp = realpathSync(mkdtempSync(join(os.tmpdir(), 'ade-my-pcs-')));
 cleanups.push(() => rmSync(temp, { recursive: true, force: true, maxRetries: 5 }), () => rmSync(rigDir, { recursive: true, force: true }));
 
 // ---- the Hub ---------------------------------------------------------------------------------------------------------------
-const hubPort = await freePort(), hubUrl = `http://127.0.0.1:${hubPort}`;
+const hubPort = android ? 47213 : await freePort(), hubUrl = `http://127.0.0.1:${hubPort}`;
 const hub = startHub(hubBinary(hubDir), hubPort);
 cleanups.push(() => hub.kill());
 await until(async () => (await fetch(`${hubUrl}/healthz`)).ok, 15000, 100);
@@ -130,6 +132,7 @@ async function pictureDialog(me, name) {
   await me.page.ev('[...document.querySelectorAll(".remote-pc header button")].find(item => item.getAttribute("aria-label") === "닫기").click();'); await sleep(500);
 }
 
+const app = {};
 try {
   let a, b;
   await check('two PCs start', async () => { [a, b] = await Promise.all([pc('STUDIO-MAC'), pc('DESKTOP-WIN')]); });
@@ -148,7 +151,30 @@ try {
     await until(async () => (await me.remote('state')).signedIn, 15000, 200).catch(() => { throw new Error('"다른 PC에 접속" is not signed in'); });
     me.pairing = await until(() => me.info('pairing'), 10000, 200);
   });
-  await check('the phone signs in and pairs with both PCs', async () => {
+  if (android) await check('the phone app signs in and pairs with both PCs', async () => {
+    const { adbTool, findPage } = await import('./phone-adb.mjs'), { isMain } = await import('./phone-steps.mjs'), adb = app.adb = adbTool();
+    adb.reverse(hubPort); cleanups.unshift(() => adb.unreverse(hubPort));
+    adb.start();
+    const page = app.page = await findPage(adb, isMain, 60000);
+    await page.waitFor('document.querySelector("#root")?.children.length > 0', 30000);
+    await page.tap('nav.bottom-nav button', '설정'); await sleep(500);
+    if (!await page.ev('return Boolean(document.querySelector(".gate-card"))')) await page.tap('button.btn', '계정으로 로그인');
+    const { code, url } = await page.waitFor(`(() => { const code = document.querySelector('.user-code')?.textContent; if (code) return { code };
+      const el = document.querySelector('.signin-panel'); for (let f = el?.[Object.keys(el).find(k => k.startsWith('__reactFiber'))]; f; f = f.return) if (f.memoizedProps?.state?.verifyUrl) return { url: f.memoizedProps.state.verifyUrl }; })()`, 20000);
+    const { appLink } = await hubApprove(hubUrl, { verifyUrl: url ?? `${hubUrl}/enroll?code=${code}`, userCode: code ?? '', name: 'e2e' });
+    if (appLink) adb.view(appLink); else adb.start();
+    await page.waitFor(`[...document.querySelectorAll('nav.bottom-nav button')].some(b => b.textContent.trim() === 'PC')`, 60000);
+    for (const me of [a, b]) {
+      adb.view(me.pairing);
+      await page.waitFor('[...document.querySelectorAll("button")].some(b => b.textContent.includes("페어링 요청") && !b.disabled)', 20000); await sleep(500);
+      await page.tap('button', '페어링 요청');
+      await page.waitFor('document.body.innerText.includes("페어링했습니다")', 30000);
+      await page.tap('button', '확인'); await sleep(500);
+    }
+    // Nothing more is done on the phone: the app introduces the two by itself.
+    for (const [me, other] of [[b, a], [a, b]]) other.hostId = (await until(async () => (await me.remote('hosts')).find(item => item.name.includes(other.name)), 15000, 300)).hostId;
+  });
+  else await check('the phone signs in and pairs with both PCs', async () => {
     const started = await phone.signInStart(), waiting = phone.signInWait();
     await hubApprove(hubUrl, { verifyUrl: started.verifyUrl, userCode: started.userCode ?? '', name: 'e2e' });
     await waiting;
@@ -159,13 +185,13 @@ try {
       assert(me.dialogs().at(-1).button === '제어 허용', me.dialogs().at(-1));
     }
   });
-  await check('before the phone introduces them neither PC knows the other', async () => {
+  if (!android) await check('before the phone introduces them neither PC knows the other', async () => {
     for (const [me, other] of [[a, b], [b, a]]) assert(!(await me.remote('hosts')).find(item => item.hostId === other.hostId)?.paired, 'paired already');
     if (shots) await pictureDialog(a, 'pcs-dialog-before');
   });
   await check('opening the phone app is enough: both PCs are paired with control and their message links are up', async () => {
     // The phone app's three looks: it learns both cards, hands each to the other, and says that the other knows.
-    for (let look = 0; look < 3; look++) await Promise.all([a.hostId, b.hostId].map(id => introduce(id)));
+    if (!android) for (let look = 0; look < 3; look++) await Promise.all([a.hostId, b.hostId].map(id => introduce(id)));
     for (const [me, other] of [[a, b], [b, a]]) {
       const host = await until(async () => { const found = (await me.remote('hosts')).find(item => item.hostId === other.hostId); return found?.paired && found.link === 'open' && found; }, 30000, 300)
         .catch(async error => { throw new Error(`${me.name}: ${error.message} ${JSON.stringify(await me.remote('hosts'))}\n${me.log.join('').slice(-800)}`); });
@@ -213,13 +239,24 @@ try {
     await a.page.ev(`document.querySelector('.plugin-list-group').scrollIntoView({ block: 'start' });`); await sleep(600);
     await a.page.shot('pcs-bus');
   });
-  await check('a PC removed on this PC stays away when the phone comes again', async () => {
+  if (!android) await check('a PC removed on this PC stays away when the phone comes again', async () => {
     await b.remote('forget', a.hostId);
     await introduce(b.hostId); await sleep(1000);
     assert(!(await b.remote('hosts')).find(item => item.hostId === a.hostId)?.paired, 'it came back');
     assert((await a.remote('hosts')).find(item => item.hostId === b.hostId)?.paired, 'the other direction was lost');
   });
   await check('a PC unpaired on the phone goes from the other PC too', async () => {
+    if (android) {
+      if (shots) { mkdirSync(shots, { recursive: true }); writeFileSync(join(shots, 'phone-pcs.png'), app.adb.run(['exec-out', 'screencap', '-p'], { buffer: true })); }
+      const card = await until(() => app.adb.uiNodes().find(node => (node.text || node.desc).includes(b.name)), 15000, 500);
+      app.adb.swipePx(card.x, card.y, card.x, card.y, 900);
+      await app.page.waitFor('Boolean(document.querySelector(".sheet"))', 5000); await sleep(400);
+      await app.page.tap('.sheet button', '페어링 해제'); await sleep(600);
+      if (shots) writeFileSync(join(shots, 'phone-unpair.png'), app.adb.run(['exec-out', 'screencap', '-p'], { buffer: true }));
+      await app.page.tap('.sheet button.danger', '페어링 해제');
+      await until(async () => !(await a.remote('hosts')).find(item => item.hostId === b.hostId)?.paired, 25000, 300);
+      return;
+    }
     const gone = { hostId: b.hostId, ...(cards.get(b.hostId) && { clientId: cards.get(b.hostId).clientId }) };
     paired.delete(b.hostId); cards.delete(b.hostId);
     await introduce(a.hostId, [gone]);
