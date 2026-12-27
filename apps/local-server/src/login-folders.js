@@ -18,6 +18,8 @@ import { readClaudeLogin } from './usage.js';
 // It goes the other way too: the account chosen for new chats is who the CLI in a terminal is signed in as (`follow`). The two logins change places: the chosen
 // one moves into the CLI's folder, the one that was there into a folder of its own. A refresh token is never in two folders; what stays behind in the folder a
 // login left is its access token alone (`mirror`), so a chat still answering there goes on, and cannot renew it.
+// A sign-in made in Settings to an account that has a login already is a new login for that account (`renew`). A login its provider has ended looks like any other in
+// its files, so which of two logins of one account counts is never read from whether there is one, only from which is the later (`later`).
 const VARIABLE = { claude: 'CLAUDE_CONFIG_DIR', codex: 'CODEX_HOME', grok: 'GROK_HOME' };
 const FOLDER = { claude: '.claude', codex: '.codex', grok: '.grok' };
 const hash = value => createHash('sha256').update(String(value)).digest('hex').slice(0, 16);
@@ -88,6 +90,10 @@ export async function plantLogin(agent, home, keep, { platform = process.platfor
   return true;
 }
 const canRenew = (agent, keep) => Boolean(agent === 'codex' ? keep?.auth?.tokens?.refresh_token : keep?.credentials?.refreshToken);
+// When a login was made or last renewed, as its own file says it (Claude: when its access token ends, always the same time after that).
+const madeAt = (agent, keep) => agent === 'codex' ? Date.parse(keep?.auth?.last_refresh) : Number(keep?.credentials?.expiresAt);
+// Whether login `a` counts over `b`, another one of the same account: it can be renewed, and `b` cannot or is older. Not told: `b` stays.
+const later = (agent, a, b) => canRenew(agent, a) && (!canRenew(agent, b) || madeAt(agent, a) > madeAt(agent, b));
 const accessOnly = (agent, keep) => agent === 'codex' ? { auth: { ...keep.auth, tokens: { ...keep.auth.tokens, refresh_token: '' } } } : { ...keep, credentials: { ...keep.credentials, refreshToken: '' } };
 
 // What Claude Code takes while it renews a login, saves one, or writes its state (all are folders): ADE takes them too while it moves a login, so a token
@@ -233,7 +239,9 @@ export function createLoginSync({ accounts, busy = async () => 0, ready = () => 
         await writeLogin(agent, to, mine.keep);
         if (agent === 'claude') await moveOrganizationFiles(account.home, own.folder);
       }
-      const keep = already ? there.keep : mine.keep;
+      // Signed in as this account there already: with the login made last. One made in Settings after the terminal's (which may have been ended) replaces it.
+      const newer = already && mine.state === 'in' && mine.key === there.key && later(agent, mine.keep, there.keep), keep = already && !newer ? there.keep : mine.keep;
+      if (newer) await writeLogin(agent, to, keep);
       if (mine.state === 'in' && mine.keep) await writeLogin(agent, from, accessOnly(agent, keep));
       if (agent === 'claude') await moveServerLogins(account.home, own.folder);
       await accounts.tookFolder(agent, id, { ...own, keep, left: already ? null : left?.id });
@@ -257,6 +265,32 @@ export function createLoginSync({ accounts, busy = async () => 0, ready = () => 
     return next;
   };
   const api = {
+    // A sign-in made in Settings, in the new folder `from` (account-login.js). When it is to an account of the list, it is a new login for that account, however the one
+    // it has looks. It goes where the account is stored, in place of the old one, so the account, its chats and the terminal go on with it and `from` goes away.
+    // Where ADE cannot write it (macOS keeps Claude's in the keychain; a server that leaves the user's folder alone) the account moves to `from`, and the
+    // terminal follows if it can (`follow`). Resolves to the account ({ renewed: true }), or null: not a login of the list, or one that agent-accounts.js brings back.
+    renew(agent, from) {
+      const next = (queues.get(agent) ?? Promise.resolve()).then(async () => {
+        if (!await accounts.unlock()) return null; // adding it says why
+        const login = await read(agent, { folder: from, viaVariable: true }), account = login.state === 'in' ? accounts.byKey(agent, login.key) : null;
+        if (!account || account.signedOut || account.kind !== `${agent}-login`) return null;
+        // Its idle chats let go of the old login: their CLI starts again with the next message. One that is answering is not waited for, it is the same account.
+        await busy(agent, account.id).catch(() => 0);
+        const at = { folder: account.home, viaVariable: !account.inPlace || account.viaVariable === true }, to = { folder: at.folder, stateFile: stateFileOf(at.folder, at.viaVariable, home) };
+        const written = Boolean(login.keep) && !account.link && (!account.inPlace || mayWrite(at)) && await locked(locksOf(agent, to), () => writeLogin(agent, to, login.keep)).then(() => true, error => {
+          console.warn(`${agent} 계정의 폴더에 새 로그인을 쓰지 못해 새 폴더를 씁니다: ${error.message}`);
+          return false;
+        });
+        if (!written) return accounts.renewedIn(agent, account.id, { home: from, identity: login.identity });
+        await fs.rm(from, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }).catch(() => {}); // nothing runs in it
+        stamps.delete(`${agent}\0${at.folder}`);
+        if (account.inPlace) await look(agent, at, { main: accounts.samePath(at.folder, cliFolder(agent, { env: env(), home }).folder) });
+        else await accounts.update(agent, account.id, { identity: login.identity });
+        return { ...accounts.byKey(agent, login.key), renewed: true };
+      });
+      queues.set(agent, next.catch(() => false));
+      return next;
+    },
     // The CLI's own folder and every other folder an account is stored in in place.
     check: agent => run(agent, async () => {
       const own = cliFolder(agent, { env: env(), home });

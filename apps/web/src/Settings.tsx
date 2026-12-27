@@ -411,7 +411,7 @@ function WakaTimeSettings({ settings, set, onChange }: { settings: Settings; set
 // OS keychain in the app); a key only ever comes back as its last four characters.
 type KeyAgent = 'claude' | 'codex';
 type Discovered = { source: string; kind: 'login-dir' | 'env-key' | 'env-token'; path: string; email?: string; plan?: string; org?: string; hint?: string; registered: boolean; action: 'import' | null };
-type LoginRun = { id: string; agent: KeyAgent; state: 'waiting' | 'done' | 'failed'; url: string | null; output: string; error: string | null; account: AgentAccount | null };
+type LoginRun = { id: string; agent: KeyAgent; state: 'waiting' | 'done' | 'failed'; url: string | null; output: string; error: string | null; account: AgentAccount & { renewed?: boolean } | null };
 const keySources: Record<KeyAgent, { placeholder: string; where: string; login: string | null }> = {
   claude: { placeholder: 'sk-ant-…', where: 'console.anthropic.com의 API Keys', login: 'Claude 구독 계정' },
   codex: { placeholder: 'sk-…', where: 'platform.openai.com의 API keys', login: 'ChatGPT 계정' },
@@ -435,7 +435,7 @@ function ChatAuthSettings({ agent }: { agent: KeyAgent }) {
     if (!login || login.state !== 'waiting') return;
     const timer = setInterval(() => void api<LoginRun>('agent-accounts/login-status', { id: login.id }).then(next => {
       if (next.state === 'done') {
-        setLogin(null); setMessage(`${next.account?.label ?? '계정'}을(를) 추가했습니다.`); void reload(); find();
+        setLogin(null); setMessage(next.account?.renewed ? `${next.account.label} 계정에 다시 로그인했습니다.` : `${next.account?.label ?? '계정'}을(를) 추가했습니다.`); void reload(); find();
         // A subscription token cannot read its own e-mail (no profile access): the new account asks for a name right away instead of staying "구독 계정".
         if (next.account && !next.account.hint && !next.account.label.includes('@')) { setRenaming({ id: next.account.id, label: next.account.label }); setNote({ text: `${next.account.label}의 이메일은 읽을 수 없습니다. 다른 계정과 구별할 이름을 정해 주세요.` }); }
       } else setLogin(next);
@@ -512,7 +512,7 @@ function ChatAuthSettings({ agent }: { agent: KeyAgent }) {
         <span className="icon material-symbols-outlined account-login-icon" aria-hidden="true">{login.state === 'waiting' ? 'progress_activity' : 'error'}</span>
         <span className="account-text">
           <strong>{login.state === 'waiting' ? '브라우저에서 로그인을 마치세요' : '로그인하지 못했습니다'}</strong>
-          <small>{login.state === 'waiting' ? '로그인할 계정으로 승인하면 이 목록에 자동으로 추가됩니다. 이미 있는 계정은 그대로 둡니다.' : login.error || '다시 시도하세요.'}</small>
+          <small>{login.state === 'waiting' ? '로그인할 계정으로 승인하면 이 목록에 자동으로 추가됩니다. 이미 있는 계정이면 그 계정의 로그인을 새로 바꿉니다.' : login.error || '다시 시도하세요.'}</small>
         </span>
       </div>
       {login.state === 'waiting' && <>

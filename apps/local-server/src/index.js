@@ -1692,8 +1692,9 @@ const accountLogins = createAccountLogins({ terminal: new LocalTerminal({ ptyFac
   resolve: (file, args, env) => resolveTerminalCommand(file, args, { env: { ...process.env, ...env } }),
   fetchProfile: accountProfile,
   onToken: async ({ token, identity, label }) => { const added = await agentKeys.addToken('claude', { token, identity, label }); accountsChanged(); return added; },
-  onClaudeLogin: async ({ id, home, identity, label }) => { const added = await agentKeys.addClaudeLogin({ id, home, identity, label }); accountsChanged(); return added; },
-  onCodexLogin: async ({ id, home, identity }) => { const added = await agentKeys.addCodexLogin({ id, home, identity }); accountsChanged(); return added; } });
+  // To an account of the list it is a new login for that account; anybody else is a new account.
+  onClaudeLogin: async ({ id, home, identity, label }) => { const added = await loginSync.renew('claude', home) ?? await agentKeys.addClaudeLogin({ id, home, identity, label }); usage.forget('claude'); accountsChanged(); return added; },
+  onCodexLogin: async ({ id, home, identity }) => { const added = await loginSync.renew('codex', home) ?? await agentKeys.addCodexLogin({ id, home, identity }); usage.forget('codex'); accountsChanged(); return added; } });
 // The folders open projects' .envrc name for an agent's account (CLAUDE_CONFIG_DIR, CODEX_HOME): logins that may live outside the default folder.
 async function envrcAccountDirs(agent) {
   const dirs = new Set();
