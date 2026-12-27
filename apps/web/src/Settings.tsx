@@ -917,7 +917,7 @@ export function SettingsModal({ settings, onChange, onClose, initialSection, ini
       <Row title="worktree 자동 이동 안내" hint="켜면 새 채팅의 AI 에이전트가 같은 저장소에서 다른 채팅이 일하거나 작업이 길 때 스스로 git worktree로 옮겨 작업합니다. 끄면 시작한 폴더에서 그대로 작업합니다. 새 채팅부터 적용됩니다.">{toggle('worktreeGuide')}</Row>
       <Row title="Artifact 항상 켜기" hint="기본은 메시지에 ‘artifact’, ‘아티팩트’가 들어갈 때만 그 채팅에서 Artifact 도구를 켭니다. 이 옵션을 켜면 모든 채팅이 처음부터 켜지지만 요청마다 컨텍스트가 약 1.3만 토큰 늘어납니다.">{toggle('artifactAlways')}</Row>
       {shared.values && <Row title="claude.ai 커넥터" hint="claude.ai 계정에 연결한 서비스(Figma, Google 문서 등)를 채팅과 터미널의 Claude Code에서 쓸 수 있게 합니다. 끄면 시작이 빨라지고 컨텍스트가 줄어들지만 그 서비스는 쓸 수 없습니다. 열려 있는 채팅은 다시 시작될 때 적용됩니다.">{sharedSwitch('claude.ai 커넥터', shared.values.claude.connectors, 'connectors')}</Row>}
-      {!isRemote && <Row title="계정 동기 플러그인·스킬" hint="claude.ai 계정에 설치돼 따라오는 플러그인(engineering·design·data 등)과 스킬(docs·pdf 등)을 Claude 채팅에서 쓸 수 있게 합니다. 끄면 그 플러그인이 달고 오는 서비스 연결(Slack·Figma 등)까지 빠져 컨텍스트가 줄어듭니다. claude.ai 커넥터와는 별개이고, 계정에서 지우려면 claude.ai의 플러그인·스킬 화면에서 끄세요. 열려 있는 채팅은 다시 시작될 때 적용됩니다.">{toggle('claudeSyncedPlugins')}</Row>}
+      {(!isRemote || saveSettingsHere) && <Row title="계정 동기 플러그인·스킬" hint="claude.ai 계정에 설치돼 따라오는 플러그인(engineering·design·data 등)과 스킬(docs·pdf 등)을 Claude 채팅에서 쓸 수 있게 합니다. 끄면 그 플러그인이 달고 오는 서비스 연결(Slack·Figma 등)까지 빠져 컨텍스트가 줄어듭니다. claude.ai 커넥터와는 별개이고, 계정에서 지우려면 claude.ai의 플러그인·스킬 화면에서 끄세요. 열려 있는 채팅은 다시 시작될 때 적용됩니다.">{toggle('claudeSyncedPlugins')}</Row>}
     </>}
   </>;
   const searchInput = <input type="search" className="settings-search" autoFocus placeholder="설정 검색" aria-label="설정 검색" value={query} onChange={event => setQuery(event.target.value)} onKeyDown={event => {
@@ -1163,7 +1163,7 @@ export function SettingsModal({ settings, onChange, onClose, initialSection, ini
             <Row title="한도 초기화 뒤 이어서 하기" hint="요금제 한도에 걸려 멈춘 채팅을 한도가 초기화되면 자동으로 이어서 진행합니다. 꺼 두어도 멈춘 채팅의 입력창 위에서 채팅마다 켤 수 있습니다. ADE가 켜져 있고 채팅이 열려 있어야 합니다.">{toggle('limitResume')}</Row>
             <Row title="일하는 동안 잠자기 방지" hint="AI 에이전트가 일하는 동안 PC가 저절로 잠들지 않게 합니다. 화면은 꺼질 수 있습니다. 배터리로 쓰는 중이거나 덮개를 닫으면 평소처럼 잠듭니다.">{toggle('keepAwake')}</Row>
           </Group>
-          {!isRemote && <Group title="새 작업 보내기">
+          {(!isRemote || can('task/send')) && <Group title="새 작업 보내기">
             <Row title="동시에 일하는 채팅 수" hint="모든 프로젝트에서 일하는 채팅이 이 수 이상이면 새 작업 보내기로 보낸 작업은 기다렸다가 시작합니다. 0이면 기다리지 않습니다. (0–16)">{number('chatConcurrency', 0, 16)}</Row>
           </Group>}
           <Group title="권한 모드 목록">

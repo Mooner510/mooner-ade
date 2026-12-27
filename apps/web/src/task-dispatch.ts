@@ -26,10 +26,10 @@ export const pickDetail = (pick: AgentPick | undefined, model: (value: string) =
   pick?.model ? [model(pick.model), pick.effort && effort(pick.effort)].filter(Boolean).join(' ') : '기본 모델';
 
 // What the server says about tasks (`task/changed`): the queue as it is now (`tasks`), a task that became a chat (`started`), or a chat whose send
-// failed after it had started (`error`).
+// failed after it had started (`error`). `stale`: the queue changed, and a remote device asks for it.
 export type StartedTask = { taskId?: string; root: string; projectId: string; chatId: string; agent: 'claude' | 'codex' | 'grok'; cwd: string };
 export type QueuedTask = { id: string; root: string; agent: StartedTask['agent']; model?: string; effort?: string; text: string; createdAt: number; state: 'waiting' | 'starting' | 'failed'; reason?: string };
-export type TaskNews = { tasks?: QueuedTask[]; started?: StartedTask; error?: StartedTask & { message: string } };
+export type TaskNews = { tasks?: QueuedTask[]; stale?: boolean; started?: StartedTask; error?: StartedTask & { message: string } };
 
 // 시작 전 대기열 (server task-queue.js): the tasks that have not become chats, for the sidebar rows under their projects.
 let queued: QueuedTask[] = [];

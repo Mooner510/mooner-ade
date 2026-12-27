@@ -10,12 +10,13 @@ import { Modal } from './views';
 // the QR code shown here) or pairs from the link its owner made there, and opens one.
 // scope 'peer': message only (docs/AGENT_BUS.md). This PC keeps the link up by itself, with no window; `link` says how it is doing.
 type Scope = 'view' | 'control' | 'peer';
+// auto: the user's phone, paired with both PCs, introduced them (remote-circle.js): there is nothing to set up, only to open.
 // gate 'bus': that PC's remote access is off and it takes message links only. bus: a control pairing that keeps a message link too.
-type Host = { hostId: string; name: string; platform: string; online: boolean; gate?: 'bus'; paired: boolean; scope: Scope | null; bus?: boolean; keyChanged: boolean; inAccount: boolean; canRequest?: boolean; link?: 'connecting' | 'open' | 'ended' | null; linkReason?: string };
+type Host = { hostId: string; name: string; platform: string; online: boolean; gate?: 'bus'; paired: boolean; scope: Scope | null; auto?: boolean; bus?: boolean; keyChanged: boolean; inAccount: boolean; canRequest?: boolean; link?: 'connecting' | 'open' | 'ended' | null; linkReason?: string };
 type Asking = { hostId: string; link: string };
 type RemoteState = { available: boolean; hubHost: string | null; signedIn: boolean; account: string | null; open: string[]; asking?: Asking | null };
 export type RemoteBridge = {
-  state(): Promise<RemoteState>; signInStart(): Promise<{ userCode: string | null; expiresAt: number }>; signInWait(): Promise<{ account: string }>; signInCancel(): Promise<void>; signOut(): Promise<void>;
+  state(): Promise<RemoteState>; signInStart(): Promise<{ userCode: string | null; expiresAt: number; signedIn?: boolean }>; signInWait(): Promise<{ account: string }>; signInCancel(): Promise<void>; signOut(): Promise<void>;
   hosts(): Promise<Host[]>; pair(link: string): Promise<{ hostId: string; name: string; scope: Scope }>; requestStart(hostId: string, scope?: Scope): Promise<Asking>; requestWait(): Promise<{ hostId: string; name: string; scope: Scope }>; requestLeave?(): Promise<void>; requestCancel(): Promise<void>;
   forget(hostId: string): Promise<void>; open(hostId: string): Promise<{ reused: boolean }>; busKeep?(hostId: string, on: boolean): Promise<{ bus: boolean }>;
 };
@@ -58,6 +59,8 @@ export function RemotePcDialog({ onClose }: { onClose(): void }) {
 
   const signIn = () => void run('sign-in', async () => {
     const started = await bridge.signInStart();
+    // This PC is on the account already (its remote access): no browser.
+    if (started.signedIn) { await load(); return; }
     setSigning(true); setCode(started.userCode);
     try { await bridge.signInWait(); } finally { if (alive.current) { setSigning(false); setCode(null); } }
     await load();
@@ -70,7 +73,7 @@ export function RemotePcDialog({ onClose }: { onClose(): void }) {
   // A PC paired with control keeps a message link: its agents and this PC's talk with its remote access off too.
   const busKeep = (host: Host, on: boolean) => void run(`bus-${host.hostId}`, async () => { await bridge.busKeep!(host.hostId, on); await load(); });
 
-  const working = Boolean(busy);
+  const working = Boolean(busy), apart = hosts?.some(host => !host.paired) ?? false;
   return <Modal onClose={onClose} className="remote-pc" labelledBy="remote-pc-title" region="다른 PC에 접속">
     <header><h2 id="remote-pc-title"><Icon name="laptop" /> 다른 PC에 접속</h2><IconButton icon="x" label="닫기" onClick={onClose} /></header>
     <div className="remote-pc-body">
@@ -92,6 +95,7 @@ export function RemotePcDialog({ onClose }: { onClose(): void }) {
         </div>
         {hosts && !hosts.length && <div className="plugin-empty"><Icon name="laptop" size={24} /><p>이 계정에 켜진 PC가 없습니다. 접속할 PC에서 원격 접속을 켜세요.</p></div>}
         {!hosts && !error && <div className="plugin-empty"><span className="plugin-spinner" aria-hidden="true" /><p>PC 목록을 불러오는 중…</p></div>}
+        {apart && <p className="plugin-muted">폰 앱을 한 번 열면 폰과 페어링한 PC끼리 자동으로 연결됩니다.</p>}
         {Boolean(hosts?.length) && <ul className="plugin-list remote-pc-list" aria-label="내 PC">
           {hosts!.map(host => <li key={host.hostId}>
             <div className="remote-pc-host">
@@ -101,20 +105,20 @@ export function RemotePcDialog({ onClose }: { onClose(): void }) {
                   <span className="plugin-pill" data-tone={host.online ? 'ok' : undefined}><i aria-hidden="true" />{!host.online ? '꺼짐' : host.gate === 'bus' ? '메시지만 받음' : '켜짐'}</span></span>
                 <span className="remote-pc-tags">
                   <span className="plugin-tag">{platformName(host.platform)}</span>
-                  {host.paired ? <span className="plugin-tag">{host.scope === 'control' ? '제어' : host.scope === 'peer' ? '메시지 전용' : '보기만'}</span> : <span className="plugin-tag" data-tone="warn">연결 필요</span>}
-                  {host.paired && (host.scope === 'peer' || host.bus) && <span className="plugin-tag" data-tone={host.link === 'open' ? 'ok' : host.link === 'ended' ? 'warn' : undefined} title={host.linkReason || undefined}>{host.link === 'open' ? '연결됨' : host.link === 'ended' ? '끊김' : '연결 중'}</span>}
+                  {host.auto ? null : host.paired ? <span className="plugin-tag">{host.scope === 'control' ? '제어' : host.scope === 'peer' ? '메시지 전용' : '보기만'}</span> : <span className="plugin-tag" data-tone="warn">연결 필요</span>}
+                  {host.paired && !host.auto && (host.scope === 'peer' || host.bus) && <span className="plugin-tag" data-tone={host.link === 'open' ? 'ok' : host.link === 'ended' ? 'warn' : undefined} title={host.linkReason || undefined}>{host.link === 'open' ? '연결됨' : host.link === 'ended' ? '끊김' : '연결 중'}</span>}
                 </span>
               </span>
               <span className="remote-pc-actions">
-                {host.paired && <button type="button" className="plugin-button" onClick={() => forget(host)} disabled={working}>연결 해제</button>}
+                {host.paired && (!host.auto || host.keyChanged) && <button type="button" className="plugin-button" onClick={() => forget(host)} disabled={working}>연결 해제</button>}
                 {!host.paired && host.canRequest && asking?.hostId !== host.hostId && <>
                   <button type="button" className="plugin-button" disabled={working || !host.online || host.gate === 'bus'} title="AI 에이전트끼리 메시지만 주고받습니다" onClick={() => request(host, 'peer')}>메시지만</button>
                   <button type="button" className="plugin-button primary" disabled={working || !host.online || host.gate === 'bus'} onClick={() => request(host)}>연결 요청</button>
                 </>}
                 {asking?.hostId === host.hostId && <button type="button" className="plugin-button" onClick={() => void bridge.requestCancel()}>취소</button>}
-                {host.paired && host.scope === 'control' && bridge.busKeep && <button type="button" className="plugin-button" disabled={working || (!host.bus && (!host.online || host.gate === 'bus' || host.keyChanged))} aria-busy={busy === `bus-${host.hostId}` || undefined}
+                {host.paired && !host.auto && host.scope === 'control' && bridge.busKeep && <button type="button" className="plugin-button" disabled={working || (!host.bus && (!host.online || host.gate === 'bus' || host.keyChanged))} aria-busy={busy === `bus-${host.hostId}` || undefined}
                   title={host.bus ? undefined : '원격 접속을 꺼도 AI 에이전트끼리 메시지를 주고받습니다'} onClick={() => busKeep(host, !host.bus)}>{busy === `bus-${host.hostId}` && <span className="plugin-spinner" aria-hidden="true" />}{host.bus ? '메시지 연결 끊기' : '메시지 연결'}</button>}
-                {host.paired && host.scope !== 'peer' && <button type="button" className="plugin-button primary" disabled={working || !host.online || host.gate === 'bus' || host.keyChanged} aria-busy={busy === `open-${host.hostId}` || undefined} onClick={() => open(host)}>{busy === `open-${host.hostId}` && <span className="plugin-spinner" aria-hidden="true" />}접속</button>}
+                {host.paired && (host.auto || host.scope !== 'peer') && <button type="button" className="plugin-button primary" disabled={working || !host.online || host.gate === 'bus' || host.keyChanged} aria-busy={busy === `open-${host.hostId}` || undefined} onClick={() => open(host)}>{busy === `open-${host.hostId}` && <span className="plugin-spinner" aria-hidden="true" />}접속</button>}
               </span>
             </div>
             {host.keyChanged && <Callout tone="error">키가 바뀌었습니다. 연결을 해제하고 다시 연결하세요.</Callout>}
@@ -124,13 +128,13 @@ export function RemotePcDialog({ onClose }: { onClose(): void }) {
             </div>}
           </li>)}
         </ul>}
-        <section className="plugin-token" aria-label="새 PC 연결">
+        {(apart || !hosts?.some(host => host.auto)) && <section className="plugin-token" aria-label="새 PC 연결">
           <label htmlFor="remote-pc-link">연결할 PC에서 만든 링크</label>
           <div className="plugin-token-row">
             <input id="remote-pc-link" value={link} placeholder="moonerade://pair?…" spellCheck={false} autoComplete="off" onChange={event => setLink(event.target.value)} />
             <button type="button" className="plugin-button primary" disabled={!link.trim() || working} aria-busy={busy === 'pair' || undefined} onClick={pair}>{busy === 'pair' ? <><span className="plugin-spinner" aria-hidden="true" />그 PC에서 승인하세요…</> : '연결 요청'}</button>
           </div>
-        </section>
+        </section>}
       </>}
       {error && <Callout tone="error">{error}</Callout>}
     </div>

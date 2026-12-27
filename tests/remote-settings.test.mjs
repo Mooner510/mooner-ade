@@ -62,9 +62,7 @@ test('a remote device saves the general settings on the PC, and every window and
   assert.deepEqual(JSON.parse((await heard).text).settings, { chatFontSize: 15, cursorStyle: 'block' }, 'the other device hears what changed, without the device own settings');
   assert.deepEqual(await saved(), { chatFontSize: 15, cursorStyle: 'block' });
   assert.equal((await first.api('app/state')).settings.chatFontSize, 15, 'the PC window reads it back');
-  // Never what moves trust or permissions, never a value the PC would not take, and never another plugin's.
-  assert.equal((await device('app/settings', { settings: { terminalShell: 'evil' } })).error.code, 'SETTING_LOCKED');
-  assert.equal((await device('app/settings', { settings: { chatPermissionAutoSet: false } })).error.code, 'SETTING_LOCKED');
+  // Never a value the PC would not take, and never another plugin's. The orchestration settings have a request of their own.
   assert.equal((await device('app/settings', { settings: { chatDefaultPermission: 'unsupported' } })).error.code, 'INVALID_INPUT');
   assert.equal((await device('app/settings', { settings: { orchestration: {} } })).error.code, 'SETTING_LOCKED');
   assert.equal((await device('app/settings', { settings: { chatFontSize: 99 } })).error.code, 'INVALID_INPUT');
@@ -98,4 +96,23 @@ test('a remote device reads a project\'s picture through project/media, and no o
   assert.equal((await device('project/media', { projectId: opened.id, path: 'notes.txt' })).ok, false, 'pictures and videos only');
   assert.equal((await device('project/media', { projectId: opened.id, path: '../a.png' })).ok, false);
   assert.equal((await stranger('project/media', { projectId: opened.id, path: 'a.png' })).ok, false);
+});
+
+test('a device saves what only the user may change, reads it back, and no other plugin sees it', { timeout: 120_000 }, async t => {
+  const data = await dataDir(t), pc = await boot(t, data), device = pc.plugin('mooner-remote'), other = pc.plugin('mooner-remote'), stranger = pc.plugin('example');
+  const trust = { claude: [], codex: [{ server: 'docs' }], grok: [] }, heard = other.heard(message => message.type === 'settings/changed');
+  assert.deepEqual((await device('app/settings', { settings: { mcpTrust: trust, claudeArgs: '--verbose', claudeSyncedPlugins: false } })).value.changed, { mcpTrust: trust, claudeArgs: '--verbose', claudeSyncedPlugins: false });
+  assert.deepEqual(JSON.parse((await heard).text).settings, { mcpTrust: trust, claudeArgs: '--verbose', claudeSyncedPlugins: false });
+  // Read whole, so a device adds to the PC's list instead of replacing it with its own.
+  const seen = (await device('app/state')).value.settings;
+  assert.deepEqual([seen.mcpTrust, seen.claudeSyncedPlugins], [trust, false]);
+  assert.equal('claudeSyncedPlugins' in ((await stranger('app/state')).value?.settings ?? {}), false);
+  // An agent's own hand (ade_control) stays locked out.
+  const { patchSettings } = await import('../apps/local-server/src/ui-state.js');
+  assert.throws(() => patchSettings({ claudeArgs: '' }, { claudeArgs: '--x' }), { code: 'SETTING_LOCKED' });
+  // The settings shared with the CLIs, the GitHub list and 새 작업 보내기 answer a device, and only it.
+  const cli = await device('agent-settings/status');
+  assert.ok(cli.ok && cli.value.claude && cli.value.codex, JSON.stringify(cli).slice(0, 200));
+  assert.deepEqual((await device('task/list')).value, { tasks: [] });
+  for (const action of ['agent-settings/status', 'task/list', 'github/accounts']) assert.equal((await stranger(action)).ok, false, action);
 });

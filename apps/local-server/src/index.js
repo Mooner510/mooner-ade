@@ -23,7 +23,7 @@ import { codexAuthenticated } from './agents.js';
 import { createClientErrorLog } from './client-error.js';
 import { fault, text, readText, serial } from './files.js';
 import { copyProjectEntries, createProjectEntry, deleteProjectEntries, moveDroppedFiles, moveProjectEntries, openProjectMedia, projectDirectory, readProjectFile, resolveProjectFile, resolveWorkspaceFile, writeProjectFile } from './project-files.js';
-import { createTipClaims, validateUi, validateLayout, validateAppState, validAgentArgs, patchSettings, deviceSettingsPatch, SETTINGS_LOCKED } from './ui-state.js';
+import { createTipClaims, validateUi, validateLayout, validateAppState, validAgentArgs, patchSettings, deviceSettingsPatch, ownerSettings, SETTINGS_LOCKED } from './ui-state.js';
 import { discoverRepositories } from './repositories.js';
 import { createGithub } from './github.js';
 import { readTreeStates } from './tree-git.js';
@@ -458,10 +458,20 @@ function send(socket, value, text) {
   // A remote session that saves data gets the message as its filter shapes it (lazy-output.js), possibly later or not at all.
   if (socket.lazy) socket.lazy.message(value); else deliver(socket, value, text);
 }
+// The user's own device (through the built-in remote plugin) also gets what the contract keeps from other plugins: that a CLI setting or a sent task changed
+// (it asks for the rest itself), and the settings only the user may change.
+const DEVICE_EVENTS = new Set(['agent-settings/changed', 'task/changed']);
+function deviceEvent(contract, value) {
+  if (DEVICE_EVENTS.has(value.type)) return value;
+  const outgoing = contract.event(value);
+  if (value.type !== 'settings/changed') return outgoing;
+  const own = ownerSettings(value.settings);
+  return Object.keys(own).length ? { ...(outgoing ?? { type: value.type }), settings: { ...outgoing?.settings, ...own } } : outgoing;
+}
 // `text`: the message's JSON, made once for all the sockets that get it as it is (a streaming chat publishes its whole state several times a second to every window).
 function deliver(socket, value, text) {
   if (socket.readyState !== 1) return;
-  const outgoing = socket.workspaceContract ? socket.workspaceContract.event(value) : value;
+  const outgoing = !socket.workspaceContract ? value : socket.plugin === 'mooner-remote' ? deviceEvent(socket.workspaceContract, value) : socket.workspaceContract.event(value);
   if (!outgoing) return;
   const body = outgoing === value && text ? text() : JSON.stringify(outgoing);
   perfCounters?.ws(value.type, body.length);
@@ -782,9 +792,12 @@ const startTask = createTaskStarter({
   },
   onLateError: (info, error) => tellTasks({ error: { ...info, message: error?.message || '보내지 못했습니다.' } })
 });
-// Every desktop window hears it (a plugin's or a remote device's session does not: the requests are the window's own).
-function tellTasks(message) {
-  for (const socket of clients) if (!socket.workspaceContract) send(socket, { type: 'task/changed', ...message });
+// Every desktop window hears it, and the user's devices, without the text of the waiting tasks (`stale`: a device that may read them asks for the list).
+function tellTasks({ tasks, ...news }) {
+  for (const socket of clients) {
+    if (!socket.workspaceContract) send(socket, { type: 'task/changed', ...(tasks && { tasks }), ...news });
+    else if (socket.plugin === 'mooner-remote') send(socket, { type: 'task/changed', ...(tasks && { stale: true }), ...news });
+  }
 }
 // 시작 전 대기열 (task-queue.js): a sent task waits while this many chats work across ADE, every project's, the orchestration mode's and the
 // scheduler's alike (a working chat is a working chat: the same `working` status the sidebar shows). A chat a previous server left running in the
@@ -2138,8 +2151,8 @@ async function route(action, input, project, plugin = null) {
     return { id: chatId, projectId, agent: 'scheduler', title: found.workflow.name };
   }
   if (action.startsWith('sched/')) return schedRoute(action, input, plugin);
-  // 새 작업 보내기: the window's own requests (no plugin or remote contract has them).
-  if (action.startsWith('task/') && plugin !== null) throw fault('NOT_FOUND', '지원하지 않는 작업입니다.', 404);
+  // 새 작업 보내기: the user's own requests, from a window or their device.
+  if (action.startsWith('task/') && plugin !== null && plugin !== 'mooner-remote') throw fault('NOT_FOUND', '지원하지 않는 작업입니다.', 404);
   // The desk (desk/): the user's own requests, from a window or from their device through the built-in remote plugin.
   if (action.startsWith('desk/')) { if (plugin !== null && plugin !== 'mooner-remote') throw fault('NOT_FOUND', '지원하지 않는 작업입니다.', 404); return deskHost.route(action, input); }
   // What the project's next new chat would start on, per agent, read without opening the project: the CLI's own settings for Claude and Codex, the project's
@@ -2195,9 +2208,9 @@ async function route(action, input, project, plugin = null) {
     return { ...agentKeys.legacyStatus(), cacheTtl: agentSettings.values('claude').cacheTtl };
   }
   if (action.startsWith('agent-accounts/')) return agentAccountAction(action, input);
-  // The settings ADE shares with the CLIs (agent-settings.js). They decide what agents may do without asking, so only the window reaches them, never a plugin.
+  // The settings ADE shares with the CLIs (agent-settings.js). They decide what agents may do without asking, so only the window and the user's own device reach them, never another plugin.
   if (action.startsWith('agent-settings/')) {
-    if (plugin !== null) throw fault('NOT_FOUND', '지원하지 않는 작업입니다.', 404);
+    if (plugin !== null && plugin !== 'mooner-remote') throw fault('NOT_FOUND', '지원하지 않는 작업입니다.', 404);
     if (action === 'agent-settings/status') { await agentSettings.refresh(); return agentSettings.status(); }
     if (action === 'agent-settings/set') return agentSettings.set(input.agent, input.values);
     if (action === 'agent-settings/trust') return agentSettings.trust({ server: input.server, ...(input.tool !== undefined && { tool: input.tool }) }, input.on === true);
@@ -3452,6 +3465,7 @@ async function pluginApi(client, action, input, { confirmed = false } = {}) {
   }
   // After the contract's filter (what a plugin may see), and only for the replies worth it on a phone's slow link (web/src/transport.ts asks).
   const result = workspaceContract.result(action, value);
+  if (action === 'app/state' && plugin === 'mooner-remote' && value?.settings && result) result.settings = { ...result.settings, ...ownerSettings(value.settings) };
   // Answers that rarely change: a device that holds one gets `unchanged` instead of it again (remote-ui.js cachedReply).
   if (CACHED_ACTIONS.has(action) && typeof request.cache === 'string') return cachedReply(result, request);
   return GZIP_ACTIONS.has(action) ? gzipReply(result, request) : result;

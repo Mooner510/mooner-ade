@@ -224,7 +224,9 @@ const BUILTIN = { 'ade-control': { 'chat/peers': 'scope', 'ui/command': 'command
   // from the chat's own record (index.js `orch/tools`, `orch/tool`).
   orchestrator: { 'orch/tools': 'self', 'orch/tool': 'self name args' },
   // `app/settings`: a device saves the general settings on the PC (index.js, ui-state.js deviceSettingsPatch). `app/state` stays read-only for it.
-  'mooner-remote': { 'app/settings': 'settings', 'project/media': 'path start length fit info', 'wakatime/activity': 'kind path id' } };
+  // The settings shared with the CLIs, the GitHub repositories to clone and 새 작업 보내기 are the user's own screens too: the plugin lets only a device with control ask.
+  'mooner-remote': { 'agent-settings/status': '', 'agent-settings/set': 'agent values', 'agent-settings/trust': 'server tool on', 'github/accounts': '', 'github/repos': 'account force',
+    'task/picks': 'root', 'task/send': 'root agent model effort text', 'task/list': '', 'task/start': 'id', 'task/cancel': 'id', 'task/edit': 'id text', 'app/settings': 'settings', 'project/media': 'path start length fit info', 'wakatime/activity': 'kind path id' } };
 // The request names a built-in may use, sorted. They are frozen by number, `hostContract` (tests/builtin-updates.test.mjs): a downloaded copy of a built-in
 // (apps/desktop/src/builtin-updates.js) is only taken when its hostContract is one this app answers, so changing this list means a new number.
 export const builtinRequests = plugin => Object.keys(BUILTIN[plugin] ?? {}).sort();

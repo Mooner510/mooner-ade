@@ -89,6 +89,10 @@ import { ConfirmHost } from './scheduler/RunControl';
 import { needsOf, onSchedChanged, schedEditable, schedHere, setSchedLive, useScheduler } from './scheduler/store';
 import { edgeHaptic, haptic, hapticTarget, setHapticEnabled } from './haptic';
 import type { ChatAgent } from './api';
+
+// What a remote device may ask of its PC (an older remote plugin offers neither): sending a task to a project, and the PC's GitHub repositories to clone.
+const sendTaskHere = !isRemote || can('task/send'), githubHere = !isRemote || can('github/repos');
+const refreshQueued = () => api<{ tasks: QueuedTask[] }>('task/list').then(result => setQueuedTasks(result.tasks)).catch(() => {});
 // Opened on demand, so they are loaded then and not with the first screen (a phone gets every file over a slow link).
 const SettingsModal = lazy(() => import('./Settings').then(module => ({ default: module.SettingsModal })));
 const Tutorial = lazy(() => import('./Tutorial').then(module => ({ default: module.Tutorial })));
@@ -254,7 +258,7 @@ function PickerCard({ ready, recent, open, errorScope, onOpen, onCreate, onClone
   const [path, setPath] = useState(''), [url, setUrl] = useState(''), [parent, setParent] = useState(''), [name, setName] = useState(''), [folder, setFolder] = useState(''), [git, setGit] = useState(true), [busy, setBusy] = useState(false);
   const [removing, setRemoving] = useState(''), [deleting, setDeleting] = useState(false);
   // Clone from one of this computer's GitHub accounts (the list) or from a typed address. A phone has only the address: the accounts belong to the PC.
-  const [cloneBy, setCloneBy] = useState<'list' | 'url'>(() => { try { return !isRemote && localStorage.getItem('ade-clone-by') !== 'url' ? 'list' : 'url'; } catch { return isRemote ? 'url' : 'list'; } });
+  const [cloneBy, setCloneBy] = useState<'list' | 'url'>(() => { try { return githubHere && localStorage.getItem('ade-clone-by') !== 'url' ? 'list' : 'url'; } catch { return githubHere ? 'list' : 'url'; } });
   const [account, setAccount] = useState(() => { try { return localStorage.getItem('ade-clone-account') ?? ''; } catch { return ''; } }), [picked, setPicked] = useState<GithubRepo | null>(null);
   const chooseCloneBy = (value: 'list' | 'url') => { setCloneBy(value); try { localStorage.setItem('ade-clone-by', value); } catch {} };
   const chooseAccount = useCallback((login: string) => { setAccount(login); try { localStorage.setItem('ade-clone-account', login); } catch {} }, []);
@@ -307,7 +311,7 @@ function PickerCard({ ready, recent, open, errorScope, onOpen, onCreate, onClone
             {createTarget && <p className="picker-target">만들 경로 <code>{createTarget}</code></p>}</form>}
           {tab === 'clone' && <form id="picker-form" className="picker-form picker-clone" onSubmit={event => { event.preventDefault(); if (parent && source) run(() => onClone(source, parent, folder.trim(), fromList ? account : undefined)); }}>
             <p className="hint">{fromList ? '이 컴퓨터에 로그인된 GitHub 계정의 저장소를 골라 클론해서 엽니다.' : 'GitHub 저장소를 클론해서 엽니다. 비공개 저장소는 git 인증이 필요합니다.'}</p>
-            {!isRemote && <div className="clone-by" role="group" aria-label="저장소를 고르는 방법">
+            {githubHere && <div className="clone-by" role="group" aria-label="저장소를 고르는 방법">
               <button type="button" aria-pressed={fromList} disabled={busy} onClick={() => chooseCloneBy('list')}><Icon name="search" size={14} />내 저장소</button>
               <button type="button" aria-pressed={!fromList} disabled={busy} onClick={() => chooseCloneBy('url')}><Icon name="link" size={14} />주소로 입력</button></div>}
             {fromList ? <GithubRepoPicker account={account} picked={picked?.fullName ?? ''} disabled={!ready || busy} open={open} onAccount={chooseAccount} onPick={pickRepo} onManual={() => chooseCloneBy('url')} onOpenProject={root => run(() => onOpen(root))} />
@@ -872,7 +876,7 @@ function Shell() {
   }
   // The chat a task started: its project joins the sidebar if it is not there (without being selected) and its workspace adds the tab in the background.
   useEffect(() => onTaskNews(news => {
-    if (news.tasks) setQueuedTasks(news.tasks);
+    if (news.tasks) setQueuedTasks(news.tasks); else if (news.stale && sendTaskHere) void refreshQueued();
     const found = news.started ?? news.error;
     if (!found) return;
     const known = entriesRef.current.find(entry => entry.id === found.projectId || entry.root === found.root);
@@ -882,7 +886,7 @@ function Shell() {
   }), [report]);
   // 시작 전 대기열 (TaskRows.tsx): the list once connected (again), and a project with tasks that is not in the sidebar opened there in the background, once.
   const tasks = useQueuedTasks(), triedRoots = useRef(new Set<string>());
-  useEffect(() => { if (!isRemote && booted && connection === '연결됨') void api<{ tasks: QueuedTask[] }>('task/list').then(result => setQueuedTasks(result.tasks)).catch(() => {}); }, [booted, connection]);
+  useEffect(() => { if (sendTaskHere && booted && connection === '연결됨') void refreshQueued(); }, [booted, connection]);
   useEffect(() => {
     if (!booted) return;
     for (const root of orphanRoots(tasks, entriesRef.current.map(entry => entry.root), triedRoots.current)) {
@@ -915,8 +919,7 @@ function Shell() {
   // Stable identity, so a project that is not being shown does not re-render when another changes.
   const projectCommands = useMemo<Command[]>(() => [
     { id: 'addProject', label: '프로젝트 열기…', icon: 'folderOpen', run: () => actions.current.add() },
-    // The window's own requests (task/*): a remote window has no way to send them.
-    ...(isRemote ? [] : [{ id: 'sendTask', label: '새 작업 보내기…', icon: 'send' as const, run: () => actions.current.sendTask() }]),
+    ...(!sendTaskHere ? [] : [{ id: 'sendTask', label: '새 작업 보내기…', icon: 'send' as const, run: () => actions.current.sendTask() }]),
     { id: 'toggleProjects', label: '프로젝트 사이드바 접기/펼치기', icon: 'panelLeft', run: () => actions.current.toggle() },
     { id: 'settings', label: '설정 열기', icon: 'settings', run: () => actions.current.settings() },
     { id: 'closeProject', label: '프로젝트 닫기', icon: 'x', run: () => actions.current.close() },
@@ -1092,7 +1095,7 @@ function Shell() {
   };
   const welcomeList: Command[] = [
     { id: 'addProject', label: '프로젝트 열기…', icon: 'folderOpen', run: async () => { const path = await chooseFolder('프로젝트 폴더 선택', ''); if (path) await addProject(path); } },
-    ...(isRemote ? [] : [{ id: 'sendTask', label: '새 작업 보내기…', icon: 'send' as const, run: () => sendTask() }]),
+    ...(!sendTaskHere ? [] : [{ id: 'sendTask', label: '새 작업 보내기…', icon: 'send' as const, run: () => sendTask() }]),
     { id: 'settings', label: '설정 열기', icon: 'settings', run: () => setSettingsOpen('default') },
     { id: 'feedback', label: '피드백 요청', icon: 'feedback', run: () => setWelcomeFeedback(value => !value) },
     { id: 'feedbackCapture', label: '피드백: 화면 캡쳐', icon: 'captureWindow', run: () => { if (!canCapture()) throw new Error('이 브라우저는 화면 캡쳐를 지원하지 않습니다. 이미지를 붙여넣거나 파일로 추가하세요.'); requestCapture('element'); } },

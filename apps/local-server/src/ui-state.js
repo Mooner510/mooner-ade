@@ -209,8 +209,13 @@ export function validateUi(ui) {
 export const SETTINGS_LOCKED = new Set(['chatPermissionAutoSet', 'claudeArgs', 'codexArgs', 'grokArgs', 'terminalShell', 'mcpTrust',
   'feedbackAgentTool', 'feedbackAiContext', 'wakatime', 'wakatimeAiSync', 'orchestration', 'claudeAiConnectors', 'claudeSyncedPlugins']); // orchestration: what an orchestrator and its runners may do on their own (docs/ORCHESTRATOR.md); claudeAiConnectors, claudeSyncedPlugins: which outside accounts the agents can reach
 // What a remote device (a phone, another PC's window) may save on this PC (`app/settings`): the settings of the one screen of settings, as they are on the
-// PC. Never the locked ones above, and never what only means something on the device that holds it (its zoom, its screen and layout, the widths of
-// its panels, its own first-run guide): those stay on the device (web/src/remote-settings.ts has the same list). Everything is checked again by validateAppState.
+// PC. The locked ones above too: a device with control is the user's own hand, and could type into a terminal here anyway. Only `orchestration` has its own
+// request (`orch/settings/set`). Never what only means something on the device that holds it (its zoom, its screen and layout, the widths of its panels,
+// its own first-run guide): those stay on the device (web/src/remote-settings.ts has the same lists). Everything is checked again by validateAppState.
+export const DEVICE_LOCKED = new Set(['orchestration']);
+// The locked settings a device sees and saves next to the ones the plugin contract names (which any workspace plugin may read).
+const OWNER_SETTINGS = [...SETTINGS_LOCKED].filter(key => !DEVICE_LOCKED.has(key));
+export const ownerSettings = settings => Object.fromEntries(OWNER_SETTINGS.filter(key => settings?.[key] !== undefined).map(key => [key, settings[key]]));
 export const DEVICE_SETTINGS = new Set(['uiZoom', 'appMode', 'orchestrationLayout', 'orchestrationChatWidth', 'sidebarWidth', 'sidebarCompact', 'agentDrawerWidth',
   'gitBranchesWidth', 'gitDetailsWidth', 'gitLogHeight', 'reviewWidth', 'onboarded', 'tourVersion', 'hintsSeen', 'tips', 'chatTipPending', 'gitTipPending']);
 // `known`: the names the remote contract lets a device see (a setting the PC has not saved yet is still a setting). Returns the next settings and what changed.
@@ -218,9 +223,9 @@ export function deviceSettingsPatch(current, patch, known) {
   if (!patch || typeof patch !== 'object' || Array.isArray(patch) || !Object.keys(patch).length || Object.keys(patch).length > 64) throw fault('INVALID_INPUT', '바꿀 설정을 1~64개 주세요.');
   const changed = {};
   for (const [key, value] of Object.entries(patch)) {
-    if (SETTINGS_LOCKED.has(key)) throw fault('SETTING_LOCKED', `${key}는 보안 설정이라 원격 기기에서 바꿀 수 없습니다. 이 PC의 설정 화면에서 바꿔 주세요.`, 403);
+    if (DEVICE_LOCKED.has(key)) throw fault('SETTING_LOCKED', `${key}는 이 요청으로 바꿀 수 없습니다.`, 403);
     if (DEVICE_SETTINGS.has(key)) continue;
-    if (!known.has(key) || value === undefined) continue; // a screen setting the PC does not keep stays on that screen
+    if (!(known.has(key) || SETTINGS_LOCKED.has(key)) || value === undefined) continue; // a screen setting the PC does not keep stays on that screen
     changed[key] = value;
   }
   return { settings: { ...current, ...changed }, changed };
