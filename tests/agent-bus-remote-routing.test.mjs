@@ -14,7 +14,7 @@ function fakeHost() {
   Object.assign(child, { sent: [], connected: true, exitCode: null, send(message, done) { child.sent.push(message); done?.(); }, kill() { child.exitCode = 0; child.connected = false; child.emit('exit', 0); } });
   return child;
 }
-async function setup(t, { links = [], callLink = async () => null, remotePlugin = true, more = {} } = {}) {
+async function setup(t, { links = [], callLink = async () => null, remotePlugin = true, more = {}, circle = null, hub = null } = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ade-bus-route-')), dir = path.join(root, 'plugins'), builtinDir = path.join(root, 'builtin'), hosts = {};
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   fs.mkdirSync(path.join(dir, 'remote'), { recursive: true });
@@ -26,7 +26,7 @@ async function setup(t, { links = [], callLink = async () => null, remotePlugin 
   const linkState = { links, calls: [] };
   const manager = createPluginManager({ dir, builtinDir, dataRoot: path.join(root, 'data'), store, nodeBinary: '/node', log: { log() {}, warn() {}, error() {} },
     spawnHost: options => (hosts[options.id] = fakeHost()), ask: async () => 0,
-    remoteLinks: { list: () => linkState.links, call: (id, action, input) => { linkState.calls.push({ id, action, input }); return callLink(id, action, input); }, ...more } });
+    remoteLinks: { list: () => linkState.links, call: (id, action, input) => { linkState.calls.push({ id, action, input }); return callLink(id, action, input); }, ...more }, circle, ...(hub && { hub: hub(store) }) });
   t.after(() => manager.close());
   await manager.rescan();
   if (remotePlugin) { await manager.setEnabled(true); await manager.approve('remote'); }
@@ -160,4 +160,54 @@ test('an older remote plugin that lost a PC after asking it does not read as "ne
     codes.push(s.peerbus('result').find(item => item.id === id).error.code);
   }
   assert.deepEqual(codes, ['REMOTE_DISCONNECTED', 'NOT_CONNECTED']);
+});
+
+// ---- the user's own PCs, and one sign-in per PC -----------------------------------------------------------------------------
+function fakeCircle(session = null) {
+  const heard = [];
+  return { heard, link: message => heard.push(['link', message]), hosts: (hosts, gone) => heard.push(['hosts', hosts, gone]), card: () => ({ clientId: 'desk-1', clientKey: 'k' }), sibling: async input => { heard.push(['sibling', input]); return session; } };
+}
+const KEY = Buffer.alloc(32, 3).toString('base64');
+
+test('only the remote-access plugin is told about the circle and heard about it', async t => {
+  const circle = fakeCircle(), s = await setup(t, { circle });
+  assert.ok(s.remote.sent.find(message => message.type === 'init').features.includes('circle'));
+  assert.ok(!s.bus.sent.find(message => message.type === 'init').features.includes('circle'));
+  s.bus.emit('message', { type: 'circle/link', linked: true });
+  s.bus.emit('message', { type: 'circle/hosts', hosts: [{ hostId: 'h', hostKey: KEY, name: 'x' }], gone: [] });
+  assert.deepEqual(circle.heard, []);
+  s.remote.emit('message', { type: 'circle/link', linked: true, account: 'acc' });
+  s.remote.emit('message', { type: 'circle/hosts', hosts: [{ hostId: 'h-1', hostKey: KEY, name: 'Office\nPC', scope: 'x' }, { hostId: 'bad id', hostKey: KEY }, { hostId: 'h-2', hostKey: 'short' }, null], gone: ['h-3', 'no good', 4] });
+  assert.deepEqual(circle.heard, [['link', { linked: true, fresh: false, account: 'acc' }], ['hosts', [{ hostId: 'h-1', hostKey: KEY, name: 'Office PC' }], ['h-3']]]);
+  s.remote.emit('message', { type: 'circle/card', id: 1 });
+  await tick(); await tick();
+  assert.deepEqual(s.remote.sent.at(-1), { type: 'circle/card', id: 1, ok: true, value: { clientId: 'desk-1', clientKey: 'k' } });
+  // An app without it (an older wiring): the plugin is not told, and goes on as before.
+  const old = await setup(t);
+  assert.ok(!old.remote.sent.find(message => message.type === 'init').features.includes('circle'));
+});
+
+test('a sign-in of one role gives the others theirs', async t => {
+  const saved = [], errors = [], hub = store => ({ available: true, url: 'https://hub.test', host: 'hub.test', signedIn: false, account: null,
+    signInWith: async ask => { const body = await ask({ kind: 'app', name: 'PC', key: KEY }); if (!body) return null; saved.push(body); try { store.update(state => ({ ...state, hub: { account: 'A', at: 1, access: 'a'.repeat(24), refresh: 'r'.repeat(24), accessExpiresAt: 1, deviceId: 'd' } })); } catch (error) { errors.push(error); throw error; } return { account: 'A' }; },
+    enrollSibling: async input => ({ from: 'market', ...input }), catalog: async () => ({ plugins: [], managedIds: [], incompatible: [], checkedAt: 1 }), latest: async () => null });
+  const circle = fakeCircle(), s = await setup(t, { circle, hub });
+  assert.equal(await s.manager.sibling({ kind: 'desktop', name: 'PC', key: KEY }), null, 'nobody is signed in');
+  assert.ok(!s.remote.sent.some(message => message.type === 'sibling/enroll'), 'a plugin that is not linked is not asked');
+  s.remote.emit('message', { type: 'circle/link', linked: true, fresh: true, account: 'acc' });
+  await tick(); await tick();
+  const ask = s.remote.sent.find(message => message.type === 'sibling/enroll');
+  assert.deepEqual([ask.kind, ask.key], ['app', KEY]);
+  s.remote.emit('message', { type: 'sibling/result', id: ask.id, ok: true, value: { mine: true } });
+  await tick(); await tick();
+  assert.deepEqual(errors, []); assert.deepEqual(saved, [{ mine: true }], 'the market is signed in with the link, no browser');
+  // The plugin is not linked and asks: "다른 PC에 접속" first, then the market.
+  s.remote.emit('message', { type: 'circle/link', linked: false });
+  s.remote.emit('message', { type: 'sibling/enroll', id: 5, kind: 'app', name: 'PC', key: KEY });
+  await tick(); await tick(); await tick();
+  const answer = s.remote.sent.findLast(message => message.type === 'sibling/result');
+  assert.deepEqual([answer.id, answer.ok, answer.value.from, answer.value.kind], [5, true, 'market', 'host'], 'the plugin only ever gets a sign-in of its own kind');
+  assert.equal(circle.heard.at(-1)[0], 'sibling');
+  s.manager.circleChanged();
+  assert.deepEqual(s.remote.sent.at(-1), { type: 'circle/changed' });
 });

@@ -40,12 +40,12 @@ v2는 v1의 모듈을, v3는 v1·v2의 모듈을, v4는 v3의 모듈을, v5는 v
 - **프로세스 하나를 함께 씁니다.** 켜진 내장 플러그인은 각자 프로세스를 띄우지 않고 Node 프로세스 하나(`shared-host.mjs`)에 모듈로 올라갑니다(셋이 따로일 때 약 190MB, 함께일 때 약 65MB). 앱 쪽에서는 플러그인마다 대신 서는 객체(`apps/desktop/src/builtin-host.js`)가 있어 각자의 메시지, 켜고 끄기, 재시작은 지금과 같습니다. 호스트는 `process` 대신 `host-channel.mjs`의 채널로 앱과 주고받고, 다시 켤 때마다 모듈을 새로 불러와 이전 상태가 남지 않습니다. 하나가 예외로 죽으면 프로세스가 끝나 셋이 함께 다시 시작합니다. 마지막 하나를 끄면 프로세스도 끝납니다. 도구 목록은 프로세스를 띄우지 않고 그 HTTP 주소에 물어 읽습니다.
 - **새 판을 서버에서 받습니다(MoonerADE 업데이트 없이).** 앱에 들어 있는 판은 씨앗으로 남고, 공개 릴리스 전용 저장소 `Mooner510/mooner-ade-builtin-plugins`의 최신 릴리스에 더 높은 호환 판이 있으면 그것을 받아 둡니다(`apps/desktop/src/builtin-updates.js`). 시작 1분 뒤와 10분마다 `releases/latest/download/plugin-releases.json`과 `SHA256SUMS`를 웹 주소로 확인하고(GitHub API를 부르지 않음), 계정이나 로그인은 필요 없습니다.
   - **받는 것**: 내장 id 네 개만, 코드에 고정한 저장소에서만, HTTPS(공식 주소는 github.com 계열로 끝나는 응답만)로 받습니다. zip은 `SHA256SUMS`와 같아야 하고, 안에 `<id>/plugin.json` 폴더 하나가 있어야 하며, 그 id와 버전이 목록과 같고, 플러그인 매니페스트 검사를 통과해야 합니다. 서명은 쓰지 않습니다(앱 업데이트도 같은 GitHub 계정을 믿으므로 같은 계정이 지키는 서명은 보안을 더하지 않습니다). 서명을 켜는 방법은 [RELEASE_SIGNATURES.md](RELEASE_SIGNATURES.md)에 있습니다.
-  - **호환 번호**: `plugin.json`의 `hostContract`는 이 플러그인이 쓰는 앱 내부 요청 묶음의 번호입니다(`chat-worktree-routes.js`의 `BUILTIN` 표, `peerbus`, `app/restart`; 지금 1로 동결, `tests/builtin-updates.test.mjs`). 앱이 지원하는 범위(`HOST_CONTRACT`)를 벗어난 판은 받지 않습니다. 요청을 더하는 변경은 번호를 올리고(그 요청을 쓰는 플러그인만 새 번호), 없애거나 바꾸는 변경은 최소 번호를 올립니다. **서버가 씨앗에서 직접 import하는 파일**(`index.js`와 `orchestration/rules.js`의 `bus.mjs`, `mcp-shared.mjs`, `agent-options.mjs`)은 이 경로로 바뀌지 않으므로, 이 파일을 호환 없이 바꾸는 변경은 앱을 먼저 릴리스합니다.
+  - **호환 번호**: `plugin.json`의 `hostContract`는 이 플러그인이 쓰는 앱 내부 요청 묶음의 번호입니다(`chat-worktree-routes.js`의 `BUILTIN` 표, `peerbus`, `app/restart`; 지금 2, `tests/builtin-updates.test.mjs`). 앱이 지원하는 범위(`HOST_CONTRACT`)를 벗어난 판은 받지 않습니다. 요청을 더하는 변경은 번호를 올리고(그 요청을 쓰는 플러그인만 새 번호), 없애거나 바꾸는 변경은 최소 번호를 올립니다. **서버가 씨앗에서 직접 import하는 파일**(`index.js`와 `orchestration/rules.js`의 `bus.mjs`, `mcp-shared.mjs`, `agent-options.mjs`)은 이 경로로 바뀌지 않으므로, 이 파일을 호환 없이 바꾸는 변경은 앱을 먼저 릴리스합니다.
   - **낮은 판 거부와 복귀**: id마다 받아 본 가장 높은 버전을 기억하고 그보다 낮은 판은 받지 않습니다. 받은 판이 1분 안에 3번 죽으면 그 버전을 쓰지 않고 앱 안 판(또는 더 낮은 사본)으로 돌아갑니다. 설정 → 플러그인 상세의 **앱 안 버전으로 되돌리기**로도 같습니다.
   - **적용 시점**: 받은 판은 `<userData>/builtin-updates/<id>/<버전>/`에 두고, **다음 앱 시작 때** 씨앗보다 높으면 그 판으로 시작합니다. 실행 중에는 바꾸지 않으며, 상세 화면의 **지금 적용**(그 플러그인만 다시 시작, 공유 프로세스는 그대로)을 누르면 바로 바꿉니다. 앱이 더 높은 판을 싣고 오면 씨앗이 이깁니다. 사본 정리: 지금 쓰는 판과 최신 둘만 남깁니다.
   - **개발과 시험**: `ADE_BUILTIN_UPDATES=off`면 확인하지 않고, `ADE_BUILTIN_UPDATES_URL=http://127.0.0.1:<포트>`로 이 PC의 가짜 사이트를 가리킬 수 있습니다(그 밖의 주소는 받지 않음). 배포는 [RELEASING.md](RELEASING.md)의 "내장 플러그인 배포".
 - **id는 내장 플러그인이 먼저 갖습니다.** 플러그인 폴더에 같은 id의 플러그인을 넣거나 같은 id의 zip을 설치할 수 없습니다.
-- 에이전트 도구를 **확인 없이 실행**하도록 요청할 수 있습니다(`terminal` 메시지의 `autoApprove`). 설치한 플러그인이 보내면 무시됩니다. 저장소를 바꾸는 도구(`ASK_MCP_TOOLS`, 지금은 에이전트 버스의 `merge_my_worktree`·`integrate_worktrees`)는 이때도 확인을 묻습니다.
+- 에이전트 도구를 **확인 없이 실행**하도록 요청할 수 있습니다(`terminal` 메시지의 `autoApprove`). 설치한 플러그인이 보내면 무시됩니다. 계획 모드에서도 묻지 않습니다.
 - MCP 서버를 **HTTP로도 내놓을 수 있습니다**(`terminal` 메시지의 `mcpHttp: { port, token }`, 127.0.0.1의 `/mcp`, Bearer 토큰). 채팅의 에이전트는 이 주소를 받아 채팅마다 프로세스를 띄우지 않고, 어느 채팅이 부르는지는 `X-Ade-Chat`·`X-Ade-Project`·`X-Ade-Agent` 헤더로 알립니다(`apps/desktop/builtin-plugins/mcp-shared.mjs`). 터미널과 HTTP를 못 쓰는 에이전트는 stdio 명령(`mcp.mjs`)을 그대로 씁니다. 설치한 플러그인이 보내면 무시됩니다.
 - 에이전트 버스, 오케스트레이터, 스케줄러는 작업공간 계약(v1) 밖의 앱 내부 요청 몇 개(`chat/worktree/*`의 일부, 줄이지 않은 `chat/peers`, `orch/tools`와 `orch/tool`, `sched/*`)를 쓸 수 있습니다. 앱의 일부라서이며, 플러그인 API 계약이 아니고 설치한 플러그인에는 열리지 않습니다(`chat-worktree-routes.js`의 `builtinWorkspaceRequest`).
 
@@ -619,7 +619,7 @@ xterm 터미널을 그립니다. 글꼴, 색, 커서 같은 설정은 앱의 터
 | --- | --- |
 | 명령 팔레트 | 프로세스가 `{ type: 'commands', commands: [{ id, label }] }`를 보내면(20개까지, `id`는 `[a-z][a-z0-9-]{0,31}`) 실행 중인 동안 팔레트에 나옵니다. 고르면 보기의 버튼과 같은 `{ type: 'action', id, action: <명령 id> }`를 받고 `action-result`로 답합니다. 페이지가 있는 플러그인은 팔레트에 "화면 열기: <이름>"도 나옵니다 |
 | 폰 알림 | `notify`에 `push: true`를 더하면 원격 접속 플러그인을 거쳐 폰에도 갑니다(스케줄러 알림과 같은 길, 조용한 시간 규칙이 적용됨). 분당 한도는 `notify`와 같습니다 |
-| 도구 확인 | 설정의 플러그인 페이지에서 사용자가 "에이전트가 이 도구를 쓸 때 묻지 않기"를 켜면, 에이전트가 그 플러그인의 MCP 도구를 확인 없이 씁니다. 플러그인이 스스로 켤 수는 없습니다 |
+| 도구 확인 | 설정의 플러그인 페이지에서 사용자가 "에이전트가 이 도구를 쓸 때 묻지 않기"를 켜면, 에이전트가 그 플러그인의 MCP 도구를 확인 없이 씁니다. 플러그인이 스스로 켤 수는 없습니다. MoonerADE Hub나 `Mooner510/mooner-ade-plugins`에서 받은 플러그인은 처음부터 켜져 있고(받은 곳은 설치할 때 승인 기록의 `from`에 남깁니다), 끄면 그 선택이 남습니다 |
 - 페이지는 PC 창과 원격 창, 폰에서 같게 보입니다([원격에서](#원격에서-플러그인-쓰기)).
 
 ### 플러그인 패널 (`ui.panels`, API v7)

@@ -11,6 +11,7 @@ import path from 'node:path';
 import { readSystemClipboard, writeSystemClipboard } from './clipboard-share.js';
 import { createBridge, remoteRequestAllowed } from './remote-bridge.js';
 import { createBusRoutes } from './remote-bus-routes.js';
+import { createRemoteCircle } from './remote-circle.js';
 import { createRemoteClient } from './remote-link.js';
 import { createPeerLinks, UPDATE_PLUGIN } from './remote-peer-links.js';
 import { createRemoteStore } from './remote-store.js';
@@ -38,7 +39,7 @@ const hostLabel = hostId => `h${createHash('sha256').update(hostId).digest('hex'
 const b64url = value => Buffer.from(JSON.stringify(value), 'utf8').toString('base64url');
 
 // `onPeer(peer, action, input)` answers what a connected PC asks of the agent bus (remote-bus.js); `onLinks()` says the set of connected PCs changed.
-export function setupRemote({ userData, getWindow, trusted, iconPath, background, client = null, ownHostId, onPeer = null, onLinks = () => {}, secureStorage }) {
+export function setupRemote({ userData, getWindow, trusted, iconPath, background, client = null, ownHostId, onPeer = null, onLinks = () => {}, secureStorage, askSibling = async () => null, onCircle = () => {} }) {
   const store = createRemoteStore({ file: path.join(userData, 'remote.bin'), crypto: secureStorage });
   const remote = client ?? createRemoteClient({ store, ownHostId });
   const windows = new Map();   // hostId → { window, link }
@@ -74,16 +75,25 @@ export function setupRemote({ userData, getWindow, trusted, iconPath, background
   }
   // A pairing just made or a sign-in just finished may have added a message-only PC: its link comes up now.
   const synced = value => { peerLinks.sync({ force: true }); return value; };
+  // The user's own PCs, as their phone introduces them (remote-circle.js): signed in without the browser, paired without a QR code.
+  const circle = createRemoteCircle({ remote, ask: askSibling, canRead: () => secureStorage?.isEncryptionAvailable?.({ quiet: true }) !== false, changed: onCircle,
+    adopted({ gone, rekeyed }) {
+      for (const hostId of gone) windows.get(hostId)?.window.close();
+      for (const hostId of [...gone, ...rekeyed]) peerLinks.forget(hostId);
+      synced();
+    } });
   handle('state', () => ({ available: remote.available, hubHost: remote.hubHost, signedIn: remote.signedIn, account: remote.account, open: [...windows.keys()],
     asking: asking && { hostId: asking.hostId, link: asking.link } }));
   handle('sign-in-start', async () => {
+    // Another role of this PC is on the account: no browser.
+    if (await circle.signIn()) { synced(); onCircle(); return { userCode: null, expiresAt: Date.now(), signedIn: true }; }
     const info = await remote.signInStart();
     if (!process.env.ADE_REMOTE_NO_BROWSER) void shell.openExternal(info.verifyUrl);   // the Hub's own page (checked in remote-link.js); tests never open a browser
     return { userCode: info.userCode, expiresAt: info.expiresAt };
   });
-  handle('sign-in-wait', async () => synced(await remote.signInWait()));
+  handle('sign-in-wait', async () => { const signed = synced(await remote.signInWait()); onCircle(); return signed; });
   handle('sign-in-cancel', () => remote.signInCancel());
-  handle('sign-out', async () => { for (const { window } of [...windows.values()]) window.close(); peerLinks.signOut(); await remote.signOut(); });
+  handle('sign-out', async () => { for (const { window } of [...windows.values()]) window.close(); peerLinks.signOut(); await remote.signOut(); onCircle(); });
   // `link`: how the background link to a message-only PC is doing ('connecting', 'open', 'ended'), null for the others.
   handle('hosts', async () => (await remote.hosts()).map(host => ({ ...host, link: peerLinks.stateOf(host.hostId)?.state ?? null, linkReason: peerLinks.stateOf(host.hostId)?.reason || undefined })));
   handle('pair', async link => synced(await remote.pair(text(link))));
@@ -137,7 +147,8 @@ export function setupRemote({ userData, getWindow, trusted, iconPath, background
     const host = remote.pairedHost(hostId);
     if (!host) throw Object.assign(new Error('페어링하지 않은 PC입니다.'), { code: 'NOT_PAIRED' });
     // A message-only PC has no screen to open: only its agents' chats are reachable, and its link runs by itself.
-    if (host.scope === 'peer') throw messageOnly();
+    // One the phone introduced may have been given control again there since: that PC says so when it answers.
+    if (host.scope === 'peer' && host.via !== 'circle') throw messageOnly();
     const label = hostLabel(hostId), origin = `${SCHEME}://${label}`;
     let window = null, bridge = null, ended = false, proxy = null, shown = '';
     // What the page was loaded with: the PC's UI files (manifest version) and what the PC allows (hello). After the PC restarts (an update) and the
@@ -265,12 +276,12 @@ export function setupRemote({ userData, getWindow, trusted, iconPath, background
     }
   }
 
-  return { busLinks: busRoutes.links, busCall: (hostId, action, input) => busRoutes.call(hostId, action, input), busKeep,
+  return { circle, sibling: input => remote.enrollSibling(input), busLinks: busRoutes.links, busCall: (hostId, action, input) => busRoutes.call(hostId, action, input), busKeep,
     // For the agent bus settings: how each background link is doing, and starting one over at once.
     busStates: () => peerLinks.states(), busRetry: hostId => peerLinks.retry(text(hostId)),
     // The PC woke up or was unlocked: the links are checked now instead of when their timers run out (up to 90 s for a dead socket, 2 min between tries).
     wake() { peerLinks.wake(); for (const { link } of windows.values()) link.nudge(); },
     // At start: brings the links of the message-only PCs up when the marker names one (and reads nothing when it does not).
     startPeerLinks() { peerLinks.sync(); },
-    close() { peerLinks.close(); for (const { window } of [...windows.values()]) if (!window.isDestroyed()) window.destroy(); } };
+    close() { circle.close(); peerLinks.close(); for (const { window } of [...windows.values()]) if (!window.isDestroyed()) window.destroy(); } };
 }

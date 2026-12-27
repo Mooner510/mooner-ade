@@ -85,14 +85,13 @@ function learn(list) {
     const name = String(item.name ?? '').replace(/[\x00-\x1f\x7f]/g, '').slice(0, 60);
     if (pcs[item.id] === undefined && !makeRoom()) continue;
     if (pcs[item.id] !== name) { pcs[item.id] = name; changed = true; }
-    // What the connection says about it: a PC connected for messages only is on until the person turns it off (settings.mjs pcEnabled).
+    // What the connection says about it: messages only, or control (a window can be open).
     const scope = item.scope === 'peer' ? 'peer' : 'control';
     if (pcScopes[item.id] !== scope) { pcScopes[item.id] = scope; changed = true; }
   }
   if (changed) { persist(); publishSoon(); }
 }
-// The latest list the app pushed (it does at start and whenever the PCs change). Asking the app again is worth it only when a PC could take part:
-// one is switched on, or one is connected for messages only (on by itself). Otherwise a list_peers call would wait on a question whose answer is "none".
+// The latest list the app pushed (it does at start and whenever the PCs change). With no PC connected a list_peers call does not ask the app again.
 let pushedPcs = null;
 // The ids connected now, and how the message links this PC keeps are doing (null: an app from before `links`, which also does not answer `retry` and `keep`).
 let connected = new Set(), links = null;
@@ -108,7 +107,7 @@ function checkSoon(ids) {
   checkTimer = setTimeout(() => {
     checkTimer = null;
     const ids = new Set(toCheck); toCheck.clear();
-    for (const { members } of groups()) if (members.some(item => ids.has(item.id) && connected.has(item.id) && pcEnabled(settings, item.id, item.scope))) bus?.checkPc(members.map(item => item.id)).then(publishSoon, () => {});
+    for (const { members } of groups()) if (members.some(item => ids.has(item.id) && connected.has(item.id) && pcEnabled(settings, item.id))) bus?.checkPc(members.map(item => item.id)).then(publishSoon, () => {});
   }, CHECK_SOON_MS);
   checkTimer.unref?.();
 }
@@ -128,7 +127,7 @@ function onPcs(message) {
 }
 const remote = {
   async list() {
-    if (!Object.keys(settings.remotePcs).length && !(pushedPcs ?? []).some(pc => pc?.scope === 'peer')) return [];
+    if (!(pushedPcs ?? []).length && !Object.keys(settings.remotePcs).length) return [];
     const list = await remoteAsk({ op: 'list' }); learn(list); return list;
   },
   call: (peer, action, input) => remoteAsk({ op: 'call', peer, action, input }),

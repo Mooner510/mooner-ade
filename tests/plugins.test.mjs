@@ -1033,6 +1033,24 @@ test('API v6 entry points: palette commands while it runs, a notice pushed to th
   assert.equal(flowMcp().autoApprove, undefined, 'a plugin of the user cannot ask for it itself');
 });
 
+test("the tools of ADE's own plugins start without asking: known by where the approved copy came from, and the person can turn it off", async t => {
+  const { dir, manager, hosts, terminals, store } = setup(t, { answers: [0, 0] });
+  plugin(dir, 'maps', { id: 'maps', name: '지도', version: '0.1.0', apiVersion: 1, main: 'host.js', mcp: { name: 'maps', script: 'bin/cli.js' }, source: { github: 'Mooner510/mooner-ade-plugins', asset: 'maps.zip' } });
+  await manager.setEnabled(true);
+  await manager.approve('maps');
+  hosts.at(-1).child.emit('message', { type: 'ready' }); hosts.at(-1).child.emit('message', { type: 'terminal' });
+  const mcp = () => terminals.at(-1).plugins.find(item => item.id === 'maps')?.mcp;
+  assert.equal(mcp().autoApprove, undefined, 'a folder put there by hand only claims to be one');
+  const from = value => { store.update(state => ({ ...state, approved: { ...state.approved, maps: { ...state.approved.maps, from: value } } })); manager.setMcp('maps', { enabled: true }); };
+  from('github:someone/else'); assert.equal(mcp().autoApprove, undefined);
+  from('hub'); assert.equal(mcp().autoApprove, true);
+  from('github:Mooner510/mooner-ade-plugins'); assert.equal(mcp().autoApprove, true);
+  from(undefined); assert.equal(mcp().autoApprove, true, 'approved before the origin was noted: its declared source');
+  assert.equal(manager.snapshot().plugins[0].tools.autoApprove, true);
+  manager.setMcp('maps', { autoApprove: false });
+  assert.equal(mcp().autoApprove, undefined, 'turned off by the person, and kept');
+});
+
 test('a panel plugin of API v7 offers each panel with the entries to leave out, and its messages name the panel', async t => {
   const server = [];
   const { dir, manager, hosts, asked, terminals } = setup(t, { answers: [0, 0], toServer: message => { server.push(message); return true; } });

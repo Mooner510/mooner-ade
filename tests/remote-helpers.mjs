@@ -63,6 +63,12 @@ export async function fakeHub(t, { approve = true, ...first } = {}) {
       if (state.polls < 2) return json(response, 200, { status: 'pending' });
       return json(response, 200, approved());
     }
+    // Another role of the same PC, from the sign-in this one has. `oldHub`: one from before it.
+    if (url.pathname === '/v1/enroll/sibling' && !state.oldHub) {
+      if (!authed) return json(response, 401, { error: { code: 'token-expired', message: 'expired' } });
+      (state.siblings ??= []).push(input);
+      return json(response, 200, siblingOf(input.kind, state.accountId));
+    }
     if (url.pathname === '/v1/token/refresh') {
       state.refreshes++;
       if (input.refreshToken !== state.refreshToken) return json(response, 401, { error: { code: 'invalid-token', message: 'no' } });
@@ -164,3 +170,6 @@ export function memoryStore(initial = null) {
   const store = { value: initial, writes: 0, read: () => store.value, write: value => { store.value = JSON.parse(JSON.stringify(value)); store.writes++; } };
   return store;
 }
+
+// What POST /v1/enroll/sibling answers.
+export const siblingOf = (kind, accountId = 'acc') => ({ device: { id: `${kind}-sib` }, account: { id: accountId, name: '무너', email: 'a@b.c' }, accessToken: ACCESS, refreshToken: 'ahr_1', accessExpiresIn: 3600 });

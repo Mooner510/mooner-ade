@@ -51,20 +51,19 @@ test('one PC is one row: the two connections of a PC are joined by its name, two
 
 test('a row says how the PC stands and offers what fixes it', () => {
   const control = [item('h:1', 'W')], peer = [item('h:1', 'W', 'peer')], both = [item('h:1', 'W'), item('d:2', 'ADE - W', 'peer')];
-  // No message link (never made, or turned off without noticing): the row says that, on both PCs, and the one that can turn it on has the button first.
-  assert.deepEqual(seen(rowOf(control)), ['꺼짐', ['pc-keep', 'pc-on', 'pc-forget']], 'a PC with control is off until turned on');
-  assert.match(rowOf(control).detail, /메시지 연결이 없습니다/);
-  assert.deepEqual(seen(rowOf([item('d:2', 'ADE - W')], { connected: ['d:2'] })), ['꺼짐', ['pc-on']]);
-  assert.match(rowOf([item('d:2', 'ADE - W')], { connected: ['d:2'] }).detail, /메시지 연결이 없습니다.*그 PC의 "다른 PC에 접속"/);
+  // A PC is on by itself; off is what the person chose, and one button undoes it.
+  assert.deepEqual(seen(rowOf(control)), ['연결 안 됨', ['pc-keep', 'pc-off', 'pc-forget']], 'a PC with control is on by itself');
+  assert.deepEqual(seen(rowOf(control, { settings: { 'h:1': false } })), ['꺼짐', ['pc-on', 'pc-forget']]);
+  assert.deepEqual(seen(rowOf([item('d:2', 'ADE - W')], { connected: ['d:2'] })), ['연결됨', ['pc-check', 'pc-off']]);
   assert.deepEqual(seen(rowOf(control, { settings: { 'h:1': true } })), ['연결 안 됨', ['pc-keep', 'pc-off', 'pc-forget']], 'reached only over its window: the message link can be turned on here');
   assert.deepEqual(seen(rowOf(control, { settings: { 'h:1': true }, links: null })), ['연결 안 됨', ['pc-off', 'pc-forget']], 'an app that cannot turn it on is not asked to');
   assert.deepEqual(seen(rowOf(peer, { links: new Map([['h:1', { state: 'ended', reason: '키가 다릅니다.' }]]) })), ['연결 끊김', ['pc-retry', 'pc-off', 'pc-forget']]);
   assert.equal(rowOf(peer, { links: new Map([['h:1', { state: 'ended', reason: '키가 다릅니다.' }]]) }).detail, '키가 다릅니다.');
   // The two connections stand differently (the case on the reporting PC): say which one works now, never just "on".
-  assert.deepEqual(seen(rowOf(both, { connected: ['h:1'] })), ['일부만 켜짐', ['pc-on', 'pc-off']]);
-  assert.deepEqual(seen(rowOf(both, { connected: ['h:1', 'd:2'], health: { 'd:2': { out: 'ok', back: 'ok', at: 1 } } })), ['사용 가능', ['pc-check', 'pc-on', 'pc-off']]);
+  assert.deepEqual(seen(rowOf(both, { settings: { 'h:1': false }, connected: ['h:1'] })), ['일부만 켜짐', ['pc-on', 'pc-off']]);
+  assert.deepEqual(seen(rowOf(both, { settings: { 'h:1': false }, connected: ['h:1', 'd:2'], health: { 'd:2': { out: 'ok', back: 'ok', at: 1 } } })), ['사용 가능', ['pc-check', 'pc-on', 'pc-off']]);
   assert.deepEqual(seen(rowOf(both, { settings: { 'h:1': false, 'd:2': false }, connected: ['d:2'] })), ['꺼짐', ['pc-on']]);
-  assert.match(rowOf(peer, { connected: ['h:1'], health: { 'h:1': { out: 'REMOTE_OFF', at: 1 } } }).detail, /원격 창을 닫고 메시지 연결만/, 'also what to do when the other PC is too old to show a row');
+  assert.match(rowOf(peer, { connected: ['h:1'], health: { 'h:1': { out: 'REMOTE_OFF', at: 1 } } }).detail, /MoonerADE를 업데이트/, 'also what to do when the other PC is too old to be on by itself');
 });
 
 // ---- two whole PCs: W connects to M with a window, a message link, or both ----------------------------------------------------
@@ -125,26 +124,18 @@ test('a window that opens and closes, and a link that drops and comes back, chan
   assert.match((await world.bothWays())[0], /WIN \(not_connected\)/, 'the answer names the PC that could not be looked at');
 });
 
-test('either side updated alone is enough for the reported case (a window opened before the message link)', async () => {
-  const reported = twoPcs({ plugin: 'old', app: 'old' });
-  reported.up('window'); reported.up('link');
-  const [toWin, toMac] = await reported.bothWays();
-  assert.match(toWin, /No chat matches "W-1".*WIN \(off_on_other_pc\)/, 'as reported: M cannot reach W');
-  assert.equal(toMac, 'delivered', 'and W reaches M');
-  for (const versions of [{ plugin: 'new', app: 'old' }, { plugin: 'old', app: 'new' }]) {
+test('a window opened before the message link works with every mix of versions around the bus', async () => {
+  for (const versions of [{ plugin: 'old', app: 'old' }, { plugin: 'new', app: 'old' }, { plugin: 'old', app: 'new' }]) {
     const world = twoPcs(versions);
     world.up('window'); world.up('link');
     assert.deepEqual(await world.bothWays(), OK, JSON.stringify(versions));
   }
 });
 
-test('a window without a message link still needs the switch on both PCs, and an "off" holds for every connection', async () => {
+test('a window alone is enough, and an "off" holds for every connection', async () => {
   const alone = twoPcs({ kept: false });
   alone.up('window');
-  assert.match((await alone.bothWays())[0], /WIN \(off\)/);
-  const on = twoPcs({ kept: false, mac: { 'd:W': true }, win: { 'h:M': true } });
-  on.up('window');
-  assert.deepEqual(await on.bothWays(), OK);
+  assert.deepEqual(await alone.bothWays(), OK);
   const no = twoPcs({ win: { 'h:M': false } });
   no.up('window'); no.up('link');
   assert.match((await no.bothWays())[0], /WIN \(off_on_other_pc\)/);

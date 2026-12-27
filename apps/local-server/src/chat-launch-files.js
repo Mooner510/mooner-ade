@@ -6,7 +6,7 @@ import { claudeMemorySettings } from './claude-memory.js';
 import { chatPrompt } from './chat-prompt.js';
 import { guardSettings } from './orchestration/write-guard.js';
 import { writeIfChanged, writeShared } from './file-util.js';
-import { askMcpTools, chatMcpServers, deniedMcpTools, mcpHttpHeaders, mcpHttpServer } from './terminal-sessions.js';
+import { chatMcpServers, deniedMcpTools, mcpHttpHeaders, mcpHttpServer } from './terminal-sessions.js';
 
 // The same plugin MCP servers the terminals give `claude`, passed as a --mcp-config file next to the chat's transcript (a server that answers over HTTP
 // on this PC is given as a URL, so the chat starts no process for it; the others as a stdio command), and
@@ -61,9 +61,8 @@ export function chatLaunchFiles(dataRoot, { syncedOff = () => false, preload = (
     // `context.compactSettings`: the chat's own auto compact window (a runner's, claude-auto-compact.js chatCompactSettings); the CLI reads this file after the user's settings.
     // The settings file always exists: it also tells Claude not to sign the user's commits and PRs (see agent-signature.js), and a lean chat lists fewer skills (claude-lean.js).
     const denied = deniedMcpTools(servers), allowed = servers.filter(server => server.autoApprove).map(server => `mcp__${server.name}`);
-    const asked = servers.flatMap(server => askMcpTools(server).map(tool => `mcp__${server.name}__${tool}`));
     const deny = [...denied, ...(context.role === 'orchestrator' ? ORCHESTRATOR_DENY : [])];
-    const permissions = { ...(allowed.length && { allow: allowed }), ...(asked.length && { ask: asked }), ...(deny.length && { deny }) };
+    const permissions = { ...(allowed.length && { allow: allowed }), ...(deny.length && { deny }) };
     // A runner has the write guard's hook.
     const hooks = guardSettings(context.guardRoots).hooks?.PreToolUse ?? [];
     const synced = syncedOff() ? await syncedOffSettings(context.configDir).catch(() => ({})) : {};

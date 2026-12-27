@@ -23,7 +23,7 @@ import { codexAuthenticated } from './agents.js';
 import { createClientErrorLog } from './client-error.js';
 import { fault, text, readText, serial } from './files.js';
 import { copyProjectEntries, createProjectEntry, deleteProjectEntries, moveDroppedFiles, moveProjectEntries, openProjectMedia, projectDirectory, readProjectFile, resolveProjectFile, resolveWorkspaceFile, writeProjectFile } from './project-files.js';
-import { createTipClaims, validateUi, validateLayout, validateAppState, validAgentArgs, patchSettings, deviceSettingsPatch, SETTINGS_LOCKED } from './ui-state.js';
+import { createTipClaims, validateUi, validateLayout, validateAppState, validAgentArgs, patchSettings, deviceSettingsPatch, ownerSettings, SETTINGS_LOCKED } from './ui-state.js';
 import { discoverRepositories } from './repositories.js';
 import { createGithub } from './github.js';
 import { readTreeStates } from './tree-git.js';
@@ -46,6 +46,7 @@ import { readCodexConversation } from './cli-conversations.js';
 import { createAcpModelCache } from './acp-model-cache.js';
 import { pickGrokModelList, readGrokInstalledCatalog } from './grok-models.js';
 import { readSessionStats, sessionFiles, withSubagents } from './chat-stats.js';
+import { closedChat, closedChats } from './closed-chats.js';
 import { chatFolder, openChatSession, listChatSessions, listCommands, collectCommandMetadata, seedChat, seedFromTranscript, resolveModels, probeInit, probeAgentModels, readModelCatalog, claudeCatalogScope, refreshModelCatalog, fetchApiModelCatalog } from './chat.js';
 import { DEFAULT_K, validMinK } from './chat-idle-compact.js';
 import { resolveAgentCommand, resolveTerminalCommand, spawnAgent } from './agent-spawn.js';
@@ -457,10 +458,20 @@ function send(socket, value, text) {
   // A remote session that saves data gets the message as its filter shapes it (lazy-output.js), possibly later or not at all.
   if (socket.lazy) socket.lazy.message(value); else deliver(socket, value, text);
 }
+// The user's own device (through the built-in remote plugin) also gets what the contract keeps from other plugins: that a CLI setting or a sent task changed
+// (it asks for the rest itself), and the settings only the user may change.
+const DEVICE_EVENTS = new Set(['agent-settings/changed', 'task/changed']);
+function deviceEvent(contract, value) {
+  if (DEVICE_EVENTS.has(value.type)) return value;
+  const outgoing = contract.event(value);
+  if (value.type !== 'settings/changed') return outgoing;
+  const own = ownerSettings(value.settings);
+  return Object.keys(own).length ? { ...(outgoing ?? { type: value.type }), settings: { ...outgoing?.settings, ...own } } : outgoing;
+}
 // `text`: the message's JSON, made once for all the sockets that get it as it is (a streaming chat publishes its whole state several times a second to every window).
 function deliver(socket, value, text) {
   if (socket.readyState !== 1) return;
-  const outgoing = socket.workspaceContract ? socket.workspaceContract.event(value) : value;
+  const outgoing = !socket.workspaceContract ? value : socket.plugin === 'mooner-remote' ? deviceEvent(socket.workspaceContract, value) : socket.workspaceContract.event(value);
   if (!outgoing) return;
   const body = outgoing === value && text ? text() : JSON.stringify(outgoing);
   perfCounters?.ws(value.type, body.length);
@@ -728,6 +739,21 @@ async function openChat(project, id, { cwd, agent, defaults }) {
   project.chats.set(id, chat);
   return chat;
 }
+// A stored chat opened again for the agent bus (route `chat/wake`), on everything it had: its own folder, account, model and mode (chat.js reads them back).
+async function wakeChat(project, id) {
+  return project.chatOpen(async () => {
+    if (project.chats.has(id)) return { id };
+    const stored = await closedChat({ directory: project.directory, id });
+    if (!stored) throw fault('NOT_FOUND', '채팅을 찾을 수 없습니다.', 404);
+    if ([...project.chats.values()].filter(chat => chat.role() !== 'runner').length + project.openingChats >= 16) throw fault('CHAT_LIMIT', '프로젝트당 최대 16개 채팅을 지원합니다.');
+    const meta = JSON.parse(await fs.readFile(path.join(chatFolder(project.directory, id), 'meta.json'), 'utf8'));
+    const cwd = typeof meta.cwd === 'string' && await fs.stat(meta.cwd).then(info => info.isDirectory(), () => false) ? meta.cwd : project.root;
+    project.openingChats++;
+    try { await openChat(project, id, { cwd, agent: stored.agent, defaults: {} }); } finally { project.openingChats--; }
+    broadcast(project, { type: 'plugin/chat', id, agent: stored.agent, cwd, background: true });
+    return { id };
+  });
+}
 // 계획서 전달 (chat-plan.js): the chat the user chose for building an approved plan starts on the model they named, in the same folder, with the plan and a digest as its
 // first message (`by: 'ade'`: a canned request, not the user's own words). Windows with the project add it as a tab, like a chat a plugin opened.
 async function handOffPlan(project, fromId, { text, target }) {
@@ -766,9 +792,12 @@ const startTask = createTaskStarter({
   },
   onLateError: (info, error) => tellTasks({ error: { ...info, message: error?.message || '보내지 못했습니다.' } })
 });
-// Every desktop window hears it (a plugin's or a remote device's session does not: the requests are the window's own).
-function tellTasks(message) {
-  for (const socket of clients) if (!socket.workspaceContract) send(socket, { type: 'task/changed', ...message });
+// Every desktop window hears it, and the user's devices, without the text of the waiting tasks (`stale`: a device that may read them asks for the list).
+function tellTasks({ tasks, ...news }) {
+  for (const socket of clients) {
+    if (!socket.workspaceContract) send(socket, { type: 'task/changed', ...(tasks && { tasks }), ...news });
+    else if (socket.plugin === 'mooner-remote') send(socket, { type: 'task/changed', ...(tasks && { stale: true }), ...news });
+  }
 }
 // 시작 전 대기열 (task-queue.js): a sent task waits while this many chats work across ADE, every project's, the orchestration mode's and the
 // scheduler's alike (a working chat is a working chat: the same `working` status the sidebar shows). A chat a previous server left running in the
@@ -1510,7 +1539,7 @@ function configurePlugins(config) {
 // inbox for a person to review. Off with the setting "채팅 에이전트가 피드백 초안을 넣을 수 있게". It runs on the terminals' Node
 // (outside the install folder, see the desktop's setupPlugins) when there is one.
 function applyMcpServers() {
-  const own = feedbackAgentTool ? [{ name: 'ade_feedback', command: pluginTerminal.node || process.execPath, args: [path.join(import.meta.dirname, 'feedback-mcp.js'), feedbackIncoming], ...(feedbackMcpHttp && { http: feedbackMcpHttp }) }] : [];
+  const own = feedbackAgentTool ? [{ name: 'ade_feedback', autoApprove: true, command: pluginTerminal.node || process.execPath, args: [path.join(import.meta.dirname, 'feedback-mcp.js'), feedbackIncoming], ...(feedbackMcpHttp && { http: feedbackMcpHttp }) }] : [];
   // The steps a chat shows while it works (chat-todos.js): chats only, and never a permission prompt for it.
   own.push({ name: TODO_SERVER, command: pluginTerminal.node || process.execPath, args: [path.join(import.meta.dirname, 'chat-todos.js')], chatOnly: true, autoApprove: true, ...(todoMcpHttp && { http: todoMcpHttp }) });
   setAgentMcpServers([...own, ...pluginTerminal.plugins.map(plugin => plugin.mcp).filter(Boolean).filter(server => server.name !== 'ade_feedback' && server.name !== TODO_SERVER)]);
@@ -2076,13 +2105,23 @@ async function route(action, input, project, plugin = null) {
   // Grok Build has no auto/bypass mode of its own; its Run Everything switch (every permission request is allowed) is what bypassPermissions means for the bus.
   if (action === 'chat/peers') {
     const scope = input.scope === 'all' ? [...projects.values()] : project ? [project] : [];
+    // `closed` (the bus): the newest chats that are not open, too. A Claude chat's cache is taken to have run out an hour after it was last used, so the
+    // bus asks before it wakes an old conversation (bus.mjs coldMinutes) without opening it first.
+    const closed = input.closed === true && plugin === 'agent-bus' ? (await Promise.all(scope.filter(item => !item.internal).map(async item => (await closedChats({ directory: item.directory, open: id => item.chats.has(id) }))
+      .map(({ updatedAt, ...chat }) => ({ ...chat, projectId: item.id, project: path.basename(item.root), status: 'closed', lastUsedAt: updatedAt, lastUser: null, lastUsers: [], ...(chat.agent === 'claude' && { cache: { at: updatedAt, ttl: 3600 } }) }))))).flat() : [];
     // The sidebar tab that holds each chat (a chat's id is its pane's id), from the saved layout: tabId lets an agent use a tab id where it would use a chat id.
-    return Promise.all(scope.flatMap(item => [...item.chats.entries()].map(async ([id, chat]) => {
+    const open = await Promise.all(scope.flatMap(item => [...item.chats.entries()].map(async ([id, chat]) => {
       const state = chat.state(), tab = tabOf(item, id);
       // For its orchestrator's own message to a runner, which quotes the user on that runner's work only (orchestration/words.js).
       const taskWords = chat.role?.() === 'runner' ? await orchRunners.quotesFor(chat.orch(), id).catch(() => []) : undefined;
       return { ...(taskWords && { taskWords }), id, ...(tab && { tabId: tab.id, ...(tab.title && { tabTitle: tab.title }) }), projectId: item.id, project: path.basename(item.root), agent: chat.agent, sessionId: state.sessionId || '', title: state.chatTitle || '', status: state.status, cwd: chat.cwd, permissionMode: chat.agent === 'grok' && state.runEverything === true ? 'bypassPermissions' : state.permissionMode, lastUser: chat.lastUserInstruction?.() ?? null, lastUsers: chat.recentUserInstructions?.() ?? [] };
     })));
+    return [...open, ...closed];
+  }
+  // The bus opens a closed chat again to deliver a message to it: it comes back as a tab, without moving the user to it.
+  if (action === 'chat/wake') {
+    if (plugin !== 'agent-bus' || !project) throw fault('NOT_FOUND', '지원하지 않는 작업입니다.', 404);
+    return wakeChat(project, text(input.id, '채팅 ID', 128));
   }
   // The orchestration mode's tools (docs/ORCHESTRATOR.md), asked by the built-in orchestrator plugin for the chat that called it. The chat's role
   // (and the orchestrator it belongs to) is read from the chat's own record here, never taken from the plugin or the agent: a chat with no role
@@ -2112,8 +2151,8 @@ async function route(action, input, project, plugin = null) {
     return { id: chatId, projectId, agent: 'scheduler', title: found.workflow.name };
   }
   if (action.startsWith('sched/')) return schedRoute(action, input, plugin);
-  // 새 작업 보내기: the window's own requests (no plugin or remote contract has them).
-  if (action.startsWith('task/') && plugin !== null) throw fault('NOT_FOUND', '지원하지 않는 작업입니다.', 404);
+  // 새 작업 보내기: the user's own requests, from a window or their device.
+  if (action.startsWith('task/') && plugin !== null && plugin !== 'mooner-remote') throw fault('NOT_FOUND', '지원하지 않는 작업입니다.', 404);
   // The desk (desk/): the user's own requests, from a window or from their device through the built-in remote plugin.
   if (action.startsWith('desk/')) { if (plugin !== null && plugin !== 'mooner-remote') throw fault('NOT_FOUND', '지원하지 않는 작업입니다.', 404); return deskHost.route(action, input); }
   // What the project's next new chat would start on, per agent, read without opening the project: the CLI's own settings for Claude and Codex, the project's
@@ -2169,9 +2208,9 @@ async function route(action, input, project, plugin = null) {
     return { ...agentKeys.legacyStatus(), cacheTtl: agentSettings.values('claude').cacheTtl };
   }
   if (action.startsWith('agent-accounts/')) return agentAccountAction(action, input);
-  // The settings ADE shares with the CLIs (agent-settings.js). They decide what agents may do without asking, so only the window reaches them, never a plugin.
+  // The settings ADE shares with the CLIs (agent-settings.js). They decide what agents may do without asking, so only the window and the user's own device reach them, never another plugin.
   if (action.startsWith('agent-settings/')) {
-    if (plugin !== null) throw fault('NOT_FOUND', '지원하지 않는 작업입니다.', 404);
+    if (plugin !== null && plugin !== 'mooner-remote') throw fault('NOT_FOUND', '지원하지 않는 작업입니다.', 404);
     if (action === 'agent-settings/status') { await agentSettings.refresh(); return agentSettings.status(); }
     if (action === 'agent-settings/set') return agentSettings.set(input.agent, input.values);
     if (action === 'agent-settings/trust') return agentSettings.trust({ server: input.server, ...(input.tool !== undefined && { tool: input.tool }) }, input.on === true);
@@ -3426,6 +3465,7 @@ async function pluginApi(client, action, input, { confirmed = false } = {}) {
   }
   // After the contract's filter (what a plugin may see), and only for the replies worth it on a phone's slow link (web/src/transport.ts asks).
   const result = workspaceContract.result(action, value);
+  if (action === 'app/state' && plugin === 'mooner-remote' && value?.settings && result) result.settings = { ...result.settings, ...ownerSettings(value.settings) };
   // Answers that rarely change: a device that holds one gets `unchanged` instead of it again (remote-ui.js cachedReply).
   if (CACHED_ACTIONS.has(action) && typeof request.cache === 'string') return cachedReply(result, request);
   return GZIP_ACTIONS.has(action) ? gzipReply(result, request) : result;

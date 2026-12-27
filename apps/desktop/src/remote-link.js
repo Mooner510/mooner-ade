@@ -296,7 +296,9 @@ export function createLink({ connect, hostId, hostKey, key, backoff = { baseMs: 
 // ---- the Hub session and this PC's pairings ---------------------------------------------------------------------------------
 const deviceName = () => `ADE - ${String(os.hostname() || 'PC').replace(/[^\p{L}\p{N} ._-]/gu, '').slice(0, 40).trim() || 'PC'}`;
 // accountId: whose PCs `hosts` are. Signing in again to the same account keeps them (and the key); another account starts over.
-const emptyState = () => ({ account: null, accountId: null, deviceId: null, tokens: null, key: null, hosts: [] });
+// off: the person signed out here, so nothing signs in by itself (remote-circle.js). left: the PCs of the phone's list they removed here.
+const emptyState = () => ({ account: null, accountId: null, deviceId: null, tokens: null, key: null, hosts: [], off: false, left: [] });
+const MAX_LEFT = 64;
 
 // `store`: { read() → state | null, write(state) }. The state holds secrets (Hub tokens, this PC's Noise key): the caller seals it.
 export function createRemoteClient({ store, baseUrl = process.env.ADE_HUB_URL || DEFAULT_HUB_URL, fetchImpl = globalThis.fetch, dial = (url, options) => new globalThis.WebSocket(url, options), now = Date.now, name = deviceName, platform = process.platform, ownHostId = () => null, backoff, minPollMs = 2000, loopback = listen } = {}) {
@@ -364,6 +366,20 @@ export function createRemoteClient({ store, baseUrl = process.env.ADE_HUB_URL ||
     return response;
   }
 
+  // The key this PC already had stays: the PCs that approved it keep doing so after a new sign-in to the same account.
+  const ownPair = () => state().key ? keyPair(b64(state().key.privateKey)) : keyPair();
+  // The Hub's answer to a sign-in, saved: { account }. Another account than before starts with no paired PCs.
+  function signedInAs(body, pair) {
+    const deviceId = typeof body?.device?.id === 'string' && /^[\w.-]{1,64}$/.test(body.device.id) ? body.device.id : null;
+    if (!deviceId || typeof body.accessToken !== 'string' || typeof body.refreshToken !== 'string' || !(body.accessExpiresIn > 0)) throw fail('Hub의 로그인 응답이 올바르지 않습니다.', 'HTTP');
+    const account = String(body.account?.name ?? '').trim().slice(0, 100) || String(body.account?.email ?? '').trim().slice(0, 100) || '계정';
+    const accountId = typeof body.account?.id === 'string' ? body.account.id.slice(0, 64) : null;
+    const before = state(), same = Boolean(accountId) && before.accountId === accountId;
+    save({ account, accountId, deviceId, tokens: { access: body.accessToken, refresh: body.refreshToken, accessExpiresAt: now() + body.accessExpiresIn * 1000 },
+      key: { privateKey: pair.privateKey.toString('base64'), publicKey: pair.publicKey.toString('base64') }, hosts: same ? before.hosts : [], left: same ? before.left : [], off: false });
+    return { account };
+  }
+
   let enrolling = null, requesting = null;
   // The PCs' keys as the Hub listed them (GET /v1/hosts), to ask one to connect. Not trusted: the pairing that follows a request proves
   // the key with the secret of the QR code this PC shows.
@@ -394,7 +410,8 @@ export function createRemoteClient({ store, baseUrl = process.env.ADE_HUB_URL ||
       if (answer.t !== 'paired') throw fail('PC에서 연결을 거부했습니다.', 'DENIED');
       if (expect && answer.scope !== expect) throw fail('그 PC가 요청한 것과 다른 권한을 줬습니다. 연결을 저장하지 않았습니다. 그 PC의 설정 → 플러그인 → 원격 접속에서 이 PC를 해제한 뒤 다시 요청하세요.', 'SCOPE_MISMATCH');
       const host = { hostId, name: String(answer.host?.name ?? label).slice(0, 80) || label, key: hostKey.toString('base64'), scope: SCOPES.includes(answer.scope) ? answer.scope : 'view', pairedAt: now() };
-      save({ ...state(), hosts: [...state().hosts.filter(item => item.hostId !== host.hostId), host] });
+      // Paired by hand: a PC removed here before comes back for good.
+      save({ ...state(), hosts: [...state().hosts.filter(item => item.hostId !== host.hostId), host], left: state().left.filter(id => id !== host.hostId) });
       return { hostId: host.hostId, name: host.name, scope: host.scope };
     } finally { try { socket?.close(1000); } catch { /* closed */ } }
   }
@@ -404,6 +421,9 @@ export function createRemoteClient({ store, baseUrl = process.env.ADE_HUB_URL ||
     get hubHost() { return base?.host ?? null; },
     get signedIn() { return Boolean(state().tokens); },
     get account() { return state().account; },
+    get accountId() { return state().accountId; },
+    get optedOut() { return state().off === true; },
+    optIn() { if (state().off) save({ ...state(), off: false }); },
     // The sealed store can not be read right now: what is not known is not the same as not there.
     get locked() { state(); return store.unavailable === true; },
 
@@ -411,8 +431,7 @@ export function createRemoteClient({ store, baseUrl = process.env.ADE_HUB_URL ||
     // PKCE with a loopback return first (loopback.js): the browser comes back to this PC, so `userCode` is null and nothing is typed.
     // A Hub that does not know it answers 400, and the device code way goes on as before.
     async signInStart() {
-      // The key this PC already had stays: the PCs that approved it keep doing so after a new sign-in to the same account.
-      const pair = state().key ? keyPair(b64(state().key.privateKey)) : keyPair();
+      const pair = ownPair();
       const input = { kind: 'desktop', name: name(), platform: String(platform).replace(/[^A-Za-z0-9._-]/g, '').slice(0, 32) || 'unknown', key: pair.publicKey.toString('base64') };
       const loop = await loopback(), secret = pkce();
       let response = loop && await request('/v1/enroll/start', { method: 'POST', body: { ...input, codeChallenge: secret.challenge, redirect: loop.redirect } }).catch(error => { loop.close(); throw error; });
@@ -436,14 +455,8 @@ export function createRemoteClient({ store, baseUrl = process.env.ADE_HUB_URL ||
       if (!current) throw fail('로그인을 먼저 시작하세요.', 'NOT_STARTED');
       const denied = () => fail('로그인이 거부되었거나 시간이 지났습니다. 다시 시도하세요.', 'DENIED');
       const finish = body => {
-        const deviceId = typeof body?.device?.id === 'string' && /^[\w.-]{1,64}$/.test(body.device.id) ? body.device.id : null;
-        if (body?.status !== 'approved' || !deviceId || typeof body.accessToken !== 'string' || typeof body.refreshToken !== 'string' || !(body.accessExpiresIn > 0)) throw fail('Hub의 로그인 응답이 올바르지 않습니다.', 'HTTP');
-        const account = String(body.account?.name ?? '').trim().slice(0, 100) || String(body.account?.email ?? '').trim().slice(0, 100) || '계정';
-        const accountId = typeof body.account?.id === 'string' ? body.account.id.slice(0, 64) : null;
-        const before = state(), same = Boolean(accountId) && before.accountId === accountId;
-        save({ account, accountId, deviceId, tokens: { access: body.accessToken, refresh: body.refreshToken, accessExpiresAt: now() + body.accessExpiresIn * 1000 },
-          key: { privateKey: current.pair.privateKey.toString('base64'), publicKey: current.pair.publicKey.toString('base64') }, hosts: same ? before.hosts : [] });
-        return { account };
+        if (body?.status !== 'approved') throw fail('Hub의 로그인 응답이 올바르지 않습니다.', 'HTTP');
+        return signedInAs(body, current.pair);
       };
       try {
         if (current.loop) {
@@ -473,7 +486,46 @@ export function createRemoteClient({ store, baseUrl = process.env.ADE_HUB_URL ||
     async signOut() {
       const tokens = state().tokens;
       if (tokens) { try { const response = await request('/v1/me', { method: 'DELETE', token: tokens.access, timeout: 10_000 }); await response.body?.cancel().catch(() => {}); } catch { /* it stays on the account's list until removed there */ } }
-      save(emptyState());
+      save({ ...emptyState(), off: true });
+    },
+    // ---- one sign-in for the whole PC (remote-circle.js) ---------------------------------------------------------------------------
+    // Another role of this PC (the remote-access plugin, the plugin market) is signed in: `ask({ kind, name, key })` gets this one a sign-in from it, or
+    // null. The Hub gives it only to a PC of the same account (POST /v1/enroll/sibling).
+    async signInWith(ask) {
+      const pair = ownPair(), body = await ask({ kind: 'desktop', name: name(), key: pair.publicKey.toString('base64') });
+      return body ? signedInAs(body, pair) : null;
+    },
+    // The other way: a sign-in for the plugin or the market from this one. null when this one is signed out or the Hub does not know it.
+    async enrollSibling({ kind, name: label, key }) {
+      if (!state().tokens) return null;
+      const response = await authed('/v1/enroll/sibling', { method: 'POST', body: { kind, name: label, key } });
+      if (!response.ok) { await response.body?.cancel().catch(() => {}); return null; }
+      return json(response);
+    },
+    // What another PC has to know to take this one's connection: the Hub device id and the public key.
+    card() { const { deviceId, key } = state(); return deviceId && key ? { clientId: deviceId, clientKey: key.publicKey, name: name() } : null; },
+    // The PCs the user's phone vouches for ({ hostId, hostKey, name }, keys the phone pinned itself): paired with control and a message link. A PC the person removed
+    // here stays away; one that was taken before keeps the scope that PC gives now (setScope). `gone`: the ones removed on the phone.
+    // → { gone, rekeyed } (host ids), or null when nothing changed.
+    adoptHosts(list, removed = []) {
+      const own = ownHostId(), before = state();
+      let hosts = before.hosts;
+      const rekeyed = [];
+      for (const item of list) {
+        if (item.hostId === own || before.left.includes(item.hostId)) continue;
+        const known = hosts.find(host => host.hostId === item.hostId);
+        if (known?.via === 'circle' && known.key === item.hostKey && known.name === item.name) continue;
+        if (known && known.key !== item.hostKey) rekeyed.push(item.hostId);
+        const kept = known?.via === 'circle' && known.key === item.hostKey ? known : { scope: 'control', bus: true };
+        // The same key under an earlier id is the same PC.
+        hosts = [...hosts.filter(host => host.hostId !== item.hostId && host.key !== item.hostKey), { ...kept, hostId: item.hostId, name: item.name, key: item.hostKey, via: 'circle', pairedAt: known?.pairedAt ?? now() }];
+      }
+      const gone = hosts.filter(host => host.via === 'circle' && removed.includes(host.hostId)).map(host => host.hostId);
+      hosts = hosts.filter(host => !gone.includes(host.hostId));
+      if (JSON.stringify(hosts) === JSON.stringify(before.hosts)) return null;
+      const lost = before.hosts.filter(host => !hosts.some(item => item.hostId === host.hostId)).map(host => host.hostId);
+      save({ ...before, hosts });
+      return { gone: lost, rekeyed };
     },
 
     // ---- the account's PCs, with what this PC knows about each -----------------------------------------------------------------
@@ -488,7 +540,7 @@ export function createRemoteClient({ store, baseUrl = process.env.ADE_HUB_URL ||
         const known = paired.find(host => host.hostId === item.id);
         if (typeof item.key === 'string' && b64(item.key).length === 32) listedKeys.set(item.id, item.key);
         // gate 'bus': the PC's remote access is off and it takes message links only (its screen can not be opened now).
-        return { hostId: item.id, name: String(item.name ?? '').slice(0, 80) || 'PC', platform: String(item.platform ?? '').slice(0, 20), online: item.online === true, ...(item.gate === 'bus' && { gate: 'bus' }), paired: Boolean(known), scope: known?.scope ?? null, ...(known?.bus === true && { bus: true }),
+        return { hostId: item.id, name: String(item.name ?? '').slice(0, 80) || 'PC', platform: String(item.platform ?? '').slice(0, 20), online: item.online === true, ...(item.gate === 'bus' && { gate: 'bus' }), paired: Boolean(known), scope: known?.scope ?? null, ...(known?.bus === true && { bus: true }), ...(known?.via === 'circle' && { auto: true }),
           keyChanged: Boolean(known && typeof item.keyHash === 'string' && item.keyHash !== keyHash(b64(known.key))), inAccount: true, canRequest: listedKeys.has(item.id) };
       });
       const extra = paired.filter(host => host.hostId !== own && !listed.some(item => item.hostId === host.hostId)).map(host => ({ hostId: host.hostId, name: host.name, platform: '', online: false, paired: true, scope: host.scope, keyChanged: false, inAccount: false, canRequest: false }));
@@ -559,7 +611,10 @@ export function createRemoteClient({ store, baseUrl = process.env.ADE_HUB_URL ||
       clearInterval(current.ping);
       try { current.socket?.close(1000); } catch { /* closed */ }
     },
-    forget(hostId) { save({ ...state(), hosts: state().hosts.filter(host => host.hostId !== hostId) }); },
+    forget(hostId) {
+      const { hosts, left } = state(), auto = hosts.some(host => host.hostId === hostId && host.via === 'circle');
+      save({ ...state(), hosts: hosts.filter(host => host.hostId !== hostId), ...(auto && { left: [...left.filter(id => id !== hostId), hostId].slice(-MAX_LEFT) }) });
+    },
     pairedHost: hostId => state().hosts.find(host => host.hostId === hostId) ?? null,
     pairedHosts: () => state().hosts.map(host => ({ ...host })),
     // A PC paired with control keeps a message link too (it agreed, `bus/keep`): remote-peer-links.js keeps it up like a message-only PC's.
@@ -575,7 +630,7 @@ export function createRemoteClient({ store, baseUrl = process.env.ADE_HUB_URL ||
       if (!SCOPES.includes(scope)) return false;
       const hosts = state().hosts, host = hosts.find(item => item.hostId === hostId);
       if (!host || host.scope === scope) return false;
-      save({ ...state(), hosts: hosts.map(item => item.hostId !== hostId ? item : (({ bus, ...rest }) => ({ ...rest, scope, ...(scope === 'control' && bus === true && { bus: true }) }))(item)) });
+      save({ ...state(), hosts: hosts.map(item => item.hostId !== hostId ? item : (({ bus, ...rest }) => ({ ...rest, scope, ...(scope === 'control' && (bus === true || rest.via === 'circle') && { bus: true }) }))(item)) });
       return true;
     },
 

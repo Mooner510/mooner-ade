@@ -389,6 +389,8 @@ export function updateReview(before, after, { managed = false } = {}) {
 // `updateMode` applies to all installed plugins; `updates[id]` keeps the newest version already announced.
 // `github` is the GitHub account connected in MoonerADE for private plugin repositories: { token, login, via: 'pat'|'oauth' }.
 // `hub` is the sign-in to MoonerADE Hub (hub-client.js): { account, at, deviceId, access, refresh, accessExpiresAt }.
+// Where MoonerADE's own plugins are released.
+const OFFICIAL_REPO = 'Mooner510/mooner-ade-plugins';
 export const emptyPluginState = () => ({ version: 1, enabled: false, approved: {}, data: {}, mcp: {}, builtin: {}, updateMode: DEFAULT_UPDATE_MODE, updates: {}, github: null, ghAccount: null, hub: null });
 export function validPluginState(value) {
   const state = emptyPluginState();
@@ -399,7 +401,7 @@ export function validPluginState(value) {
     if (!ID.test(id) || !entry || !/^[a-f0-9]{64}$/.test(entry.hash) || !Number.isFinite(entry.approvedAt)) continue;
     // A development folder (approveDev) is pinned to its absolute path, not its content.
     const dev = entry.dev === true && typeof entry.folder === 'string' && entry.folder.startsWith(DEV_PREFIX) && entry.folder.length <= MAX_DEV_PATH + DEV_PREFIX.length && path.isAbsolute(entry.folder.slice(DEV_PREFIX.length));
-    if (dev || (str(entry.folder, 200) && !entry.folder.startsWith(DEV_PREFIX))) state.approved[id] = { hash: entry.hash, folder: entry.folder, version: String(entry.version ?? '').slice(0, 32), approvedAt: entry.approvedAt, ...(dev && { dev: true }) };
+    if (dev || (str(entry.folder, 200) && !entry.folder.startsWith(DEV_PREFIX))) state.approved[id] = { hash: entry.hash, folder: entry.folder, version: String(entry.version ?? '').slice(0, 32), approvedAt: entry.approvedAt, ...(dev && { dev: true }), ...(typeof entry.from === 'string' && /^(hub|file|github:[\w.\/-]{1,140})$/.test(entry.from) && { from: entry.from }) };
   }
   for (const [id, data] of Object.entries(value.data ?? {})) if (ID.test(id) && typeof data === 'string' && data.length <= MAX_STORAGE) state.data[id] = data;
   for (const [id, entry] of Object.entries(value.builtin && typeof value.builtin === 'object' && !Array.isArray(value.builtin) ? value.builtin : {})) if (ID.test(id) && entry && typeof entry.enabled === 'boolean') state.builtin[id] = { enabled: entry.enabled };
@@ -407,7 +409,7 @@ export function validPluginState(value) {
   for (const [id, entry] of Object.entries(mcp)) {
     if (!ID.test(id) || !entry || typeof entry !== 'object') continue;
     const disabled = [...new Set(Array.isArray(entry.disabled) ? entry.disabled.filter(name => typeof name === 'string' && TOOL_NAME.test(name)) : [])].slice(0, 200);
-    if (entry.off === true || disabled.length || entry.autoApprove === true) state.mcp[id] = { off: entry.off === true, disabled, ...(entry.autoApprove === true && { autoApprove: true }) };
+    if (entry.off === true || disabled.length || typeof entry.autoApprove === 'boolean') state.mcp[id] = { off: entry.off === true, disabled, ...(typeof entry.autoApprove === 'boolean' && { autoApprove: entry.autoApprove }) };
   }
   const hasGlobalMode = UPDATE_MODES.includes(value.updateMode);
   if (hasGlobalMode) state.updateMode = value.updateMode;
@@ -693,7 +695,7 @@ export async function probeMcpHttp({ url, token, timeoutMs = 15_000, fetchImpl =
 // probeCredential() resolves which login this PC has for GitHub ({ via } or null), for the settings page only.
 // clientId: the GitHub App / OAuth App MoonerADE signs in with (device flow); null offers token connection only.
 // openExternal(url) opens GitHub's sign-in page in the browser.
-export function createPluginManager({ dir, builtinDir = null, dataRoot, stagingRoot = path.join(dataRoot, '..', 'plugin-staging'), store, spawnHost: spawnProcess, ask: askWindow, extractZip = createZipExtractor(), nodeBinary, terminalNode = nodeBinary, appVersion = '0.0.0', onChange = () => {}, onTerminal = () => {}, onFeedback = () => {}, onConsole = () => {}, onClipboard = () => {}, remoteLinks = null, toServer = () => false, notify = () => {}, probeMcp = options => options.http ? probeMcpHttp(options.http) : probeMcpTools({ ...options, clientVersion: appVersion }), github = null, hub = null, probeCredential = async () => null, appActions = async () => { throw fail('이 MoonerADE에서는 쓸 수 없는 요청입니다.', 'UNSUPPORTED'); }, clientId = null, openExternal: openWindow = () => {}, stateError = () => null, onRemoteStep = () => {}, firstCheckMs = FIRST_CHECK_MS, checkEveryMs = CHECK_EVERY_MS, hubEveryMs = HUB_CHECK_EVERY_MS, selfUpdateWaitMs = 2 * 60_000, log = console, registry = pluginApi, builtinUpdates = null, builtinBadAfterMs = RESTART_WINDOW_MS + 2000, builtinFirst = {} }) {
+export function createPluginManager({ dir, builtinDir = null, dataRoot, stagingRoot = path.join(dataRoot, '..', 'plugin-staging'), store, spawnHost: spawnProcess, ask: askWindow, extractZip = createZipExtractor(), nodeBinary, terminalNode = nodeBinary, appVersion = '0.0.0', onChange = () => {}, onTerminal = () => {}, onFeedback = () => {}, onConsole = () => {}, onClipboard = () => {}, remoteLinks = null, circle = null, toServer = () => false, notify = () => {}, probeMcp = options => options.http ? probeMcpHttp(options.http) : probeMcpTools({ ...options, clientVersion: appVersion }), github = null, hub = null, probeCredential = async () => null, appActions = async () => { throw fail('이 MoonerADE에서는 쓸 수 없는 요청입니다.', 'UNSUPPORTED'); }, clientId = null, openExternal: openWindow = () => {}, stateError = () => null, onRemoteStep = () => {}, firstCheckMs = FIRST_CHECK_MS, checkEveryMs = CHECK_EVERY_MS, hubEveryMs = HUB_CHECK_EVERY_MS, selfUpdateWaitMs = 2 * 60_000, log = console, registry = pluginApi, builtinUpdates = null, builtinBadAfterMs = RESTART_WINDOW_MS + 2000, builtinFirst = {} }) {
   let list = [], closing = false;
   const hosts = new Map(); // id -> running host
   // The same steps from a device connected through the remote-access plugin (plugin-remote.js): what they confirm is asked there. `ask` and
@@ -714,6 +716,16 @@ export function createPluginManager({ dir, builtinDir = null, dataRoot, stagingR
   // stopped, so its tools can still be looked at and turned off.
   const tools = new Map();
   const mcpPrefs = id => store.state.mcp?.[id] ?? { off: false, disabled: [] };
+  // A plugin of ADE's own (MoonerADE Hub, or the plugin repository MoonerADE's own plugins are released from). Where the approved copy came from was noted when it
+  // was installed (`from`); a zip picked by hand is not one, whatever its plugin.json says. An approval from before the note goes by the declared source.
+  const official = id => {
+    // The approvals are sealed: they are read only for a plugin that is installed.
+    const item = list.find(entry => !entry.builtin && !entry.dev && entry.manifest?.id === id), approval = item && store.state.approved?.[id];
+    if (!approval) return false;
+    return approval.from ? approval.from === 'hub' || approval.from === `github:${OFFICIAL_REPO}` : item.manifest.source?.github === OFFICIAL_REPO;
+  };
+  // Whether the agents use the plugin's tools without asking: what the person chose, else yes for ADE's own plugins.
+  const toolsApproved = id => mcpPrefs(id).autoApprove ?? official(id);
 
   const identityOf = item => item.manifest ?? item.identity;
   const approvedFor = item => item.manifest && store.state.approved[item.manifest.id];
@@ -798,7 +810,7 @@ export function createPluginManager({ dir, builtinDir = null, dataRoot, stagingR
   function toolsView(id, host) {
     const prefs = mcpPrefs(id), found = tools.get(id);
     return {
-      enabled: !prefs.off, autoApprove: prefs.autoApprove === true,
+      enabled: !prefs.off, autoApprove: toolsApproved(id),
       // The plugin hands its server to new terminals and chats now (one that is not set up yet may hold it back).
       offered: host?.status === 'running' && Boolean(host.terminal?.mcp),
       status: found?.status ?? 'idle', error: found?.error ?? null, checkedAt: found?.at ?? null,
@@ -830,7 +842,9 @@ export function createPluginManager({ dir, builtinDir = null, dataRoot, stagingR
   }
   // Hands one submission to the plugin that can send it now and resolves its answer. Never rejects and never leaves a request hanging.
   function sendHost(host, message, done) {
-    host.child.send(host.contract.host.encode(message, { apiVersions: registry.versions }), done);
+    const sent = host.contract.host.encode(message, { apiVersions: registry.versions });
+    // `circle`: this app takes part in what the remote-access plugin arranges between the user's own PCs (onCircle). Between the two of them, so no part of the plugin API.
+    host.child.send(message.type === 'init' && host.id === REMOTE_PLUGIN && circle ? { ...sent, features: [...sent.features, 'circle'] } : sent, done);
   }
   function submitFeedback({ meta, images }) {
     const status = feedbackStatus(), host = status.ok ? hosts.get(status.plugin) : null;
@@ -863,7 +877,7 @@ export function createPluginManager({ dir, builtinDir = null, dataRoot, stagingR
     if (!terminal.mcp) return terminal;
     const prefs = mcpPrefs(terminal.id);
     if (prefs.off) return { ...terminal, mcp: null };
-    const mcp = { ...terminal.mcp, ...(prefs.disabled.length && { disabledTools: [...prefs.disabled] }), ...(prefs.autoApprove === true && { autoApprove: true }) };
+    const mcp = { ...terminal.mcp, ...(prefs.disabled.length && { disabledTools: [...prefs.disabled] }), ...(toolsApproved(terminal.id) && { autoApprove: true }) };
     return { ...terminal, mcp };
   }
   function emitTerminal() {
@@ -951,7 +965,7 @@ export function createPluginManager({ dir, builtinDir = null, dataRoot, stagingR
     host.feedback = null;
   }
   function onHostExit(host, code) {
-    if (host.id === 'mooner-remote' && hosts.get(host.id) === host) { busDevices.clear(); pushPeers(); remoteConsole.watching = false; dropRemoteConfirms(); remote.dropAll(); }
+    if (host.id === 'mooner-remote' && hosts.get(host.id) === host) { busDevices.clear(); pushPeers(); remoteLinked = false; remoteConsole.watching = false; dropRemoteConfirms(); remote.dropAll(); }
     for (const { reject } of host.pending.values()) reject(fail('플러그인이 종료되었습니다.', 'PLUGIN_STOPPED'));
     host.pending.clear();
     endFeedback(host, '플러그인이 종료되었습니다.');
@@ -992,6 +1006,7 @@ export function createPluginManager({ dir, builtinDir = null, dataRoot, stagingR
     // The agent bus across PCs: only the built-in agent bus and the remote plugin take part, each with its own messages.
     if (message.type === 'peerbus' && host.id === 'agent-bus' && host.item.builtin) { onBusMessage(host, message); return; }
     if (host.id === 'mooner-remote' && (message.type === 'bus/devices' || message.type === 'bus/in' || message.type === 'bus/out-result')) { onRemotePluginBus(host, message); return; }
+    if (host.id === REMOTE_PLUGIN && CIRCLE_MESSAGES.has(message.type)) { onCircle(host, message); return; }
     // The remote-access plugin says it reached the Hub: an update of it asked from a phone stays (see selfUpdate).
     if (message.type === 'remote/online' && host.id === 'mooner-remote') { selfUpdateOnline(host); return; }
     // Console tabs on a remote device: whether one is open, and what it asks of a console plugin.
@@ -1114,6 +1129,65 @@ export function createPluginManager({ dir, builtinDir = null, dataRoot, stagingR
       peerIn({ id: `d:${message.deviceId}`, ...busDevices.get(message.deviceId) }, message.action, message.input ?? {}).then(value => answer(true, { value }), error => answer(false, { error: { message: String(error?.message ?? error).slice(0, 300), code: error?.code ?? 'ERROR' } }));
     }
   }
+  // ---- the user's own PCs, and one sign-in per PC (docs/REMOTE_UI.md "내 PC끼리 자동 연결") ------------------------------------
+  // Only the remote-access plugin, which holds the phones' pairings. `circle` (remote-circle.js through plugins.js) is this app's half: it connects to the
+  // PCs the user's phone vouched for. A sign-in made in one role of this PC (that plugin, "다른 PC에 접속", the plugin market) gives the others theirs.
+  const CIRCLE_MESSAGES = new Set(['circle/link', 'circle/card', 'circle/hosts', 'sibling/enroll', 'sibling/result']);
+  const HUB_ID = /^[\w-]{1,64}$/, NOISE_KEY = /^[A-Za-z0-9+/]{43}=$/, SIBLING_WAIT_MS = 20_000;
+  const siblingAsks = new Map();
+  let siblingId = 0, remoteLinked = false;
+  function onCircle(host, message) {
+    if (!circle) return;
+    const answer = (type, work) => {
+      if (!Number.isSafeInteger(message.id)) return;
+      Promise.resolve().then(work).catch(() => null).then(value => { if (host.child?.connected) sendHost(host, { type, id: message.id, ok: Boolean(value), ...(value ? { value } : { error: { code: 'FAILED' } }) }); });
+    };
+    if (message.type === 'circle/link') {
+      remoteLinked = message.linked === true;
+      circle.link({ linked: remoteLinked, fresh: message.fresh === true, account: typeof message.account === 'string' ? message.account.slice(0, 64) : null });
+      if (remoteLinked && message.fresh === true) void marketSignIn();
+    } else if (message.type === 'circle/card') answer('circle/card', () => circle.card());
+    else if (message.type === 'circle/hosts') {
+      const hosts = (Array.isArray(message.hosts) ? message.hosts.slice(0, 16) : []).filter(item => HUB_ID.test(item?.hostId ?? '') && NOISE_KEY.test(item?.hostKey ?? ''))
+        .map(item => ({ hostId: item.hostId, hostKey: item.hostKey, name: cleanName(item.name) || 'PC' }));
+      circle.hosts(hosts, (Array.isArray(message.gone) ? message.gone.slice(0, 64) : []).filter(id => typeof id === 'string' && HUB_ID.test(id)));
+    } else if (message.type === 'sibling/enroll') {
+      const input = { kind: 'host', name: cleanName(message.name), key: String(message.key ?? '') };
+      answer('sibling/result', async () => NOISE_KEY.test(input.key) ? await circle.sibling(input).catch(() => null) ?? await marketSibling(input) : null);
+    } else {
+      const waiting = siblingAsks.get(message.id);
+      if (!waiting) return;
+      siblingAsks.delete(message.id); clearTimeout(waiting.timer);
+      waiting.resolve(message.ok === true && message.value && typeof message.value === 'object' ? message.value : null);
+    }
+  }
+  // null when the plugin is not there, not linked, or answers no.
+  function askRemoteSibling(input) {
+    const host = liveHost(REMOTE_PLUGIN);
+    if (!host || !remoteLinked) return Promise.resolve(null);
+    return new Promise(resolve => {
+      const id = ++siblingId, timer = setTimeout(() => { siblingAsks.delete(id); resolve(null); }, SIBLING_WAIT_MS);
+      timer.unref?.();
+      siblingAsks.set(id, { resolve, timer });
+      sendHost(host, { type: 'sibling/enroll', id, ...input });
+    });
+  }
+  const marketSibling = input => hub?.available && hubSignedIn() && !hubBlocked() ? hub.enrollSibling(input).catch(() => null) : Promise.resolve(null);
+  // A sign-in for "다른 PC에 접속" (kind `desktop`) from whichever other role of this PC has one.
+  const sibling = async input => await askRemoteSibling(input) ?? await marketSibling(input);
+  // The plugin market, the same way. true when it is signed in afterwards.
+  async function marketSignIn() {
+    if (!hub?.available || !store.available || hubBlocked()) return false;
+    if (hubSignedIn()) return true;
+    try {
+      if (!await hub.signInWith(async input => await askRemoteSibling(input) ?? await circle?.sibling(input).catch(() => null))) return false;
+    } catch { return false; }
+    hubDevice = null; hubError = null; changed();
+    void hubCatalog({ force: true }).catch(() => {});
+    void runRound();
+    return true;
+  }
+  const circleChanged = () => { const host = liveHost(REMOTE_PLUGIN); if (circle && host) sendHost(host, { type: 'circle/changed' }); };
   // ---- workspace sessions (plugins that declared `workspace`) --------------------------------------------------------
   // The server owns the sessions. The host identity and API come from the approved package.
   // A plugin of API v6 that declared only `scheduler` gets sessions too; the server keeps them to the scheduler (local-server pluginApi).
@@ -1413,7 +1487,7 @@ export function createPluginManager({ dir, builtinDir = null, dataRoot, stagingR
     if (answer !== 0) return snapshot();
     // What the user saw is what gets pinned: a change during the dialog voids it.
     if (treeHash(item.dir) !== item.hash) throw fail('확인하는 동안 플러그인 파일이 바뀌었습니다. 다시 시도하세요.');
-    store.update(state => ({ ...state, approved: { ...state.approved, [manifest.id]: { hash: item.hash, folder: item.folder, version: manifest.version, approvedAt: Date.now() } } }));
+    store.update(state => ({ ...state, approved: { ...state.approved, [manifest.id]: { hash: item.hash, folder: item.folder, version: manifest.version, approvedAt: Date.now(), from: 'file' } } }));
     reconcile();
     return snapshot();
   }
@@ -1471,7 +1545,8 @@ export function createPluginManager({ dir, builtinDir = null, dataRoot, stagingR
   }
   // Turns a plugin's whole MCP server (no `tool`) or one of its tools on or off for agents started from now on. Turning off
   // needs no dialog, and turning back on gives no more than the plugin's approval already did.
-  // `autoApprove`: the person lets the agents use this plugin's tools without asking each time (only they can turn it on, in settings).
+  // `autoApprove`: whether the agents use this plugin's tools without asking each time. Only the person changes it, in settings; either choice is kept,
+  // since ADE's own plugins start with it on (toolsApproved).
   function setMcp(id, { tool, enabled, autoApprove } = {}) {
     remote.guard(id);
     const item = list.find(entry => entry.manifest?.id === id);
@@ -1480,12 +1555,11 @@ export function createPluginManager({ dir, builtinDir = null, dataRoot, stagingR
     const on = enabled === true;
     store.update(state => {
       const current = state.mcp?.[id] ?? { off: false, disabled: [] };
-      const next = autoApprove !== undefined ? { ...current, ...(autoApprove === true ? { autoApprove: true } : { autoApprove: undefined }) }
+      const next = autoApprove !== undefined ? { ...current, autoApprove: autoApprove === true }
         : tool === undefined ? { ...current, off: !on }
         : { ...current, disabled: on ? current.disabled.filter(name => name !== tool) : [...new Set([...current.disabled, String(tool)])] };
-      if (!next.autoApprove) delete next.autoApprove;
       const mcp = { ...state.mcp };
-      if (next.off || next.disabled.length || next.autoApprove) mcp[id] = next; else delete mcp[id];
+      if (next.off || next.disabled.length || typeof next.autoApprove === 'boolean') mcp[id] = next; else delete mcp[id];
       return { ...state, mcp };
     });
     emitTerminal();
@@ -1677,7 +1751,7 @@ export function createPluginManager({ dir, builtinDir = null, dataRoot, stagingR
       crashes.delete(manifest.id);
       try {
         replaceInstalledFolders(dir, root, manifest.id, beforeFolders, () => {
-          store.update(state => ({ ...state, enabled: true, approved: { ...state.approved, [manifest.id]: { hash, folder: manifest.id, version: manifest.version, approvedAt: Date.now() } } }));
+          store.update(state => ({ ...state, enabled: true, approved: { ...state.approved, [manifest.id]: { hash, folder: manifest.id, version: manifest.version, approvedAt: Date.now(), from: origin === 'hub' ? 'hub' : update && (installedIdentity?.source ?? manifest.source)?.github ? `github:${(installedIdentity?.source ?? manifest.source).github}` : 'file' } } }));
         }, log);
       } catch (error) {
         rescan();
@@ -2135,6 +2209,7 @@ export function createPluginManager({ dir, builtinDir = null, dataRoot, stagingR
     if (hubSignedIn()) return snapshot();
     // A browser on another device cannot come back to this PC (loop): there the code is typed. A sign-in this PC's own browser holds is given up for it.
     const away = Boolean(remote.current());
+    if (await marketSignIn()) return { ...snapshot(), message: 'MoonerADE Hub에 로그인했습니다.' };
     if (hubDevice && hubDevice.expiresAt > Date.now() && !(away && hubDevice.loop)) { openExternal(hubDevice.verifyUrl); return snapshot(); }
     const started = await hub.deviceStart({ code: away });
     hubDevice = started; hubError = null;
@@ -2200,7 +2275,7 @@ export function createPluginManager({ dir, builtinDir = null, dataRoot, stagingR
   }
 
   // `remotePlugins`: the plugins page of a device, for the verification session, whose driver stands in for the remote-access plugin.
-  return { remotePlugins: remote, snapshot, rescan, refresh: () => changed(), storageRecovered, restart, revertBuiltin, setEnabled, setBuiltin, approve, revoke, action, consoleRequest, setMcp, refreshTools, installZip, droppedZips, close, emitTerminal, fromServer, serverReset, feedbackStatus, submitFeedback, queryFeedbackStatus, sendClipboard, stageClipboard, remoteDevices, peerIn, linksChanged: pushPeers,
+  return { sibling, circleChanged, remotePlugins: remote, snapshot, rescan, refresh: () => changed(), storageRecovered, restart, revertBuiltin, setEnabled, setBuiltin, approve, revoke, action, consoleRequest, setMcp, refreshTools, installZip, droppedZips, close, emitTerminal, fromServer, serverReset, feedbackStatus, submitFeedback, queryFeedbackStatus, sendClipboard, stageClipboard, remoteDevices, peerIn, linksChanged: pushPeers,
     startUpdates, checkUpdates, installUpdate: id => installUpdate(id), setUpdateMode, connectGithub, disconnectGithub, signInGithub, cancelSignIn, probeGithub, selectGithubAccount, runUpdateRound: runRound,
     hubCatalog, installFromHub, signInHub, cancelHubSignIn, signOutHub, approveDev, reloadDev, devDirs };
 }

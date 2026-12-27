@@ -85,17 +85,17 @@ export const ORCHESTRATOR_MCP = Object.freeze({ orchestrator: [], ade_feedback: 
 // `ade_todo` (chat-todos.js) shows a chat's own steps: a runner already marks its steps on the board (task_step), and a scheduler step is no conversation.
 const serversFor = ({ role, agent }) => role !== 'orchestrator' ? agentMcpServers.filter(server => server.name !== 'ade_todo' || (role !== 'runner' && agent !== 'scheduler')) : agentMcpServers.filter(server => Object.hasOwn(ORCHESTRATOR_MCP, server.name))
   .map(server => ({ ...server, disabledTools: [...new Set([...server.disabledTools ?? [], ...ORCHESTRATOR_MCP[server.name]])] }));
+// Whether the MCP tool `mcp` ({ server, tool }) comes from a server ADE gave this chat with its tools approved. Asked of what the chat is given, so a server
+// of the user's own is never taken for one of ADE's.
+export const givenAndApproved = (context, mcp) => !!mcp && serversFor(context).some(server => server.name === mcp.server && server.autoApprove === true);
 export const chatMcpServers = (context = {}) => serversFor(context).map(server => server.chatOnly
   ? { ...server, env: { ...chatIds(context), ...(chatKey && context.chatId && context.projectId && { ADE_CHAT_KEY: chatKey(String(context.projectId), String(context.chatId)) }) } }
   // The built-in scheduler is also available in terminals. A chat supplies just its ids so the active run can be linked to an issue it creates.
   : server.name === 'scheduler' && server.autoApprove && context.chatId && context.projectId ? { ...server, env: chatIds(context) }
   : typeof context.cwd === 'string' && context.cwd && mcpGateway?.shares(server) ? { ...server, http: mcpGateway.http(server.name), gatewayCwd: context.cwd, ...(context.chatId && context.projectId && { gatewayChat: chatIds(context) }) } : server);
-// Servers whose tools may run without a permission prompt. Only built-in plugins can ask for it (see pluginTerminal).
-// Tools of a built-in server that change a repository (the agent bus' worktree merges): never approved automatically, even when the server's
-// other tools are. Claude gets them as `ask` rules (they beat its `allow`), Codex as a per-tool approval mode, Grok Build by the request title.
-export const ASK_MCP_TOOLS = Object.freeze({ agent_bus: Object.freeze(['merge_my_worktree', 'integrate_worktrees']) });
-export const askMcpTools = server => server?.autoApprove ? ASK_MCP_TOOLS[server.name] ?? [] : [];
-export const askMcpTitle = title => typeof title === 'string' && Object.values(ASK_MCP_TOOLS).flat().some(tool => title.includes(tool));
+// Servers whose tools run without a permission prompt, all of them: ADE's own, the built-in plugins' and those of ADE's own plugin repository (plugin-core.js
+// `official`), unless the person turned that off for a plugin. Claude Code asks for such a tool all the same in Plan mode, or when a rule or hook of the user's
+// says ask; the chat then answers for the user (chat.js, `givenAndApproved`).
 export const autoApprovedMcpServers = () => agentMcpServers.filter(server => server.autoApprove).map(server => server.name);
 // `disabledTools` are the server's tools the user turned off in the plugin settings: Claude gets them as deny rules, Codex as disabled_tools.
 export function setAgentMcpServers(servers) {

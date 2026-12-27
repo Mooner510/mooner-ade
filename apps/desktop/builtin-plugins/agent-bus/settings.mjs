@@ -7,8 +7,7 @@ export const DEFAULTS = Object.freeze({
   scope: 'project', claude: true, codex: true, delivery: 'steer', broadcast: true, autoApprove: true,
   maxLength: 8000, queueSeconds: 300, logContent: false,
   // PCs connected through 원격 접속 whose chats the agents here may list and message, and that may message these chats (peer id -> on or off). A PC with
-  // no entry is off, except one connected for message only (scope `peer`), which is on: the person who approved that connection asked for exactly this
-  // (see pcEnabled). An explicit entry, either way, is the person's choice and wins.
+  // no entry is on: the person connected it to this one, and a second switch on both PCs only got in the way (2026-12-27). An entry is their choice and wins.
   remotePcs: Object.freeze({})
 });
 const LIMITS = { maxLength: [200, 50_000], queueSeconds: [10, 3600] };
@@ -16,9 +15,8 @@ const CHOICES = { scope: ['project', 'all'], delivery: ['steer', 'idle'] };
 export const PEER_ID = /^[\w:.-]{1,80}$/, MAX_PCS = 32; // ids, and one PC can have two (pcs.mjs)
 // { peerId: boolean } with only valid ids and at most MAX_PCS entries; anything else is dropped.
 const cleanPcs = value => Object.fromEntries(Object.entries(value && typeof value === 'object' && !Array.isArray(value) ? value : {}).filter(([id, on]) => PEER_ID.test(id) && typeof on === 'boolean').slice(0, MAX_PCS));
-// Whether the chats of the PC `id` take part. `scope` is what the connection says about it ('peer': message only, on until the person turns it off;
-// anything else, such as a PC that controls this one: off until the person turns it on).
-export const pcEnabled = (settings, id, scope) => typeof settings?.remotePcs?.[id] === 'boolean' ? settings.remotePcs[id] : scope === 'peer';
+// Whether the chats of the PC `id` take part: on until the person turns it off, whatever the connection allows.
+export const pcEnabled = (settings, id) => settings?.remotePcs?.[id] !== false;
 
 // A saved value is trusted no further than its type and range; anything else falls back to the default.
 export function cleanSettings(value) {
@@ -66,7 +64,7 @@ export function fieldsFor(settings) {
     field('codex', 'switch', settings),
     field('delivery', 'select', settings, { options: [{ value: 'steer', label: '작업 중이면 바로 끼워 넣기' }, { value: 'idle', label: '응답이 끝난 뒤에만' }], hint: '못 받은 메시지는 아래 보관 시간 동안 대기합니다.' }),
     field('broadcast', 'switch', settings, { hint: 'to에 "all"을 쓰면 보내는 채팅을 뺀 모든 참여 채팅에 한 번에 전달합니다.' }),
-    field('autoApprove', 'switch', settings, { hint: '켜면 메시지·조회 도구(list_peers, send_message, request_peer, worktree_status 등)가 권한 확인 없이 실행됩니다. 저장소를 바꾸는 merge_my_worktree와 integrate_worktrees는 켜도 항상 확인합니다. 바꾼 값은 새로 시작하는 채팅부터 적용됩니다.' }),
+    field('autoApprove', 'switch', settings, { hint: '켜면 메시지·조회 도구(list_peers, send_message, request_peer, merge_my_worktree 등)가 권한 확인 없이 실행됩니다. 바꾼 값은 새로 시작하는 채팅부터 적용됩니다.' }),
     field('maxLength', 'number', settings, { hint: '이보다 긴 메시지는 거부합니다. 긴 내용은 파일에 쓰고 경로를 보내게 하세요.' }),
     field('queueSeconds', 'number', settings, { hint: '받는 채팅이 바빠서 대기 중인 메시지를 이 시간까지 기다렸다가, 못 보내면 버립니다.' }),
     field('logContent', 'switch', settings, { hint: '꺼져 있으면 최근 기록에 누가 누구에게 보냈는지만 남기고 내용은 남기지 않습니다.' })

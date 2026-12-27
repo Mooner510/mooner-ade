@@ -191,6 +191,16 @@ export function createHubClient({ store, baseUrl = process.env.ADE_HUB_URL || DE
     if (etags.size > 32) etags.delete(etags.keys().next().value);
   }
 
+  // The Hub's answer to a sign-in, sealed: { account }.
+  function signedInAs(body) {
+    const deviceId = typeof body?.device?.id === 'string' && /^[\w.-]{1,64}$/.test(body.device.id) ? body.device.id : null;
+    const ok = deviceId && typeof body.accessToken === 'string' && typeof body.refreshToken === 'string' && Number.isFinite(body.accessExpiresIn) && body.accessExpiresIn > 0;
+    if (!ok) throw fail('MoonerADE Hub의 로그인 응답이 올바르지 않습니다.', 'HTTP');
+    const account = text(body.account?.name, 100).trim() || text(body.account?.email, 100).trim() || '계정';
+    save({ account, at: now(), deviceId, access: body.accessToken, refresh: body.refreshToken, accessExpiresAt: now() + body.accessExpiresIn * 1000 });
+    return { account };
+  }
+
   const versionQuery = versions => versions?.length ? `?apiVersions=${versions.join(',')}` : '';
   const assetQuery = found => found.apiVersion === undefined ? '' : '?' + new URLSearchParams({
     apiVersion: String(found.apiVersion), version: found.version, sha256: found.sha256
@@ -238,12 +248,21 @@ export function createHubClient({ store, baseUrl = process.env.ADE_HUB_URL || DE
       if (!response.ok) throw await statusError(response, '로그인을 확인');
       const body = await readJson(response, '로그인');
       if (body?.status === 'pending') return { wait: 0 };
-      const deviceId = typeof body?.device?.id === 'string' && /^[\w.-]{1,64}$/.test(body.device.id) ? body.device.id : null;
-      const ok = body?.status === 'approved' && deviceId && typeof body.accessToken === 'string' && typeof body.refreshToken === 'string' && Number.isFinite(body.accessExpiresIn) && body.accessExpiresIn > 0;
-      if (!ok) throw fail('MoonerADE Hub의 로그인 응답이 올바르지 않습니다.', 'HTTP');
-      const account = text(body.account?.name, 100).trim() || text(body.account?.email, 100).trim() || '계정';
-      save({ account, at: now(), deviceId, access: body.accessToken, refresh: body.refreshToken, accessExpiresAt: now() + body.accessExpiresIn * 1000 });
-      return { account };
+      if (body?.status !== 'approved') throw fail('MoonerADE Hub의 로그인 응답이 올바르지 않습니다.', 'HTTP');
+      return signedInAs(body);
+    },
+    // One sign-in for the whole PC: `ask({ kind, name, key })` gets this app a sign-in from another role of this PC that has one (the remote-access plugin,
+    // "다른 PC에 접속"), or null.
+    async signInWith(ask) {
+      const body = await ask({ kind: 'app', name: name(), key: key() });
+      return body ? signedInAs(body) : null;
+    },
+    // The other way: a sign-in for one of them from this one. null when signed out, or when the Hub does not know it.
+    async enrollSibling({ kind, name: label, key: ownKey }) {
+      if (!session()) return null;
+      const response = await authed('/v1/enroll/sibling', { method: 'POST', body: { kind, name: label, key: ownKey }, what: '로그인' });
+      if (!response.ok) { await response.body?.cancel().catch(() => {}); return null; }
+      return readJson(response, '로그인');
     },
     // Ends the session: the Hub is told to drop this device (best effort), the sealed tokens are always removed.
     async signOut() {

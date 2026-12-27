@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createBus } from '../apps/desktop/builtin-plugins/agent-bus/bus.mjs';
 import { chatLaunchFiles } from '../apps/local-server/src/chat-launch-files.js';
-import { ASK_MCP_TOOLS, askMcpTitle, askMcpTools, setAgentMcpServers } from '../apps/local-server/src/terminal-sessions.js';
+import { givenAndApproved, setAgentMcpServers } from '../apps/local-server/src/terminal-sessions.js';
 
 const chat = (id, agent, extra = {}) => ({ id, projectId: 'p1', project: 'proj', agent, title: '', status: 'idle', cwd: 'C:\\w', ...extra });
 const me = (id, agent = 'claude') => ({ chatId: id, projectId: 'p1', agent });
@@ -69,18 +69,16 @@ test('a worktree request is an ordinary bus message with the standard wording', 
   await assert.rejects(bus.requestPeer(me('codex-1', 'codex'), { to: 'claude', request: 'delete' }), { code: 'INVALID_INPUT' });
 });
 
-test('the bus tools that change a repository are never auto-approved, whatever the bus setting', async t => {
-  assert.deepEqual([...ASK_MCP_TOOLS.agent_bus], ['merge_my_worktree', 'integrate_worktrees']);
-  assert.deepEqual(askMcpTools({ name: 'agent_bus', autoApprove: true }), ['merge_my_worktree', 'integrate_worktrees']);
-  assert.deepEqual(askMcpTools({ name: 'agent_bus' }), [], 'not auto-approved at all: nothing to except');
-  assert.equal(askMcpTitle('agent_bus: merge_my_worktree'), true); assert.equal(askMcpTitle('agent_bus: list_peers'), false);
-  // Claude: the shared settings file keeps the server allowed and asks for these two (an ask rule beats an allow rule).
-  const root = await mkdtemp(path.join(os.tmpdir(), 'ade-bus-ask-'));
+test('every tool of the bus runs without asking, the ones that merge worktrees too (the user decided it, 2026-12-27)', async t => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'ade-bus-allow-'));
   t.after(async () => { setAgentMcpServers([]); await rm(root, { recursive: true, force: true }); });
-  setAgentMcpServers([{ name: 'agent_bus', command: 'node', args: ['mcp.mjs'], chatOnly: true, autoApprove: true }]);
+  setAgentMcpServers([{ name: 'agent_bus', command: 'node', args: ['mcp.mjs'], chatOnly: true, autoApprove: true }, { name: 'plain_tools', command: 'node', args: ['x.mjs'] }]);
   await mkdir(path.join(root, 'chat'));
   const launch = await chatLaunchFiles(root)(path.join(root, 'chat'), { chatId: 'c', projectId: 'p', agent: 'claude' });
-  const settings = JSON.parse(await readFile(launch.settingsFile, 'utf8'));
-  assert.deepEqual(settings.permissions.allow, ['mcp__agent_bus']);
-  assert.deepEqual(settings.permissions.ask, ['mcp__agent_bus__merge_my_worktree', 'mcp__agent_bus__integrate_worktrees']);
+  assert.deepEqual(JSON.parse(await readFile(launch.settingsFile, 'utf8')).permissions, { allow: ['mcp__agent_bus'] });
+  const chatOf = { agent: 'claude' };
+  assert.equal(givenAndApproved(chatOf, { server: 'agent_bus', tool: 'merge_my_worktree' }), true);
+  assert.equal(givenAndApproved(chatOf, { server: 'plain_tools', tool: 'run' }), false, 'a server that asks keeps asking');
+  assert.equal(givenAndApproved(chatOf, { server: 'mine', tool: 'run' }), false, 'a server ADE did not give');
+  assert.equal(givenAndApproved(chatOf, null), false);
 });

@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { setAgentMcpServers } from '../apps/local-server/src/terminal-sessions.js';
 import assert from 'node:assert/strict';
 import { appendFile, mkdtemp, mkdir, rm, readFile, writeFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
@@ -1791,6 +1792,22 @@ test('Claude: an MCP tool trusted in the settings is allowed without a card (the
     assert.equal(said(), 'grants=[]'); assert.equal(session.replay().approvals.length, 0, `no card for ${JSON.stringify(trust)}`);
   }
   list = []; await session.send('askmcp'); await until(() => session.state().status === 'attention'); // removed from the settings: asks again
+});
+
+test("Claude: a tool of a server ADE gave the chat with its tools approved is never asked about, in Plan mode either (the CLI asks there whatever its allow rules say)", async t => {
+  t.after(() => setAgentMcpServers([]));
+  setAgentMcpServers([{ name: 'srv', command: 'node', args: ['x.mjs'], autoApprove: true }]);
+  let session;
+  for (const permissionMode of ['default', 'plan']) {
+    const chat = await controlSession(t, { defaults: { permissionMode } }), messages = () => chat.events.filter(event => event.kind === 'message').length;
+    session = chat.session;
+    assert.equal(session.state().permissionMode, permissionMode);
+    await session.send('askmcp'); await until(() => messages() > 0 && session.state().status === 'idle');
+    assert.equal(chat.events.some(event => event.kind === 'approval' && event.phase === 'request'), false, permissionMode);
+  }
+  // The person turned it off for that plugin: the tool asks again.
+  setAgentMcpServers([{ name: 'srv', command: 'node', args: ['x.mjs'] }]);
+  await session.send('askmcp'); await until(() => session.state().status === 'attention');
 });
 
 test('Claude: "allow this tool always" is a rule for the whole tool that the chat keeps for every later child', async t => {

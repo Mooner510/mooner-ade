@@ -1,11 +1,10 @@
 // A remote device (the phone app, another PC's window) saves the general settings on the PC (`app/settings`), a moment after the last edit, and shows what the PC
-// or another device changed (`settings/changed`). What is not shared: the settings that move trust or permissions (the PC's settings screen only) and the ones that only
-// mean something on the device that holds them. The server checks both lists again (local-server/src/ui-state.js: SETTINGS_LOCKED, DEVICE_SETTINGS).
+// or another device changed (`settings/changed`). What is not shared: the ones that only mean something on the device that holds them, and the orchestration
+// settings, which have a request of their own. The server checks both lists again (local-server/src/ui-state.js: DEVICE_LOCKED, DEVICE_SETTINGS).
 import type { Settings } from './Editor';
 import { can, isRemote, readOnly } from './transport';
 
-const LOCKED = new Set(['chatPermissionAutoSet', 'claudeArgs', 'codexArgs', 'grokArgs', 'terminalShell', 'mcpTrust',
-  'feedbackAgentTool', 'feedbackAiContext', 'wakatime', 'wakatimeAiSync', 'orchestration', 'claudeAiConnectors', 'claudeSyncedPlugins']);
+const LOCKED = new Set(['orchestration']);
 const DEVICE = new Set(['uiZoom', 'appMode', 'orchestrationLayout', 'orchestrationChatWidth', 'sidebarWidth', 'sidebarCompact', 'agentDrawerWidth',
   'gitBranchesWidth', 'gitDetailsWidth', 'gitLogHeight', 'reviewWidth', 'onboarded', 'tourVersion', 'hintsSeen', 'tips', 'chatTipPending', 'gitTipPending']);
 

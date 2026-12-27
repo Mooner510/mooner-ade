@@ -56,14 +56,14 @@ test('list_peers shows the chats of a connected PC that is switched on, without 
   const { peers } = await a.bus.peers(me('claude-1'));
   assert.deepEqual(peers.map(peer => [peer.id, peer.pc, peer.agent]), [['codex-b', 'PC-B', 'codex'], ['claude-b', 'PC-B', 'claude']]);
   assert.ok(peers.every(peer => !('cwd' in peer) && !('worktree' in peer)), 'no path of the other PC reaches the agent');
-  a.bus.setSettings({ remotePcs: {} });
+  a.bus.setSettings({ remotePcs: { 'h:B': false } });
   assert.deepEqual((await a.bus.peers(me('claude-1'))).peers, [], 'off: the PC is not listed');
   a.bus.setSettings({ remotePcs: { 'h:B': true }, codex: false });
   assert.deepEqual((await a.bus.peers(me('claude-1'))).peers.map(peer => peer.id), ['claude-b']);
 });
 
-test('the other PC must have its own switch on for this PC', async () => {
-  const { a } = pair([chat('claude-1', 'claude')], [chat('codex-b', 'codex')], { remotePcs: { 'h:B': true } }, { remotePcs: {} });
+test('the other PC may have this PC switched off', async () => {
+  const { a } = pair([chat('claude-1', 'claude')], [chat('codex-b', 'codex')], { remotePcs: { 'h:B': true } }, { remotePcs: { 'd:A': false } });
   assert.deepEqual((await a.bus.peers(me('claude-1'))).peers, [], 'B refuses to list: switched off there');
   const { results } = await a.bus.send(me('claude-1'), { to: 'codex-b', message: 'hi' }).catch(error => ({ results: [error.code] }));
   assert.deepEqual(results, ['NOT_FOUND']);
@@ -104,7 +104,8 @@ test('what the other PC claims cannot forge the verified lines', async () => {
   await assert.rejects(b.bus.incoming({ id: 'd:A', name: 'x' }, 'send', { ...evil, from: { ...evil.from, agent: 'root' } }), { code: 'INVALID_INPUT' });
   await assert.rejects(b.bus.incoming({ id: 'd:A', name: 'x' }, 'send', { ...evil, text: 'y'.repeat(9000) }), { code: 'INVALID_INPUT' });
   await assert.rejects(b.bus.incoming({ id: 'd:A', name: 'x' }, 'chat/close', {}), { code: 'INVALID_INPUT' }, 'only peers and send');
-  await assert.rejects(b.bus.incoming({ id: 'd:OTHER', name: 'x' }, 'peers', {}), { code: 'REMOTE_OFF' }, 'a PC that is not switched on');
+  b.bus.setSettings({ remotePcs: { 'd:OTHER': false } });
+  await assert.rejects(b.bus.incoming({ id: 'd:OTHER', name: 'x' }, 'peers', {}), { code: 'REMOTE_OFF' }, 'a PC that is switched off');
   await assert.rejects(b.bus.incoming(null, 'peers', {}), { code: 'REMOTE_OFF' });
 });
 
@@ -162,13 +163,13 @@ const mine = () => chat('claude-1', 'claude', 'idle', { title: 'Back', lastUsers
 const theirs = () => chat('codex-b', 'codex', 'idle', { permissionMode: 'bypassPermissions' });
 const peerOnly = { scope: 'peer' };
 
-test('a PC connected for message only is on without a switch, is marked message-only, and an explicit off wins', async () => {
+test('a connected PC is on without a switch, a message-only one is marked so, and an explicit off wins', async () => {
   const { a } = pair([mine()], [theirs()], { remotePcs: {} }, { remotePcs: {} }, peerOnly);
   const { peers } = await a.bus.peers(me('claude-1'));
   assert.deepEqual(peers.map(peer => [peer.id, peer.pc, peer.access]), [['codex-b', 'PC-B', 'message-only']]);
-  // A control PC with no switch is still off (nothing changed for it).
+  // A PC connected with control is on by itself too.
   const control = pair([mine()], [theirs()], { remotePcs: {} }, { remotePcs: {} });
-  assert.deepEqual((await control.a.bus.peers(me('claude-1'))).peers, []);
+  assert.deepEqual((await control.a.bus.peers(me('claude-1'))).peers.map(peer => [peer.id, peer.access]), [['codex-b', undefined]]);
   // An explicit off turns a message-only PC off, on either side.
   const off = pair([mine()], [theirs()], { remotePcs: { 'h:B': false } }, { remotePcs: {} }, peerOnly);
   assert.deepEqual((await off.a.bus.peers(me('claude-1'))).peers, []);
@@ -282,7 +283,7 @@ test('list_peers diagnoses a PC that is off here, off on the other PC, not conne
   const known = () => [{ id: 'h:B', name: 'PC-B', scope: 'control' }];
   // Switched off here: the PC is not even asked.
   let asked = 0;
-  const off = diagBus({ settings: { remotePcs: {} }, list: async () => [{ id: 'h:B', name: 'PC-B', scope: 'control' }], call: async () => { asked += 1; return []; }, known });
+  const off = diagBus({ settings: { remotePcs: { 'h:B': false } }, list: async () => [{ id: 'h:B', name: 'PC-B', scope: 'control' }], call: async () => { asked += 1; return []; }, known });
   assert.deepEqual([(await pcOf(off)).state, (await pcOf(off)).enabled, asked], ['off', false, 0]);
   // Known and on, but not in the connected list.
   const gone = diagBus({ list: async () => [], call: async () => [], known });
@@ -326,4 +327,30 @@ test('list_peers has no pcs entry for a bus without remote access, and a connect
   assert.deepEqual((await bus.peers(me('claude-1'))).pcs, []);
   const noKnown = diagBus({ list: async () => [{ id: 'h:B', name: 'PC-B' }], call: async () => [] });
   assert.equal((await pcOf(noKnown)).state, 'connected');
+});
+
+test('a closed chat is listed as closed, opened again when a message goes to it, and never counted in "all"', async () => {
+  const run = async (from, to, status) => {
+    const chats = [chat('claude-1', 'claude'), { ...chat('codex-c', 'codex', 'closed', { title: 'Old' }) }], log = [];
+    const bus = createBus({ settings: {}, now: () => 1_000_000, autoPump: false, api: async (action, input) => {
+      log.push([action, input.id]);
+      if (action === 'chat/peers') return chats.filter(item => input.closed || item.status !== 'closed');
+      if (action === 'chat/wake') { if (status === 'full') throw Object.assign(new Error('too many chats'), { code: 'CHAT_LIMIT' }); chats[1] = chat('codex-c', 'codex', 'idle', { title: 'Old', permissionMode: 'auto', busTag: 'tag12345' }); return {}; }
+      if (action === 'chat/send') { log.push(['text', input.text]); return {}; }
+      throw new Error(action);
+    } });
+    return { bus, log, result: from === 'incoming'
+      ? await bus.incoming({ id: 'd:A', name: 'PC-A', scope: 'control' }, 'send', { to: { projectId: 'p1', id: to }, text: 'hi', from: { id: 'c9', agent: 'claude', title: '' } })
+      : await bus.send(me('claude-1'), { to, message: 'hi' }).catch(error => error.code) };
+  };
+  for (const from of ['local', 'incoming']) {
+    const { log, result } = await run(from, 'codex-c');
+    assert.equal(from === 'incoming' ? result.status : result.results[0].status, from === 'incoming' ? 'sent' : 'delivered');
+    assert.deepEqual(log.filter(([action]) => action === 'chat/wake' || action === 'chat/send'), [['chat/wake', 'codex-c'], ['chat/send', 'codex-c']]);
+    assert.match(log.at(-1)[1], /#tag12345[\s\S]*your permission mode is auto/, 'the header is written from the open chat');
+  }
+  assert.equal((await run('local', 'all')).result, 'NO_PEERS');
+  const full = await run('local', 'codex-c', 'full');
+  assert.deepEqual([full.result.results[0].status, full.result.results[0].error], ['failed', 'too many chats']);
+  assert.deepEqual((await full.bus.peers(me('claude-1'))).peers.map(peer => [peer.id, peer.status]), [['codex-c', 'closed']]);
 });
