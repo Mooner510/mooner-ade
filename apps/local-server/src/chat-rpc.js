@@ -663,7 +663,8 @@ export function createChatProtocol(agent, { write, emit, fail, trusted = () => [
         if (raw.method === 'mcpServer/elicitation/request') response = answer.allow ? { action: 'accept', content: elicitationContent(p, answer.answers) } : { action: 'decline', content: null };
         else if (raw.method === 'item/tool/requestUserInput') response = { answers: Object.fromEntries(p.questions.map(q => [q.id, { answers: answer.allow ? answer.answers?.[q.id] ?? [] : [] }])) };
         else if (raw.method === 'item/permissions/requestApproval') response = { permissions: answer.allow ? p.permissions : {}, scope: answer.always ? 'session' : 'turn' };
-        else { const decision = answer.allow ? answer.always ? 'acceptForSession' : 'accept' : 'decline'; if (p.availableDecisions && !p.availableDecisions.includes(decision)) throw fault('INVALID_INPUT', '이 요청은 해당 승인 선택지를 지원하지 않습니다.'); response = { decision }; }
+        // Codex names the approvals it takes; of refusals it names only "cancel" (which ends the turn) and takes "decline" all the same, so a refusal always goes out.
+        else { const decision = answer.allow ? answer.always ? 'acceptForSession' : 'accept' : 'decline'; if (answer.allow && p.availableDecisions && !p.availableDecisions.includes(decision)) throw fault('INVALID_INPUT', '이 요청은 해당 승인 선택지를 지원하지 않습니다.'); response = { decision }; }
       } else if (p.sessionId && p.sessionId !== sessionId) {
         // A request for another session gets one error answer, not that and then an empty result as well.
         approvals.delete(id); await send({ id: raw.id, error: { code: -32602, message: 'Unknown session' } }); return;

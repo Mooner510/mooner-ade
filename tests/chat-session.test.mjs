@@ -439,6 +439,15 @@ test('Codex: cache writes survive cumulative usage updates and replay without co
   assert.deepEqual(restored.state().tokens, { input: 12, output: 4, cacheRead: 2, cacheCreate: 6 });
 });
 
+// The choices codex-cli 0.180.0 names for a command. A refusal is not among them, but it takes "decline" and the turn goes on (checked with the real CLI).
+test('Codex: a command can be refused though the request names no such choice; an approval it does not name is still an error', async t => {
+  const ctx = await setup(t, 'codex', () => ({ EXPECT_REJECT: '1', FAKE_CODEX_CHOICES: JSON.stringify(['accept', { acceptWithExecpolicyAmendment: { execpolicy_amendment: ['pwd'] } }, 'cancel']) }));
+  await ctx.session.send('approval'); await until(() => ctx.session.state().status === 'attention');
+  const [{ requestId, suggestions }] = ctx.session.replay().approvals; assert.deepEqual(suggestions, [], '"이 세션에서 허용" is not offered');
+  await assert.rejects(ctx.session.approve(requestId, { allow: true, always: true }), /승인 선택지/);
+  await ctx.session.approve(requestId, { allow: false }); await until(() => ctx.session.state().status === 'idle'); assert.equal(ctx.session.state().error, null);
+});
+
 test('Codex: approving a tool with auto mode changes the reviewer for the next turn and persists the mode', async t => {
   const ctx = await setup(t, 'codex', () => ({ EXPECT_AUTO_REVIEW: '1' }));
   const { session } = ctx;
