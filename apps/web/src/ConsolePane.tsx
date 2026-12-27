@@ -8,7 +8,8 @@ import { consoleReadable, consoleSendable, listenConsole as listen, sendConsole,
 import type { Settings } from './Editor';
 import { PluginIcon, type ConsoleEvent, type ConsoleLink, type ConsoleRequest } from './PluginSettings';
 import type { Leaf } from './api';
-import { isRemote } from './transport';
+import { PhoneTerminal } from './PhoneTerminal';
+import { isRemote, openNativeTerminal } from './transport';
 
 const MAX_OUTPUT = 1024 * 1024, MAX_RUNS = 200, MAX_HISTORY = 100;
 // Colour and cursor codes: the output is drawn as plain text.
@@ -74,7 +75,7 @@ function Link({ link }: { link: ConsoleLink | null }) {
   return <span className="console-link" data-state={link.state} data-locked={locked || undefined} data-tip={link.text}><span className="console-dot" aria-hidden="true" />{text}</span>;
 }
 
-export function ConsolePane({ leaf, focused, settings, onFocus, onClose }: { leaf: Leaf; focused: boolean; settings: Settings; onFocus(id: string): void; onClose(id: string): void }) {
+export function ConsolePane({ leaf, focused, visible, settings, onFocus, onClose }: { leaf: Leaf; focused: boolean; visible: boolean; settings: Settings; onFocus(id: string): void; onClose(id: string): void }) {
   const plugin = useConsolePlugins()?.find(item => item.id === leaf.plugin);
   const readable = consoleReadable(), sendable = consoleSendable(), ready = Boolean(sendable && plugin?.console);
   const [confirm, setConfirm] = useState<Confirm | null>(null);
@@ -186,7 +187,8 @@ export function ConsolePane({ leaf, focused, settings, onFocus, onClose }: { lea
       <span className="pane-title"><span className="pane-mark">{plugin ? <PluginIcon plugin={plugin} size={12} /> : null}</span><span className="pane-label">{plugin?.name ?? '콘솔'}</span><Link link={readable && plugin?.console ? link : null} /></span>
       <span className="pane-actions">{!terminalMode && runs.length > 0 && !running.length && <IconButton icon="trash" label="지우기" onClick={() => setRuns([])} />}<IconButton icon="x" label="pane 닫기" onClick={() => onClose(leaf.id)} /></span>
     </div>
-    {terminalMode ? <><ConsoleTerminal plugin={leaf.plugin!} link={link} running={plugin?.state === 'running'} focused={focused} settings={settings} />{confirmCard && <div className="console-dock">{confirmCard}</div>}</> : <>
+    {terminalMode && openNativeTerminal ? <PhoneTerminal id={leaf.id} front={visible && focused} target={() => ({ k: 'open-console', plugin: leaf.plugin!, name: plugin?.name ?? '콘솔' })} />
+      : terminalMode ? <><ConsoleTerminal plugin={leaf.plugin!} link={link} running={plugin?.state === 'running'} focused={focused} settings={settings} />{confirmCard && <div className="console-dock">{confirmCard}</div>}</> : <>
     <div className="console-scroll" ref={scroller}>
       {runs.map(run => <div key={run.id} className="console-run" data-state={run.state} data-tone={run.result?.tone}>
         <div className="console-command"><span aria-hidden="true">$</span><span>{run.command}</span>

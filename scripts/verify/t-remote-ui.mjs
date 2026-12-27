@@ -6,6 +6,8 @@
 //   --client desktop: the window of another PC instead of a phone.
 //   --update <plugin id>: pretend that plugin has an update (and answer its install); --self <plugin id>: which one stands in for the remote-access plugin.
 //   --console: a pretend console plugin on the PC ("관리자 셸"), answered here the way MoonerADE and the remote plugin would (console tabs on a remote device).
+//   --pty: that console plugin offers a terminal; `sudo` in it asks for the password (the saved one is offered).
+//   --native: the app draws terminals itself (`nativeTerminal=1`); what the page hands over is logged as `open-terminal` / `open-console`.
 //   Keeps answering for --seconds (default 600), then leaves the tab as it is. Every request and refusal is logged.
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -58,11 +60,26 @@ function shellLocal(action, input) {
   if (action === 'console/watch') {
     const first = input.on && !shell.watching;
     shell.watching = input.on;
-    if (first) { shellEvent({ op: 'link', state: 'ready', who: 'root@test' }); if (scope === 'view') setTimeout(() => { shellEvent({ op: 'command', run: 'pc-1', command: 'uptime' }); shellRun('pc-1', 'uptime'); }, 1000); }
+    if (first) { shellEvent({ op: 'link', state: 'ready', who: 'root@test', ...(argv.includes('--pty') && { pty: true }) }); if (scope === 'view') setTimeout(() => { shellEvent({ op: 'command', run: 'pc-1', command: 'uptime' }); shellRun('pc-1', 'uptime'); }, 1000); }
     return { on: input.on };
   }
   const request = input.request;
-  if (request.op === 'warm') { shellEvent({ op: 'link', state: 'ready', who: 'root@test' }); return { ok: true }; }
+  if (request.op === 'pty') {
+    shell.line = '';
+    shellEvent({ run: request.run, op: 'started' });
+    shellEvent({ run: request.run, op: 'out', fd: 1, data: `터미널 ${request.cols}x${request.rows}\r\nroot@test:~$ ` });
+    return { ok: true };
+  }
+  if (request.op === 'password') { shellEvent({ run: request.run, op: 'out', fd: 1, data: '\r\nroot\r\nroot@test:~$ ' }); return { ok: true }; }
+  if (request.op === 'input') {
+    if (request.data !== '\r') { shell.line += request.data; shellEvent({ run: request.run, op: 'out', fd: 1, data: request.data }); return { ok: true }; }
+    const asks = shell.line.startsWith('sudo');
+    shell.line = '';
+    shellEvent({ run: request.run, op: 'out', fd: 1, data: asks ? '\r\n[sudo] password for root: ' : '\r\nroot@test:~$ ' });
+    if (asks) setTimeout(() => shellEvent({ run: request.run, op: 'prompt', saved: true }), 120);
+    return { ok: true };
+  }
+  if (request.op === 'warm') { shellEvent({ op: 'link', state: 'ready', who: 'root@test', ...(argv.includes('--pty') && { pty: true }) }); return { ok: true }; }
   if (request.op === 'run') {
     shellEvent({ op: 'command', run: request.run, command: request.command });
     if (shell.unlocked) shellRun(request.run, request.command);
@@ -133,10 +150,10 @@ c.ws.on('message', async raw => {
   } else if (message.k === 'send') {
     try { const clean = remoteMessage(message.message, scope); socket?.send(JSON.stringify(clean)); if (clean.type !== 'terminal/input' && clean.type !== 'terminal/resize') log('send    ', clean.type); }
     catch (error) { log('send FAIL', message.message?.type, error.code); }
-  } else log('app     ', message.k, message.text ?? message.handled ?? '');
+  } else log('app     ', message.k, message.k.startsWith('open-') ? JSON.stringify(message) : message.text ?? message.handled ?? '');
 });
 // A hash-only change would not load a new document, and the injected script runs only for new ones.
 await c.send('Page.navigate', { url: 'about:blank' });
-await c.send('Page.navigate', { url: `${origin}/#remote=${encoded}` });
+await c.send('Page.navigate', { url: `${origin}/#remote=${encoded}${argv.includes('--native') ? '&nativeTerminal=1' : ''}` });
 log(`phone mode (${scope}) on ${origin}; ${summary.api.length} actions allowed; answering for ${seconds}s`);
 setTimeout(() => { socket?.close(); c.close(); process.exit(0); }, seconds * 1000);

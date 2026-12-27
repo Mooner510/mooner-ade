@@ -231,11 +231,15 @@
                 "password",
                 "pty",
                 "input",
-                "resize"
+                "resize",
+                "attach"
               ]
             },
             "run": {
               "type": "string"
+            },
+            "since": {
+              "type": "integer"
             },
             "command": {
               "type": "string"
@@ -616,11 +620,18 @@
                 "out",
                 "prompt",
                 "exit",
-                "error"
+                "error",
+                "replay"
               ]
             },
             "run": {
               "type": "string"
+            },
+            "offset": {
+              "type": "integer"
+            },
+            "append": {
+              "type": "boolean"
             },
             "pid": {
               "type": "integer"
