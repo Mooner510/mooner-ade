@@ -1,6 +1,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { ATTRIBUTION_OFF } from './agent-signature.js';
+import { ARTIFACT_DENY } from './artifact-account.js';
 import { LEAN_SETTINGS, syncedOffSettings } from './claude-lean.js';
 import { claudeMemorySettings } from './claude-memory.js';
 import { chatPrompt } from './chat-prompt.js';
@@ -44,12 +45,13 @@ export const ORCHESTRATOR_DENY = Object.freeze(['Bash', 'PowerShell', 'BashOutpu
 // `syncedOff()`: whether the setting "계정 동기 플러그인·스킬" is off, read at every start (claude-lean.js syncedOffSettings).
 // `preload(context)`: { <server name>: [tool names] } this chat uses on every turn (a scheduler run's AI session: its issue tools), loaded with the
 // session instead of searched for first. Only a server reached over HTTP can be told (the X-Ade-Preload header).
+// `artifacts`: the server a chat makes its artifacts with when they are all kept on another account than the one it runs on (artifact-account.js), or null.
 const TOOL_NAME = /^[A-Za-z0-9_.-]{1,128}$/;
-export function chatLaunchFiles(dataRoot, { syncedOff = () => false, preload = () => null } = {}) {
+export function chatLaunchFiles(dataRoot, { syncedOff = () => false, preload = () => null, artifacts = null } = {}) {
   const shared = path.join(dataRoot, 'launch');
   return async function prepare(root, context) {
-    const wanted = preload(context) ?? {};
-    const servers = chatMcpServers(context).map(server => {
+    const wanted = preload(context) ?? {}, pages = artifacts?.server(context) ?? null;
+    const servers = [...chatMcpServers(context), ...(pages ? [pages] : [])].map(server => {
       const names = Array.isArray(wanted[server.name]) ? wanted[server.name].filter(name => typeof name === 'string' && TOOL_NAME.test(name)) : [];
       return names.length ? { ...server, preload: names } : server;
     });
@@ -62,7 +64,8 @@ export function chatLaunchFiles(dataRoot, { syncedOff = () => false, preload = (
     // `context.compactSettings`: the chat's own auto compact window (a runner's, claude-auto-compact.js chatCompactSettings); the CLI reads this file after the user's settings.
     // The settings file always exists: it also tells Claude not to sign the user's commits and PRs (see agent-signature.js), and a lean chat lists fewer skills (claude-lean.js).
     const denied = deniedMcpTools(servers), allowed = servers.filter(server => server.autoApprove).map(server => `mcp__${server.name}`);
-    const deny = [...denied, ...(context.role === 'orchestrator' ? ORCHESTRATOR_DENY : [])];
+    // Kept on one account: the CLI's own Artifact tools would publish on the account this chat runs on, also when the user's environment turns them on.
+    const deny = [...denied, ...(context.role === 'orchestrator' ? ORCHESTRATOR_DENY : artifacts?.away(context.account) ? ARTIFACT_DENY : [])];
     const permissions = { ...(allowed.length && { allow: allowed }), ...(deny.length && { deny }) };
     // A runner has the write guard's hook, a side chat the one that lets it only read (side-guard.js).
     const hooks = (context.side ? sideGuardSettings() : guardSettings(context.guardRoots)).hooks?.PreToolUse ?? [];

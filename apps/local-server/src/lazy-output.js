@@ -13,11 +13,13 @@
 // - a chat or terminal the device does not show sends only its status: `chat/state` with the status keys, `terminal/status` with title and
 //   whether its agent asks something. A chat is shown from `chat/open` until `chat/unwatch`; a terminal while `terminal/watch` is on.
 // - `chat/state` goes out as the keys that changed since the last one (`patch: true`).
+import { artifactToolName } from './artifact-account.js';
+
 export const HEAD = 1000;      // what the first step of a text card shows
 export const MAX_REPLY = 1_000_000; // the most one reply carries, so a huge file does not fill the link
 const KEEP_NAMES = 4000, KEEP_SLOTS = 256, SUMMARY_TEXT = 300, KEPT_RESULT = 2000, BATCH_MS = 100, TERMINAL_MS = 300;
 // Results the page reads for what is drawn without opening the card: the turn's artifact links, the plan's verdict, a question's answer, an agent's report.
-const keptResult = name => name === 'ExitPlanMode' || name === 'AskUserQuestion' || name === 'Artifact' || /^mcp__.+__(batch|create|update|publish)$/.test(name);
+const keptResult = name => name === 'ExitPlanMode' || name === 'AskUserQuestion' || artifactToolName(name) === 'Artifact' || /^mcp__.+__(batch|create|update|publish)$/.test(name);
 const shortResult = name => name === 'Agent' || name === 'Task';
 // Tool cards that are never under a folded process (chat-model.ts processGroups, isJobTool): they keep their summary in a finished turn too.
 const alwaysShown = (name, input) => name === 'Agent' || name === 'Task' || name === 'Monitor' || name === 'SendMessage' || name === 'mcp__agent_bus__send_message' || input?.run_in_background === true;

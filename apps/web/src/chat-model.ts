@@ -76,6 +76,8 @@ export type ChatState = {
   auth?: 'login' | 'key'; // the login this chat starts on: kept by /clear, switched from the usage button
   mcpServers?: { name: string; disabledTools: string[]; autoApprove: boolean }[]; // ADE-attached servers, including tools the user turned off
   lastAuth?: 'login' | 'key' | null; // the login its last turn ran on: a message that would change it asks first
+  // 여러 계정 돌려쓰기, in a Claude chat that can use it: this chat's own choice (null = the setting's), whether it is on, the accounts there are to use, first one first (server account-rotation.js).
+  rotation?: { chat: boolean | null; on: boolean; accounts: ChatAccount[] };
   account?: ChatAccount | null; // the account this chat runs on (agent-accounts.js), the same one until the chat itself switches; kind 'missing' when it was removed
   lastAccount?: string | null; lastAccountLabel?: string | null; // the account its last turn ran on (id and name): a message on another one asks first
   apiCostUsd?: number; // what the turns that ran on the API key cost: real money (a plan's turns are not)
@@ -902,7 +904,8 @@ export function duration(ms: number): string {
 export const briefDuration = (ms: number) => ms < 1000 ? `${Math.max(0, Math.round(ms))}ms` : duration(ms);
 // `seven_day_overage_included` is the CLI's own Fable window (its label table reads "Fable limit"), not the account's weekly one (`seven_day`).
 const limitNames: Record<string, string> = { five_hour: '5시간', seven_day: '주간', seven_day_opus: '주간 Opus', seven_day_sonnet: '주간 Sonnet', seven_day_overage_included: 'Fable', overage: '추가 사용량' };
-export type LimitWait = { limit: string | null; resetsAt: number; on: boolean };
+// moving: the work goes on with another account in a moment (after its background tasks). all: every account the chat may use is used up; resetsAt is the first to have room again.
+export type LimitWait = { limit: string | null; resetsAt: number; on: boolean; moving?: boolean; all?: boolean };
 export const limitName = (limit?: string | null) => `${limitNames[limit ?? ''] ?? '사용'} 한도`;
 export const dayClock = (at: Date) => `${at.toDateString() === new Date().toDateString() ? '' : `${at.getMonth() + 1}/${at.getDate()} `}${at.toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit', hour12: false })}`;
 // A plan limit the CLI warned about or hit: which one, how far, and when it starts over (a time of day, with the date when it is not today).
@@ -1119,7 +1122,7 @@ export const handoffArgs = (input: Record<string, unknown>): Record<string, unkn
 // The line the user runs: the script lives at /home/ai/handoff/<name>.sh (names are lowercase letters, digits and "-"); anything else is not shown as a command.
 export const handoffRunLine = (name: unknown) => typeof name === 'string' && /^[a-z0-9][a-z0-9-]{1,48}$/.test(name) ? `sudo bash /home/ai/handoff/${name}.sh` : null;
 const isMessageTool = (name: string, input: any) => (name === 'SendMessage' || name === 'mcp__agent_bus__send_message') && typeof input?.message === 'string' && (typeof input.to === 'string' || Array.isArray(input.to));
-export const toolLabel = (name: string) => name === 'imageGeneration' ? '이미지 생성' : name === 'SendMessage' || name === 'mcp__agent_bus__send_message' ? '메시지 전송' : name === 'SubagentHandback' ? '보고' : mcpTool(name) ? `${mcpTool(name)!.server}: ${mcpTool(name)!.tool}` : name;
+export const toolLabel = (name: string) => name === 'imageGeneration' ? '이미지 생성' : name === 'SendMessage' || name === 'mcp__agent_bus__send_message' ? '메시지 전송' : name === 'SubagentHandback' ? '보고' : artifactTool(name) !== name ? artifactTool(name) : mcpTool(name) ? `${mcpTool(name)!.server}: ${mcpTool(name)!.tool}` : name;
 
 // An MCP tool is called `mcp__<server>__<tool>` (an ACP agent drops the prefix: `<server>__<tool>`): shown as the server ("Claude Docs") and the tool
 // ("sched list"), not the raw id. A name with a space is a plain title ("Read File"), never an MCP id.
@@ -1307,8 +1310,10 @@ function durableIn(content: string): boolean {
 // the claude-artifacts server's publish / edit calls, or the Docs connector's create / batch / update.
 const ARTIFACT_READ_ACTION = /^(?:quickstart|guide|list|types?|read|get|describe|status|comments?|watch|unwatch)/i;
 const ARTIFACT_WRITE_TOOL = /^mcp__.+__(?:batch|create|update|publish|publish_version|publish_files|edit_version|create_from_type|copy_file)$/;
+// The same tool when artifacts are kept on another account than the chat's (server artifact-account.js): shown and read as the CLI's own.
+const artifactTool = (name: string) => /^mcp__ade_artifacts__(Artifact(?:Comments|Data)?)$/.exec(name)?.[1] ?? name;
 function isArtifactWrite(name: string, input: any): boolean {
-  if (name === 'Artifact') return !(typeof input?.action === 'string' && ARTIFACT_READ_ACTION.test(input.action));
+  if (artifactTool(name) === 'Artifact') return !(typeof input?.action === 'string' && ARTIFACT_READ_ACTION.test(input.action));
   return ARTIFACT_WRITE_TOOL.test(name);
 }
 export function artifactsOf(blocks: Block[], results: Record<string, ToolResultValue>): ArtifactRef[] {

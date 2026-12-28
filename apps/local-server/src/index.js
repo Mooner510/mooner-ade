@@ -2,6 +2,7 @@ import { pluginApi as pluginRegistry } from '../../plugin-api/active.js';
 import { listenMcpHttp } from '../../desktop/builtin-plugins/mcp-shared.mjs';
 import { feedbackMcpDefinition } from './feedback-mcp.js';
 import { createMcpGateway } from './mcp-gateway.js';
+import { createArtifactAccount } from './artifact-account.js';
 import { TODO_SERVER, todoMcpDefinition } from './chat-todos.js';
 import { installedVersion, restartVersion } from './app-version.js';
 import { createSystemInfo } from './system-info.js';
@@ -123,6 +124,7 @@ import { watchGitFolders } from './git-watch.js';
 import { perfCounters } from './perf-counters.js';
 import { createAgentAccounts, CLI as CLI_ACCOUNT, samePath } from './agent-accounts.js';
 import { moveAccountRefs } from './account-refs.js';
+import { accountRotation, createAccountRotation } from './account-rotation.js';
 import { claudeStateFile, cliFolder, createLoginSync, plantLogin } from './login-folders.js';
 import { appSealer } from './secret-seal.js';
 import { ensureCodexHome, readCodexIdentity } from './codex-home.js';
@@ -130,7 +132,7 @@ import { ensureClaudeHome, removeClaudeHome, readClaudeHomeIdentity, claudeHomeF
 import { createAccountLogins } from './account-login.js';
 import { claudeProfile, discoverAccounts, resolveSource } from './account-discovery.js';
 import { createApiSpend } from './api-spend.js';
-import { createAccountResolver, createUsage, readClaudeLogin } from './usage.js';
+import { createAccountResolver, createUsage, readClaudeLogin, renewClaudeLogin } from './usage.js';
 import { createUsageLedger } from './usage-ledger.js';
 import { buildSessionReport } from './usage-report.js';
 import { detectShells, resolveShell, namedShell, checkAgents } from './shells.js';
@@ -400,7 +402,7 @@ const agentSettings = createAgentSettings({ file: path.join(dataRoot, 'agent-set
 await agentSettings.load();
 // Before anything else reads them: settings, orchestrations and jobs that name the CLI's login name its account.
 await moveAccountRefs(dataRoot, agent => agentKeys.movedId(agent)).catch(error => console.warn(`저장된 계정 이름을 옮기지 못했습니다: ${error.message}`));
-const usage = createUsage({ version: appVersion, account: accounts, accountLogin: (provider, id) => {
+const usage = createUsage({ version: appVersion, account: accounts, renewLogin: env => renewClaudeLogin({ env, base: pluginEnv() }), accountLogin: (provider, id) => {
   const found = agentKeys.get(provider, id);
   if (!found) return agentKeys.unnamed(provider, id) ? null : { missing: true };
   if (found.kind === 'key' || found.kind === 'env') return { key: true };
@@ -417,6 +419,10 @@ let defaultChatBypass = false, defaultChatMode;
 let activeProjectId = '', terminalShell = '', feedbackAgentTool = true, claudeSyncedPlugins = true, mcpTrust = {};
 // 채팅 › 입력 › 다음 메시지 제안, 채팅 › 오래 걸리는 작업 › 한도 초기화 뒤 이어서 하기, 일하는 동안 잠자기 방지.
 let promptSuggestions = true, limitResume = false, keepAwake = true, interactiveUi = true;
+// 설정 › AI 툴 › Claude Code › 여러 계정: the accounts chats go on with when one is used up, and the one artifacts are made on (account-rotation.js).
+let rotationSettings = accountRotation(undefined), artifactAccount = '';
+const rotation = createAccountRotation({ settings: () => rotationSettings, account: id => agentKeys.get('claude', id), readUsage: id => usage.status('claude', { account: id }) });
+const artifactPages = createArtifactAccount({ chosen: () => artifactAccount, find: id => agentKeys.get('claude', id), launch: id => agentKeys.launch('claude', id), env: () => pluginEnv(), recover: () => checkAgents({ force: true }) });
 // The orchestration mode's app-wide defaults (docs/ORCHESTRATOR.md), as saved in the app settings.
 let orchSettings = orchestrationSettings();
 // How much run history the scheduler keeps (docs/SCHEDULER.md "보관"): the store reads this object on each write, so a change applies at once.
@@ -428,6 +434,10 @@ function applyAppState(state) {
   claudeSyncedPlugins = state?.settings?.claudeSyncedPlugins !== false; // read at every start of a Claude child (chatLaunchFiles `syncedOff`)
   promptSuggestions = state?.settings?.promptSuggestions !== false;
   limitResume = state?.settings?.limitResume === true;
+  const rotationNow = accountRotation(state?.settings?.accountRotation), rotationMoved = JSON.stringify(rotationNow) !== JSON.stringify(rotationSettings);
+  rotationSettings = rotationNow;
+  if (artifactAccount !== (state?.settings?.artifactAccount ?? '')) { artifactAccount = state?.settings?.artifactAccount ?? ''; artifactPages.changed(); } // a chat reads it at every start of its Claude child, and before each message (chat.js launchStale)
+  if (rotationMoved) for (const project of projects.values()) for (const chat of project.chats.values()) chat.resyncRotation?.();
   interactiveUi = state?.settings?.interactiveUi !== false; // for the chats the server itself opens for the desk
   keepAwake = state?.settings?.keepAwake !== false; tellAwake();
   terminalShell = typeof state?.settings?.terminalShell === 'string' ? state.settings.terminalShell : '';
@@ -720,11 +730,11 @@ async function openChat(project, id, { cwd, agent, defaults }) {
     readUsage: (provider, options) => {
       const chat = project.chats.get(id), dir = chat?.usageDir?.();
       return verifyUsage?.(provider) ?? usage.status(provider, { ...options, project, account: chat?.accountId?.() ?? undefined, ...(dir && { dir }) });
-    }, acpModels: agent === 'grok' ? dir => grokModels.bind(grokModels.key(dir, agentKeys.signature(agent))) : null,
+    }, rotation: agent === 'claude' ? rotation : null, artifactAway: account => artifactPages.away(account), onChildEnd: () => artifactPages.end(id), acpModels: agent === 'grok' ? dir => grokModels.bind(grokModels.key(dir, agentKeys.signature(agent))) : null,
     onEvent: event => { if (event.kind === 'tool_result' || event.kind === 'result') wakatime.markAiActivity(); chatEventOut(project, id, event); orchRunners.onChatEvent(project.id, id, event); schedExecutor.onChatEvent(project.id, id, event); orchInbox.onChatEvent(project.id, id, event); orchAutopost.onChatEvent(project.id, id, event); orchArtifacts.onChatEvent(project.id, id, event); if (!project.internal) { orchClaims.onChatEvent(project.id, id, event); deskHost.onChatEvent(project.id, id, event); } }, onState: (state, patch) => { broadcast(project, { type: 'chat/state', id, state }, patch && { type: 'chat/state', id, state: patch, patch: true }); readWatch.touch('chats'); taskQueue?.poke(); if (!project.internal) deskHost.onChatState(id, state); if ((state.role === 'runner' || state.role === 'orchestrator') && state.orch) orchGroup.touch(state.orch); if (state.role === 'orchestrator' && state.orch) void orchAutoName.touch(state.orch, { chatTitle: project.chats.get(id)?.ownTitle?.() ?? state.chatTitle }); },
     // A runner takes no message while a spending rule of its orchestrator covers it (orchestration/limits.js).
     guard: () => { const chat = project.chats.get(id); return chat?.role?.() === 'runner' ? orchLimits.guard(chat.orch(), id) : undefined; },
-    prepare: chatLaunchFiles(dataRoot, { syncedOff: () => !claudeSyncedPlugins, preload: context => schedExecutor.preload(context.projectId, context.chatId) }), recover: () => checkAgents({ force: true }), defaults, chatText, onPlanHandoff: input => handOffPlan(project, id, input),
+    prepare: chatLaunchFiles(dataRoot, { syncedOff: () => !claudeSyncedPlugins, preload: context => schedExecutor.preload(context.projectId, context.chatId), artifacts: artifactPages }), recover: () => checkAgents({ force: true }), defaults, chatText, onPlanHandoff: input => handOffPlan(project, id, input),
     onWindows: (report, account, dir) => {
       if (!usage.observe(agent, account, report, dir)) return;
       tellUsage(agent, account);
@@ -1524,6 +1534,7 @@ const mcpGateway = createMcpGateway({ env: () => ({ ...process.env, ...pluginEnv
 if (process.env.ADE_MCP_SHARE !== '0') {
   try { await mcpGateway.start({ linkFile: path.join(dataRoot, 'mcp-gateway.json') }); setMcpGateway(mcpGateway); } catch { /* chats start their own copies */ }
 }
+try { await artifactPages.start({ linkFile: path.join(dataRoot, 'artifact-mcp.json') }); } catch (error) { console.warn(`아티팩트를 한 계정에 모으는 서버를 시작하지 못했습니다: ${error.message}`); }
 const SLASH_NAME = /^[a-z][a-z0-9-]{1,31}$/;
 function configurePlugins(config) {
   const strings = value => Array.isArray(value) && value.every(item => typeof item === 'string');
@@ -1673,7 +1684,7 @@ const chatAccounts = agent => ({
 });
 // Settings changed the accounts: open chats only refresh what they show (a renamed or removed account); none restarts or changes account.
 function accountsChanged() {
-  agentModelProbes.clear(); modelsProbe = null; apiCatalog = null;
+  agentModelProbes.clear(); modelsProbe = null; apiCatalog = null; artifactPages.changed();
   for (const project of projects.values()) for (const chat of project.chats.values()) chat.refreshAccount?.();
   for (const socket of clients) send(socket, { type: 'agent-accounts/changed' });
 }
@@ -2099,7 +2110,7 @@ async function feedbackRoute(action, input) {
 }
 // What the internal project (the orchestrators' home) answers: its chats' conversation, and nothing that touches a folder or a shell.
 const INTERNAL_ACTIONS = new Set(['snapshot', 'chat/open', 'chat/history', 'chat/blocks', 'chat/media', 'chat/tool-output', 'chat/spend', 'chat/retry', 'chat/send', 'chat/btw', 'chat/btw-cancel',
-  'chat/cancel-steer', 'chat/interrupt', 'chat/stop-task', 'chat/approve', 'chat/allow-blocked', 'chat/set', 'chat/rename', 'chat/reset', 'chat/autocompact', 'chat/idlecompact', 'chat/limit', 'chat/limit-resume', 'chat/mcp', 'chat/warm', 'chat/models', 'chat/model-catalog', 'chat/commands',
+  'chat/cancel-steer', 'chat/interrupt', 'chat/stop-task', 'chat/approve', 'chat/allow-blocked', 'chat/set', 'chat/rename', 'chat/reset', 'chat/autocompact', 'chat/idlecompact', 'chat/limit', 'chat/limit-resume', 'chat/rotation', 'chat/mcp', 'chat/warm', 'chat/models', 'chat/model-catalog', 'chat/commands',
   'chat/watch', 'chat/unwatch']);
 // The editor's file: a project-relative path, or (the window only) the absolute path of a file outside the project that "ADE에서 열기" put in a tab of this project.
 // The outside file is read and saved through a workspace of its own folder, so the project's rules (no .git, no links out of the folder) still hold for it.
@@ -2621,7 +2632,7 @@ async function route(action, input, project, plugin = null) {
           // caller named `defaults.worktree` itself. A folder that is not a git repository just starts there.
           if (rest.worktree === undefined && await worktreeDefault(project.directory) === 'always' && await isRepository(cwd)) rest.worktree = true;
           const permissionMode = picked.permissionMode ?? requestedMode ?? start.permissionMode;
-          chat = await openChat(project, id, { cwd, agent, defaults: { ...start, ...rest, ...picked, permissionMode, allowBypass: permissionMode === 'bypassPermissions', ...asked, auth, account } });
+          chat = await openChat(project, id, { cwd, agent, defaults: { ...start, ...rest, ...picked, permissionMode, allowBypass: permissionMode === 'bypassPermissions', ...asked, auth, account, ...((input.account !== undefined || input.auth !== undefined) && { accountPicked: true }) } });
           // A plugin asks for the chat to be shown: windows with this project open add it as a tab (`background`: without moving to it).
           if (input.show === true) broadcast(project, { type: 'plugin/chat', id, agent, cwd, ...(input.background === true && { background: true }) });
         } finally { project.openingChats--; }
@@ -2877,6 +2888,12 @@ async function route(action, input, project, plugin = null) {
       const chat = project.chats.get(input.id);
       if (!chat) throw fault('NOT_FOUND', '채팅을 찾을 수 없습니다.', 404);
       await chat.limitResume({ on: input.on, now: input.now === true }); return { ok: true };
+    }
+    // 여러 계정 돌려쓰기: this chat's choice (true, false, null = follow the setting). Without `value` it is only read.
+    case 'chat/rotation': {
+      const chat = project.chats.get(input.id);
+      if (!chat) throw fault('NOT_FOUND', '채팅을 찾을 수 없습니다.', 404);
+      return 'value' in input ? chat.setRotation(input.value) : chat.setRotation();
     }
     case 'chat/mcp': {
       const chat = project.chats.get(input.id);
@@ -3782,7 +3799,7 @@ async function shutdown({ keep = true, clearChatText = !keep, quit = true } = {}
   processTable.close();
   // One project failing to release must not leave the rest locked.
   for (const project of [...projects.values()]) await closeProject(project, { force: true, detach: true, keepChats: keep }).catch(error => console.error(`프로젝트 종료 실패 ${project.root}: ${error.message}`));
-  mcpGateway.close();
+  mcpGateway.close(); artifactPages.close();
   for (const client of clients) client.close(); wss.close(); server.close(); ptyHost?.close(); void vite?.close();
 }
 // Exit explicitly: the IPC channel to the app would otherwise keep the process alive after shutdown.

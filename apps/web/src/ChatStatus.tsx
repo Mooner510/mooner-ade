@@ -1,7 +1,8 @@
 import { Fragment, useEffect, useId, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { api } from './api';
 import { placeAbove } from './Usage';
-import { accountKindWord } from './usage-account';
+import { accountDetail, accountIcon, accountKindWord } from './usage-account';
+import { RotationMenu, type RotationSetter } from './AccountRotation';
 import { chatStatusLayout, usageHue, type Settings } from './Editor';
 import { LimitButton, type LimitSetter } from './LimitButton';
 import { costKinds, costPart, costSplit } from './cost-split';
@@ -170,24 +171,19 @@ export type AgentAccount = { id: string; kind: AccountKind; label: string; hint:
 // Who the CLI in a terminal is signed in as (`id`, null: none of the list), and why that is not the chosen account while it is not.
 export type TerminalAccount = { id: string | null; note?: string; code?: string };
 export type AgentAccounts = { storage: 'keychain' | 'file'; locked: boolean; recovered?: string; cacheTtl: CacheTtl; agents: Record<'claude' | 'codex', { defaultId: string | null; accounts: AgentAccount[]; terminal?: TerminalAccount }>; use?: Record<string, Record<string, number>> };
-export { accountKindWord };
-export const accountIcon: Record<AccountKind | 'missing', string> = { key: 'key', token: 'workspace_premium', 'claude-login': 'workspace_premium', 'codex-login': 'workspace_premium', 'grok-login': 'workspace_premium', env: 'tune', missing: 'error' };
-// The second line under an account's name: its e-mail or key, and what it bills.
-// A Claude login names its organization too: the same e-mail in a personal and a company plan is two accounts, told apart by it.
-export const accountDetail = (account: { kind: string; label?: string; hint?: string; unusable?: string; signedOut?: boolean; identity?: { email?: string; plan?: string; org?: string } }) =>
-  [account.signedOut ? '로그아웃됨' : account.unusable && '이 PC에서 쓸 수 없음: 직접 로그인한 계정으로 다시 추가하세요', account.hint || account.identity?.email, account.identity?.org, account.identity?.plan, accountKindWord[account.kind as AccountKind] ?? ''].filter(word => word && word !== account.label).join(', ');
+export { accountDetail, accountIcon, accountKindWord };
 
 // The usage item is a button and the switch: it names the account this chat runs on and what it is billed against (Plan Usage, or API Usage with the
 // money it has cost) and, pressed, lists the accounts of Settings > AI 툴 to go on with. Only this chat changes; the next message resumes the same
 // conversation on the account picked. Switching is silent; the composer asks before the first message on another account than the last turn ran on.
 // Claude's prompt-cache lifetime (Settings > AI 툴 too): Claude Code's own setting, so a terminal has it too. It applies to chats started or relaunched afterwards.
-function UsageButton({ state, share, align, onSettings, onAccount }: { state: ChatState; share?: string | null; align: 'left' | 'right'; onSettings?(): void; onAccount(account: string): void }) {
-  const pop = useRef<HTMLSpanElement>(null), popId = useId(), [open, setOpen] = useState(false), [list, setList] = useState<AgentAccount[] | null>(null), [ttl, setTtl] = useState<CacheTtl>('auto');
+function UsageButton({ state, share, align, settings, onSettings, onAccount, onRotate, onSettingsChange }: { state: ChatState; share?: string | null; align: 'left' | 'right'; settings: Settings; onSettings?(): void; onAccount(account: string): void; onRotate?: RotationSetter; onSettingsChange?(patch: Partial<Settings>): void }) {
+  const pop = useRef<HTMLSpanElement>(null), popId = useId(), [open, setOpen] = useState(false), [list, setList] = useState<AgentAccount[] | null>(null), [defaultId, setDefaultId] = useState<string | null>(null), [ttl, setTtl] = useState<CacheTtl>('auto');
   const key = state.apiKey === true, agent = state.agent === 'codex' ? state.agent : 'claude', locked = state.status !== 'idle', spent = state.apiCostUsd ?? 0;
   const live = state.liveCostUsd ?? 0;
-  const current = state.account ?? null, split = costSplit(state.tokens, state.costUsd, state.model);
+  const rotate = state.rotation, current = state.account ?? null, split = costSplit(state.tokens, state.costUsd, state.model);
   const choose = (id: string) => { if (!locked && id !== current?.id) { onAccount(id); pop.current?.hidePopover(); } };
-  useEffect(() => { if (open) void api<AgentAccounts>('agent-accounts/status').then(status => { setList(status.agents[agent]?.accounts ?? []); setTtl(status.cacheTtl ?? 'auto'); }, () => setList(null)); }, [open, agent]);
+  useEffect(() => { if (open) void api<AgentAccounts>('agent-accounts/status').then(status => { setList(status.agents[agent]?.accounts ?? []); setDefaultId(status.agents[agent]?.defaultId ?? null); setTtl(status.cacheTtl ?? 'auto'); }, () => setList(null)); }, [open, agent]);
   const chooseTtl = (value: CacheTtl) => { const before = ttl; setTtl(value); void api('agent-accounts/cache-ttl', { cacheTtl: value }).catch(() => setTtl(before)); };
   const openSettings = () => { pop.current?.hidePopover(); onSettings?.(); };
   const icon = current ? accountIcon[current.kind] ?? 'person' : key ? 'key' : 'speed';
@@ -200,7 +196,7 @@ function UsageButton({ state, share, align, onSettings, onAccount }: { state: Ch
       <SwapText name={key ? 'API Usage' : share || (current ? '' : 'Plan Usage')}>{key ? <>{!current && 'API Usage '}<b className="usage-money">{displayCost(spent, live)}</b></> : share || (current ? null : 'Plan Usage')}</SwapText>
       <span className="icon material-symbols-outlined usage-caret" style={{ fontSize: 14 }} aria-hidden="true">expand_less</span>
     </button>
-    <span ref={pop} id={popId} popover="auto" role="dialog" aria-label="이 채팅의 계정" className="chat-stat-tip usage-panel" onToggle={event => { const toggle = event as unknown as { newState: string; currentTarget: HTMLElement }; setOpen(toggle.newState === 'open'); placeAbove(toggle, align, 8); }}>
+    <span ref={pop} id={popId} popover="auto" role="dialog" aria-label="이 채팅의 계정" className={`chat-stat-tip usage-panel${rotate && onRotate ? ' usage-panel-rotate' : ''}`} onToggle={event => { if (event.target !== event.currentTarget) return; const toggle = event as unknown as { newState: string; currentTarget: HTMLElement }; setOpen(toggle.newState === 'open'); placeAbove(toggle, align, 8); }}>
       <span className="usage-head-row">
         <strong className="usage-head">이 채팅의 계정</strong>
         {onSettings && <button type="button" className="usage-panel-action usage-settings" aria-label="계정 관리" title="계정 관리" onClick={openSettings}><span className="icon material-symbols-outlined" style={{ fontSize: 16 }} aria-hidden="true">settings</span></button>}
@@ -218,6 +214,7 @@ function UsageButton({ state, share, align, onSettings, onAccount }: { state: Ch
           <span className="icon material-symbols-outlined usage-option-icon" aria-hidden="true">add</span><span>계정 추가</span>
         </button>}
       </span>
+      {rotate && onRotate && <RotationMenu rotation={rotate} current={current?.id} accounts={list} defaultId={defaultId} settings={settings} set={onSettingsChange && ((key, value) => onSettingsChange({ [key]: value }))} onRotate={onRotate} />}
       {agent === 'claude' ? <CacheTtlPicker value={ttl} onChange={chooseTtl} /> : <span className="usage-note">다음 메시지부터 이 채팅만 고른 계정으로 이어집니다.</span>}
       {key && agent === 'claude' && state.costUsd !== null && (live > 0 || dollars(state.costUsd) !== dollars(spent)) && <span className="usage-note">이 채팅의 누적 비용 {displayCost(state.costUsd, live)}</span>}
       {locked && <span className="usage-note">계정은 응답이 끝난 뒤 바꿀 수 있습니다.</span>}
@@ -226,10 +223,10 @@ function UsageButton({ state, share, align, onSettings, onAccount }: { state: Ch
   </>;
 }
 
-function ChatItem({ id, view, align, state, share, onSettings, onAccount }: { id: string; view: NonNullable<ReturnType<typeof chatItemView>>; align: 'left' | 'right'; state: ChatState; share?: string | null; onSettings?(): void; onAccount?(account: string): void }) {
+function ChatItem({ id, view, align, state, share, settings, onSettings, onAccount, onRotate, onSettingsChange }: { id: string; view: NonNullable<ReturnType<typeof chatItemView>>; align: 'left' | 'right'; state: ChatState; share?: string | null; settings: Settings; onSettings?(): void; onAccount?(account: string): void; onRotate?: RotationSetter; onSettingsChange?(patch: Partial<Settings>): void }) {
   const apiUsage = id === 'share' && state.apiKey;
   return <>
-    {id === 'share' && onAccount ? <UsageButton state={state} share={share} align={align} onSettings={onSettings} onAccount={onAccount} />
+    {id === 'share' && onAccount ? <UsageButton state={state} share={share} align={align} settings={settings} onSettings={onSettings} onAccount={onAccount} onRotate={onRotate} onSettingsChange={onSettingsChange} />
       : <StatBox cls={`chat-stat-${id}`} icon={apiUsage ? 'key' : view.icon} text={apiUsage ? `${view.text} ${displayCost(state.apiCostUsd ?? 0, state.liveCostUsd)}` : view.text} tip={view.tip} color={view.color} align={align} />}
     {view.extra && <StatBox cls={`chat-stat-${id}-extra`} icon={view.extra.icon} text={view.extra.text} tip={view.extra.tip} color={view.color} align={align} />}
   </>;
@@ -241,11 +238,12 @@ function ChatItem({ id, view, align, state, share, onSettings, onAccount }: { id
 export type OrchStatusParts = { lead?: ReactNode; cost?(state: ChatState): ReactNode; keep?: string[] };
 
 // `only`: show just these items (the start screen keeps only the usage item, in its usual place). `orch`: the orchestration screen's two extra chips (above).
-export function ChatStatusLine({ settings, context, only, onSettings, onAccount, onLimit, orch }: { settings: Settings; context: ChatStatusContext; only?: string[]; onSettings?(): void; onAccount?(account: string): void; onLimit?: LimitSetter; orch?: OrchStatusParts }) {
+// `onSettingsChange`: where this device may save the app's settings, for what the account menu manages (AccountRotation.tsx).
+export function ChatStatusLine({ settings, context, only, onSettings, onAccount, onRotate, onSettingsChange, onLimit, orch }: { settings: Settings; context: ChatStatusContext; only?: string[]; onSettings?(): void; onAccount?(account: string): void; onRotate?: RotationSetter; onSettingsChange?(patch: Partial<Settings>): void; onLimit?: LimitSetter; orch?: OrchStatusParts }) {
   // The usage item cannot be switched off: a chat always shows which login pays for it.
   const layout = chatStatusLayout(settings), shown = new Set([...settings.chatStatusItems, 'share'].filter(id => (!only || only.includes(id)) && (!orch?.keep || orch.keep.includes(id)))), separator = settings.chatStatusSeparator;
   // Each item's view is computed once (it was computed again inside the item).
-  const nodes = (ids: string[], align: 'left' | 'right') => ids.filter(id => shown.has(id)).flatMap(id => { const view = chatItemView(id, context); if (view && id === 'cost' && orch?.cost) return [{ id, node: orch.cost(context.state) }]; return view ? [{ id, node: <ChatItem id={id} view={view} align={align} state={context.state} share={context.share} onSettings={onSettings} onAccount={onAccount} /> }] : []; });
+  const nodes = (ids: string[], align: 'left' | 'right') => ids.filter(id => shown.has(id)).flatMap(id => { const view = chatItemView(id, context); if (view && id === 'cost' && orch?.cost) return [{ id, node: orch.cost(context.state) }]; return view ? [{ id, node: <ChatItem id={id} view={view} align={align} state={context.state} share={context.share} settings={settings} onSettings={onSettings} onAccount={onAccount} onRotate={onRotate} onSettingsChange={onSettingsChange} /> }] : []; });
   const render = (list: { id: string; node: ReactNode }[]) => list.map((item, index) => <Fragment key={item.id}>{index > 0 && separator && <span className="chat-sep" aria-hidden="true">{separator}</span>}{item.node}</Fragment>);
   // This chat's own limit: always reachable here (a quiet icon until one is set), and shown whenever one is set, whatever the status line settings say.
   return <footer className="statusbar chat-statusbar" aria-label="채팅 상태 표시줄">

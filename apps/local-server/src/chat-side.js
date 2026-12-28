@@ -38,6 +38,7 @@ export function sideMeta({ agent, cwd, meta, state }) {
     permissionMode: 'default', ...(agent === 'codex' && { sandbox: 'read-only' }),
     interactiveUi: meta.interactiveUi, fileLinks: meta.fileLinks, mediaBlocks: meta.mediaBlocks, colorChips: meta.colorChips, worktreeGuide: meta.worktreeGuide, leanContext: meta.leanContext,
     artifact: meta.artifact, compactWindow: meta.compactWindow, busTag: meta.busTag, tagIn: meta.tagIn, packPrompt: meta.packPrompt,
+    rotation: meta.rotation,
     idleCompact: false, // compacting before the cache runs out is for a conversation that goes on for hours
     side: cleanSide({ session, at: Date.now(), resumeAt: meta.resumeAt, reads: meta.permissionMode === 'bypassPermissions' })
   };

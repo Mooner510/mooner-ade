@@ -21,7 +21,8 @@ const NAME = /^[a-z][a-z0-9_]{1,39}$/;
 const reply = (message, outcome) => message?.id === undefined ? null : { id: message.id, ...outcome };
 const failure = (code, text) => ({ error: { code, message: text } });
 
-function createRunner({ name, spec, cwd, env, spawnProcess, idleMs, startTimeoutMs, callTimeoutMs, onEnd }) {
+// One stdio MCP server's process, started by the first call and stopped when idle (artifact-account.js runs its own with it).
+export function createRunner({ name, spec, cwd, env, spawnProcess, idleMs, startTimeoutMs, callTimeoutMs, onEnd }) {
   let child = null, starting = null, init = null, next = 0, idle = null, stderr = '';
   const pending = new Map();
   const runner = { dead: false, lastUsed: Date.now() };

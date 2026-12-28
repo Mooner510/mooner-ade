@@ -3,6 +3,7 @@ import { validMcpTrust } from './mcp-trust.js';
 import { validMinK } from './chat-idle-compact.js';
 import { validOrchestrationSettings, agentKnowledge } from './orchestration/settings.js';
 import { validQuiet } from './scheduler/quiet.js';
+import { validAccountRotation, validArtifactAccount } from './account-rotation.js';
 
 // Typed into the agent's launch line, so a newline or other control character would run a second command.
 export const validAgentArgs = value => typeof value === 'string' && value.length <= 512 && !/[\x00-\x1f\x7f]/.test(value);
@@ -31,6 +32,8 @@ function validateSettings(settings, invalid) {
     }
   }
   if (settings.mcpTrust !== undefined && !validMcpTrust(settings.mcpTrust)) invalid();
+  if (settings.accountRotation !== undefined && !validAccountRotation(settings.accountRotation)) invalid();
+  if (settings.artifactAccount !== undefined && !validArtifactAccount(settings.artifactAccount)) invalid();
   // The orchestration mode's app-wide defaults (docs/ORCHESTRATOR.md); each orchestrator's own choices are not settings (orchestration/store.js).
   if (!validOrchestrationSettings(settings.orchestration)) invalid();
   if (settings.appMode !== undefined && !['ade', 'desk', 'orchestration', 'scheduler'].includes(settings.appMode)) invalid();
@@ -207,7 +210,7 @@ export function validateUi(ui) {
 // which MCP servers are trusted, and what leaves this PC. A person changes them in Settings. (Plugins, updates, API keys and sign-ins
 // are not in app-state.json at all.)
 export const SETTINGS_LOCKED = new Set(['chatPermissionAutoSet', 'claudeArgs', 'codexArgs', 'grokArgs', 'terminalShell', 'mcpTrust',
-  'feedbackAgentTool', 'feedbackAiContext', 'wakatime', 'wakatimeAiSync', 'orchestration', 'claudeAiConnectors', 'claudeSyncedPlugins']); // orchestration: what an orchestrator and its runners may do on their own (docs/ORCHESTRATOR.md); claudeAiConnectors, claudeSyncedPlugins: which outside accounts the agents can reach
+  'feedbackAgentTool', 'feedbackAiContext', 'wakatime', 'wakatimeAiSync', 'orchestration', 'claudeAiConnectors', 'claudeSyncedPlugins', 'accountRotation', 'artifactAccount']); // orchestration: what an orchestrator and its runners may do on their own (docs/ORCHESTRATOR.md); the last four: which outside accounts the agents can reach and use
 // What a remote device (a phone, another PC's window) may save on this PC (`app/settings`): the settings of the one screen of settings, as they are on the
 // PC. The locked ones above too: a device with control is the user's own hand, and could type into a terminal here anyway. Only `orchestration` has its own
 // request (`orch/settings/set`). Never what only means something on the device that holds it (its zoom, its screen and layout, the widths of its panels,
