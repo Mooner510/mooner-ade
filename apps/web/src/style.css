@@ -1048,11 +1048,11 @@ body:has(dialog.settings-modal.bar-live) .app > .statusbar { color: var(--fg); b
 .setting-control .accent-choices button[aria-checked=true] { box-shadow: 0 0 0 2px var(--overlay), 0 0 0 4px var(--swatch); }
 .setting-control .range-value { min-width: 26px; text-align: right; color: var(--muted); font-variant-numeric: tabular-nums; }
 .setting-control input[type=text], .setting-control input[type=password] { width: 220px; }
-.setting-control input[type=checkbox], .plugins input[role=switch], .clip-menu input[role=switch], .sched-setting input[role=switch] { appearance: none; flex: none; width: 34px; height: 20px; margin: 0; padding: 0; border-radius: 10px; position: relative; cursor: pointer; background: var(--border-strong); border: 0; transition: background .12s; }
-.setting-control input[type=checkbox]::after, .plugins input[role=switch]::after, .clip-menu input[role=switch]::after, .sched-setting input[role=switch]::after { content: ''; position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: 50%; background: #fff; transition: transform .12s; }
-.setting-control input[type=checkbox]:checked, .plugins input[role=switch]:checked, .clip-menu input[role=switch]:checked, .sched-setting input[role=switch]:checked { background: var(--accent); }
-.setting-control input[type=checkbox]:checked::after, .plugins input[role=switch]:checked::after, .clip-menu input[role=switch]:checked::after, .sched-setting input[role=switch]:checked::after { transform: translateX(14px); }
-.plugins input[role=switch]:disabled, .clip-menu input[role=switch]:disabled { cursor: default; opacity: .5; }
+.setting-control input[type=checkbox], .plugins input[role=switch], .clip-menu input[role=switch], .sched-setting input[role=switch], .account-switch { appearance: none; flex: none; width: 34px; height: 20px; margin: 0; padding: 0; border-radius: 10px; position: relative; cursor: pointer; background: var(--border-strong); border: 0; transition: background .12s; }
+.setting-control input[type=checkbox]::after, .plugins input[role=switch]::after, .clip-menu input[role=switch]::after, .sched-setting input[role=switch]::after, .account-switch::after { content: ''; position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: 50%; background: #fff; transition: transform .12s; }
+.setting-control input[type=checkbox]:checked, .plugins input[role=switch]:checked, .clip-menu input[role=switch]:checked, .sched-setting input[role=switch]:checked, .account-switch:checked { background: var(--accent); }
+.setting-control input[type=checkbox]:checked::after, .plugins input[role=switch]:checked::after, .clip-menu input[role=switch]:checked::after, .sched-setting input[role=switch]:checked::after, .account-switch:checked::after { transform: translateX(14px); }
+.plugins input[role=switch]:disabled, .clip-menu input[role=switch]:disabled, .account-switch:disabled { cursor: default; opacity: .5; }
 .plugins input[role=switch]:focus-visible { outline: 1px solid var(--focus); outline-offset: 2px; }
 .setting-note { color: var(--muted); margin: 6px 0 0; padding-left: 10px; border-left: 2px solid var(--border-strong); font-size: 12px; }
 .setting-link { display: inline; height: auto; min-height: 0; padding: 0; border: 0; background: none; color: var(--accent); font: inherit; cursor: pointer; }
@@ -1596,6 +1596,16 @@ body:has(dialog.settings-modal.bar-live) .app > .statusbar { color: var(--fg); b
 .statusbar .usage-window { position: relative; display: inline-flex; align-items: baseline; gap: 3px; padding-bottom: 2px; }
 .statusbar .usage-window small { font-size: 10px; opacity: .75; }
 .statusbar .usage-account-name { max-width: 110px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: 11px; }
+/* A chat that uses several accounts in turn has one chip per account (AccountUsage.tsx): the one it runs on stands out, a reading that is not current is paler. */
+.statusbar .usage[data-current] .usage-account-name { color: var(--fg); font-weight: 600; }
+.statusbar .usage[data-stale] .usage-window { opacity: .55; }
+.usage-detail.account-usage { width: 300px; }
+.account-usage-block { display: flex; flex-direction: column; gap: 8px; min-width: 0; padding-top: 8px; border-top: 1px solid var(--border); }
+.account-usage-block h5 { display: flex; align-items: center; gap: 6px; margin: 0; font-size: 12px; font-weight: 500; }
+.account-usage-block h5 > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.account-usage-block h5 > :is(em, small) { flex: none; font-style: normal; font-weight: 400; }
+.account-usage-block h5 > small { margin-left: auto; color: var(--accent); font-size: 11px; }
+.account-usage-block[data-current] h5 { font-weight: 600; }
 .statusbar .usage-window i { position: absolute; left: 0; bottom: 0; height: 2px; max-width: 100%; border-radius: 1px; background: currentColor; opacity: .55; }
 .usage[data-usage-style="text"] .usage-window,
 .look-usage[data-usage-style="text"] .usage-window { gap: 2px; padding: 0 6px; border-radius: 999px; background: color-mix(in srgb, currentColor 12%, transparent); }
@@ -2378,6 +2388,9 @@ dialog.image-gallery { --image-gutter: clamp(54px, 9vw, 76px); }
 .usage-panel .usage-ttl-option[aria-checked=true] { color: var(--accent-fg); font-weight: 600; background: var(--accent); }
 .usage-panel .usage-ttl-option:focus-visible { outline: 1px solid var(--focus); outline-offset: -1px; }
 .usage-panel .usage-ttl-hint { color: var(--muted); font-size: 11px; line-height: 1.45; }
+.usage-panel .usage-rotate { display: flex; flex-direction: row; align-items: center; gap: 10px; margin: 4px 0 0; padding: 8px 8px 6px; border-top: 1px solid var(--border); color: var(--fg); font-size: 12px; cursor: pointer; }
+.usage-panel .usage-rotate > span { flex: 1; min-width: 0; font-weight: 600; }
+.usage-panel .usage-rotate small { display: block; color: var(--muted); font-size: 11px; font-weight: 400; line-height: 1.45; }
 .usage-panel .usage-api-row { display: flex; align-items: center; }
 .usage-panel .usage-option { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; min-width: 0; padding: 6px 8px; text-align: left; color: var(--fg); font-size: 12px; border: 0; border-radius: 4px; background: transparent; cursor: pointer; }
 .usage-panel .usage-option small { display: block; color: var(--muted); font-size: 11px; }

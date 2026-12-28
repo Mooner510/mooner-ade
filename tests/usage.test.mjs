@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import path from 'node:path';
 import os from 'node:os';
 import { promises as fsp } from 'node:fs';
-import { claudeKeychainServices, claudeSeat, createAccountResolver, envrcAbove, createUsage, envFromPs, parseClaudeCredit, parseClaudeRateHeaders, parseClaudeUnifiedWindows, parseClaudeUsage, withUnusedWindows, claudeTierPlan, parseCodexCredits, parseCodexLogLine, parseCodexUsage, readClaudeLogin, readCodexLogin, TTL } from '../apps/local-server/src/usage.js';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { claudeKeychainServices, claudeSeat, createAccountResolver, envrcAbove, createUsage, envFromPs, parseClaudeCredit, parseClaudeRateHeaders, parseClaudeUnifiedWindows, parseClaudeUsage, withUnusedWindows, claudeTierPlan, parseCodexCredits, parseCodexLogLine, parseCodexUsage, readClaudeLogin, renewClaudeLogin, readCodexLogin, TTL } from '../apps/local-server/src/usage.js';
 
 const json = (body, status = 200) => ({ ok: status >= 200 && status < 300, status, json: async () => body });
 
@@ -499,4 +500,33 @@ test('Codex stream updates keep the main account quota, sparse windows and API s
   assert.equal(reading.plan, 'Team Standard');
   assert.equal(reading.codexCredits.limit.percent, 10);
   assert.equal((await usage.status('codex', { account: 'codex2' })).source, 'api');
+});
+
+test('an expired Claude login is renewed by Claude Code itself before it is reported, and not over and over', async () => {
+  let time = 100 * 3600_000, login = { token: 'old', expiresAt: time - 1, plan: 'max', renewable: true }, works = true; const renewed = [], asked = [];
+  const make = more => createUsage({ now: () => time, accountLogin: () => ({ home: '/homes/l_one' }), claudeLogin: async () => login,
+    renewLogin: async env => { renewed.push(env.CLAUDE_CONFIG_DIR); if (works) login = { ...login, token: 'new', expiresAt: time + 8 * 3600_000 }; },
+    fetch: async (url, init) => { asked.push(init.headers.Authorization); return json(url.endsWith('/profile') ? {} : { seven_day: { utilization: 42, resets_at: null } }); }, ...more });
+  const usage = make(), reading = await usage.status('claude', { account: 'l_one' });
+  assert.equal(reading.error, null); assert.ok(reading.windows.some(item => item.percent === 42)); assert.deepEqual(renewed, ['/homes/l_one'], 'in the folder of that login'); assert.deepEqual([...new Set(asked)], ['Bearer new']);
+  time += 60_000; await usage.status('claude', { account: 'l_one', force: true }); assert.equal(renewed.length, 1, 'a login that is still good is left alone');
+  time += 9 * 3600_000; await usage.status('claude', { account: 'l_one' }); assert.equal(renewed.length, 2, 'and renewed again when it has run out');
+
+  works = false; renewed.length = 0; login = { ...login, expiresAt: time - 1 }; const stuck = make();
+  assert.match((await stuck.status('claude', { account: 'l_one' })).error, /만료되었습니다/);
+  time += 4 * 60_000; await stuck.status('claude', { account: 'l_one' }); assert.equal(renewed.length, 1, 'one that could not be renewed is not tried at every reading');
+  time += 30 * 60_000; await stuck.status('claude', { account: 'l_one' }); assert.equal(renewed.length, 2);
+
+  renewed.length = 0; login = { token: 'old', expiresAt: time - 1, plan: 'max' };
+  assert.match((await make().status('claude', { account: 'l_one' })).error, /만료되었습니다/); assert.deepEqual(renewed, [], 'a login without a renewal token has nothing to renew with');
+  assert.match((await make({ renewLogin: undefined }).status('claude', { account: 'l_one' })).error, /만료되었습니다/);
+});
+
+test('the renewal runs `claude auth status` in the folder of the login, with no key or token of the environment', async t => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'ade-renew-')); t.after(() => rm(dir, { recursive: true, force: true }));
+  const hook = path.join(dir, 'hook.cjs').replaceAll('\\', '/'), out = path.join(dir, 'out.json');
+  await writeFile(hook, `const names = ['CLAUDE_CONFIG_DIR', 'ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'CLAUDE_CODE_OAUTH_TOKEN', 'KEPT']; require('fs').writeFileSync(${JSON.stringify(out)}, JSON.stringify({ args: process.argv.slice(1).map(item => require('path').basename(item)), env: names.map(name => process.env[name] ?? null) })); process.exit(Number(process.env.HOOK_EXIT || 0));`);
+  const run = more => renewClaudeLogin({ executable: process.execPath, base: { ANTHROPIC_API_KEY: 'k', ANTHROPIC_AUTH_TOKEN: 't', CLAUDE_CODE_OAUTH_TOKEN: 'o', CLAUDE_CONFIG_DIR: '/other', KEPT: 'yes', NODE_OPTIONS: `--require "${hook}"`, ...more }, env: { CLAUDE_CONFIG_DIR: dir } });
+  assert.equal(await run(), true); assert.deepEqual(JSON.parse(await readFile(out, 'utf8')), { args: ['auth', 'status', '--json'], env: [dir, null, null, null, 'yes'] });
+  assert.equal(await run({ HOOK_EXIT: '1' }), false, 'a failure is an answer, not an error');
 });

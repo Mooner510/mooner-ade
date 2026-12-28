@@ -61,7 +61,8 @@ const header = (request, name) => {
 // `port` is tried first so chats started earlier keep reaching the host after a restart; if something else holds it, a free port is used.
 // `route(message, { self, path, cwd })` (instead of `definition` and `ask`) answers the messages itself: the gateway of the plugins' stdio servers
 // (local-server/src/mcp-gateway.js) serves many servers on /mcp/<name>, and the folder a chat works in comes in the X-Ade-Cwd header.
-export function listenMcpHttp({ definition, token, port = 0, ask, route: answer }) {
+// `maxBody`: the longest message taken, for a server whose calls carry more than words.
+export function listenMcpHttp({ definition, token, port = 0, ask, route: answer, maxBody = MAX_BODY }) {
   const handle = (request, response) => {
     // `connection: close`: one request per connection. A client that reuses a keep-alive connection the server has just closed fails that call; here nothing is reused.
     const reply = (status, body, headers = {}) => { response.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store', connection: 'close', ...headers }); response.end(body === undefined ? undefined : JSON.stringify(body)); };
@@ -78,7 +79,7 @@ export function listenMcpHttp({ definition, token, port = 0, ask, route: answer 
     // No server-initiated stream and no session to end: the client falls back to plain requests.
     if (request.method !== 'POST') return reply(405, { error: 'Use POST.' }, { allow: 'POST' });
     const chunks = []; let size = 0, tooBig = false;
-    request.on('data', chunk => { size += chunk.length; if (size > MAX_BODY) { tooBig = true; request.destroy(); } else chunks.push(chunk); });
+    request.on('data', chunk => { size += chunk.length; if (size > maxBody) { tooBig = true; request.destroy(); } else chunks.push(chunk); });
     request.on('error', () => {});
     request.on('end', () => {
       if (tooBig) return;

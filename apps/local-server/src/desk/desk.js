@@ -241,6 +241,8 @@ export function createDesk({ file, imageDir, host, router, now = Date.now, newId
   function failure(chat) {
     const wait = chat?.state().limitWait;
     if (!wait) return { reason: '채팅이 오류로 끝났습니다.' };
+    // It goes on with another account by itself (여러 계정 돌려쓰기): what it comes to is told by its next turn, like after a reset.
+    if (wait.moving) return { reason: `${PROVIDER_NAME[chat.agent] ?? 'AI'} 사용 한도에 닿아 다른 계정으로 이어서 합니다.`, limit: { on: false, at: null } };
     return { reason: `${PROVIDER_NAME[chat.agent] ?? 'AI'} 사용 한도에 닿아 멈췄습니다.`, limit: { on: wait.on === true, at: wait.resetsAt ?? null } };
   }
   // Words typed in the chat itself, not here. Only for a chat the desk opened: its work goes into the bundle, so what it was told and came to belongs on the list.

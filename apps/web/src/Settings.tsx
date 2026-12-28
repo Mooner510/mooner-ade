@@ -7,6 +7,7 @@ import { APP_THEMES, themeById, type ThemeId } from './themes';
 import { dialogYRange, windowBarHeight } from './window-chrome';
 import { accountDetail, accountIcon, chatItemView, chatStatusDefs, chatStatusLabels, type AgentAccount, type AgentAccounts, type CacheTtl } from './ChatStatus';
 import { AgentDefaults, useAgentSettings, type AgentSettingsApi } from './AgentDefaults';
+import { AccountRotationSettings } from './AccountRotation';
 import { chatKey, chatKeyDefs, comboOf, emptyState, hideableModes, permissionLabel, showCombo, validCombo } from './chat-model';
 import { chatKeyGroup } from './chat-key-guide';
 import { Icon, IconButton, type IconName } from './Icon';
@@ -417,7 +418,7 @@ const keySources: Record<KeyAgent, { placeholder: string; where: string; login: 
   codex: { placeholder: 'sk-…', where: 'platform.openai.com의 API keys', login: 'ChatGPT 계정' },
 };
 const foundWord: Record<Discovered['kind'], string> = { 'login-dir': '설정 폴더', 'env-key': '환경 변수 키', 'env-token': '환경 변수 토큰' };
-function ChatAuthSettings({ agent }: { agent: KeyAgent }) {
+function ChatAuthSettings({ agent, settings, set }: { agent: KeyAgent; settings: Settings; set<K extends keyof Settings>(key: K, value: Settings[K]): void }) {
   const [status, setStatus] = useState<AgentAccounts | null>(null), [note, setNote] = useState<{ text: string; error?: boolean } | null>(null);
   const [adding, setAdding] = useState(false), [key, setKey] = useState(''), [keyLabel, setKeyLabel] = useState('');
   const [renaming, setRenaming] = useState<{ id: string; label: string } | null>(null);
@@ -544,6 +545,7 @@ function ChatAuthSettings({ agent }: { agent: KeyAgent }) {
     {status?.storage === 'file' && <p className="setting-note">키체인을 쓸 수 없어 키를 이 PC의 파일(본인만 읽기)에 저장합니다.</p>}
     {status?.locked && <p className="setting-note">키체인이 잠겨 있어 키를 읽지 못했습니다. 잠금을 푼 뒤 다시 여세요.</p>}
     {status?.recovered && <p className="setting-note">저장된 계정 파일을 읽지 못해 새로 시작했습니다. 원래 파일은 {status.recovered}로 보관해 두었습니다.</p>}
+    {agent === 'claude' && entry && (!isRemote || saveSettingsHere) && <AccountRotationSettings accounts={accountsList} defaultId={entry.defaultId} settings={settings} set={set} />}
   </>;
 }
 
@@ -875,7 +877,7 @@ export function SettingsModal({ settings, onChange, onClose, initialSection, ini
     {tab === 'codex' && argsRow('codex', 'codexArgs', '--search')}
     {tab === 'grok' && argsRow('grok', 'grokArgs', '--model grok-4.7')}
     {(tab === 'claude' || tab === 'codex') && !device && <Row title="CLI 버전" hint="새 버전이 나오면 설정 버튼에 점이 찍힙니다. 이미 열린 채팅과 터미널은 시작할 때의 버전을 그대로 씁니다."><CliUpdateRow agent={tab} /></Row>}
-    {tab === 'grok' ? <p className="setting-note">Grok Build는 터미널에서 grok login으로 한 번 로그인하면 채팅과 터미널이 같은 계정을 씁니다.</p> : <ChatAuthSettings agent={tab} />}
+    {tab === 'grok' ? <p className="setting-note">Grok Build는 터미널에서 grok login으로 한 번 로그인하면 채팅과 터미널이 같은 계정을 씁니다.</p> : <ChatAuthSettings agent={tab} settings={settings} set={set} />}
     {(tab === 'claude' || tab === 'codex') && <>
       <h4 className="setting-group">권한 모드</h4>
       <Row title="모드 간소화" hint="입력창의 권한 모드 목록에 자동, 계획, Bypass만 남깁니다. 끄면 기본과 편집 허용을 포함해 모든 모드를 표시합니다. 지금 쓰는 모드는 그 채팅에서 계속 보입니다.">{toggle(tab === 'claude' ? 'claudeSimpleModes' : 'codexSimpleModes')}</Row>

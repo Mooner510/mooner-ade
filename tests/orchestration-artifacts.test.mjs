@@ -92,6 +92,6 @@ test('the thread and the board use the same rules for which calls publish a page
   const literal = (source, name) => { const found = new RegExp(`const ${name} = (/.+/[a-z]*);`).exec(source); assert.ok(found, name); return found[1]; };
   assert.equal(literal(web, 'ARTIFACT_READ_ACTION'), literal(server, 'READ_ACTION'));
   assert.equal(literal(web, 'ARTIFACT_WRITE_TOOL'), literal(server, 'WRITE_TOOL'));
-  assert.match(web, /if \(name === 'Artifact'\) return !\(typeof input\?\.action === 'string' && ARTIFACT_READ_ACTION\.test\(input\.action\)\);/);
-  assert.match(server, /name === 'Artifact' \? !\(typeof input\?\.action === 'string' && READ_ACTION\.test\(input\.action\)\)/);
+  assert.match(web, /if \(artifactTool\(name\) === 'Artifact'\) return !\(typeof input\?\.action === 'string' && ARTIFACT_READ_ACTION\.test\(input\.action\)\);/);
+  assert.match(server, /artifactToolName\(name\) === 'Artifact' \? !\(typeof input\?\.action === 'string' && READ_ACTION\.test\(input\.action\)\)/);
 });

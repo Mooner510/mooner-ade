@@ -15,10 +15,10 @@ export function limitRefusal(event, now = Date.now()) {
   const resetsAt = Number(event.resetsAt) * 1000;
   return Number.isFinite(resetsAt) && resetsAt > now ? { limit: typeof event.limit === 'string' ? event.limit : null, resetsAt } : null;
 }
-// What a saved record may hold; anything else is dropped.
+// What a saved record may hold; anything else is dropped (`moving`, on the way to another account, too: a restart ends that). `all`: every account of the rotation is used up.
 export function cleanLimitWait(value) {
   if (!value || typeof value !== 'object' || !Number.isFinite(value.resetsAt)) return null;
-  return { limit: typeof value.limit === 'string' ? value.limit : null, resetsAt: value.resetsAt, on: value.on === true };
+  return { limit: typeof value.limit === 'string' ? value.limit : null, resetsAt: value.resetsAt, on: value.on === true, ...(value.all === true && { all: true }) };
 }
 // 'wait' (not yet, or the user did not ask for it), 'go', or 'late' (too long past the reset to start on its own).
 export function resumeStep(wait, now = Date.now()) {

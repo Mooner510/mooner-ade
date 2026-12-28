@@ -12,6 +12,7 @@ export const TTL = 3 * 60_000;
 const LOGIN_KEEP = 10 * 60_000;
 export const FORCE_GAP = 30_000; // a forced read is served from the cache while the last one is younger than this (a chat's limit check polls at this rate)
 const BACKOFF = 10 * 60_000;
+const RENEW_GAP = 30 * 60_000; // an expired login that could not be renewed is tried again only after this
 export const providers = ['claude', 'codex', 'grok'];
 
 // Claude Code keeps its OAuth login in the macOS keychain; a custom CLAUDE_CONFIG_DIR gets its own entry suffixed with a hash of that path.
@@ -46,11 +47,21 @@ export async function readClaudeLogin({ env = process.env, platform = process.pl
     if (!text) continue;
     try {
       const login = JSON.parse(text).claudeAiOauth;
-      if (login?.accessToken) return { token: login.accessToken, expiresAt: Number(login.expiresAt) || 0, plan: login.subscriptionType || '' };
+      if (login?.accessToken) return { token: login.accessToken, expiresAt: Number(login.expiresAt) || 0, plan: login.subscriptionType || '', ...(login.refreshToken && { renewable: true }) };
     } catch { /* a corrupt entry falls through to the next source */ }
   }
   return null;
 }
+
+// A Claude login is good for about 8 hours, and only Claude Code renews it. An account no chat has used for that long therefore had no usage to show, which is just the
+// one 여러 계정 돌려쓰기 wants to know about. `claude auth status` renews an expired login (and only then), saves it where it was and uses no model.
+// ADE never sees the renewal token: the command is Claude Code's own, in the folder of that login. A key or token of the environment would answer in its place.
+export const renewClaudeLogin = ({ env = {}, base = {}, executable = 'claude', timeout = 20_000 } = {}) => new Promise(resolve => {
+  const all = { ...process.env, ...base }; for (const name of ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'CLAUDE_CODE_OAUTH_TOKEN', 'CLAUDE_CONFIG_DIR']) delete all[name];
+  Object.assign(all, env);
+  const command = resolveAgentCommand(executable, ['auth', 'status', '--json'], { env: all });
+  execFile(command.file, command.args, { env: all, cwd: os.homedir(), timeout, windowsHide: true, maxBuffer: 1 << 20 }, error => resolve(!error));
+});
 
 export async function readCodexLogin({ env = process.env, home = os.homedir(), readFile = fs.readFile } = {}) {
   const text = await readFile(path.join(env.CODEX_HOME || path.join(home, '.codex'), 'auth.json'), 'utf8').catch(() => null);
@@ -363,7 +374,7 @@ export function createAccountResolver({ hasEnvrc = envrcAbove, env = process.env
   });
 }
 
-export function createUsage({ version = '0.0.0', fetch: fetchImpl = globalThis.fetch, claudeLogin = readClaudeLogin, codexLogin = readCodexLogin, codexLog = readCodexLog, grokUsage = readGrokUsage, account = async () => ({ dir: '', from: 'server' }), accountLogin = () => null, now = Date.now } = {}) {
+export function createUsage({ version = '0.0.0', fetch: fetchImpl = globalThis.fetch, claudeLogin = readClaudeLogin, codexLogin = readCodexLogin, codexLog = readCodexLog, grokUsage = readGrokUsage, account = async () => ({ dir: '', from: 'server' }), accountLogin = () => null, renewLogin = null, now = Date.now } = {}) {
   const userAgent = `MoonerADE/${version}`;
   // Reading the login is a `security` process or two per account; a forced read at every turn edge made that one every 30 seconds while
   // agents worked. It is kept for up to LOGIN_KEEP (never past its expiry), a missing one for a minute, and dropped when the API refuses it
@@ -376,6 +387,17 @@ export function createUsage({ version = '0.0.0', fetch: fetchImpl = globalThis.f
     claudeLogins.set(key, { login, until: now() + (login ? Math.min(LOGIN_KEEP, login.expiresAt ? login.expiresAt - now() - 5 * 60_000 : LOGIN_KEEP) : 60_000) });
     if (claudeLogins.size > 32) claudeLogins.delete(claudeLogins.keys().next().value);
     return login;
+  };
+  // An expired login is renewed first (renewClaudeLogin); one that stays expired is reported as before.
+  const renewTried = new Map();
+  const currentClaudeLogin = async (env, fresh) => {
+    const login = await cachedClaudeLogin(env, fresh), key = env?.CLAUDE_CONFIG_DIR || '';
+    if (!renewLogin || !login?.renewable || !login.expiresAt || login.expiresAt >= now() || now() < (renewTried.get(key) ?? 0)) return login;
+    renewTried.set(key, now() + RENEW_GAP); if (renewTried.size > 32) renewTried.delete(renewTried.keys().next().value);
+    await renewLogin(env);
+    const next = await cachedClaudeLogin(env, true);
+    if (next?.expiresAt >= now()) renewTried.delete(key);
+    return next;
   };
   // The limits of a setup-token account, read from the headers of a one-token request since its token has no profile access.
   // Fable is asked first: the Fable weekly window may only ride on a Fable response. An account without Fable access answers without any
@@ -404,7 +426,7 @@ export function createUsage({ version = '0.0.0', fetch: fetchImpl = globalThis.f
     // `override`: a chat account's own subscription token (setup-token), read instead of the folder's login.
     async claude(env, override, fresh = false) {
       if (override) return claudeTokenLimits(override.token);
-      const login = await cachedClaudeLogin(env, fresh);
+      const login = await currentClaudeLogin(env, fresh);
       if (!login) throw new UsageError('Claude Code 로그인 정보를 찾지 못했습니다. claude를 실행해 로그인하세요.');
       if (login.expiresAt && login.expiresAt < now()) throw new UsageError(env?.ADE_ACCOUNT_HOME ? '이 계정의 로그인 토큰이 만료되었습니다. 이 계정으로 채팅을 한 번 보내면 갱신됩니다.' : 'Claude Code 로그인 토큰이 만료되었습니다. claude를 한 번 실행하면 갱신됩니다.');
       const headers = { Authorization: `Bearer ${login.token}`, 'anthropic-beta': 'oauth-2025-04-20', 'User-Agent': userAgent };

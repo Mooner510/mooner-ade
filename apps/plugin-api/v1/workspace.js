@@ -66,7 +66,7 @@ const stateFields = 'agent capabilities status model effort worktree addDirs per
   ' configuring restartPending sessionId costUsd turns durationMs contextTokens contextWindow contextUsageSource autoCompact' +
   ' tokens slashCommands commandInfo tools pending error recoverable startedAt turnStartedAt segmentTitles chatTitle liveTasks cwd' +
   ' limit limitOptions idleCompact apiKey auth mcpServers lastAuth apiCostUsd cache role account lastAccount lastAccountLabel autoPlan planHandoff chrome' +
-  ' liveCostUsd costSessions handoff worktreeStarting adopted orch group suggestion limitWait side sides';
+  ' liveCostUsd costSessions handoff worktreeStarting adopted orch group suggestion limitWait side sides rotation';
 function chatState(value) {
   const out = pick(value, stateFields);
   if (!out) return out;
@@ -260,6 +260,7 @@ const resultFields = new Map(Object.entries({
   'chat/idlecompact': 'chat on',
   'chat/limit': 'limit options',
   'chat/limit-resume': 'ok',
+  'chat/rotation': 'chat on accounts',
   'chat/shell-watch': 'stdout stderr',
   'chat/tool-output': 'content contentSize stdout stdoutSize stderr stderrSize input',
   'chat/unwatch': '',

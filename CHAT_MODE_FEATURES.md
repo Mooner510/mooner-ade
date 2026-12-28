@@ -39,6 +39,7 @@ ChatPane.tsx  ──WebSocket/RPC──▶  chat.js (세션·상태·저장)  �
 | 과거 지점 분기(Branch) | ✅ | ✅ | ❌ |
 | 과거 지점 되돌리기(Rewind) | ✅ | ✅ | ❌ |
 | 사이드 채팅(옆 창에서 이어서 묻기, 읽기 전용) | ✅ | ✅ | ❌ |
+| 여러 계정 돌려쓰기, 아티팩트를 한 계정에 모으기 (§11) | ✅ | ❌ | ❌ |
 | 이미지 입력 | ✅ | ✅ (모델별) | ✅ (ACP가 허용할 때) |
 | 추가 작업 폴더(`--add-dir`) | ✅ (최대 8개) | ✅ | ❌ |
 | 워크트리 격리(시작·진입·나가기·합치기·해제, §20) | ✅ | ✅ | 대화 시작 전에만 (시작한 폴더에서만 이어 가므로 대화 중 이동 불가) |
@@ -391,6 +392,18 @@ API 키는 설정 › AI 툴 › Claude Code·Codex 탭에서 한 곳에만 등�
 - Claude는 `rate_limit_event`의 `rejected`, Codex는 `usageLimitExceeded`로 끝난 턴과 마지막으로 받은 한도 창의 초기화 시각을 씁니다. 모든 채팅의 기본값은 설정 › 채팅 › 오래 걸리는 작업에서 정합니다(기본 끔).
 - 위의 `/limit`은 사용자가 건 제한이고, 이것은 제공자가 거절한 경우입니다.
 
+### 여러 계정 돌려쓰기와 아티팩트 모으기 (Claude, 선택)
+- **돌려쓰기**(`accountRotation`, 기본 끔): 계정이 한도에 닿으면 같은 대화를 목록의 다음 계정에서 이어 갑니다. 쓸 계정, 순서, 계정마다 5시간·주간 한도(%)를 설정 › AI 툴 › Claude Code › 여러 계정이나 채팅의 계정 메뉴에서 정합니다. 켜고 끄기는 채팅마다 따로 할 수도 있습니다(`chat/rotation`, `meta.rotation`). 구독 계정만 돌려쓰고 API 키는 쓰지 않습니다. 어느 계정에 자리가 있는지는 `account-rotation.js`가, 옮기는 일은 `chat.js`(`takeRoom`·`goOn`)가 맡습니다.
+  - 계정을 바꾸면 대화 전체가 새 계정의 프롬프트 캐시에 한 번 다시 쓰입니다. 그래서 한도에 닿을 때만 바꾸고, 앞 순서 계정으로는 자리가 나고 캐시도 만료됐을 때만 돌아옵니다. 사용자가 직접 고른 계정은 한도에 닿을 때까지 씁니다.
+  - 제공자가 턴을 거절하면 다음 계정에서 이어서 진행하라는 메시지를 ADE 이름으로 보냅니다. 백그라운드 작업이 있으면 끝난 뒤에 바꾸고, 그동안 보낸 메시지는 기다렸다가 나갑니다. 바꾼 사실은 대화에 한 줄로 남습니다.
+  - 모든 계정이 찼으면 멈추고 가장 먼저 풀리는 시각을 카드에 보여 줍니다. 그때 저절로 이어 가는지는 위의 **초기화되면 이어서 하기**를 따릅니다.
+  - 오케스트레이터, 러너, 스케줄러의 채팅과 Codex는 대상이 아닙니다.
+- **계정별 사용량**: 돌려쓰는 채팅에서는 앱 상태바 오른쪽에 계정마다 사용량이 하나씩 나오고, 지금 쓰는 계정이 굵게 보입니다(`AccountUsage.tsx`). 자리가 좁으면 다른 계정부터 접힙니다.
+  - 약 8시간 쓰지 않은 계정은 로그인이 만료돼 사용량을 읽을 수 없습니다. 이때 `claude auth status`를 실행해 Claude Code가 로그인을 갱신하게 합니다(`usage.js`의 `renewClaudeLogin`). 모델은 쓰지 않습니다.
+- **아티팩트를 모을 계정**(`artifactAccount`, 기본 없음): 채팅이 어느 계정을 쓰든 아티팩트는 고른 계정에 만듭니다. 돌려쓰기와 별도입니다. 비공개 아티팩트는 만든 계정에서만 열고 고칠 수 있기 때문입니다.
+  - 다른 계정의 채팅에는 CLI의 Artifact 도구를 막고 MCP 서버 `ade_artifacts`를 붙입니다. 그 뒤에서 고른 계정으로 `claude mcp serve`가 돌며, 채팅마다 하나씩 첫 호출 때 시작합니다(`artifact-account.js`). 모델을 쓰지 않아 그 계정의 사용량이 들지 않습니다.
+  - `CLAUDE_CODE_ARTIFACT` 환경 변수로 도구를 켭니다. 설치된 Claude Code가 이 방식을 지원하지 않으면 채팅에 이유를 알려 줍니다.
+
 ### 일하는 동안 잠자기 방지
 - 채팅이나 터미널의 AI 에이전트가 일하거나 워크플로가 실행되는 동안(6시간 안에 끝나는 한도 대기 포함) PC가 저절로 잠들지 않게 합니다. 서버가 10초마다 보고 바뀔 때만 앱에 알리며(`index.js`의 `tellAwake`), 앱이 `powerSaveBlocker`를 켭니다(`apps/desktop/src/keep-awake.js`).
 - 화면은 꺼질 수 있고, 배터리로 쓰는 중이거나 덮개를 닫으면 평소처럼 잠듭니다. 승인이나 답을 기다리는 것만으로는 깨워 두지 않습니다. 설정 › 채팅 › 오래 걸리는 작업에서 끕니다.
@@ -542,6 +555,8 @@ API 키는 설정 › AI 툴 › Claude Code·Codex 탭에서 한 곳에만 등�
 | AI 툴 › Claude Code | Artifact 항상 켜기 (`artifactAlways`) | 끔 | 끄면 메시지에 `artifact`·`아티팩트`가 들어갈 때 그 채팅에서만 켬. 켜면 모든 채팅이 처음부터 켜져 요청마다 컨텍스트가 늘어남(§7) |
 | AI 툴 › Claude Code | claude.ai 커넥터 (`claudeAiConnectors`) | 켬 | 끄면 Claude 채팅을 `ENABLE_CLAUDEAI_MCP_SERVERS=false`로 시작해 claude.ai 계정에 연결한 서비스(Figma, Google 문서 등)를 불러오지 않음. 연결 시간과 도구 목록만큼 컨텍스트가 줄어듦. 열려 있는 채팅은 다시 시작될 때 적용. 원격 기기에서는 바꿀 수 없음 |
 | AI 툴 › Claude Code | 계정 동기 플러그인·스킬 (`claudeSyncedPlugins`) | 켬 | 끄면 Claude 채팅 시작 때 claude.ai 계정이 동기화한 플러그인(`<이름>@synced`: engineering·design·data 등)과 스킬(`anthropic-skills:*`)을 `--settings` 파일의 `enabledPlugins`·`skillOverrides`로 끔(플러그인이 달고 오는 MCP 서버·스킬 포함). 이름은 `~/.claude/plugins/synced`·`skills/synced`에서 읽음: 계정을 바꾼 첫 시작은 동기가 끝나기 전이라 한 번 더 시작해야 적용. claude.ai 커넥터 옵션과 별개. 이 PC 설정 화면에서만 바꿈. 열려 있는 채팅은 다시 시작될 때 적용 |
+| AI 툴 › Claude Code | 여러 계정 돌려쓰기 (`accountRotation`) | 끔 | 쓸 계정, 순서, 계정마다 5시간·주간 한도(%). 채팅의 계정 메뉴에서도 바꿈. AI 에이전트는 바꿀 수 없음(§11) |
+| AI 툴 › Claude Code | 아티팩트를 모을 계정 (`artifactAccount`) | 없음 | 고르면 모든 Claude 채팅의 아티팩트를 그 계정에 만듦. AI 에이전트는 바꿀 수 없음(§11) |
 | AI 툴 › Claude Code | 프롬프트 캐시 타이머 | 켬 | 채팅·터미널 헤더와 사이드바에 표시 |
 | AI 툴 › Claude Code | 캐시 만료 시 전송 경고 | 켬 | 캐시가 식기 전 경고 |
 | 단축키 | 채팅 단축키 | 아래 §18 | 입력창 단축키 재지정 |
@@ -761,6 +776,7 @@ API 키는 설정 › AI 툴 › Claude Code·Codex 탭에서 한 곳에만 등�
 | 사이드 채팅(창과 탭, 시작점과 규칙, 읽기 전용 판정) | `apps/web/src/SideChat.tsx`, `apps/local-server/src/chat-side.js`, `side-guard.js` (연결은 `chat.js`의 `meta.side`·`meta.sides`) |
 | 채팅 키(카드·대화 이동·찾기·복사)와 안내 | `apps/web/src/ChatKeys.tsx`, `chat-keys.ts`(판정), `ChatFind.tsx`·`chat-find.ts`(찾기), `chat-slash.ts`(슬래시 순서), `chat-hints.ts`(팁·안내문·시작 화면 문구), `chat-key-guide.ts`(키 목록), `chat-keys.css` |
 | 채팅별 제한(상태줄 버튼과 설정 패널) | `apps/web/src/LimitButton.tsx`, 서버 `chat.js`의 `setLimit`, 규칙 `chat-limit.js` |
+| 여러 계정(설정과 계정 메뉴, 계정별 사용량, 옮기는 판단, 아티팩트 계정) | `apps/web/src/AccountRotation.tsx`, `AccountUsage.tsx`, `account-rotation.ts`, `apps/local-server/src/account-rotation.js`, `artifact-account.js` (옮기는 일은 `chat.js`의 `takeRoom`·`goOn`) |
 | 세션 통계 모달 | `apps/web/src/ChatStats.tsx` |
 | 캐시 타이머 | `apps/web/src/CacheTimer.tsx` |
 | 사용량 기여도 | `apps/web/src/usage-share.ts`, `apps/web/src/use-usage-share.ts` |

@@ -12,6 +12,7 @@
 //     createTask(orchId, args, options)   (ledger.js upsert)
 //     changed()
 import fs from 'node:fs/promises';
+import { artifactToolName } from '../artifact-account.js';
 
 export const ARTIFACTS = { kept: 8, title: 80 };
 const URL_RE = /https:\/\/claude\.ai\/artifact\/([A-Za-z0-9_-]{6,})(?![A-Za-z0-9_/-])/;
@@ -20,7 +21,7 @@ const RESERVED = /^(?:preview|temp|temporary|code|artifact|draft|new)$/i;
 const READ_ACTION = /^(?:quickstart|guide|list|types?|read|get|describe|status|comments?|watch|unwatch)/i;
 // MCP calls that write a page: the claude-artifacts server's publish and edit, the Docs connector's create / batch / update (web chat-model.ts ARTIFACT_WRITE_TOOL).
 const WRITE_TOOL = /^mcp__.+__(?:batch|create|update|publish|publish_version|publish_files|edit_version|create_from_type|copy_file)$/;
-export const isArtifactWrite = (name, input) => name === 'Artifact' ? !(typeof input?.action === 'string' && READ_ACTION.test(input.action)) : WRITE_TOOL.test(String(name ?? ''));
+export const isArtifactWrite = (name, input) => artifactToolName(name) === 'Artifact' ? !(typeof input?.action === 'string' && READ_ACTION.test(input.action)) : WRITE_TOOL.test(String(name ?? ''));
 const flat = (value, max) => { const text = String(value ?? '').replace(/\s+/g, ' ').trim(); return text.length > max ? `${text.slice(0, max - 1)}…` : text; };
 const textOf = content => typeof content === 'string' ? content : Array.isArray(content) ? content.map(part => typeof part === 'string' ? part : part?.text ?? '').join('\n') : content?.text ?? JSON.stringify(content ?? '');
 const titleIn = html => { const found = /<title[^>]*>([^<]{1,300})<\/title>/i.exec(String(html ?? '')); return found ? flat(found[1].replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'"), ARTIFACTS.title) : ''; };
@@ -30,7 +31,7 @@ export function artifactUrl(name, input, result) {
   if (!isArtifactWrite(name, input) || result?.isError) return null;
   const text = textOf(result?.content);
   if (/^\s*<tool_use_error>/.test(text) || /nothing was published/i.test(text) && !/^opened/i.test(text.trim())) return null;
-  const found = URL_RE.exec(text) ?? (name === 'Artifact' && typeof input?.url === 'string' ? URL_RE.exec(input.url) : null);
+  const found = URL_RE.exec(text) ?? (artifactToolName(name) === 'Artifact' && typeof input?.url === 'string' ? URL_RE.exec(input.url) : null);
   return found && !RESERVED.test(found[1]) ? `https://claude.ai/artifact/${found[1]}` : null;
 }
 // The page's name: the call's title, else the <title> of the page it sent (or of the file it published), else its description, else nothing.

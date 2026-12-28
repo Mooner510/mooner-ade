@@ -341,4 +341,9 @@ test('stopped at the plan\'s limit: said why, and done when the chat goes on by 
   await r.end(chat, '줄였습니다');
   item = await r.get(id);
   assert.deepEqual([item.state, item.result, item.reason, item.limit], ['done', '줄였습니다', undefined, undefined]);
+  // 여러 계정 돌려쓰기: the same with the next account instead of the reset.
+  const moved = await r.say('또 줄여줘', { to: 'aaaa1111' }); chat.state = () => ({ status: chat.status, limitWait: { on: false, moving: true, resetsAt: 5e12 } });
+  await r.end(chat, '', 'failed'); item = await r.get(moved);
+  assert.deepEqual([item.state, item.reason, item.limit], ['failed', 'Claude 사용 한도에 닿아 다른 계정으로 이어서 합니다.', { on: false, at: null }]);
+  await r.end(chat, '더 줄였습니다'); item = await r.get(moved); assert.deepEqual([item.state, item.result, item.limit], ['done', '더 줄였습니다', undefined]);
 });

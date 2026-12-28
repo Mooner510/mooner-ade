@@ -100,12 +100,12 @@ test('a remote device reads a project\'s picture through project/media, and no o
 
 test('a device saves what only the user may change, reads it back, and no other plugin sees it', { timeout: 120_000 }, async t => {
   const data = await dataDir(t), pc = await boot(t, data), device = pc.plugin('mooner-remote'), other = pc.plugin('mooner-remote'), stranger = pc.plugin('example');
-  const trust = { claude: [], codex: [{ server: 'docs' }], grok: [] }, heard = other.heard(message => message.type === 'settings/changed');
-  assert.deepEqual((await device('app/settings', { settings: { mcpTrust: trust, claudeArgs: '--verbose', claudeSyncedPlugins: false } })).value.changed, { mcpTrust: trust, claudeArgs: '--verbose', claudeSyncedPlugins: false });
-  assert.deepEqual(JSON.parse((await heard).text).settings, { mcpTrust: trust, claudeArgs: '--verbose', claudeSyncedPlugins: false });
+  const trust = { claude: [], codex: [{ server: 'docs' }], grok: [] }, accountRotation = { on: true, accounts: [{ id: 'l_1', session: 80 }, { id: 'l_2', off: true }] }, heard = other.heard(message => message.type === 'settings/changed');
+  assert.deepEqual((await device('app/settings', { settings: { mcpTrust: trust, claudeArgs: '--verbose', claudeSyncedPlugins: false, accountRotation } })).value.changed, { mcpTrust: trust, claudeArgs: '--verbose', claudeSyncedPlugins: false, accountRotation });
+  assert.deepEqual(JSON.parse((await heard).text).settings, { mcpTrust: trust, claudeArgs: '--verbose', claudeSyncedPlugins: false, accountRotation });
   // Read whole, so a device adds to the PC's list instead of replacing it with its own.
   const seen = (await device('app/state')).value.settings;
-  assert.deepEqual([seen.mcpTrust, seen.claudeSyncedPlugins], [trust, false]);
+  assert.deepEqual([seen.mcpTrust, seen.claudeSyncedPlugins, seen.accountRotation], [trust, false, accountRotation]);
   assert.equal('claudeSyncedPlugins' in ((await stranger('app/state')).value?.settings ?? {}), false);
   // An agent's own hand (ade_control) stays locked out.
   const { patchSettings } = await import('../apps/local-server/src/ui-state.js');
