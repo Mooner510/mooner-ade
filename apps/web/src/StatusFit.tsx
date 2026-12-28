@@ -7,6 +7,8 @@ import { chooseFolded, foldOrder, foldRank } from './status-fit';
 // `display: contents`라 레이아웃에는 끼지 않고 접을 때만 `data-folded`로 숨긴다.
 //
 const GAP = 2, LEFT_MIN = 220;
+// An open detail and the menu of folded items are in the bar's tree but over the page: counted as part of the bar, they folded items away while they were open, their own among them.
+const floats = (item: Element) => item.hasAttribute('popover') || item.classList.contains('status-more-menu');
 
 export function StatusSlot({ id, children }: { id: string; children: ReactNode }) {
   return <span className="status-slot" data-slot={id}>{children}</span>;
@@ -29,7 +31,7 @@ export function useStatusFit(bar: RefObject<HTMLElement | null>, right: string[]
     for (const slot of slots) {
       const id = slot.dataset.slot!, wasFolded = slot.hasAttribute('data-folded');
       if (wasFolded) slot.removeAttribute('data-folded');
-      let sum = 0; for (const child of slot.children) { const w = child.getBoundingClientRect().width; if (w > 0) sum += w + GAP; }
+      let sum = 0; for (const child of slot.children) { if (floats(child)) continue; const w = child.getBoundingClientRect().width; if (w > 0) sum += w + GAP; }
       if (wasFolded && sum === 0 && widths.current.has(id)) sum = widths.current.get(id)!;
       if (wasFolded) slot.setAttribute('data-folded', '');
       if (sum > 0) widths.current.set(id, sum); else if (!wasFolded) widths.current.delete(id);
@@ -38,7 +40,7 @@ export function useStatusFit(bar: RefObject<HTMLElement | null>, right: string[]
     // Slots hidden since they were last measured have no reading of their own: use the one from when they were shown.
     for (const slot of slots) { const id = slot.dataset.slot!; if (natural[id] === 0 && slot.hasAttribute('data-folded')) natural[id] = widths.current.get(id) ?? 0; }
     let fixed = 0;
-    for (const child of group.children) if (!child.classList.contains('status-slot') && !child.classList.contains('status-more')) { const w = child.getBoundingClientRect().width; if (w > 0) fixed += w + GAP; }
+    for (const child of group.children) if (!child.classList.contains('status-slot') && !child.classList.contains('status-more') && !floats(child)) { const w = child.getBoundingClientRect().width; if (w > 0) fixed += w + GAP; }
     const style = getComputedStyle(footer), inner = footer.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight) - (parseFloat(style.columnGap) || 8);
     let leftNeed = 0; for (const child of left.children) for (const item of child.classList.contains('status-slot') ? child.children : [child]) leftNeed += (item as HTMLElement).scrollWidth + GAP;
     const next = chooseFolded({ available: inner - Math.min(leftNeed, LEFT_MIN), fixed, widths: natural, order }).sort((a, b) => shownOrder.current.indexOf(a) - shownOrder.current.indexOf(b)); // 메뉴에는 상태바에 놓인 순서대로
