@@ -75,16 +75,16 @@ const listing = (roles, max = Infinity) => roles.map(role => {
   return head ? head + clip(role.work, max - head.length) : `- ${role.name}`;
 }).join('\n');
 export function rolesPrompt(roles) {
-  const rules = `The user has set who does which kind of work. When a request, or a part of one, is work of a role below, hand that part over with role_work on your own, without asking first; do everything else yourself.
+  const rules = list => `The user has set who does which kind of work. When a request, or a part of one, is work of a role below, hand that part over with role_work on your own, without asking first; do everything else yourself.
 Roles:
-%
+${list}
 - The helper sees nothing of this conversation. Put all it needs in \`task\`: the goal, the user's wishes in their words, paths, sizes, formats, where to save, what to report.
 - It works in this chat's folder with this chat's permissions. Leave the files it works on alone until it is done.
 - Look at what comes back before you use it. Tell the user the outcome and who did it, not the whole report. Pictures and videos under 받은 파일 already show in this chat: do not show them again. To have it changed, call role_work again with \`helper\`.
 - Several pieces at once: \`background\` true. Each result comes in as a message.
 - When a role cannot take the work (its limit, a sign-in), say so and do it yourself if you can.
 - In plan mode, name the role in your plan instead of calling it.`;
-  return rules.replace('%', () => listing(roles, Math.floor((MAX_INSTRUCTIONS - rules.length) / roles.length) - 1));
+  return rules(listing(roles, Math.floor((MAX_INSTRUCTIONS - rules('').length) / roles.length) - 1));
 }
 const toolsFor = roles => [
   { name: 'role_work', description: 'Hands a piece of work to the account the user chose for that kind of work, and waits up to 4 minutes for the result. If it takes longer, the answer says so and the result comes in later as a message.',

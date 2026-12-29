@@ -134,5 +134,6 @@ test('a hand-over in a Codex chat is recorded like one in a Claude chat', { time
 
 test('the app went down in the middle: the user is told, the agent is not set to work', { timeout: 60_000 }, async t => {
   const r = await rig(t, { waitMs: 50 }), asked = await r.call('role_work', { role: '이미지·리소스', task: 'hang 반쯤', background: true }), helper = r.chats.get(asked.id); await helper.close(); r.chats.delete(asked.id); const main = r.main; await main.close(); r.chats.delete('main'); await r.open('main', 'claude');
-  assert.ok(r.sides()[0].owed); await r.work.opened('p', 'main'); await until(() => !r.sides()[0].owed); assert.deepEqual(r.said('main'), []); const note = r.events.get('main').find(event => event.subtype === 'account_role') ?? r.events.get('main').find(event => event.kind === 'user'); assert.match(note?.text ?? '', /끝나기 전에 멈췄습니다/);
+  assert.ok(r.sides()[0].owed); await r.work.opened('p', 'main'); const note = () => r.events.get('main').find(event => event.subtype === 'account_role'); await until(note); // the last thing of it
+  assert.match(note().text, /끝나기 전에 멈췄습니다/); assert.equal(Boolean(r.sides()[0].owed), false); assert.deepEqual(r.said('main'), []);
 });
