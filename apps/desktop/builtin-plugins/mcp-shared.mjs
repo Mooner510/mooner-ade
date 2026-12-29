@@ -59,8 +59,9 @@ const header = (request, name) => {
 // and its Host must be a loopback name, so a web page cannot reach it (a browser cannot set that header across origins, and a rebound DNS name has
 // the wrong Host). The chat it serves comes from the X-Ade-Chat, X-Ade-Project and X-Ade-Agent headers ADE writes into the chat's own MCP file.
 // `port` is tried first so chats started earlier keep reaching the host after a restart; if something else holds it, a free port is used.
-// `route(message, { self, path, cwd })` (instead of `definition` and `ask`) answers the messages itself: the gateway of the plugins' stdio servers
+// `route(message, { self, path, cwd, gone })` (instead of `definition` and `ask`) answers the messages itself: the gateway of the plugins' stdio servers
 // (local-server/src/mcp-gateway.js) serves many servers on /mcp/<name>, and the folder a chat works in comes in the X-Ade-Cwd header.
+// `gone(listener)`: told when the caller hangs up before it has its answer.
 // `maxBody`: the longest message taken, for a server whose calls carry more than words.
 export function listenMcpHttp({ definition, token, port = 0, ask, route: answer, maxBody = MAX_BODY }) {
   const handle = (request, response) => {
@@ -91,8 +92,9 @@ export function listenMcpHttp({ definition, token, port = 0, ask, route: answer,
       try { cwd = decodeURIComponent(String(request.headers['x-ade-cwd'] ?? '')); } catch { /* not ours */ }
       if (cwd.length > 4096 || cwd.includes('\0')) cwd = '';
       const hidden = toolNames(request, 'x-ade-hide'), preload = toolNames(request, 'x-ade-preload');
+      const gone = listener => response.once('close', () => { if (!response.writableEnded) listener(); });
       const one = message => message && typeof message === 'object' && !Array.isArray(message)
-        ? hide(message, hidden, () => answer ? answer(message, { self, path, cwd }) : mcpReply(definition, message, call => ask({ ...call, self })), preload) : Promise.resolve(null);
+        ? hide(message, hidden, () => answer ? answer(message, { self, path, cwd, gone }) : mcpReply(definition, message, call => ask({ ...call, self })), preload) : Promise.resolve(null);
       Promise.all((Array.isArray(body) ? body : [body]).map(one)).then(answers => {
         const given = answers.filter(Boolean).map(answer => ({ jsonrpc: '2.0', ...answer }));
         if (!given.length) return reply(202);

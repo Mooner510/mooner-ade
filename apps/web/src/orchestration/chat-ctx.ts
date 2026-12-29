@@ -10,7 +10,7 @@ import type { Hub } from '../Workspace';
 import type { ChatAgent } from '../api';
 
 type Options = {
-  hub: Hub; projectId: string; root?: string; settings: Settings; onSettingsChange(settings: Settings): void; onOpenSettings(agent?: ChatAgent): void;
+  hub: Hub; projectId: string; root?: string; settings: Settings; onSettingsChange(settings: Settings): void; onOpenSettings(tab?: ChatAgent | 'accounts'): void;
   pick(title: string, items: QuickItem[]): Promise<string | null>; report(cause: unknown): void; onStatus?(id: string, status: string): void;
 };
 
@@ -28,6 +28,9 @@ export function useChatCtx({ hub, projectId, root = '', settings, onSettingsChan
         const state = message.patch ? { ...chatStates.current.get(message.id), ...message.state } : message.state;
         chatStates.current.set(message.id, state);
         chatBus.current.get(message.id)?.({ ...message, state, ...(message.patch && { delta: message.state }) });
+      } else if (message.type === 'chat/agent') { // the chat goes on with another tool (server chat-cross.js)
+        if (message.state) chatStates.current.set(message.id, message.state);
+        chatBus.current.get(message.id)?.(message);
       } else if (message.type === 'chat/event') chatBus.current.get(message.id)?.(message);
       else if (message.type === 'error' && message.error?.message && !root) report(new Error(message.error.message)); // a real project's errors are its workspace's to show
     });

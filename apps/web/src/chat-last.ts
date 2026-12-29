@@ -1,5 +1,6 @@
 // The last thing said in a conversation, as one line: what the orchestration screen's dock shows above its status line (OrchDock.tsx `DockLine`).
 import { parseAdeNotice, parseBusMessages } from './bus-message';
+import { parseRoleResult } from './role-result';
 import { parseChatSlashCommand, type Item, type ToolResultValue } from './chat-model';
 
 // Where the orchestrator took the user's last message: a runner it started or sent it to (runners.js `runner_start`, `runner_send`, `runner_amend`).
@@ -8,7 +9,7 @@ export type OrchRoute = { tool: 'start' | 'send'; runner?: string; task?: string
 // `hud` and `working` are added by the chat pane for the screen's stream (orchestration/hud.ts): the last exchange and whether the turn still runs.
 export type OrchLast = { from: 'me' | 'orch'; text: string; routes?: OrchRoute[]; hud?: HudSaid | null; working?: boolean };
 
-const ownWords = (item: Extract<Item, { kind: 'user' }>) => !parseBusMessages(item.text) && !parseAdeNotice(item.text) && !parseChatSlashCommand(item.text);
+const ownWords = (item: Extract<Item, { kind: 'user' }>) => !parseBusMessages(item.text) && !parseAdeNotice(item.text) && !parseRoleResult(item.text) && !parseChatSlashCommand(item.text);
 const flat = (text: string) => text.replace(/\s+/g, ' ').trim();
 const ROUTE_TOOL = /(?:^|__)runner_(start|send|amend)$/;
 const field = (value: unknown, key: string) => { const found = value && typeof value === 'object' ? (value as Record<string, unknown>)[key] : undefined; return typeof found === 'string' && found ? found : undefined; };

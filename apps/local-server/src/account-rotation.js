@@ -1,19 +1,26 @@
-// "여러 계정 돌려쓰기" (설정 › AI 툴 › Claude Code, off by default): a Claude chat whose account is used up goes on with the next account of the user's list,
-// in the same conversation. Only the usage moves: the history, the settings and the memory stay where they are (agent-accounts.js, claude-home.js).
-//   settings.accountRotation  { on, accounts: [{ id, off?, session?, weekly? }] }: the order is the priority; `session` and `weekly` are the user's own
-//                             limits (percent of the account's 5-hour and weekly window). `off` keeps a row's place and limits without using the account.
-//   settings.artifactAccount  the account every artifact is made on (artifact-account.js), or ''.
-// A chat can turn it on or off for itself (meta.rotation). Changing the account writes the whole conversation to the new account's prompt cache once, so a chat
+// "여러 계정 돌려쓰기" (설정 › AI 툴 › 여러 계정, off by default): a chat whose account is used up goes on with the next account of the user's one list, whichever
+// tool that account belongs to. Between two Claude accounts only the usage moves: the history, the settings and the memory stay where they are (agent-accounts.js,
+// claude-home.js). To an account of the other tool the conversation is carried over (chat-cross.js).
+//   settings.accountRotation  { on, accounts: [{ id, agent?, off?, session?, weekly? }] }: the order is the priority; `agent` is left out for Claude; `session` and
+//                             `weekly` are the user's own limits (percent of the account's 5-hour and weekly window). `off` keeps a row's place and limits without using it.
+//   settings.artifactAccount  the Claude account every artifact is made on (artifact-account.js), or ''.
+// A chat can turn it on or off for itself (meta.rotation). Changing the account has the whole conversation read once more by the new account, so a chat
 // moves only when its account is used up, and goes back to an account higher in the list only when its cache has run out anyway (chat.js).
-// This module holds what is known about the accounts; chat.js does the moving.
+// This module holds what is known about the accounts; chat.js does the moving. An account is named by its key: a Claude account by its id, one of another
+// tool by `<tool>:<id>` (accountKey).
 import { ruleLabel } from './chat-limit.js';
 
-export const ROTATION_AGENT = 'claude';
+export const ROTATION_AGENTS = ['claude', 'codex'];
 export const ROTATE_TEXT = '사용 한도에 닿아 다른 계정으로 바꿨습니다. 한도 때문에 끊긴 작업을 이어서 진행하세요.';
 // Accounts with a plan of their own. An API key has no plan to use up, and the user's environment is not ADE's to choose.
-const PLAN_KINDS = new Set(['claude-login', 'token']);
+const PLAN_KINDS = new Set(['claude-login', 'token', 'codex-login']);
 const MAX_ACCOUNTS = 32;
+// An account a conversation could not be taken to (its CLI did not start) is passed over this long.
+const SKIP_MS = 10 * 60_000;
 const ID = /^[\w-]{1,64}$/;
+export const accountKey = (agent, id) => !agent || agent === 'claude' ? id : `${agent}:${id}`;
+export const keyAccount = key => { const at = key.indexOf(':'); return at < 0 ? { agent: 'claude', id: key } : { agent: key.slice(0, at), id: key.slice(at + 1) }; };
+const keyOf = item => accountKey(item?.agent, item?.id);
 const WINDOW_OF = { five_hour: 'session', seven_day: 'weekly' };
 const WINDOW_NAMES = { session: '5시간 한도', weekly: '주간 한도' };
 const FAMILIES = ['fable', 'opus', 'sonnet', 'haiku'];
@@ -24,8 +31,9 @@ const validPercent = value => value === undefined || (Number.isInteger(value) &&
 export function validAccountRotation(value) {
   if (!value || typeof value !== 'object' || Array.isArray(value) || typeof value.on !== 'boolean' || !Array.isArray(value.accounts) || value.accounts.length > MAX_ACCOUNTS) return false;
   if (Object.keys(value).some(key => !['on', 'accounts'].includes(key))) return false;
-  return value.accounts.every((item, at) => item && typeof item === 'object' && !Array.isArray(item) && ID.test(item.id ?? '') && Object.keys(item).every(key => ['id', 'off', 'session', 'weekly'].includes(key))
-    && (item.off === undefined || typeof item.off === 'boolean') && validPercent(item.session) && validPercent(item.weekly) && value.accounts.findIndex(other => other?.id === item.id) === at);
+  return value.accounts.every((item, at) => item && typeof item === 'object' && !Array.isArray(item) && ID.test(item.id ?? '') && Object.keys(item).every(key => ['id', 'agent', 'off', 'session', 'weekly'].includes(key))
+    && (item.agent === undefined || ROTATION_AGENTS.includes(item.agent))
+    && (item.off === undefined || typeof item.off === 'boolean') && validPercent(item.session) && validPercent(item.weekly) && value.accounts.findIndex(other => keyOf(other) === keyOf(item)) === at);
 }
 export const validArtifactAccount = value => value === '' || (typeof value === 'string' && ID.test(value));
 export const accountRotation = value => value !== undefined && validAccountRotation(value) ? value : { on: false, accounts: [] };
@@ -48,49 +56,58 @@ export function accountBlock({ item, reading, refusals = [], model, now }) {
   return { ...last, rule: found.some(block => block.kind === 'rule') };
 }
 
+// `account(id, agent)` and `readUsage(id, agent)`: what is known about an account and its plan windows. `model` below is the chat's model, or a function that names
+// the one it would use with an agent.
 export function createAccountRotation({ settings, account, readUsage, waitMs = 4000, now = Date.now }) {
-  const refused = new Map(); // account id -> [{ label, window, family, until, at }]
-  const usable = id => { const found = account(id); return Boolean(found && PLAN_KINDS.has(found.kind) && !found.signedOut); };
-  const list = () => settings().accounts.filter(item => !item.off && usable(item.id));
+  const refused = new Map(); // account key -> [{ label, window, family, until, at }]
+  const usable = item => { const found = account(item.id, item.agent ?? 'claude'); return Boolean(found && PLAN_KINDS.has(found.kind) && !found.signedOut); };
+  const list = () => settings().accounts.filter(item => !item.off && usable(item));
+  const modelOf = (model, item) => typeof model === 'function' ? model(item.agent ?? 'claude', item.id) : model;
   // A slow answer must not hold a message back: the account then counts as free.
-  const reading = async id => {
+  const reading = async item => {
     let timer;
     const late = new Promise(resolve => { timer = setTimeout(resolve, waitMs, null); timer.unref?.(); });
-    try { return await Promise.race([readUsage(id).catch(() => null), late]); } finally { clearTimeout(timer); }
+    try { return await Promise.race([readUsage(item.id, item.agent ?? 'claude').catch(() => null), late]); } finally { clearTimeout(timer); }
   };
   async function block(item, model) {
-    const read = await reading(item.id), kept = (refused.get(item.id) ?? []).filter(refusal => refusal.until > now()
+    const key = keyOf(item), read = await reading(item), kept = (refused.get(key) ?? []).filter(refusal => refusal.until > now()
       // The provider can give a window back early: a reading taken after the refusal that shows room again ends it.
       && !(refusal.window && read?.readAt > refusal.at + 60_000 && read.windows?.some(window => window.key === refusal.window && window.percent < 95)));
-    if (kept.length) refused.set(item.id, kept); else refused.delete(item.id);
-    return accountBlock({ item, reading: read, refusals: kept, model, now: now() });
+    if (kept.length) refused.set(key, kept); else refused.delete(key);
+    return accountBlock({ item, reading: read, refusals: kept, model: modelOf(model, item), now: now() });
   }
+  const note = (key, refusal) => refused.set(key, [...(refused.get(key) ?? []).filter(item => item.until > now() && (item.window !== refusal.window || item.family !== refusal.family)), { ...refusal, at: now() }]);
   return {
     // Whether chats that made no choice of their own use it, and the accounts there are to use, first one first.
     on: () => settings().on === true,
-    ids: () => list().map(item => item.id),
+    accounts: () => list().map(item => ({ agent: item.agent ?? 'claude', id: item.id })),
     size: () => list().length,
+    find: account,
     // The provider refused a turn on this account until `resetsAt` (chat-resume.js limitRefusal). A limit named after a model is only that model's.
-    refuse(id, { limit, resetsAt }, model) {
+    refuse(key, { limit, resetsAt }, model) {
       const window = WINDOW_OF[limit] ?? null, family = window ? null : familyOf(limit) ?? (limit ? familyOf(model) : null);
-      refused.set(id, [...(refused.get(id) ?? []).filter(item => item.until > now() && (item.window !== window || item.family !== family)),
-        { window, family, label: WINDOW_NAMES[window] ?? (family ? `${capital(family)} 한도` : '사용 한도'), until: resetsAt, at: now() }]);
+      note(key, { window, family, label: WINDOW_NAMES[window] ?? (family ? `${capital(family)} 한도` : '사용 한도'), until: resetsAt });
     },
+    // The conversation could not be taken to this account.
+    skip(key) { note(key, { window: 'start', family: null, label: '시작 실패', until: now() + SKIP_MS }); },
     // Where a chat on `current` should go on: null = stay (it has room, or the user chose an account outside the list), `{ to, block }` = the first account with room,
-    // `{ to: null, block, resetsAt }` = none has any; `resetsAt` is when the first of them has again (null: not known).
-    async next(current, model) {
-      const items = list(), here = items.find(item => item.id === current), own = here && await block(here, model);
+    // `{ to: null, block, resetsAt }` = none has any; `resetsAt` is when the first of them has again (null: not known). `among(agent, id)`: only these.
+    async next(current, model, among = () => true) {
+      const items = list().filter(item => keyOf(item) === current || among(item.agent ?? 'claude', item.id)), here = items.find(item => keyOf(item) === current), own = here && await block(here, model);
       if (!own) return null;
       const others = items.filter(item => item !== here), blocks = await Promise.all(others.map(item => block(item, model))), free = blocks.indexOf(null);
-      if (free >= 0) return { to: others[free].id, block: own };
+      if (free >= 0) return { to: keyOf(others[free]), block: own };
       const resets = [own, ...blocks].map(item => item.resetsAt).filter(Boolean);
       return { to: null, block: own, resetsAt: resets.length ? Math.min(...resets) : null };
     },
-    // The first account above `current` in the list that has room, or null.
-    async above(current, model) {
-      const items = list(), higher = items.slice(0, Math.max(0, items.findIndex(item => item.id === current)));
+    // The first account above `current` in the list that has room, or null. `among`: only these (the others would cost more than going back is worth).
+    async above(current, model, among = () => true) {
+      const items = list(), higher = items.slice(0, Math.max(0, items.findIndex(item => keyOf(item) === current))).filter(item => among(item.agent ?? 'claude', item.id));
       const blocks = await Promise.all(higher.map(item => block(item, model)));
-      return higher[blocks.indexOf(null)]?.id ?? null;
-    }
+      const free = blocks.indexOf(null);
+      return free < 0 ? null : keyOf(higher[free]);
+    },
+    // Whether this one account has room now: null, or what keeps it from being used (account-roles.js; it need not be in the list).
+    room: (agent, id, model) => block(settings().accounts.find(item => keyOf(item) === accountKey(agent, id)) ?? { id, ...(agent !== 'claude' && { agent }) }, model)
   };
 }

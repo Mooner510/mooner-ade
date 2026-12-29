@@ -78,18 +78,22 @@ export const setChatKey = sign => { chatKey = sign; };
 // A shared server gets the chat's ids too (never the key), but only as the headers of each call: the gateway turns them into `_meta["ade/chat"]` of a tools/call,
 // so a tool can tell which chat asked (a notice that opens that chat) while the process still holds no chat of its own.
 const chatIds = context => ({ ADE_CHAT_ID: String(context.chatId ?? ''), ADE_PROJECT_ID: String(context.projectId ?? ''), ADE_CHAT_AGENT: String(context.agent ?? '') });
+// With the key: for a server that must know that the call comes from this very chat.
+export const keyedChatIds = context => ({ ...chatIds(context), ...(chatKey && context.chatId && context.projectId && { ADE_CHAT_KEY: chatKey(String(context.projectId), String(context.chatId)) }) });
 // An orchestrator hands the work out (docs/ORCHESTRATOR.md "역할"): it gets the servers it does that with, without the tools that act by themselves (a merge of
 // worktrees, a restart of the app). Every other server, the user's plugins and the scheduler included, is for its runners.
 export const ORCHESTRATOR_MCP = Object.freeze({ orchestrator: [], ade_feedback: [], ade_control: Object.freeze(['ade_restart']),
   agent_bus: Object.freeze(['merge_my_worktree', 'integrate_worktrees', 'merge_check', 'worktree_diff', 'worktree_status']) });
 // `ade_todo` (chat-todos.js) shows a chat's own steps: a runner already marks its steps on the board (task_step), and a scheduler step is no conversation.
-const serversFor = ({ role, agent }) => role !== 'orchestrator' ? agentMcpServers.filter(server => server.name !== 'ade_todo' || (role !== 'runner' && agent !== 'scheduler')) : agentMcpServers.filter(server => Object.hasOwn(ORCHESTRATOR_MCP, server.name))
+// A helper (account-roles.js) does one piece of work for another chat: what is for the chat the user talks to (other chats, ADE's own screens, the step list) stays there.
+const NOT_FOR_HELPERS = new Set(['agent_bus', 'ade_control', 'ade_feedback', 'ade_todo']);
+const serversFor = ({ role, agent }) => role === 'helper' ? agentMcpServers.filter(server => !NOT_FOR_HELPERS.has(server.name)) : role !== 'orchestrator' ? agentMcpServers.filter(server => server.name !== 'ade_todo' || (role !== 'runner' && agent !== 'scheduler')) : agentMcpServers.filter(server => Object.hasOwn(ORCHESTRATOR_MCP, server.name))
   .map(server => ({ ...server, disabledTools: [...new Set([...server.disabledTools ?? [], ...ORCHESTRATOR_MCP[server.name]])] }));
 // Whether the MCP tool `mcp` ({ server, tool }) comes from a server ADE gave this chat with its tools approved. Asked of what the chat is given, so a server
 // of the user's own is never taken for one of ADE's.
 export const givenAndApproved = (context, mcp) => !!mcp && serversFor(context).some(server => server.name === mcp.server && server.autoApprove === true);
 export const chatMcpServers = (context = {}) => serversFor(context).map(server => server.chatOnly
-  ? { ...server, env: { ...chatIds(context), ...(chatKey && context.chatId && context.projectId && { ADE_CHAT_KEY: chatKey(String(context.projectId), String(context.chatId)) }) } }
+  ? { ...server, env: keyedChatIds(context) }
   // The built-in scheduler is also available in terminals. A chat supplies just its ids so the active run can be linked to an issue it creates.
   : server.name === 'scheduler' && server.autoApprove && context.chatId && context.projectId ? { ...server, env: chatIds(context) }
   : typeof context.cwd === 'string' && context.cwd && mcpGateway?.shares(server) ? { ...server, http: mcpGateway.http(server.name), gatewayCwd: context.cwd, ...(context.chatId && context.projectId && { gatewayChat: chatIds(context) }) } : server);

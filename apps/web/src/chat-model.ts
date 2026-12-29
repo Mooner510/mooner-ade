@@ -61,8 +61,9 @@ export type ChatState = {
   segmentTitles?: ChatSegmentTitles; chatTitle?: string;
   // The orchestration mode (docs/ORCHESTRATOR.md): its role, `adopted` when the user handed this chat over, and ADE's proposal to hand it over.
   role?: 'orchestrator' | 'runner'; orch?: string; group?: OrchGroup; adopted?: boolean;
-  // Side chats (SideChat.tsx): `side` in one of them, `sides` in the chat they belong to. One without a title has not been asked anything yet.
-  side?: boolean; sides?: { id: string; title: string }[];
+  // Side chats (SideChat.tsx): `side` in one of them, `sides` in the chat they belong to. One without a title has not been asked anything yet. A chat that does work for
+  // another one (a role of 여러 계정, server account-roles.js) is kept among them: `helper` there names the role, in the helper itself the chat it works for too.
+  side?: boolean; sides?: ChatSide[]; helper?: { main: string; role: string; name: string };
   turnStartedAt?: number | null;
   liveTasks?: string[]; // Claude: the Agent calls whose subagent runs in the current child process
   handoff?: boolean; // a handoff_wait call waits for the user to run a server script (local server chat.js fold)
@@ -76,8 +77,9 @@ export type ChatState = {
   auth?: 'login' | 'key'; // the login this chat starts on: kept by /clear, switched from the usage button
   mcpServers?: { name: string; disabledTools: string[]; autoApprove: boolean }[]; // ADE-attached servers, including tools the user turned off
   lastAuth?: 'login' | 'key' | null; // the login its last turn ran on: a message that would change it asks first
-  // 여러 계정 돌려쓰기, in a Claude chat that can use it: this chat's own choice (null = the setting's), whether it is on, the accounts there are to use, first one first (server account-rotation.js).
-  rotation?: { chat: boolean | null; on: boolean; accounts: ChatAccount[] };
+  // 여러 계정 돌려쓰기, in a Claude or Codex chat that can use it: this chat's own choice (null = the setting's), whether it is on, the accounts there are to use, first one first,
+  // whichever tool they belong to (server account-rotation.js). roleAccounts: the accounts this chat hands work to, one per role.
+  rotation?: { chat: boolean | null; on: boolean; accounts: ChatAccount[] }; roleAccounts?: (ChatAccount & { role: string })[];
   account?: ChatAccount | null; // the account this chat runs on (agent-accounts.js), the same one until the chat itself switches; kind 'missing' when it was removed
   lastAccount?: string | null; lastAccountLabel?: string | null; // the account its last turn ran on (id and name): a message on another one asks first
   apiCostUsd?: number; // what the turns that ran on the API key cost: real money (a plan's turns are not)
@@ -88,7 +90,10 @@ export type ChatState = {
 };
 // `key` keeps a block's React identity from its first streamed character to the stored message (so nothing remounts or replays its entrance);
 // `partial` marks a block that is still streaming. `slot` is a streamed tool's content-block index, `partialJson` its input so far.
-export type ChatAccount = { id: string; kind: 'key' | 'token' | 'claude-login' | 'codex-login' | 'grok-login' | 'env' | 'missing'; label: string; hint: string; org?: string; signedOut?: boolean };
+/** `owed`: since when an answer of its is due to the chat; `asks`: it waits for the user. */
+export type ChatSide = { id: string; title: string; agent?: ChatAgent; helper?: { role: string; name: string }; owed?: number; asks?: boolean };
+/** `agent`: the tool it belongs to, where accounts of several tools stand together. */
+export type ChatAccount = { id: string; agent?: 'claude' | 'codex'; kind: 'key' | 'token' | 'claude-login' | 'codex-login' | 'grok-login' | 'env' | 'missing'; label: string; hint: string; org?: string; signedOut?: boolean };
 type BlockBase = { key?: string; partial?: boolean };
 export type AsyncQuestion = { title: string; options?: string[] | null };
 // A device that saves data (server lazy-output.js) gets a tool's input cut to its summary (`lazyInput: true`) or, in a finished turn, none of it
@@ -200,7 +205,7 @@ export function processGroups(blocks: { block: Block; sub: boolean; plan?: boole
   const isStep = (entry: { block: Block; sub: boolean }) => entry.block.type !== 'text' || entry.sub; // a sub-agent's text is process by nature
   // An Agent call is a card of its own (its subagent is tracked apart), so it never folds away under "과정". In Plan mode it is part of the exploration the plan
   // is built on, so it stays inside the "계획" box: the box runs from the first plan remark through the subagents' exploration up to the approval request.
-  const plain = blocks.map((entry, at) => at >= cut || (entry.block.type === 'text' && !entry.sub && !isPlanBlock(entry) && isResultText(entry.block.text)) || (entry.block.type === 'tool_use' && ((isAgentTool(entry.block.name) && !isPlanBlock(entry)) || isMessageTool(entry.block.name, entry.block.input) || isHandoffWait(entry.block.name) || isImageMaker(entry.block.name))));
+  const plain = blocks.map((entry, at) => at >= cut || (entry.block.type === 'text' && !entry.sub && !isPlanBlock(entry) && isResultText(entry.block.text)) || (entry.block.type === 'tool_use' && ((isAgentTool(entry.block.name) && !isPlanBlock(entry)) || isMessageTool(entry.block.name, entry.block.input) || isHandoffWait(entry.block.name) || isRoleWork(entry.block.name) || isImageMaker(entry.block.name))));
   const groups: ProcessGroup[] = [];
   for (let at = 0; at < blocks.length;) {
     if (plain[at]) { at += 1; continue; }
@@ -218,7 +223,7 @@ export function processGroups(blocks: { block: Block; sub: boolean; plan?: boole
 export type ToolRun = { start: number; end: number; tools: number };
 // A thought drawn as plain text (`plainThinking`) has content of its own, so like a text it ends the run instead of hiding inside the bundle.
 export function toolRuns(blocks: { block: Block; sub: boolean }[], groups: ProcessGroup[], min = 3, plainThinking = false): ToolRun[] {
-  const runs: ToolRun[] = [], breaks = (block: Block) => block.type === 'text' || (block.type === 'tool_use' && (isAgentTool(block.name) || isHandoffWait(block.name) || isImageMaker(block.name))) || (plainThinking && block.type === 'thinking');
+  const runs: ToolRun[] = [], breaks = (block: Block) => block.type === 'text' || (block.type === 'tool_use' && (isAgentTool(block.name) || isHandoffWait(block.name) || isRoleWork(block.name) || isImageMaker(block.name))) || (plainThinking && block.type === 'thinking');
   for (const group of groups) {
     for (let at = group.start; at < group.end;) {
       if (breaks(blocks[at].block)) { at += 1; continue; }
@@ -578,6 +583,9 @@ export function reduce(view: ChatView, event: any): ChatView {
         // The CLI also says the failure as a synthetic reply in the same words ("Invalid API key · …"); the error card says it once.
         const last = view.items[view.items.length - 1], said = String(event.text ?? '').trim();
         if (said && last?.kind === 'assistant' && !last.sub && last.blocks.length === 1 && last.blocks[0].type === 'text' && last.blocks[0].text.trim() === said) view = { ...view, items: view.items.slice(0, -1) };
+        // Codex says it once as an error and once more as the turn's end (with the plan limit's line in between when that is why).
+        const before = view.items.slice(-4).reverse().find(item => !item.key.startsWith('limit:'));
+        if (said && before?.kind === 'error' && before.message.trim() === said) return view;
         return append(view, { kind: 'error', key, message: event.text || '응답에 실패했습니다.', fresh });
       }
       return commandFallback(view, event, key);
@@ -621,6 +629,8 @@ export function reduce(view: ChatView, event: any): ChatView {
     }
     case 'compact': return append(view, { kind: 'compact', key, trigger: event.trigger === 'auto' || event.trigger === 'idle' ? event.trigger : 'manual', preTokens: Number.isFinite(event.preTokens) ? event.preTokens : null, postTokens: Number.isFinite(event.postTokens) ? event.postTokens : null, fresh });
     case 'divider': {
+      // The chat went on with an account of another tool (server chat-cross.js): one conversation, with a line where the tool changed.
+      if (event.reason === 'swap' && typeof event.agent === 'string') return { ...append({ ...view, items: settleItems(view.items) }, { kind: 'note', key, text: String(event.text ?? ''), tones: event.agent === 'claude' || event.agent === 'codex' ? [{ value: event.agent === 'codex' ? 'Codex' : 'Claude', color: 'var(--fg)', icon: event.agent }] : [], fresh }), blocked: {}, live: {}, liveId: null, approvals: [], steers: [], thinkingTokens: 0 };
       // ADE started the orchestrator's next CLI session itself (orchestration/thin.js): the conversation on screen goes on, with a line where it happened.
       if (event.reason === 'swap') return { ...append({ ...view, items: settleItems(view.items) }, { kind: 'note', key, text: 'ADE가 이 대화의 세션을 가볍게 새로 시작했습니다. 대화는 그대로 이어지고, 진행 상황은 ADE의 기록으로 다시 채웁니다.', tones: [{ value: '세션 교체', color: 'var(--accent)', icon: 'history' }], fresh }), blocked: {}, live: {}, liveId: null, approvals: [], steers: [], thinkingTokens: 0 };
       const drawn = view.items.some(item => item.kind === 'divider' && item.pending);
@@ -1116,13 +1126,23 @@ export const displayCost = (confirmed: number, live = 0) => `${live > 0 ? '≈' 
 // Claude and Codex name it `mcp__<server>__handoff_wait`; an ACP agent drops the prefix (`<server>__handoff_wait`) and wraps the arguments in `tool_input`.
 // A picture a tool made is what the user asked for, so its card stays in the reply instead of folding away under "과정".
 export const isImageMaker = (name: string) => toolMediaKind(name) === 'image';
+// Work handed to an account that has a role (server account-roles.js): someone else is at work, so it is a card like a subagent's.
+export const roleTool = (name: string) => /^(?:mcp__)?ade_roles__(role_work|role_wait)$/.exec(name)?.[1];
+export const isRoleWork = (name: string) => roleTool(name) === 'role_work';
+/** The helper a role_work call is about: the one it names, the one its result names, or, while it is on its way, the one of that role that was given this very task. */
+export function roleWorkSide(input: Record<string, unknown>, result: ToolResultValue | undefined, sides: ChatSide[]): ChatSide | undefined {
+  const args = handoffArgs(input), helpers = sides.filter(side => side.helper), named = typeof args.helper === 'string' && args.helper ? args.helper : /도우미 ID: ([\w-]+)/.exec(result?.content ?? '')?.[1];
+  if (named) return helpers.find(side => side.id === named);
+  const task = typeof args.task === 'string' ? args.task.replace(/\s+/g, ' ').trim() : '', role = String(args.role ?? '').trim();
+  return helpers.filter(side => (side.helper!.name === role || side.helper!.role === role) && (!result || result.lazy) && side.title !== '' && task.includes(side.title)).at(-1); // the newest one
+}
 export const isHandoffWait = (name: string) => /^(?:mcp__)?[^\s]+__handoff_wait$/.test(name);
 // The tool's own arguments: an ACP agent puts them under `tool_input`, the others pass them as the input.
 export const handoffArgs = (input: Record<string, unknown>): Record<string, unknown> => input.tool_input && typeof input.tool_input === 'object' ? input.tool_input as Record<string, unknown> : input;
 // The line the user runs: the script lives at /home/ai/handoff/<name>.sh (names are lowercase letters, digits and "-"); anything else is not shown as a command.
 export const handoffRunLine = (name: unknown) => typeof name === 'string' && /^[a-z0-9][a-z0-9-]{1,48}$/.test(name) ? `sudo bash /home/ai/handoff/${name}.sh` : null;
 const isMessageTool = (name: string, input: any) => (name === 'SendMessage' || name === 'mcp__agent_bus__send_message') && typeof input?.message === 'string' && (typeof input.to === 'string' || Array.isArray(input.to));
-export const toolLabel = (name: string) => name === 'imageGeneration' ? '이미지 생성' : name === 'SendMessage' || name === 'mcp__agent_bus__send_message' ? '메시지 전송' : name === 'SubagentHandback' ? '보고' : artifactTool(name) !== name ? artifactTool(name) : mcpTool(name) ? `${mcpTool(name)!.server}: ${mcpTool(name)!.tool}` : name;
+export const toolLabel = (name: string) => name === 'imageGeneration' ? '이미지 생성' : name === 'SendMessage' || name === 'mcp__agent_bus__send_message' ? '메시지 전송' : name === 'SubagentHandback' ? '보고' : roleTool(name) ? roleTool(name) === 'role_work' ? '역할에 맡기기' : '맡긴 일 기다리기' : artifactTool(name) !== name ? artifactTool(name) : mcpTool(name) ? `${mcpTool(name)!.server}: ${mcpTool(name)!.tool}` : name;
 
 // An MCP tool is called `mcp__<server>__<tool>` (an ACP agent drops the prefix: `<server>__<tool>`): shown as the server ("Claude Docs") and the tool
 // ("sched list"), not the raw id. A name with a space is a plain title ("Read File"), never an MCP id.

@@ -34,6 +34,14 @@ test('no result text is sent until its card is opened; the few the page reads st
   assert.equal(last(result('unknown', '')).event.lazy, undefined, 'an empty result has nothing to fetch');
 });
 
+test('work handed to a role keeps what its card shows: who does it, the pictures, the chat it opens', () => {
+  const { lazy, last } = session(), name = 'mcp__ade_roles__role_work', end = '\n\n받은 파일:\nC:\\m\\a.png\n\n[역할: 그림 · 도우미 ID: h-1]';
+  last(use('r', name, { role: '그림', task: 't' })); assert.equal(last(result('r', `다 했습니다.${end}`)).event.lazy, undefined, 'a short one is whole');
+  for (const failed of [false, true]) { const { content, lazy } = last(result('r', big + end, failed)).event; assert.ok(content.length < 500, String(content.length)); assert.ok(content.startsWith(big.slice(0, 300)) && content.endsWith(end.slice(1)), content.slice(-90)); assert.equal(lazy.size, big.length + end.length); }
+  assert.equal(last(result('r', `${big}\n\n[역할: 그림 · 도우미 ID: h-1]`)).event.content.split('\n').at(-1), '[역할: 그림 · 도우미 ID: h-1]');
+  assert.deepEqual(lazy.events([{ kind: 'user', text: 'q' }, use('r', name, { role: '그림', task: 't' }).event, { kind: 'result', status: 'success' }])[1].blocks[0].input, { role: '그림', task: 't' }, 'its card is never folded away');
+});
+
 test('tool inputs keep what the card header shows; a finished turn keeps only the names', () => {
   const { lazy, last } = session();
   const patch = { changes: [{ path: 'a.ts', diff: big }, { path: 'b.ts', diff: big }] };

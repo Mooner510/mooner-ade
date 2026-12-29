@@ -6,6 +6,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { tokenWeight } from './chat-stats.js';
+import { isCrossing } from './chat-cross.js';
 import { createAccountBook, dirAccountKey, identityFromProfile, keyAccount, providers, unknownKeyAccount } from './usage-accounts.js';
 import { buildReport } from './usage-report.js';
 
@@ -36,6 +37,9 @@ export function consumeEvents(events, start, ctx) {
   const cursor = { ...blankCursor(), ...start, tokens: { ...zero(), ...(start?.tokens || {}) }, tools: { ...(start?.tools || {}) }, toolIds: { ...(start?.toolIds || {}) } };
   const turns = [], marks = [];
   const resetTools = () => { cursor.tools = {}; cursor.calls = 0; cursor.errors = 0; cursor.compactions = 0; };
+  // A chat that went on with another tool (chat-cross.js): each turn is the tool's that ran it, whichever runs the chat now.
+  cursor.provider ??= events.find(isCrossing)?.from;
+  const provider = () => cursor.provider ?? ctx.provider;
   for (const event of events) {
     if (!event || typeof event !== 'object') continue;
     if (event.model) cursor.model = clean(event.model, 120);
@@ -43,10 +47,16 @@ export function consumeEvents(events, start, ctx) {
     if (event.kind === 'session' && event.model) cursor.model = clean(event.model, 120);
     if (event.kind === 'title') {
       const title = clean(event.text, 120);
-      if (title) marks.push({ kind: 'title', projectId: ctx.projectId, chatId: ctx.chatId, title, at: event.at || 0, provider: ctx.provider });
+      if (title) marks.push({ kind: 'title', projectId: ctx.projectId, chatId: ctx.chatId, title, at: event.at || 0, provider: provider() });
     }
     if (event.kind === 'rewind' && event.uuid) marks.push({ kind: 'rewind', projectId: ctx.projectId, chatId: ctx.chatId, uuid: clean(event.uuid, 80), at: event.at || 0 });
     if (event.kind === 'compact') cursor.compactions += 1;
+    if (isCrossing(event)) {
+      // A session that is gone back to counts on from what it had.
+      cursor.parked = { ...cursor.parked, [event.left]: { tokens: cursor.tokens, cost: cursor.cost } };
+      const back = event.resumed ? cursor.parked[event.slot] : null;
+      cursor.tokens = { ...zero(), ...back?.tokens }; cursor.cost = back?.cost ?? null; cursor.sawSnapshot = false; cursor.provider = event.agent; cursor.model = ''; cursor.context = 0; resetTools(); continue;
+    }
     if (event.kind === 'divider') { cursor.tokens = zero(); cursor.cost = null; cursor.sawSnapshot = false; resetTools(); continue; }
     if (event.kind === 'message') for (const block of event.blocks || []) {
       if (block?.type !== 'tool_use' || !block.name || cursor.toolIds[block.id]) continue;
@@ -74,7 +84,7 @@ export function consumeEvents(events, start, ctx) {
     const tools = Object.values(cursor.tools).sort((a, b) => b.count - a.count).slice(0, TOOL_KEEP).map(tool => ({ name: tool.name, count: tool.count, errors: tool.errors }));
     turns.push({
       at: event.at || 0, seq: event.seq, projectId: ctx.projectId, chatId: ctx.chatId, sessionId: clean(event.sessionId || ctx.sessionId, 120),
-      provider: ctx.provider, accountKey: ctx.accountKey, auth: ctx.auth === 'key' ? 'key' : 'login', model: cursor.model || 'unknown',
+      provider: provider(), accountKey: provider() === ctx.provider ? ctx.accountKey : dirAccountKey(provider(), ''), auth: ctx.auth === 'key' ? 'key' : 'login', model: cursor.model || 'unknown',
       tokens, turnCostUsd, status: event.status, durationMs: num(event.durationMs), toolCalls: cursor.calls, toolErrors: cursor.errors,
       tools, compactions: cursor.compactions, contextTokens: cursor.context, source: ctx.source, deviceId: ctx.deviceId, projectLabel: ctx.projectLabel
     });

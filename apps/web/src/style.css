@@ -4291,7 +4291,7 @@ dialog.usage-review > header .spacer { flex: 1; }
 .settings-inline { display: inline-flex; align-items: center; gap: 6px; }
 
 /* 그림을 만드는 도구의 카드(ImageGenCard.tsx): 자리(frame)는 끝난 그림의 크기로 미리 잡고, 바뀔 때는 부드럽게 늘고 준다 */
-.image-gen { display: grid; gap: 6px; min-width: 0; }
+.image-gen { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; min-width: 0; }
 .image-gen-stage { min-width: 0; }
 .image-gen-frame { position: relative; max-width: 100%; border-radius: 8px; overflow: hidden; background: var(--bg); }
 .image-gen-frame[data-smooth] { transition: width .55s cubic-bezier(.22, 1, .36, 1), height .55s cubic-bezier(.22, 1, .36, 1); }

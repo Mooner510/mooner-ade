@@ -30,6 +30,15 @@ test('Claude result usage is the turn itself, Codex usage events are a running t
   assert.equal(codex.turns[0].turnCostUsd, null);
 });
 
+test('a chat that went on with another tool: each turn counts for the tool that ran it, a session gone back to counts on', () => {
+  const ctx = { projectId: 'p', chatId: 'c', provider: 'claude', accountKey: 'claude:me', auth: 'login', source: 'live', deviceId: 'd', projectLabel: 'app' }, total = input => ({ input, output: 0, cacheRead: 0, cacheCreate: 0 });
+  const move = (from, agent, seq, more) => ({ kind: 'divider', reason: 'swap', from, agent, left: from === 'codex' ? 'codex:g' : from, slot: agent === 'codex' ? 'codex:g' : agent, seq, at: seq, ...more });
+  const { turns } = consumeEvents([result({ usage: total(10), costUsd: 1, turnCostUsd: 1 }), move('claude', 'codex', 2), { kind: 'usage', tokens: total(100), at: 3 }, result({ at: 4, seq: 4, costUsd: null }), move('codex', 'claude', 5, { resumed: true }), result({ at: 6, seq: 6, usage: total(7), costUsd: 1.5 }),
+    move('claude', 'codex', 7, { resumed: true }), { kind: 'usage', tokens: total(130), at: 8 }, result({ at: 9, seq: 9, costUsd: null }), move('codex', 'codex', 10, { slot: 'codex:h' }), { kind: 'usage', tokens: total(40), at: 11 }, result({ at: 12, seq: 12, costUsd: null })], {}, ctx);
+  assert.deepEqual(turns.map(turn => [turn.provider, turn.tokens.input]), [['claude', 10], ['codex', 100], ['claude', 7], ['codex', 30], ['codex', 40]]);
+  assert.deepEqual(turns.map(turn => turn.accountKey === 'claude:me'), [true, false, true, false, false]); assert.equal(turns[2].turnCostUsd, 0.5);
+});
+
 test('a copied /clear transcript is one turn, and deleting the chat folder keeps the ledger', async () => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'ade-ledger-'));
   const data = path.join(root, 'data');

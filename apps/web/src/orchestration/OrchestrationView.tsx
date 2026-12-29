@@ -71,7 +71,7 @@ const OrchChat = memo(function OrchChat({ item, shown, focused, visible, ctx, to
 
 type Props = {
   active: boolean; hub: Hub; state: OrchState | null; error: string; selected: string; onSelect(id: string): void;
-  settings: Settings; setSettings: Dispatch<SetStateAction<Settings>>; onOpenSettings(agent?: ChatAgent): void; report(cause: unknown): void;
+  settings: Settings; setSettings: Dispatch<SetStateAction<Settings>>; onOpenSettings(tab?: ChatAgent | 'accounts'): void; report(cause: unknown): void;
   headerTools: ReactNode;
   // The folders the user's projects are in (the open and recent ones), offered when an orchestrator is made.
   projects: { root: string; name: string }[];

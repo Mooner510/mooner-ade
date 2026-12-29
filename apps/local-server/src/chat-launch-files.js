@@ -46,12 +46,13 @@ export const ORCHESTRATOR_DENY = Object.freeze(['Bash', 'PowerShell', 'BashOutpu
 // `preload(context)`: { <server name>: [tool names] } this chat uses on every turn (a scheduler run's AI session: its issue tools), loaded with the
 // session instead of searched for first. Only a server reached over HTTP can be told (the X-Ade-Preload header).
 // `artifacts`: the server a chat makes its artifacts with when they are all kept on another account than the one it runs on (artifact-account.js), or null.
+// `roles(context)`: the server it hands work to other accounts with (account-roles.js), or null.
 const TOOL_NAME = /^[A-Za-z0-9_.-]{1,128}$/;
-export function chatLaunchFiles(dataRoot, { syncedOff = () => false, preload = () => null, artifacts = null } = {}) {
+export function chatLaunchFiles(dataRoot, { syncedOff = () => false, preload = () => null, artifacts = null, roles = () => null } = {}) {
   const shared = path.join(dataRoot, 'launch');
   return async function prepare(root, context) {
     const wanted = preload(context) ?? {}, pages = artifacts?.server(context) ?? null;
-    const servers = [...chatMcpServers(context), ...(pages ? [pages] : [])].map(server => {
+    const servers = [...chatMcpServers(context), pages, roles(context)].filter(Boolean).map(server => {
       const names = Array.isArray(wanted[server.name]) ? wanted[server.name].filter(name => typeof name === 'string' && TOOL_NAME.test(name)) : [];
       return names.length ? { ...server, preload: names } : server;
     });

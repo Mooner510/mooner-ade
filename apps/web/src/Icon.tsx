@@ -115,6 +115,7 @@ const glyphs = {
   statusBar: 'call_to_action',
   globe: 'public',
   hub: 'hub',
+  people: 'group',
   skull: 'skull'
 } as const;
 

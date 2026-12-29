@@ -912,6 +912,11 @@ test('a failure the CLI also says as a synthetic reply shows once, as the error 
   assert.deepEqual(fromReplay({ events, seq: 3 }).items.map(item => item.kind), ['user', 'error']);
   const kept = fromReplay({ events: [events[0], { ...events[1], blocks: [{ type: 'text', text: '다른 답' }] }, events[2]], seq: 3 });
   assert.deepEqual(kept.items.map(item => item.kind), ['user', 'assistant', 'error'], 'a real reply before the failure stays');
+  // Codex: once as an error, once as the turn's end.
+  const twice = text => fromReplay({ events: [events[0], { seq: 2, kind: 'error', message: 'You’ve hit your usage limit.' }, { seq: 3, kind: 'result', status: 'failed', text }], seq: 3 }).items.map(item => item.kind);
+  assert.deepEqual([twice('You’ve hit your usage limit.'), twice('다른 오류')], [['user', 'error'], ['user', 'error', 'error']]);
+  const limited = fromReplay({ events: [events[0], { seq: 2, kind: 'error', message: '한도' }, { seq: 3, kind: 'limit', status: 'rejected', limit: null, resetsAt: 4e9, overage: false }, { seq: 4, kind: 'result', status: 'failed', text: '한도' }], seq: 4 });
+  assert.deepEqual(limited.items.map(item => item.kind), ['user', 'error', 'note'], 'the line of the plan limit in between does not make it two');
 });
 
 test('a Monitor or background shell is tracked as a job until the CLI reports its end', () => {

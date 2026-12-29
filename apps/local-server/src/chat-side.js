@@ -2,7 +2,7 @@
 // turn after turn. It is a stored chat of its own (chat.js) whose first start forks the main chat's session, so the main conversation never reads what is said
 // here and goes on working meanwhile. It only reads: side-guard.js refuses every tool call that could change something.
 //   meta.side   (the side chat)  { session, at, resumeAt?, reads? }: the session it forks until it has one of its own, and when; `reads`: files outside the folder are read without asking
-//   meta.sides  (the main chat)  [{ id, title }]: its side chats, in the order they were opened
+//   meta.sides  (the main chat)  [{ id, title, agent? }]: its side chats, in the order they were opened; the helpers the chat gave work to stand there too, with `helper` (account-roles.js)
 // It starts with the main chat's own model, tools, instructions and settings on purpose: the request then begins with the same words, so the model's cache of the
 // main conversation answers it. Another tool list would have the whole conversation read again at full price.
 import { fault } from './files.js';
@@ -21,14 +21,16 @@ export const sideLead = text => /^\s*\//.test(text) ? '' : `${SIDE_RULE}\n\n질�
 
 const text = value => typeof value === 'string' && value !== '';
 export const cleanSide = side => side && text(side.session) ? { session: side.session, at: Number(side.at) || 0, ...(text(side.resumeAt) && { resumeAt: side.resumeAt }), ...(side.reads === true && { reads: true }) } : undefined;
-export const cleanSides = sides => (Array.isArray(sides) ? sides : []).filter(item => /^[\w-]{1,128}$/.test(item?.id ?? '')).map(({ id, title }) => ({ id, title: typeof title === 'string' ? title : '' })).slice(0, SIDE_LIMIT);
+const KEPT = 40; // more than both kinds may have together: a list that grew past it is damaged
+export const cleanSides = sides => (Array.isArray(sides) ? sides : []).filter(item => /^[\w-]{1,128}$/.test(item?.id ?? '')).map(({ id, title, agent, helper, owed }) => ({ id, title: typeof title === 'string' ? title : '',
+  ...(AGENTS.includes(agent) && { agent }), ...(text(helper?.role) && text(helper.name) && { helper: { role: helper.role, name: helper.name }, ...(Number.isFinite(owed) && { owed }) }) })).slice(0, KEPT);
 
 /** A side chat's name in its tab: the question itself, without the words it quotes. */
 export const sideTitle = message => String(message ?? '').split('\n').filter(line => !/^\s*>/.test(line)).join(' ').replace(/\s+/g, ' ').trim().slice(0, 60);
 
 /** The meta a side chat of this chat starts from (chat.js seedChat). `meta` and `state` are the main chat's. */
 export function sideMeta({ agent, cwd, meta, state }) {
-  if (!AGENTS.includes(agent) || meta.role || meta.side) throw fault('CHAT_UNSUPPORTED', '이 채팅에서는 사이드 채팅을 열 수 없습니다.', 409);
+  if (!AGENTS.includes(agent) || meta.role || meta.side || meta.helper) throw fault('CHAT_UNSUPPORTED', '이 채팅에서는 사이드 채팅을 열 수 없습니다.', 409);
   const session = state.sessionId ?? meta.sessionId;
   if (!session) throw fault('INVALID_INPUT', '첫 답을 받은 뒤에 사이드 채팅을 열 수 있습니다.', 409);
   return {

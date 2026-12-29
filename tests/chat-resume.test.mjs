@@ -57,6 +57,21 @@ test('Codex: the full window of the last reading is the one that refused the tur
   protocol.dispose();
 });
 
+test('Codex: with no full window reported, the time in the words of the refusal is the reset', () => {
+  const now = new Date(2026, 11, 29, 20, 41, 37).getTime(), said = text => codexLimitEvent({}, { message: `You’ve hit your usage limit. Visit https://chatgpt.com/codex/settings/usage to purchase more credits or try again ${text}`, now });
+  const at = (...parts) => new Date(...parts).getTime() / 1000;
+  assert.deepEqual([said('at 10:41 PM.').resetsAt, said('at 10:41 PM.').limit, said('at 10:41 PM.').status], [at(2026, 11, 29, 22, 42), null, 'rejected'], 'the minute it is cut to has passed by then');
+  assert.equal(said('at 8:41 PM.').resetsAt, at(2026, 11, 29, 20, 42), 'within this minute');
+  assert.equal(said('at Jan 2nd, 2027 12:05 AM.').resetsAt, at(2027, 0, 2, 0, 6));
+  assert.equal(said('at Dec 31st, 2026 12:59 PM.').resetsAt, at(2026, 11, 31, 13, 0));
+  for (const text of ['later.', 'at 7:00 PM.', 'at Foo 2nd, 2027 1:00 PM.', 'at ane 2nd, 2027 1:00 PM.']) assert.equal(said(text), null, text);
+  assert.equal(codexLimitEvent({}, {}), null);
+  const events = [], protocol = createChatProtocol('codex', { write: async () => {}, emit: event => events.push(event) });
+  protocol.handle({ method: 'turn/completed', params: { turn: { status: 'failed', error: { message: 'You’ve hit your usage limit. Try again at Jan 2nd, 2099 12:05 AM.', codexErrorInfo: 'usageLimitExceeded' } } } });
+  assert.deepEqual(events.map(event => event.kind).filter(kind => kind === 'limit' || kind === 'result'), ['limit', 'result']);
+  protocol.dispose();
+});
+
 test('a turn the plan limit cut off waits for the reset only when asked to, and goes on once by itself', async t => {
   const chat = await open(t);
   await chat.session.send('limit please'); await idle(chat);

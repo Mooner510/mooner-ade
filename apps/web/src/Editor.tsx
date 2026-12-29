@@ -11,7 +11,7 @@ import { wireDiffEditor, wireFileEditor, type DiffSend } from './send-to-chat-mo
 import { diffSides } from './diff-sides';
 import { dataSaver } from './transport';
 import type { ChatAgent } from './api';
-import type { AccountRotation } from './account-rotation';
+import type { AccountRole, AccountRotation } from './account-rotation';
 
 // An MCP tool (`tool` set) or a whole MCP server the user trusts for good, per provider: the approval card adds them, the provider's settings remove them.
 export type McpTrust = { server: string; tool?: string };
@@ -30,9 +30,9 @@ export type Settings = {
   // worktreeGuide: a new Claude chat is told to move into a git worktree by itself when other chats work in the repository (off: it stays where the user started it).
   // claudeSyncedPlugins: the plugins and skills the claude.ai account keeps synced (engineering@synced, anthropic-skills, ...) load into every Claude chat; off starts the chats without them (claude-lean.js syncedOffSettings).
   worktreeGuide: boolean; artifactAlways: boolean; claudeSyncedPlugins: boolean; usageRefresh: number;
-  // 여러 계정 (설정 › AI 툴 › Claude Code, AccountRotation.tsx): the accounts a chat goes on with when its own is used up, in the order they are used, and the account every
-  // artifact is made on ('' = the chat's own).
-  accountRotation: AccountRotation; artifactAccount: string;
+  // 여러 계정 (설정 › AI 툴 › 여러 계정, AccountRotation.tsx): the Claude and Codex accounts a chat goes on with when its own is used up, in the order they are used, the account
+  // every artifact is made on ('' = the chat's own), and which account does which kind of work for a chat.
+  accountRotation: AccountRotation; artifactAccount: string; accountRoles: AccountRole[];
   // chatConcurrency: tasks sent with 새 작업 보내기 wait while this many chats work across ADE (0 = no cap; server task-queue.js).
   chatConcurrency: number;
   // Chat composer shortcut overrides (id -> combo, see chat-model chatKeyDefs); a missing id uses its default.
@@ -205,7 +205,7 @@ export const defaultSettings: Settings = {
   theme: 'dark', chatDarker: false, fontSize: 13, terminalFontSize: 13, wordWrap: true, dimInactivePanes: true,
   terminalFont: '', lineHeight: 1.2, scrollback: 10000, cursorStyle: 'bar', cursorBlink: true, copyOnSelect: false,
   sidebarWidth: 252, statusItems: [...statusItemIds], statusLeft: defaultLeft, statusRight: defaultRight, usageColors: true, usageStyle: 'bar', usageShown: { claude: [...defaultUsageMeters.claude], codex: [...defaultUsageMeters.codex], grok: [...defaultUsageMeters.grok] }, notifyDone: true, notifyApproval: true, notifySound: true, soundDone: 'marimba', soundAttention: 'alert', soundVolume: 60, soundVolumeExtended: false, diffRefresh: 30, wakatime: false, wakatimeAiSync: false, terminalShell: '', claudeSession: true,
-  agentsOff: [], agentsMuted: [], claudeArgs: '', codexArgs: '', grokArgs: '', notifyLooking: false, cacheTimer: true, cacheWarn: 20, cacheColdWarn: true, cacheSendWarn: false, cacheSendWarnMinutes: 10, followUpQueue: true, interactiveUi: true, worktreeGuide: false, artifactAlways: false, claudeSyncedPlugins: true, accountRotation: { on: false, accounts: [] }, artifactAccount: '', usageRefresh: 120, chatConcurrency: 4, chatKeys: {}, appKeys: {}, termKeys: {}, keymap: 'ade', defaultMode: 'chat', chatTipPending: true, tips: true, hintsSeen: [],
+  agentsOff: [], agentsMuted: [], claudeArgs: '', codexArgs: '', grokArgs: '', notifyLooking: false, cacheTimer: true, cacheWarn: 20, cacheColdWarn: true, cacheSendWarn: false, cacheSendWarnMinutes: 10, followUpQueue: true, interactiveUi: true, worktreeGuide: false, artifactAlways: false, claudeSyncedPlugins: true, accountRotation: { on: false, accounts: [] }, artifactAccount: '', accountRoles: [], usageRefresh: 120, chatConcurrency: 4, chatKeys: {}, appKeys: {}, termKeys: {}, keymap: 'ade', defaultMode: 'chat', chatTipPending: true, tips: true, hintsSeen: [],
   tmuxGuide: 'auto', tmuxPrefix: 'b',
   appMode: 'ade', orchestrationLayout: 'board', orchestrationChatWidth: CHAT_WIDTH.fallback, orchestration: defaultOrchestration,
   attentionBadge: true, hapticFeedback: true,

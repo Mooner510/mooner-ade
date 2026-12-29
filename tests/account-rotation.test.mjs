@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { openChatSession } from '../apps/local-server/src/chat.js';
-import { accountBlock, accountRotation, createAccountRotation, ROTATE_TEXT, validAccountRotation, validArtifactAccount } from '../apps/local-server/src/account-rotation.js';
+import { accountBlock, accountKey, accountRotation, createAccountRotation, ROTATE_TEXT, validAccountRotation, validArtifactAccount } from '../apps/local-server/src/account-rotation.js';
 import { SETTINGS_LOCKED, validateAppState } from '../apps/local-server/src/ui-state.js';
 
 const HOUR = 3600_000, wait = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -16,8 +16,9 @@ test('the settings: off with no account until the user says so, and nothing but 
   assert.deepEqual(accountRotation({ on: 'yes', accounts: [] }), { on: false, accounts: [] }, 'a broken value turns nothing on');
   const good = { on: true, accounts: [{ id: 'l_a', session: 80, weekly: 100 }, { id: 'l_b', off: true }] };
   assert.equal(validAccountRotation(good), true); assert.deepEqual(accountRotation(good), good);
+  assert.equal(validAccountRotation({ on: true, accounts: [{ id: 'l_a' }, { id: 'l_a', agent: 'codex', session: 70 }] }), true, 'accounts of both tools in one order');
   for (const bad of [null, [], 'on', {}, { on: true }, { on: true, accounts: {} }, { on: true, accounts: [{}] }, { on: true, accounts: [{ id: '../x' }] }, { on: true, accounts: [{ id: 'a' }, { id: 'a' }] },
-    { on: true, accounts: [{ id: 'a', session: 0 }] }, { on: true, accounts: [{ id: 'a', weekly: 101 }] }, { on: true, accounts: [{ id: 'a', session: 1.5 }] }, { on: true, accounts: [{ id: 'a', note: 'x' }] }, { on: true, accounts: [], extra: 1 }]) assert.equal(validAccountRotation(bad), false, JSON.stringify(bad));
+    { on: true, accounts: [{ id: 'a', session: 0 }] }, { on: true, accounts: [{ id: 'a', weekly: 101 }] }, { on: true, accounts: [{ id: 'a', session: 1.5 }] }, { on: true, accounts: [{ id: 'a', note: 'x' }] }, { on: true, accounts: [{ id: 'a', agent: 'grok' }] }, { on: true, accounts: [{ id: 'a', agent: 'codex' }, { id: 'a', agent: 'codex' }] }, { on: true, accounts: [], extra: 1 }]) assert.equal(validAccountRotation(bad), false, JSON.stringify(bad));
   assert.equal(validArtifactAccount(''), true); assert.equal(validArtifactAccount('l_a'), true);
   for (const bad of [null, 3, 'a b', '../x']) assert.equal(validArtifactAccount(bad), false);
   const state = settings => ({ version: 1, openProjects: [], activeProjectId: '', settings });
@@ -73,6 +74,15 @@ test('the next account is the first of the list with room', async () => {
   assert.equal((await rotation.next('a')).to, 'b');
   assert.equal(await rotation.above('b'), null); use.a = { session: 3 };
   assert.equal(await rotation.above('b'), 'a'); assert.equal(await rotation.above('a'), null);
+});
+
+test('accounts of both tools stand in one order, and what a chat cannot reach is passed over', async () => {
+  const settings = { on: true, accounts: [{ id: 'a' }, { id: 'g', agent: 'codex' }, { id: 'b' }, { id: 'gk', agent: 'codex' }] }, use = {}, kinds = { a: 'claude-login', b: 'claude-login', g: 'codex-login', gk: 'key' };
+  const rotation = createAccountRotation({ settings: () => settings, waitMs: 200, account: (id, agent = 'claude') => (agent === 'codex') === id.startsWith('g') ? { id, label: id, kind: kinds[id] } : undefined,
+    readUsage: async (id, agent) => ({ readAt: Date.now(), windows: [{ key: 'session', percent: use[accountKey(agent, id)] ?? 0, resetsAt: Date.now() + HOUR }] }) });
+  assert.equal(rotation.size(), 3, 'a key of Codex has no plan to use up either'); assert.equal(accountKey('claude', 'a'), 'a'); assert.equal(accountKey('codex', 'g'), 'codex:g');
+  use.a = 100; assert.equal((await rotation.next('a')).to, 'codex:g'); assert.equal((await rotation.next('a', null, tool => tool === 'claude')).to, 'b'); use['codex:g'] = 100; assert.equal((await rotation.next('codex:g')).to, 'b'); use.a = 0; assert.equal((await rotation.next('codex:g')).to, 'a');
+  rotation.refuse('codex:g', { limit: 'five_hour', resetsAt: Date.now() + HOUR }, 'gpt'); assert.equal((await rotation.room('codex', 'g', null)).label, '5시간 한도'); assert.equal(await rotation.room('claude', 'a', null), null);
 });
 
 test('a limit of one model leaves the account to the others, and a window given back early counts', async () => {

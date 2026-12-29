@@ -66,7 +66,7 @@ const stateFields = 'agent capabilities status model effort worktree addDirs per
   ' configuring restartPending sessionId costUsd turns durationMs contextTokens contextWindow contextUsageSource autoCompact' +
   ' tokens slashCommands commandInfo tools pending error recoverable startedAt turnStartedAt segmentTitles chatTitle liveTasks cwd' +
   ' limit limitOptions idleCompact apiKey auth mcpServers lastAuth apiCostUsd cache role account lastAccount lastAccountLabel autoPlan planHandoff chrome' +
-  ' liveCostUsd costSessions handoff worktreeStarting adopted orch group suggestion limitWait side sides rotation';
+  ' liveCostUsd costSessions handoff worktreeStarting adopted orch group suggestion limitWait side sides helper rotation roleAccounts';
 function chatState(value) {
   const out = pick(value, stateFields);
   if (!out) return out;
@@ -103,7 +103,7 @@ const chatEvents = new Map(Object.entries({
   compact: 'trigger preTokens postTokens',
   delta: 'phase tokens active messageId parentToolUseId usage final index text id name input detail',
   denial_allow: 'toolUseIds retry rules',
-  divider: 'reason',
+  divider: 'reason agent from text resumed',
   error: 'message recoverable',
   job_notice: 'uuid taskId description text status receivedAt',
   limit: 'status limit utilization threshold resetsAt overage',
@@ -141,6 +141,8 @@ function chatEvent(value) {
 
 const events = new Map(Object.entries({
   'chat/event': 'id event',
+  // The chat went on with another tool (chat-cross.js): a device reads it again as that tool's.
+  'chat/agent': 'id agent state',
   'chat/state': 'id state patch',
   // The PC's own update: its progress, the countdown before the restart and the restart itself (updater.js), for every device.
   'app/update': 'state',
@@ -182,7 +184,7 @@ export function event(value) {
   if (!allowed) return null;
   const out = fields(value, allowed);
   if (out.type === 'snapshot') out.snapshot = snapshot(out.snapshot);
-  if (out.type === 'chat/state') out.state = chatState(out.state);
+  if (out.type === 'chat/state' || out.type === 'chat/agent') out.state = chatState(out.state);
   if (out.type === 'chat/event') {
     out.event = chatEvent(out.event);
     if (!out.event) return null;
@@ -279,6 +281,7 @@ const resultFields = new Map(Object.entries({
   'usage/ledger/ack': 'hubSent',
   'usage/ledger/import': 'imported',
   'wakatime/status': 'enabled cli lastSent lastError apiKey apiUrl today',
+  'chat/account': '',
   'chat/allow-blocked': '',
   'chat/approve': '',
   'chat/branch': '',
