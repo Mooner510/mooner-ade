@@ -1,7 +1,6 @@
 name: Pre-beta build
-# Builds a branch of this repository for the settings rows "pre-beta 받기" and "이 브랜치 따라가기" (installed through the normal update path):
-# master on every push to master, and any branch by hand (input `branch`). Docs-only pushes and the "chore: release" commit (Release.yml builds
-# that one) start nothing. A push build cancels the build still running; a platform that one already attached stays until the next build.
+# Builds a branch of this repository (input `branch`, default master) for the settings row "따라갈 브랜치" (installed through the normal update
+# path). Started by hand only, so that a build uses GitHub Actions minutes only when somebody needs one: do not add a push trigger back.
 # Tags: master is pre-<package.json version>.pre.<run number> (the only pre build an app without branch builds reads); any other branch is
 # prb-<version>.pre.<run> with the branch name as the release title, so those apps never take it for master's. Neither tag starts with a digit,
 # so the stable and beta channels never see them. Each platform is attached as soon as it is built (pre-build-platform.yml), and an app takes only a
@@ -12,9 +11,6 @@ name: Pre-beta build
 # master's own workflow and scripts. A branch other than master is built for Windows only: the macOS build needs the signing certificate,
 # which only master's (reviewed) code gets.
 on:
-  push:
-    branches: [master]
-    paths-ignore: ['docs/**', '**.md']
   schedule:
     - cron: '23 4 * * *'
   workflow_dispatch:
@@ -23,15 +19,14 @@ on:
         description: 'Branch of this repository to build (default master). It must contain the latest master, so its version sorts after the pre build of master.'
         default: master
 permissions: {}
-# One group, so two builds never tidy each other's release. Only a push cancels what is running; a manual run waits its turn. The release commit
-# gets its own group (it is skipped below, and a skipped run in the shared group would still cancel the build that is running), and so does the
-# daily sweep (a waiting sweep would replace a waiting manual run).
+# One group, so two builds never tidy each other's release: a run waits for the one before it. The daily sweep has its own group (a waiting
+# sweep would replace a waiting build).
 concurrency:
-  group: "pre-build${{ startsWith(github.event.head_commit.message, 'chore: release') && '-skip' || '' }}${{ github.event_name == 'schedule' && '-sweep' || '' }}"
-  cancel-in-progress: ${{ github.event_name == 'push' }}
+  group: "pre-build${{ github.event_name == 'schedule' && '-sweep' || '' }}"
+  cancel-in-progress: false
 jobs:
   create:
-    if: "github.event_name != 'schedule' && github.ref == 'refs/heads/master' && !startsWith(github.event.head_commit.message, 'chore: release')"
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/master'
     runs-on: ubuntu-latest
     permissions:
       contents: write
