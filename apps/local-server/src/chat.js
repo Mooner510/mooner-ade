@@ -1377,6 +1377,11 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
   // Ends the child on purpose (restart, handoff, close). child is nulled first, so its close handler returns early: the subagents/tasks it took with it are
   // dropped here, or `quiet()` stays false (no idle kill, stale task UI).
   function dropChild() { const proc = child; child = null; protocol?.dispose(); protocol = null; state.liveTasks = []; taskIds.clear(); taskRuns.clear(); backgroundSnapshot.clear(); foregroundTasks.clear(); subTools.clear(); subLive.clear(); liveCost?.attach(false); killAgentTree(proc); onChildEnd(); return proc; }
+  // Closed means the child is gone: on Windows a still-exiting child keeps its folder locked, so the caller (or a test) could not delete it right after close.
+  function childGone(proc) {
+    setTimeout(() => { if (proc.exitCode === null) proc.kill('SIGKILL'); }, 3000).unref();
+    return new Promise(resolve => { if (proc.exitCode !== null || proc.signalCode) return resolve(); const timer = setTimeout(resolve, 2000); proc.once('close', () => { clearTimeout(timer); resolve(); }); });
+  }
   // --effort is a startup flag: a running child is replaced (the next message resumes the session) once it is not mid-turn.
   function restart() {
     restartAfterTurn = false; state.restartPending = false;
@@ -1486,12 +1491,15 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
       if (procHost) { return procHost.spawnProc(executable, args, { cwd, env: launchEnv, meta: { chatId: id, projectId, agent } }); }
       return spawnProcess(executable, args, { cwd, env: launchEnv, shell: false, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
     };
+    // Closed while the start was being prepared: a CLI started now would belong to no chat, and nothing would ever end it.
+    if (closed) throw fault('NOT_FOUND', '닫힌 채팅입니다.', 404);
     let proc = run();
     // The app may have been started before `claude` was installed or before its PATH was known: let the caller refresh PATH once.
     const started = () => new Promise(resolve => { proc.once('spawn', () => resolve(true)); proc.once('error', error => resolve(error)); });
     let spawned = await started();
     if (spawned.code === 'ENOENT' && recover && await recover().then(() => true, () => false)) { proc = run(); spawned = await started(); }
     if (spawned !== true) throw fault('AGENT_UNAVAILABLE', agentStartError(executable, spawned, { cwd }), 503);
+    if (closed) { killAgentTree(proc); await childGone(proc); throw fault('NOT_FOUND', '닫힌 채팅입니다.', 404); }
     attach(proc);
     if (agent === 'claude' && meta.sessionAllow?.length) await applySessionAllow(meta.sessionAllow);
     if (protocol) {
@@ -2732,11 +2740,8 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
       await endShells();
       closed = true; unsubscribeSpend?.(); clearTimeout(idleTimer); clearTimeout(activityTimer); clearTimeout(publishTimer); clearTimeout(cacheLater); clearInterval(limitTimer); clearInterval(heldTimer); clearInterval(resumeTimer); stopIdleCompact();
       if (agent === 'codex' || agent === 'grok') dropSteers();
-      if (child) {
-        const proc = dropChild(); setTimeout(() => { if (proc.exitCode === null) proc.kill('SIGKILL'); }, 3000).unref();
-        // Closed means the child is gone: on Windows a still-exiting child keeps its folder locked, so the caller (or a test) could not delete it right after close.
-        await new Promise(resolve => { if (proc.exitCode !== null || proc.signalCode) return resolve(); const timer = setTimeout(resolve, 2000); proc.once('close', () => { clearTimeout(timer); resolve(); }); });
-      }
+      if (child) await childGone(dropChild());
+      if (starting) { let timer; await Promise.race([starting.catch(() => {}), new Promise(resolve => { timer = setTimeout(resolve, 2000); })]); clearTimeout(timer); } // one on its way gives up by itself (startNow)
       await worktreeChain.catch(() => {}); // a git read still running would keep the folder busy (Windows) for whoever removes it next
       if (forget) await turnSnaps?.forget().catch(() => {}); else await turnSnaps?.close(); // a forgotten chat's snapshot refs go with it
       await writing.catch(() => {});
