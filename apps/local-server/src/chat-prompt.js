@@ -166,7 +166,8 @@ const rolePrompt = role => role === 'orchestrator' ? [ORCHESTRATOR_PROMPT, stand
 // it was started (a worktree of its own or the shared folder with claims); an orchestrator edits nothing. Every chat reads its prompt at every start.
 // An orchestrator has nothing to show in its reply (pictures go to a report). It asks with ask_user, not a form in its reply (seen: three forms in one run, none on the board or a remote screen), and works in a
 // folder of its own, so a file link it writes points nowhere (seen: [[file:orchestration/...]] meant the project's file).
-const ROLE_LEAVES_OUT = { runner: ['file', 'ui', 'color', 'worktree'], adopted: ['worktree'], orchestrator: ['file', 'ui', 'color', 'worktree', 'media'] };
+// A helper (account-roles.js) answers another chat's AI, in the folder that one works in.
+const ROLE_LEAVES_OUT = { helper: ['file', 'ui', 'color', 'worktree', 'media'], runner: ['file', 'ui', 'color', 'worktree'], adopted: ['worktree'], orchestrator: ['file', 'ui', 'color', 'worktree', 'media'] };
 // `adopted`: a runner the user handed over from a tab (they still read it): it keeps their blocks.
 // `inMessage`: the tag is in the messages, not here (see busPrompt). `pack`: the context ADE keeps for the chat's topic (orchestration/topics.js, layers L1 and L2), the
 // last part of the instructions: the same for every session of the topic, so what comes before it stays shared.

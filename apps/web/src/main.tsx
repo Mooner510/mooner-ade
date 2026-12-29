@@ -443,7 +443,7 @@ function Shell() {
   const recentRef = useRef(recent); recentRef.current = recent;
   // splash: the launch animation, on every start once onboarded and when the tour ends.
   const [splash, setSplash] = useState(false);
-  const [settings, setSettings] = useState<Settings>(defaultSettings), [settingsOpen, setSettingsOpen] = useState<false | 'default' | 'plugins' | ChatAgent>(false), [changelogOpen, setChangelogOpen] = useState(false), [usageOpen, setUsageOpen] = useState(false), [remotePcOpen, setRemotePcOpen] = useState(false), [changelogUnread, setChangelogUnread] = useState(hasUnreadChangelog), [animTip, setAnimTip] = useState(false);
+  const [settings, setSettings] = useState<Settings>(defaultSettings), [settingsOpen, setSettingsOpen] = useState<false | 'default' | 'plugins' | 'accounts' | ChatAgent>(false), [changelogOpen, setChangelogOpen] = useState(false), [usageOpen, setUsageOpen] = useState(false), [remotePcOpen, setRemotePcOpen] = useState(false), [changelogUnread, setChangelogUnread] = useState(hasUnreadChangelog), [animTip, setAnimTip] = useState(false);
   const settingsRef = useRef(settings); settingsRef.current = settings;
   const touringRef = useRef(false);
   // The first time the window leaves the foreground, say that animations pause and where to keep them running.
@@ -937,7 +937,7 @@ function Shell() {
   const onAddProject = useCallback(() => setPicker(true), []);
   // With an agent, Settings opens on that agent's AI 툴 tab (where its API key is).
   // (Also used directly as a click handler, so anything that is not an agent name, such as the event, means the default page.)
-  const onOpenSettings = useCallback((agent?: unknown) => setSettingsOpen(agent === 'claude' || agent === 'codex' ? agent : 'default'), []);
+  const onOpenSettings = useCallback((agent?: unknown) => setSettingsOpen(agent === 'claude' || agent === 'codex' || agent === 'accounts' ? agent : 'default'), []);
   const onOpenPlugins = useCallback(() => setSettingsOpen('plugins'), []);
 
   // ---- keyboard: the shell's part (shortcuts.ts workspaceKeyDefs, docs/LOCAL_IDE.md 단축키) ----
@@ -1055,7 +1055,7 @@ function Shell() {
   const animCardLife = useExit(Boolean(useTipNotice('bg-anim', [['bganim', animTip && settings.tips && !settings.animateInBackground]])));
   const animCard = <BgAnimTip closing={animCardLife.closing} onOpenSettings={() => { setAnimTip(false); setSettingsOpen('default'); }} onDone={() => setAnimTip(false)} />;
   const animTipCard = animCardLife.mounted && <>{<Spotlight target='button[aria-label="설정"]' closing={animCardLife.closing} />}{createPortal(animCard, document.body)}</>;
-  const settingsModal = settingsOpen && <Suspense fallback={null}><SettingsModal key={`${settingsOpen}:${settingsAt ?? ''}`} initialSection={settingsAt ? settingsAt : settingsOpen === 'plugins' ? 'plugins' : settingsOpen === 'default' ? undefined : 'ai'} initialAiTab={settingsOpen === 'claude' || settingsOpen === 'codex' ? settingsOpen : undefined} settings={settings} onChange={setSettings} onClose={() => { setSettingsOpen(false); setSettingsAt(undefined); }} /></Suspense>;
+  const settingsModal = settingsOpen && <Suspense fallback={null}><SettingsModal key={`${settingsOpen}:${settingsAt ?? ''}`} initialSection={settingsAt ? settingsAt : settingsOpen === 'plugins' ? 'plugins' : settingsOpen === 'default' ? undefined : 'ai'} initialAiTab={settingsOpen === 'claude' || settingsOpen === 'codex' || settingsOpen === 'accounts' ? settingsOpen : undefined} settings={settings} onChange={setSettings} onClose={() => { setSettingsOpen(false); setSettingsAt(undefined); }} /></Suspense>;
   const keyGuideModal = keyGuideOpen && <KeyGuide settings={settings} onClose={() => setKeyGuideOpen(false)} onSettings={() => { setKeyGuideOpen(false); openSettingsSection('keys'); }} />;
   // "다른 PC에 접속" is the desktop app's: a phone's window and a plain browser have no `adeDesktop.remote`.
   const canRemotePc = !isRemote && Boolean(remoteBridge());

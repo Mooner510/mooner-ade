@@ -7,6 +7,7 @@ import path from 'node:path';
 import { cleanChatTitle } from './chat-title.js';
 import { codexLimitEvent } from './chat-resume.js';
 import { acpPromptText } from './chat-prompt.js';
+import { ROLES_SERVER } from './account-roles.js';
 import { mergeAcpCommands } from './slash-commands.js';
 import { mcpHttpHeaders, mcpHttpServer } from './terminal-sessions.js';
 
@@ -227,13 +228,15 @@ export function createChatProtocol(agent, { write, emit, fail, trusted = () => [
         : keepGeneratedImage(item, mediaDir) ?? (item.result || item.savedPath || '완료');
       emit({ kind: 'tool_result', toolUseId: item.id, isError: failed, content });
     } else {
-      const name = item.type === 'commandExecution' ? 'Bash' : item.type === 'fileChange' ? 'Patch' : item.tool ?? item.type;
+      // Work handed to a role (account-roles.js) is a card of its own: it carries the name Claude gives it, and its answer is read as text.
+      const handed = item.type === 'mcpToolCall' && item.server === ROLES_SERVER, answer = handed && Array.isArray(item.result?.content) ? item.result.content.map(part => part?.text ?? '').join('') : undefined;
+      const name = item.type === 'commandExecution' ? 'Bash' : item.type === 'fileChange' ? 'Patch' : handed ? `mcp__${ROLES_SERVER}__${item.tool}` : item.tool ?? item.type;
       const input = item.type === 'commandExecution' ? { command: item.command, cwd: item.cwd } : item.type === 'fileChange' ? { changes: item.changes }
         : item.arguments ?? { query: item.query, path: item.path, description: item.prompt ?? item.review };
       if (!completed) { emit({ kind: 'delta', phase: 'tool', messageId: item.id, index: 0, id: item.id, name, input }); return; }
       message(item.id, [{ type: 'tool_use', id: item.id, name, input }]);
       if (completed) emit({ kind: 'tool_result', toolUseId: item.id, isError: item.status === 'failed' || item.status === 'declined' || (item.exitCode != null && item.exitCode !== 0),
-        content: item.aggregatedOutput ?? (typeof item.result === 'string' ? item.result : JSON.stringify(item.result ?? item.error ?? item.changes ?? item.results ?? '완료')) });
+        content: answer ?? item.aggregatedOutput ?? (typeof item.result === 'string' ? item.result : JSON.stringify(item.result ?? item.error ?? item.changes ?? item.results ?? '완료')) });
     }
   }
   // An ACP agent streams a turn's text as one run per stretch between tools: `<turn>-text-<n>` (and `-thinking-<n>`).
@@ -291,7 +294,7 @@ export function createChatProtocol(agent, { write, emit, fail, trusted = () => [
         emit({ kind: 'usage', tokens: usage(value.total), contextTokens: value.last.totalTokens, contextWindow: value.modelContextWindow });
       } else if (method === 'turn/completed') {
         chunks.clear(); compacting = false;
-        if (params.turn.status === 'failed' && params.turn.error?.codexErrorInfo === 'usageLimitExceeded') { const limit = codexLimitEvent(codexWindows); if (limit) emit(limit); }
+        if (params.turn.status === 'failed' && params.turn.error?.codexErrorInfo === 'usageLimitExceeded') { const limit = codexLimitEvent(codexWindows, { message: params.turn.error.message }); if (limit) emit(limit); }
         result(params.turn.status === 'interrupted' ? 'interrupted' : params.turn.status === 'failed' ? 'failed' : 'success', params.turn.error?.message ?? ''); }
       else if (method === 'error' && !params.willRetry) emit({ kind: 'error', message: params.error?.message ?? 'Codex 오류' });
       else if (method === 'serverRequest/resolved') { const id = String(params.requestId); approvals.delete(id); emit({ kind: 'approval', phase: 'cancel', requestId: id }); }
@@ -548,7 +551,7 @@ export function createChatProtocol(agent, { write, emit, fail, trusted = () => [
         const permissions = codexPermissions(meta.permissionMode, cwd, meta.addDirs, ...sandboxOf(meta));
         const params = { cwd, model: meta.model ?? null, approvalPolicy: permissions.approvalPolicy, approvalsReviewer: permissions.approvalsReviewer, sandbox: permissions.sandboxMode,
           config: { ...(config.effort && { model_reasoning_effort: config.effort }), ...(meta.compactWindow > 0 && { model_auto_compact_token_limit: meta.compactWindow }), 'sandbox_workspace_write.writable_roots': [cwd, ...meta.addDirs], 'sandbox_workspace_write.network_access': meta.network === true,
-            ...Object.fromEntries(servers.map(s => [`mcp_servers.${s.name}`, { ...(mcpHttpServer(s) ? { url: s.http.url, http_headers: mcpHttpHeaders(s) } : { command: s.command, args: s.args, ...(s.env && { env: s.env }) }), ...(s.autoApprove && { default_tools_approval_mode: 'approve' }), ...(s.disabledTools?.length && { disabled_tools: s.disabledTools }) }])) } };
+            ...Object.fromEntries(servers.map(s => [`mcp_servers.${s.name}`, { ...(mcpHttpServer(s) ? { url: s.http.url, http_headers: mcpHttpHeaders(s) } : { command: s.command, args: s.args, ...(s.env && { env: s.env }) }), ...(s.autoApprove && { default_tools_approval_mode: 'approve' }), ...(s.toolTimeoutSec && { tool_timeout_sec: s.toolTimeoutSec }), ...(s.disabledTools?.length && { disabled_tools: s.disabledTools }) }])) } };
         // A thread keeps the provider it was started with and resumes with it, so switching between the login and an API key (Settings > AI 툴) would not
         // reach an existing chat, and a chat started with the key could not resume once its provider is gone. Resume with the provider configured now.
         const provider = meta.resumeAt || meta.sessionId ? await request('config/read', { includeLayers: false }).then(result => result?.config?.model_provider || 'openai', () => null) : null;
@@ -603,6 +606,8 @@ export function createChatProtocol(agent, { write, emit, fail, trusted = () => [
         return { modelApplied, modelRejected };
       }
     },
+    // What was said before this session joined the chat (chat-cross.js codexTalk): kept in the thread's history without a turn.
+    async inject(items) { if (agent === 'codex' && sessionId && items.length) await request('thread/inject_items', { threadId: sessionId, items }); },
     // The thread's own name (what `codex resume` lists). Only a live thread can take it; the chat keeps the name either way.
     async rename(name) { if (agent === 'codex' && sessionId) await request('thread/name/set', { threadId: sessionId, name }); },
     // Codex takes the approval policy, reviewer and sandbox with every turn/start, so changing them needs no restart. A bypass switch also settles what is

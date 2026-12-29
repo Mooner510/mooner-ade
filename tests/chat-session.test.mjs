@@ -54,6 +54,25 @@ test('Claude peer input is shown before its reply from either stream or transcri
 const fixture = fileURLToPath(new URL('./fixtures/fake-chat-rpc.mjs', import.meta.url));
 const until = async (predicate, message = 'chat did not settle', attempts = 200) => { for (let i = 0; i < attempts; i++) { if (predicate()) return; await new Promise(resolve => setTimeout(resolve, 10)); } assert.fail(message); };
 
+for (const agent of ['claude', 'codex']) test(`${agent}: a chat closed while its CLI is on its way leaves no CLI behind`, { timeout: 60_000 }, async t => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'ade-chat-closing-')), cli = path.join(directory, 'cli.mjs'), pids = path.join(directory, 'pids');
+  const alive = pid => { try { process.kill(pid, 0); return true; } catch { return false; } }, started = async () => (await readFile(pids, 'utf8').catch(() => '')).split('\n').filter(Boolean).map(Number);
+  t.after(async () => { for (const pid of await started()) if (alive(pid)) process.kill(pid); await rm(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); });
+  await writeFile(cli, `import fs from 'node:fs'; fs.appendFileSync(process.env.ADE_TEST_PIDS, process.pid + '\\n'); process.stdin.resume(); setInterval(() => {}, 1000);`);
+  // Everything the start asks the outside for is a moment the chat can be closed in, the last one right as the process is made.
+  let calls = 0, at = Infinity, session = null, closing = null;
+  const tick = () => { if (++calls === at) closing = session.close(); };
+  const open = id => openChatSession({ directory, id, agent, cwd: directory, executable: process.execPath, executableArgs: [cli], onEvent() {}, prepare: async () => { tick(); return {}; }, env: () => { tick(); return { ADE_TEST_PIDS: pids, CLAUDE_CONFIG_DIR: path.join(directory, 'claude'), CODEX_HOME: path.join(directory, 'codex') }; } });
+  for (let stage = 1, reached = true; reached; stage += 1) {
+    session = await open(`c${stage}`); calls = 0; at = stage; closing = null;
+    const sent = session.send('hello').then(() => null, error => error);
+    for (const end = Date.now() + 1500; !closing && Date.now() < end;) await new Promise(resolve => setTimeout(resolve, 10));
+    reached = Boolean(closing); at = Infinity; await (closing ?? session.close()); await sent;
+    await new Promise(resolve => setTimeout(resolve, 150)); // a CLI that was let go would have written its pid by now
+    assert.deepEqual((await started()).filter(alive), [], `closed at call ${stage}`); assert.ok(stage > 1 || reached);
+  }
+});
+
 for (const agent of ['claude', 'codex']) {
   test(agent + ' adds color chip instructions at start and pins them across resume', async t => {
     const directory = await mkdtemp(path.join(os.tmpdir(), 'ade-chat-color-'));

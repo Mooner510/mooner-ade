@@ -13,6 +13,8 @@ import { ImageGallery, ImageThumbnail } from './ImageGallery';
 import { useMediaMenu } from './media-menu';
 import { ToolMediaView } from './ChatMedia';
 import { toolMedia } from './tool-media';
+import type { ChatMediaSpec } from './chat-media';
+import { parseRoleResult, roleBrief, roleMedia, roleResultPreview, type RoleResult } from './role-result';
 import { Icon, type IconName, IconButton, SettingGlyph, SplitButton } from './Icon';
 import { QuestionCard, QuestionList, usePlayedEntrance } from './QuestionCard';
 import { HandoffWaitCard } from './HandoffWaitCard';
@@ -44,7 +46,7 @@ import { ShellCard } from './ShellCard';
 import { isShellDraft, parseShellInput, shellBang, shownDraft } from './chat-shell';
 import { FileIcon } from './FileIcon';
 import { caretEdges } from './caret-lines';
-import { modeIcons as MODE_ICONS, type BlockedAction, agentsOf, keepAgents, isAgentTool, planSections, type AgentStatus, type SubAgent, autoDenial, chatKey, processGroups, toolRuns, isStub, prependPage, type ProcessGroup, type ToolRun, ro, withSettingChange, hasStarted, pickGreeting, comboOf, showCombo, compact, contextEnds, contextGauge, contextPendingText, contextPercent, contextReported, contextWindow, acpSettingName, effortLabel, effortLevel, effortStyle, efforts, emptyView, enqueueSendNow, fromReplay, acpModelGroups, displayCost, displayModel, isChatSlashCommand, isAcpEffort, isAcpMax, isAcpSwitch, lastIndexWhere, maxOffValue, maxOnValue, maxSelected, modelProvider, modelAppearance, modelQuickDefaults, modelQuickRows, modelRows, modelOnMenu, modelValue, parseChatSlashCommand, permissionLabel, permissionModeColor, reduce, shortModel, dollars, duration, briefDuration,toolLabel, toolSummary, toolInputFields, awaitingTools, webSearchResult, lineChanges, relativePath, mcpTool, artifactsOf, turnAllowsMessageActions, turnDoneParts, turnTokenRows, type TurnDone, type Tokens, type Approval, type AssistantItem, type ToolResultValue, type Block, type CatalogModel, type ChatState, type ChatView, type Item, type SettingsChange, type Tone, type UsageSnap, planFile, planVerdict, approvalAgents, isHandoffWait, isImageMaker, shownModes, planApprovals, baseCatalog, type PlanHandoff } from './chat-model';
+import { modeIcons as MODE_ICONS, type BlockedAction, agentsOf, keepAgents, isAgentTool, roleTool, planSections, type AgentStatus, type SubAgent, autoDenial, chatKey, processGroups, toolRuns, isStub, prependPage, type ProcessGroup, type ToolRun, ro, withSettingChange, hasStarted, pickGreeting, comboOf, showCombo, compact, contextEnds, contextGauge, contextPendingText, contextPercent, contextReported, contextWindow, acpSettingName, effortLabel, effortLevel, effortStyle, efforts, emptyView, enqueueSendNow, fromReplay, acpModelGroups, displayCost, displayModel, isChatSlashCommand, isAcpEffort, isAcpMax, isAcpSwitch, lastIndexWhere, maxOffValue, maxOnValue, maxSelected, modelProvider, modelAppearance, modelQuickDefaults, modelQuickRows, modelRows, modelOnMenu, modelValue, parseChatSlashCommand, permissionLabel, permissionModeColor, reduce, shortModel, dollars, duration, briefDuration,toolLabel, toolSummary, toolInputFields, awaitingTools, webSearchResult, lineChanges, relativePath, mcpTool, artifactsOf, turnAllowsMessageActions, turnDoneParts, turnTokenRows, type TurnDone, type Tokens, type Approval, type AssistantItem, type ToolResultValue, type Block, type CatalogModel, type ChatState, type ChatView, type Item, type SettingsChange, type Tone, type UsageSnap, planFile, planVerdict, approvalAgents, isHandoffWait, isRoleWork, roleWorkSide, handoffArgs, isImageMaker, type ChatSide, shownModes, planApprovals, baseCatalog, type PlanHandoff } from './chat-model';
 import { ChatArtifacts, useTurnArtifacts } from './ChatArtifacts';
 import { dropMarks, hasMarks } from './chat-artifact-marks';
 import { dropOptimistic, mergeOptimistic, optimisticKeys, optimisticPatch, optimisticSettled, withOptimistic, type Optimistic } from './chat-optimistic';
@@ -96,7 +98,7 @@ export type ChatCtx = {
   settings: Settings; root: string; projectId: string;
   worktreeMerge?: WorktreeMergeRequest | null; dismissWorktreeMerge?(id: string): void;
   startWorktreeMerge?: StartWorktreeMerge; isWorktreeMerging?(id: string): boolean; keepChatAfterMerge?(id: string): void;
-  onState(id: string, state: ChatState): void; onResolved?(id: string): void; onTitle(id: string, title: string): void; onClose(id: string): void; onOpenSettings(agent?: ChatAgent): void;
+  onState(id: string, state: ChatState): void; onResolved?(id: string): void; onTitle(id: string, title: string): void; onClose(id: string): void; onOpenSettings(tab?: ChatAgent | 'accounts'): void;
   pick(title: string, items: QuickItem[]): Promise<string | null>; fail(cause: unknown): void;
   // Branch: opens a copy of chat `id` up to one assistant message as a new tab.
   branchChat(id: string, uuid: string, cwd?: string): Promise<void>;
@@ -109,6 +111,8 @@ export type ChatCtx = {
   importCliChat(sessionId: string, from?: string, agent?: ChatAgent): Promise<void>;
   // Start screen only: replace this pane with an empty chat of another provider (forget = drop the stored empty chat).
   switchAgent(id: string, agent: ChatAgent, forget: boolean): Promise<boolean>;
+  // The chat goes on with an account of another tool (여러 계정 돌려쓰기, server chat-cross.js): whoever keeps this pane's leaf notes its tool.
+  onAgent?(id: string, agent: ChatAgent): void;
   // A new chat of another provider beside this pane (the notice of a chat whose provider is no longer supported).
   newChat(anchorId: string, agent: ChatAgent): void;
   onSettingsChange(settings: Settings): void;
@@ -120,9 +124,9 @@ export type ChatCtx = {
 // scheduler, with its composer (the person goes on talking to the AI that worked on the issue). 'side': a side chat, beside the chat it is about (SideChat.tsx).
 // `dockTop`: what the embedding screen puts right above the composer (the orchestration mode's "확인 필요" cards).
 type Props = { leaf: Leaf; focused: boolean; zoomed: boolean; visible: boolean; ctx: ChatCtx; onFocus(id: string): void; onZoom(id: string): void; onSplit(id: string, direction: 'row' | 'column'): void; embed?: 'orchestrator' | 'runner' | 'reader' | 'issue' | 'side'; runnerName?: string; dockTop?: ReactNode; orchDock?: OrchDock; side?: SideControl; quote?: string; onQuoted?(): void };
-// `side`: the side chats of this pane's chat (of the chat beside it, in a side chat): whether they show, whether one that does not show waits for an answer, showing or hiding them, and asking in a new one about
-// the words picked here. `quote`: such words, for the next message of a side chat; `onQuoted` hears that the pane took them.
-export type SideControl = { open: boolean; waiting: boolean; toggle(): void; ask(quote?: string): void };
+// `side`: the side chats of this pane's chat (of the chat beside it, in a side chat): whether they show, whether one that does not show waits for an answer, showing or hiding them, showing one of them, and asking
+// in a new one about the words picked here. `quote`: such words, for the next message of a side chat; `onQuoted` hears that the pane took them.
+export type SideControl = { open: boolean; waiting: boolean; toggle(): void; openAt(id: string): void; ask(quote?: string): void };
 // Commands that make no sense in a side chat: it only reads, and its list is its own pane's.
 const NOT_IN_SIDE = new Set(['resume', 'clear', 'permissions', 'btw', 'chrome']);
 // `orchDock` (the orchestrator only, 7차 시안 입력 영역): its chips on the status line, the topic the screen shows (named in the placeholder), and what
@@ -553,7 +557,7 @@ function BlockView({ block, result, settings, running, plainThinking, enter, mes
   </details>;
   if (block.type === 'text' || (plainThinking && block.type === 'thinking')) return <RevealText text={block.type === 'text' && listed ? dropMarks(block.text, listed) : block.text} live={live && Boolean(enter)} markdown smooth={settings.chatSmoothStream} assistantReply={block.type === 'text'} />;
   if (block.type === 'thinking') return <details className="chat-thinking" open={settings.chatThinkingOpen === 'always' ? true : settings.chatThinkingOpen === 'never' ? false : live}><summary>생각</summary><p><RevealText text={block.text} live={live && Boolean(enter)} markdown={false} smooth={settings.chatSmoothStream} /></p></details>;
-  if (block.type === 'tool_use') { const card = <ToolCard block={block} result={result} settings={settings} running={running} />; return isAgentTool(block.name) ? <AgentCard id={block.id} fallback={card} /> : isHandoffWait(block.name) ? <HandoffWaitCard input={block.input ?? {}} result={result} running={running} fallback={card} /> : isImageMaker(block.name) ? <ImageGenCard name={block.name} result={result} running={running} header={card} /> : card; }
+  if (block.type === 'tool_use') { const card = <ToolCard block={block} result={result} settings={settings} running={running} />; return isAgentTool(block.name) ? <AgentCard id={block.id} fallback={card} /> : isRoleWork(block.name) ? <RoleWorkCard input={block.input ?? {}} result={result} running={running} fallback={card} /> : isHandoffWait(block.name) ? <HandoffWaitCard input={block.input ?? {}} result={result} running={running} fallback={card} /> : isImageMaker(block.name) ? <ImageGenCard name={block.name} result={result} running={running} header={card} /> : card; }
   return null;
 }
 
@@ -611,6 +615,36 @@ function AgentCard({ id, fallback }: { id: string; fallback: ReactNode }) {
       {agent.background && <span className="chat-agent-tag">백그라운드</span>}{!agent.now && <small className="chat-agent-meta">{agentMeta(agent, now)}</small>}<AgentState id={id} status={agent.status} waiting={waiting.has(id)} /><Icon name="chevronRight" size={14} /></span>
     {agent.now && <span className="chat-agent-sub"><span className="chat-agent-now">{agent.now}</span><small>{agentMeta(agent, now)}</small></span>}
   </button>;
+}
+
+// What the chat waits for while such a call runs: the kind of work, not the tool's name. Null for any other tool.
+const roleWaiting = (block: Extract<Block, { type: 'tool_use' }>) => {
+  if (!roleTool(block.name)) return null;
+  const { role } = handoffArgs(block.input ?? {});
+  return typeof role === 'string' && role.trim() ? `${role.trim()}에 맡긴 일을 기다리는 중…` : '맡긴 일을 기다리는 중…';
+};
+// Work this chat handed to an account that has a role (여러 계정, server account-roles.js): who does it and how it stands. A press opens the helper beside the chat.
+// `open`: null where the chat has no side pane (a reader); the call then shows as any other tool.
+const NO_SIDES: ChatSide[] = [];
+const RoleWorkContext = createContext<{ sides: ChatSide[]; open: ((id: string) => void) | null }>({ sides: NO_SIDES, open: null });
+function RoleWorkCard({ input, result, running, fallback }: { input: Record<string, unknown>; result?: ToolResultValue; running: boolean; fallback: ReactNode }) {
+  const { sides, open } = useContext(RoleWorkContext), side = roleWorkSide(input, result, sides), args = handoffArgs(input);
+  const status: AgentStatus = running ? 'running' : result?.isError ? 'error' : side?.owed ? 'running' : 'done', now = useTick(status === 'running' && Boolean(side?.owed));
+  const content = result && !result.isError ? result.content : '', media = useMemo(() => roleMedia(content), [content]), made = media.length > 0 && <RoleMedia media={media} />;
+  // One that was never started, or whose chat was thrown away, has nothing to open: the call and its answer are the record.
+  if (!open || (!side && !(running && typeof args.role === 'string'))) return <>{fallback}{made}</>;
+  return <><button type="button" className="chat-agent-card role-work" data-status={status} disabled={!side} onClick={() => side && open(side.id)}>
+    <span className="chat-agent-line">{side?.agent && <Icon name={side.agent} size={14} />}<span className="chat-agent-type">{side?.helper?.name ?? String(args.role)}</span><strong>{(typeof args.task === 'string' && args.task.replace(/\s+/g, ' ').trim().slice(0, 140)) || side?.title || '맡긴 일'}</strong>
+      {side?.owed && <small className="chat-agent-meta">{briefDuration(Math.max(0, now - side.owed))}</small>}<AgentState status={status} waiting={side?.asks} /><Icon name="chevronRight" size={14} /></span>
+  </button>{made}</>;
+}
+// The pictures it made are what the user waits for: they show here, whether or not the agent shows them.
+const RoleMedia = ({ media }: { media: ChatMediaSpec[] }) => <div className="role-media"><ToolMediaView media={media.map(spec => ({ kind: 'file' as const, spec }))} /></div>;
+// The result of work that ran on by itself comes in as a message to the agent (role-result.ts).
+function RoleResultCard({ result }: { result: RoleResult }) {
+  const { sides, open } = useContext(RoleWorkContext), side = sides.find(item => item.id === result.helper);
+  return <><details className="chat-bus role-result"><summary className="chat-bus-head"><Icon name={side?.agent ?? 'bot'} size={12} /><span>맡긴 일의 결과: {result.role}</span></summary><Markdown text={result.text} />
+    {open && side && <button type="button" className="chat-notice-report" onClick={() => open(side.id)}><Icon name="chat" size={12} />맡은 대화 보기</button>}</details>{result.media.length > 0 && <RoleMedia media={result.media} />}</>;
 }
 
 // Where a background subagent/job ended in the thread: the messages around it (its report, other agents' updates) are told apart by this line.
@@ -1007,6 +1041,10 @@ const Message = memo(function Message({ item, onRecover, recovering }: { item: I
     if (slash) return <div className="chat-msg user" data-enter={enter} data-user-key={item.key} data-user-preview={preview.slice(0, 280)}><UserImages previews={item.previews} count={item.images} /><UserMessageBubble text={item.text} className="command" markdown={false}><span className="chat-command-name">/{slash.name || '…'}</span>{slash.args ? ` ${slash.args}` : ''}</UserMessageBubble></div>;
     const bus = parseBusMessages(item.text);
     if (bus) return <div className="chat-msg user" data-enter={enter} data-user-key={item.key} data-user-preview={busPreview(bus).slice(0, 280)}><UserMessageBubble text={item.text} className="bus"><BusCards messages={bus} /></UserMessageBubble></div>;
+    const brief = roleBrief(item.text);
+    if (brief) return <div className="chat-msg user" data-enter={enter} data-user-key={item.key} data-user-preview={brief.replace(/\s+/g, ' ').slice(0, 280)}><small className="chat-shell-included">본 대화가 맡긴 일</small><UserMessageBubble text={brief} /></div>;
+    const back = parseRoleResult(item.text);
+    if (back) return <div className="chat-msg user" data-enter={enter} data-user-key={item.key} data-user-preview={roleResultPreview(back).slice(0, 280)}><UserMessageBubble text={item.text} className="bus"><RoleResultCard result={back} /></UserMessageBubble></div>;
     const notice = parseAdeNotice(item.text);
     if (notice) return <div className="chat-msg user" data-enter={enter} data-user-key={item.key} data-user-preview={noticePreview(notice)}><UserMessageBubble text={item.text} className="bus"><NoticeCard notice={notice} /></UserMessageBubble></div>;
     return <div className="chat-msg user" data-enter={enter} data-user-key={item.key} data-user-preview={preview.slice(0, 280)}>{item.shells ? <small className="chat-shell-included"><Icon name="terminal" size={12} />콘솔 실행 결과 {item.shells}건을 이 메시지와 함께 에이전트에게 보냈어요</small> : null}<UserImages previews={item.previews} count={item.images} />{!(item.images > 0 && item.text === '(이미지)') && <UserMessageBubble text={item.text} />}</div>;
@@ -1280,7 +1318,10 @@ function onlyTranscriptText(message: any) {
 }
 
 export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom, onSplit, embed, runnerName, dockTop, orchDock, side, quote, onQuoted }: Props) {
-  const id = leaf.id, cwd = leaf.cwd || ctx.root, agent = (leaf.agent ?? 'claude') as ChatAgent /* a retired chat (Cursor) is read only: its agent is only ever sent back to the server as stored */, retired = isRetiredAgent(leaf.agent), agentLabel = agent === 'claude' ? 'Claude Code' : agent === 'codex' ? 'Codex' : agent === 'grok' ? 'Grok Build' : 'Cursor (지원 종료)';
+  // The chat went on with another tool (server chat-cross.js) and the leaf does not say so yet. `leaf`: what it said then; once it says something else, it is right again.
+  const [crossed, setCrossed] = useState<{ leaf?: string; agent: ChatAgent } | null>(null), [attachTurn, setAttachTurn] = useState(0), crossing = useRef(false), leafAgent = useRef(leaf.agent); leafAgent.current = leaf.agent;
+  useEffect(() => setCrossed(null), [leaf.id, leaf.agent]);
+  const id = leaf.id, cwd = leaf.cwd || ctx.root, agent = (crossed && crossed.leaf === leaf.agent ? crossed.agent : leaf.agent ?? 'claude') as ChatAgent /* a retired chat (Cursor) is read only: its agent is only ever sent back to the server as stored */, retired = isRetiredAgent(leaf.agent), agentLabel = agent === 'claude' ? 'Claude Code' : agent === 'codex' ? 'Codex' : agent === 'grok' ? 'Grok Build' : 'Cursor (지원 종료)';
   type AgentModels = { models: Record<string, string>; catalog: CatalogModel[] };
   // A remote device starts from the lists it kept (transport.ts cachedCall); kept per chat, as the chat's account decides what the list holds.
   const modelsKey = { projectId: ctx.projectId, agent, id }; // a chat's own account decides the list (Mythos only where the account has it), so the kept answer is per chat
@@ -1461,12 +1502,15 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
     if (!visible && attached.watching) { attached.watching = false; void ctxRef.current.call('chat/unwatch', { id }).catch(() => {}); }
     else if (visible && !attached.watching) attached.reopen();
   }, [visible, id]);
+  // It is the same chat, on another tool's process: what is on screen stays until the new one has told its state.
+  const cross = (next: ChatAgent) => { crossing.current = true; setCrossed({ leaf: leafAgent.current, agent: next }); ctxRef.current.onAgent?.(id, next); };
   useEffect(() => {
     viewRef.current = emptyView();
-    setView(viewRef.current);
+    if (!crossing.current) setView(viewRef.current);
+    crossing.current = false;
     inbox.current = [];
     // On a phone a chat nobody has looked at yet is not replayed (megabytes over the slow link per hidden tab); only its status reaches the sidebar.
-    if (!wanted) return ctx.subscribe(id, message => { if (message.type === 'chat/state') ctxRef.current.onState(id, message.state); });
+    if (!wanted) return ctx.subscribe(id, message => { if (message.type === 'chat/state') ctxRef.current.onState(id, message.state); else if (message.type === 'chat/agent') cross(message.agent); });
     let alive = true, opened = false; const early: any[] = [];
     const handle = (message: any) => {
       if (message.type === 'chat/event') {
@@ -1506,18 +1550,20 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
         return { ...next, state: replay.state, approvals: (replay.approvals ?? []).map((item: any) => ({ requestId: item.requestId, tool: item.tool, input: item.input, toolUseId: item.toolUseId, questions: item.questions, suggestions: item.suggestions ?? [], ...(typeof item.exists === 'boolean' && { exists: item.exists }) })) };
       });
       ctxRef.current.onState(id, replay.state); opened = true; for (const message of early.splice(0)) handle(message);
+      if (typeof replay.agent === 'string' && replay.agent !== agent) cross(replay.agent);
     }, cause => { if (alive) { setProviderSwap(false); setOpenError(cause instanceof Error ? cause.message : String(cause)); } })
       .finally(() => { opening = false; if (again && alive) { again = false; void open(); } });
     };
     // Saving data, a hidden pane does not catch up on a reconnect: it does when it is shown again.
     const stop = ctx.subscribe(id, message => {
+      if (message.type === 'chat/agent') { cross(message.agent); setAttachTurn(turn => turn + 1); return; }
       if (message.type !== 'reconnect') { if (opened) handle(message); else early.push(message); return; }
       if (dataSaver && !visibleRef.current && viewRef.current.ready) { attached.watching = false; return; }
       opened = false; void open();
     });
     void open();
     return () => { alive = false; stop(); if (attachRef.current === attached) attachRef.current = null; };
-  }, [id, agent, leaf.cwd, wanted]);
+  }, [id, agent, leaf.cwd, wanted, attachTurn]);
 
   // One ask per command list, after the replay: a stored chat already knows its CLI's commands, and asking before that (with no names) made the server
   // start a `claude -p` probe and then raced the second, named answer. Keyed by content: `state.slashCommands` is a fresh array on every state message.
@@ -2504,6 +2550,8 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
     release(); nodes[at].scrollIntoView({ behavior: calm() ? 'auto' : 'smooth', block: 'start' }); syncPin();
   };
   // A side chat starts as a copy of this conversation, so there must be one, on an agent that can copy it. After a /clear the ones it had still open.
+  const openSide = embed ? undefined : side?.openAt, chatSides = view.state.sides ?? NO_SIDES;
+  const roleWork = useMemo(() => ({ sides: chatSides, open: openSide ?? null }), [chatSides, openSide]), helper = view.state.helper;
   const sideOn = Boolean(side) && can('chat/side') && (embed === 'side' || (!embed && !retired && (agent === 'claude' || agent === 'codex') && Boolean(view.state.sessionId || view.state.sides?.length)));
   useEffect(() => { if (!quote) return; setReply(quote); onQuoted?.(); focusEnd(box); }, [quote]);
   const runThread = (action: ThreadAction) => {
@@ -2534,7 +2582,7 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
         const block = item.blocks[lastIndexWhere(item.blocks, shownBlock)];
         if (!block) continue;
         if (block.type === 'tool_use' && isAgentTool(block.name) && runningAgents) return runningLabel;
-        if (block.type === 'tool_use') return view.results[block.id] ? (runningAgents ? runningLabel : '') : `${isImageMaker(block.name) ? toolLabel(block.name) : block.name} ${block.partial ? '준비 중' : '실행 중'}…`;
+        if (block.type === 'tool_use') return view.results[block.id] ? (runningAgents ? runningLabel : '') : roleWaiting(block) ? roleWaiting(block)! : `${isImageMaker(block.name) ? toolLabel(block.name) : block.name} ${block.partial ? '준비 중' : '실행 중'}…`;
         if (block.type === 'text' && !block.partial && runningAgents) return runningLabel;
         if (block.type === 'thinking') return '';
         return block.partial ? '응답을 작성하는 중…' : '';
@@ -2616,10 +2664,10 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
         {openError && <div className="chat-msg error" role="alert"><Icon name="alert" size={14} /><span>{openError}</span></div>}
         {hiddenTurns > 0 && <button type="button" className="chat-earlier" onClick={showEarlier}>이전 대화 {hiddenTurns}개 더 보기</button>}
         {hiddenTurns === 0 && history.more && <button type="button" className="chat-earlier" onClick={loadOlder}>이전 대화 더 보기</button>}
-        <TurnFilesContext.Provider value={turnFiles}>{renderedTurns.map((items, index) => { const current = index === renderedTurns.length - 1; return <Turn key={items[0].key} items={items} agentIds={agentIds} settled={!current || !busy} working={current && busy} results={view.results} settings={ctx.settings} plainThinking={agent === 'claude'} quiet={embed === 'side'} onBranch={embed || caps?.branch === false ? undefined : branch} onRewind={caps?.rewind === false ? undefined : rewind} onRecover={state.recoverable ? recoverSession : undefined} recovering={recovering} />; })}</TurnFilesContext.Provider>
+        <RoleWorkContext.Provider value={roleWork}><TurnFilesContext.Provider value={turnFiles}>{renderedTurns.map((items, index) => { const current = index === renderedTurns.length - 1; return <Turn key={items[0].key} items={items} agentIds={agentIds} settled={!current || !busy} working={current && busy} results={view.results} settings={ctx.settings} plainThinking={agent === 'claude'} quiet={embed === 'side'} onBranch={embed || caps?.branch === false ? undefined : branch} onRewind={caps?.rewind === false ? undefined : rewind} onRecover={state.recoverable ? recoverSession : undefined} recovering={recovering} />; })}</TurnFilesContext.Provider></RoleWorkContext.Provider>
         {rewindAsk && <FilePlanDialog mode={{ kind: 'rewind', uuid: rewindAsk, changes: rewindChanges(view.items, rewindAsk) }} ctx={turnFiles} onClose={() => setRewindAsk('')} />}
         {!empty && <ChatStatusRow active={busy} visible={visible} turnStartedAt={state.turnStartedAt} effort={state.effort} tokens={view.thinkingTokens} label={view.compacting ? '컨텍스트를 압축하는 중… 대화가 길수록 오래 걸립니다' : activityLabel || (state.configuring ? '설정을 적용하는 중' : busy ? setupActivity(view.items) : '')} />}
-        {view.steers.map(item => { const bus = parseBusMessages(item.text), notice = bus ? null : parseAdeNotice(item.text); return notice ? <div className="chat-msg user" key={item.uuid}><UserMessageBubble text={item.text} className="bus"><NoticeCard notice={notice} /></UserMessageBubble></div> : bus ? <div className="chat-msg user" key={item.uuid}><UserMessageBubble text={item.text} className="bus"><BusCards messages={bus} /></UserMessageBubble></div> : <div className="chat-msg user" key={item.uuid}><UserImages previews={item.previews} count={item.images} /><UserMessageBubble text={item.text} className="steer" markdown={false}><small className="chat-steer">{item.held ? heldSteerLabel(item.held) : steerLabel(caps?.cancelSteer !== false, embed === 'orchestrator')}</small><span className="chat-bubble-plain">{item.text}</span></UserMessageBubble></div>; })}
+        {view.steers.map(item => { const bus = parseBusMessages(item.text), notice = bus ? null : parseAdeNotice(item.text), back = bus || notice ? null : parseRoleResult(item.text); return back ? <div className="chat-msg user" key={item.uuid}><UserMessageBubble text={item.text} className="bus"><RoleResultCard result={back} /></UserMessageBubble></div> : notice ? <div className="chat-msg user" key={item.uuid}><UserMessageBubble text={item.text} className="bus"><NoticeCard notice={notice} /></UserMessageBubble></div> : bus ? <div className="chat-msg user" key={item.uuid}><UserMessageBubble text={item.text} className="bus"><BusCards messages={bus} /></UserMessageBubble></div> : <div className="chat-msg user" key={item.uuid}><UserImages previews={item.previews} count={item.images} /><UserMessageBubble text={item.text} className="steer" markdown={false}><small className="chat-steer">{item.held ? heldSteerLabel(item.held) : steerLabel(caps?.cancelSteer !== false, embed === 'orchestrator')}</small><span className="chat-bubble-plain">{item.text}</span></UserMessageBubble></div>; })}
         {handable && !view.state.role && promoting && <SuggestCard projectId={ctx.projectId} chatId={id} onClose={() => setPromoting(false)} report={ctx.fail} />}
         {state.error && state.status === 'idle' && !turnError && <ChatErrorAlert message={state.error} recoverable={state.recoverable} recovering={recovering} onRecover={state.recoverable ? recoverSession : undefined} />}
       </div>
@@ -2655,7 +2703,7 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
             <IconButton icon="edit" label="메시지 수정" size={12} onClick={() => setEditingQueue({ item, text: item.text })} />
             <IconButton icon="x" label="메시지 취소" size={12} onClick={() => { setQueue(items => items.filter((_, i) => i !== index)); if (editingQueue?.item === item) setEditingQueue(null); }} /></li>)}</ol></div>}
       {/* On the start screen only the usage item stays (API Usage / Plan Usage), where the meter sits once the chat has turns; after a /clear, the cost stays too. */}
-      <div className="chat-status-slot"><div><ChatStatusLine settings={ctx.settings} context={{ state, share }} only={empty ? (state.costSessions ? ['share', 'cost'] : ['share']) : undefined} onSettings={() => ctx.onOpenSettings(agent)} onAccount={account => void setChat({ id, account }).catch(ctx.fail)} onRotate={can('chat/rotation') ? value => ctx.call('chat/rotation', { id, value }).catch(error => { ctx.fail(error); throw error; }) : undefined} onSettingsChange={!isRemote || saveSettingsHere ? patch => ctx.onSettingsChange({ ...ctx.settings, ...patch }) : undefined} onLimit={limit => ctx.call('chat/limit', { id, limit })} orch={orchDock?.status} /></div></div>
+      <div className="chat-status-slot"><div><ChatStatusLine settings={ctx.settings} context={{ state, share }} only={empty ? (state.costSessions ? ['share', 'cost'] : ['share']) : undefined} onSettings={() => ctx.onOpenSettings(agent)} onAccountsSettings={() => ctx.onOpenSettings('accounts')} onAccount={(account, tool) => void (tool === agent ? setChat({ id, account }) : ctx.call('chat/account', { id, agent: tool, account })).catch(ctx.fail)} onRotate={can('chat/rotation') ? value => ctx.call('chat/rotation', { id, value }).catch(error => { ctx.fail(error); throw error; }) : undefined} onSettingsChange={!isRemote || saveSettingsHere ? patch => ctx.onSettingsChange({ ...ctx.settings, ...patch }) : undefined} onLimit={limit => ctx.call('chat/limit', { id, limit })} orch={orchDock?.status} /></div></div>
       {state.limitWait && !busy && !retired && can('chat/limit-resume') && <LimitWaitCard key={state.limitWait.resetsAt} wait={state.limitWait} onToggle={on => ctx.call('chat/limit-resume', { id, on }).catch(error => { ctx.fail(error); throw error; })} onResume={() => ctx.call('chat/limit-resume', { id, now: true }).catch(ctx.fail)} />}
       {/* While a card waits for an answer (plan, permission, question) the card is the input: the composer steps aside and comes back as it was. */}
       {retired && <div className="chat-retired" role="status"><span><b>Cursor는 지원이 끝났어요</b>이 대화는 기록만 볼 수 있어요. 이어서 하려면 Grok Build 등 다른 AI 에이전트로 새 채팅을 시작하세요.</span><button type="button" onClick={() => ctx.newChat(id, 'grok')}><Icon name="grok" size={14} />Grok Build로 새 채팅</button></div>}
@@ -2685,7 +2733,7 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
         <div className="chat-input-row">
         <div className={`chat-input-field${commandHead ? ' has-command' : ''}`}>
         {commandHead && <div className="chat-input-mirror" aria-hidden ref={inputMirror}><span className="chat-input-command">{commandHead}</span>{`${text.slice(commandHead.length)} `}</div>}
-        <textarea ref={box} rows={1} value={shownDraft(text)} onScroll={event => { if (inputMirror.current) inputMirror.current.scrollTop = event.currentTarget.scrollTop; }} placeholder={reply ? embed === 'side' ? '이 부분에 대해 묻기' : '답장 쓰기' : guess || (embed === 'side' && !busy && !stash && !stashImages.length ? '본 대화에 대해 묻기' : '') || composerPlaceholder({ runnerName, oneLine, busy, stash: Boolean(stash || stashImages.length), foldIn, agent, modSend: ctx.settings.chatSendKey === 'mod-enter', tips: ctx.settings.tips && !isRemote && embed !== 'issue', turns: turns.length, noKeyboard: noKeyboard(), orchestrator: embed === 'orchestrator', topic: orchDock?.topic }, keyName)} aria-label="메시지 입력" disabled={!view.ready && !openError}
+        <textarea ref={box} rows={1} value={shownDraft(text)} onScroll={event => { if (inputMirror.current) inputMirror.current.scrollTop = event.currentTarget.scrollTop; }} placeholder={reply ? embed === 'side' ? '이 부분에 대해 묻기' : '답장 쓰기' : guess || (embed === 'side' && !busy && !stash && !stashImages.length ? helper ? '맡긴 일에 대해 말하기' : '본 대화에 대해 묻기' : '') || composerPlaceholder({ runnerName, oneLine, busy, stash: Boolean(stash || stashImages.length), foldIn, agent, modSend: ctx.settings.chatSendKey === 'mod-enter', tips: ctx.settings.tips && !isRemote && embed !== 'issue', turns: turns.length, noKeyboard: noKeyboard(), orchestrator: embed === 'orchestrator', topic: orchDock?.topic }, keyName)} aria-label="메시지 입력" disabled={!view.ready && !openError}
           onFocus={() => { if (!autoFocus.current) setCompact(false); }} onBlur={compactLater} onPointerDown={() => setCompact(false)}
           onChange={event => { ctx.keepChatAfterMerge?.(id); const next = shellBang(text) + event.target.value; if (!stash && text.trim().length >= 20 && !event.target.value.trim()) setPicked('keystash'); setText(next); setCaret(event.target.selectionStart + shellBang(next).length); }} onSelect={event => setCaret(event.currentTarget.selectionStart + shellBang(text).length)}
           onPaste={event => { const files = clipboardFiles(event.clipboardData); if (files.some(file => file.type.startsWith('image/'))) { event.preventDefault(); void attach(files); } pasteRefs.onPaste(event); }}
@@ -2768,7 +2816,7 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
         <button type="button" className="chat-attach" title="이미지/파일 첨부" aria-label="첨부" onClick={() => void ctx.pick('무엇을 첨부할까요?', ([{ id: 'image', label: '이미지', icon: 'image', detail: 'PNG, JPEG, GIF, WebP. 5MB를 넘으면 조금 줄여 보냅니다' }, ...(isRemote || typeof navigator.clipboard?.read === 'function' ? [{ id: 'clipboard', label: '클립보드 이미지', icon: 'paste', detail: '복사해 둔 이미지를 바로 붙입니다' }] : []), { id: 'file', label: '파일', icon: 'file', detail: '경로(@)를 넣어 에이전트가 직접 읽게 합니다' }] as QuickItem[])).then(choice => { if (choice === 'image') imageInput.current?.click(); else if (choice === 'file') fileInput.current?.click(); else if (choice === 'clipboard') void attachClipboardImage(); })}><Icon name="plus" size={16} /></button>
         <input ref={imageInput} type="file" accept="image/png,image/jpeg,image/gif,image/webp" multiple hidden onChange={event => { void attach([...(event.target.files ?? [])]); event.target.value = ''; }} />
         <input ref={fileInput} type="file" multiple hidden onChange={event => { void attach([...(event.target.files ?? [])]); event.target.value = ''; }} />
-        {embed === 'side' ? <span className="chat-foot-note" title="사이드 채팅은 파일을 고치거나 명령으로 무언가를 바꾸지 않습니다">읽기 전용</span> : <span className="fit-mode">{modeDd}{sandboxDd}</span>}{planFlowCtl && !forcePanel && <span className="fit-inline">{planFlowCtl}</span>}{bypassBtn && !forcePanel && <span className="fit-inline">{bypassBtn}</span>}<span className="fit-note">{noteItems}</span>
+        {helper ? <span className="chat-foot-note" title="본 대화가 맡긴 일을 하는 채팅입니다. 결과는 본 대화로 돌아가고, 여기서 따로 나눈 말은 전해지지 않습니다.">역할: {helper.name}</span> : embed === 'side' ? <span className="chat-foot-note" title="사이드 채팅은 파일을 고치거나 명령으로 무언가를 바꾸지 않습니다">읽기 전용</span> : <span className="fit-mode">{modeDd}{sandboxDd}</span>}{planFlowCtl && !forcePanel && <span className="fit-inline">{planFlowCtl}</span>}{bypassBtn && !forcePanel && <span className="fit-inline">{bypassBtn}</span>}<span className="fit-note">{noteItems}</span>
         <span className="drag-space" />{!embed && !isMobile() && <PaneQuickBar where="composer" />}
         {isAcpAgent(agent) ? <button type="button" className="chat-model acp-model" disabled={Boolean(locked)} title={locked || '모델'} aria-haspopup="dialog" aria-label="모델 선택" onClick={() => { refreshModels(); setModelsOpen(true); }}><span className="dd-label" style={{ color: modelAppearance(selectedModel, agent).color }}>{displayModel(selectedModel, agent)}</span><Icon name="chevronDown" size={14} /></button> : <Dropdown labelOnlyTip label="모델" className={`chat-model${hint === 'keymodel' ? ' hint-anchor' : ''}`} value={resolvedModelValue} placeholder="기본 모델" options={modelChoices} onOpen={refreshModels} onChange={model => { if (model === MORE_MODELS) setModelsOpen(true); else void chooseModel(model).then(pickedBy('keymodel'), ctx.fail); }} />}
         {effortCtl}{!forcePanel && <span className="fit-inline">{optionItems}</span>}{tuneButton}

@@ -2,7 +2,9 @@ import { Fragment, useEffect, useId, useRef, useState, type CSSProperties, type 
 import { api } from './api';
 import { placeAbove } from './Usage';
 import { accountDetail, accountIcon, accountKindWord } from './usage-account';
-import { RotationMenu, type RotationSetter } from './AccountRotation';
+import { accountDefaults, RotationMenu, toolAccounts, type AccountDefaults, type RotationSetter, type ToolAccount } from './AccountRotation';
+import { accountKey, toolName, type AccountTool } from './account-rotation';
+import { Icon } from './Icon';
 import { chatStatusLayout, usageHue, type Settings } from './Editor';
 import { LimitButton, type LimitSetter } from './LimitButton';
 import { costKinds, costPart, costSplit } from './cost-split';
@@ -176,16 +178,34 @@ export { accountDetail, accountIcon, accountKindWord };
 // The usage item is a button and the switch: it names the account this chat runs on and what it is billed against (Plan Usage, or API Usage with the
 // money it has cost) and, pressed, lists the accounts of Settings > AI 툴 to go on with. Only this chat changes; the next message resumes the same
 // conversation on the account picked. Switching is silent; the composer asks before the first message on another account than the last turn ran on.
+// A chat that goes through several accounts lists those of the other tool as well: the conversation is handed over to it (server chat-cross.js).
 // Claude's prompt-cache lifetime (Settings > AI 툴 too): Claude Code's own setting, so a terminal has it too. It applies to chats started or relaunched afterwards.
-function UsageButton({ state, share, align, settings, onSettings, onAccount, onRotate, onSettingsChange }: { state: ChatState; share?: string | null; align: 'left' | 'right'; settings: Settings; onSettings?(): void; onAccount(account: string): void; onRotate?: RotationSetter; onSettingsChange?(patch: Partial<Settings>): void }) {
-  const pop = useRef<HTMLSpanElement>(null), popId = useId(), [open, setOpen] = useState(false), [list, setList] = useState<AgentAccount[] | null>(null), [defaultId, setDefaultId] = useState<string | null>(null), [ttl, setTtl] = useState<CacheTtl>('auto');
-  const key = state.apiKey === true, agent = state.agent === 'codex' ? state.agent : 'claude', locked = state.status !== 'idle', spent = state.apiCostUsd ?? 0;
+type AccountPick = (account: string, agent: AccountTool) => void;
+function UsageButton({ state, share, align, settings, onSettings, onAccountsSettings, onAccount, onRotate, onSettingsChange }: { state: ChatState; share?: string | null; align: 'left' | 'right'; settings: Settings; onSettings?(): void; onAccountsSettings?(): void; onAccount: AccountPick; onRotate?: RotationSetter; onSettingsChange?(patch: Partial<Settings>): void }) {
+  const pop = useRef<HTMLSpanElement>(null), popId = useId(), [open, setOpen] = useState(false), [every, setEvery] = useState<ToolAccount[] | null>(null), [defaults, setDefaults] = useState<AccountDefaults>({}), [ttl, setTtl] = useState<CacheTtl>('auto');
+  const key = state.apiKey === true, agent: AccountTool = state.agent === 'codex' ? state.agent : 'claude', locked = state.status !== 'idle', spent = state.apiCostUsd ?? 0;
   const live = state.liveCostUsd ?? 0;
   const rotate = state.rotation, current = state.account ?? null, split = costSplit(state.tokens, state.costUsd, state.model);
-  const choose = (id: string) => { if (!locked && id !== current?.id) { onAccount(id); pop.current?.hidePopover(); } };
-  useEffect(() => { if (open) void api<AgentAccounts>('agent-accounts/status').then(status => { setList(status.agents[agent]?.accounts ?? []); setDefaultId(status.agents[agent]?.defaultId ?? null); setTtl(status.cacheTtl ?? 'auto'); }, () => setList(null)); }, [open, agent]);
+  const here = current && accountKey({ id: current.id, agent }), choose = (account: ToolAccount) => { if (!locked && accountKey(account) !== here) { onAccount(account.id, account.agent); pop.current?.hidePopover(); } };
+  // The list is read as the menu opens, and again when something in the settings changes while it is open.
+  useEffect(() => {
+    if (!open) return;
+    let alive = true;
+    const read = () => void api<AgentAccounts>('agent-accounts/status').then(status => { if (alive) { setEvery(toolAccounts(status)); setDefaults(accountDefaults(status)); setTtl(status.cacheTtl ?? 'auto'); } }, () => { if (alive) setEvery(null); });
+    read(); window.addEventListener('ade-accounts-changed', read);
+    return () => { alive = false; window.removeEventListener('ade-accounts-changed', read); };
+  }, [open]);
+  // Its own tool's accounts, and of the other tool the ones it goes through.
+  const own: ToolAccount[] = every?.filter(account => account.agent === agent) ?? (current && current.kind !== 'missing' ? [{ ...current, agent } as ToolAccount] : []);
+  const over: ToolAccount[] = rotate?.on && onRotate ? rotate.accounts.filter(account => (account.agent ?? 'claude') !== agent).map(account => every?.find(one => accountKey(one) === accountKey(account)) ?? { ...account, agent: account.agent ?? 'claude' } as ToolAccount) : [];
   const chooseTtl = (value: CacheTtl) => { const before = ttl; setTtl(value); void api('agent-accounts/cache-ttl', { cacheTtl: value }).catch(() => setTtl(before)); };
   const openSettings = () => { pop.current?.hidePopover(); onSettings?.(); };
+  const option = (account: ToolAccount) => { const chosen = accountKey(account) === here; return <button key={accountKey(account)} type="button" role="radio" aria-checked={chosen} className={`usage-option ${account.kind === 'key' ? 'api' : 'plan'}`} disabled={(locked && !chosen) || account.locked || account.signedOut} onClick={() => choose(account)}>
+    <span className="icon material-symbols-outlined usage-option-icon" aria-hidden="true">{accountIcon[account.kind as AccountKind] ?? 'person'}</span>
+    <span>{account.label}<small>{account.locked ? '키체인 잠김' : accountDetail(account)}</small></span>
+    {chosen && <span className="icon material-symbols-outlined usage-check" aria-hidden="true">check</span>}
+  </button>; };
+  const group = (tool: AccountTool) => over.length > 0 && <span className="usage-group"><Icon name={tool} size={12} />{toolName[tool]}</span>;
   const icon = current ? accountIcon[current.kind] ?? 'person' : key ? 'key' : 'speed';
   return <>
     <button type="button" className={`stat chat-stat chat-stat-share usage-basis ${key ? 'api' : 'plan'}${current?.kind === 'missing' || current?.signedOut ? ' missing' : ''}`} aria-haspopup="dialog" aria-expanded={open} aria-controls={popId} popoverTarget={popId} title={current ? `${current.label}${current.hint ? ` (${current.hint})` : ''}` : undefined}>
@@ -205,16 +225,15 @@ function UsageButton({ state, share, align, settings, onSettings, onAccount, onR
         {current?.kind === 'missing' && <button type="button" role="radio" aria-checked className="usage-option missing" disabled>
           <span>{current.label}<small>다른 계정을 고르세요</small></span>
         </button>}
-        {(list ?? (current && current.kind !== 'missing' ? [current as AgentAccount] : [])).map(account => <button key={account.id} type="button" role="radio" aria-checked={account.id === current?.id} className={`usage-option ${account.kind === 'key' ? 'api' : 'plan'}`} disabled={(locked && account.id !== current?.id) || account.locked || account.signedOut} onClick={() => choose(account.id)}>
-          <span className="icon material-symbols-outlined usage-option-icon" aria-hidden="true">{accountIcon[account.kind as AccountKind] ?? 'person'}</span>
-          <span>{account.label}<small>{account.locked ? '키체인 잠김' : accountDetail(account)}</small></span>
-          {account.id === current?.id && <span className="icon material-symbols-outlined usage-check" aria-hidden="true">check</span>}
-        </button>)}
+        {group(agent)}{own.map(option)}
+        {over.length > 0 && <>{group(agent === 'claude' ? 'codex' : 'claude')}{over.map(option)}<small className="usage-note">고르면 이 대화를 넘겨받아 그 AI의 모델로 이어 갑니다.</small></>}
         {onSettings && <button type="button" className="usage-option usage-add" onClick={openSettings}>
           <span className="icon material-symbols-outlined usage-option-icon" aria-hidden="true">add</span><span>계정 추가</span>
         </button>}
       </span>
-      {rotate && onRotate && <RotationMenu rotation={rotate} current={current?.id} accounts={list} defaultId={defaultId} settings={settings} set={onSettingsChange && ((key, value) => onSettingsChange({ [key]: value }))} onRotate={onRotate} />}
+      {rotate && onRotate && <RotationMenu rotation={rotate} current={here ?? undefined} agent={agent} accounts={every} defaults={defaults} settings={settings} set={onSettingsChange && ((key, value) => onSettingsChange({ [key]: value }))} onRotate={onRotate} />}
+      {rotate && onRotate && onAccountsSettings && <button type="button" className="usage-option usage-add" onClick={() => { pop.current?.hidePopover(); onAccountsSettings(); }}>
+        <span className="icon material-symbols-outlined usage-option-icon" aria-hidden="true">settings</span><span>여러 계정 설정 열기</span></button>}
       {agent === 'claude' ? <CacheTtlPicker value={ttl} onChange={chooseTtl} /> : <span className="usage-note">다음 메시지부터 이 채팅만 고른 계정으로 이어집니다.</span>}
       {key && agent === 'claude' && state.costUsd !== null && (live > 0 || dollars(state.costUsd) !== dollars(spent)) && <span className="usage-note">이 채팅의 누적 비용 {displayCost(state.costUsd, live)}</span>}
       {locked && <span className="usage-note">계정은 응답이 끝난 뒤 바꿀 수 있습니다.</span>}
@@ -223,10 +242,10 @@ function UsageButton({ state, share, align, settings, onSettings, onAccount, onR
   </>;
 }
 
-function ChatItem({ id, view, align, state, share, settings, onSettings, onAccount, onRotate, onSettingsChange }: { id: string; view: NonNullable<ReturnType<typeof chatItemView>>; align: 'left' | 'right'; state: ChatState; share?: string | null; settings: Settings; onSettings?(): void; onAccount?(account: string): void; onRotate?: RotationSetter; onSettingsChange?(patch: Partial<Settings>): void }) {
+function ChatItem({ id, view, align, state, share, settings, onSettings, onAccountsSettings, onAccount, onRotate, onSettingsChange }: { id: string; view: NonNullable<ReturnType<typeof chatItemView>>; align: 'left' | 'right'; state: ChatState; share?: string | null; settings: Settings; onSettings?(): void; onAccountsSettings?(): void; onAccount?: AccountPick; onRotate?: RotationSetter; onSettingsChange?(patch: Partial<Settings>): void }) {
   const apiUsage = id === 'share' && state.apiKey;
   return <>
-    {id === 'share' && onAccount ? <UsageButton state={state} share={share} align={align} settings={settings} onSettings={onSettings} onAccount={onAccount} onRotate={onRotate} onSettingsChange={onSettingsChange} />
+    {id === 'share' && onAccount ? <UsageButton state={state} share={share} align={align} settings={settings} onSettings={onSettings} onAccountsSettings={onAccountsSettings} onAccount={onAccount} onRotate={onRotate} onSettingsChange={onSettingsChange} />
       : <StatBox cls={`chat-stat-${id}`} icon={apiUsage ? 'key' : view.icon} text={apiUsage ? `${view.text} ${displayCost(state.apiCostUsd ?? 0, state.liveCostUsd)}` : view.text} tip={view.tip} color={view.color} align={align} />}
     {view.extra && <StatBox cls={`chat-stat-${id}-extra`} icon={view.extra.icon} text={view.extra.text} tip={view.extra.tip} color={view.color} align={align} />}
   </>;
@@ -238,12 +257,12 @@ function ChatItem({ id, view, align, state, share, settings, onSettings, onAccou
 export type OrchStatusParts = { lead?: ReactNode; cost?(state: ChatState): ReactNode; keep?: string[] };
 
 // `only`: show just these items (the start screen keeps only the usage item, in its usual place). `orch`: the orchestration screen's two extra chips (above).
-// `onSettingsChange`: where this device may save the app's settings, for what the account menu manages (AccountRotation.tsx).
-export function ChatStatusLine({ settings, context, only, onSettings, onAccount, onRotate, onSettingsChange, onLimit, orch }: { settings: Settings; context: ChatStatusContext; only?: string[]; onSettings?(): void; onAccount?(account: string): void; onRotate?: RotationSetter; onSettingsChange?(patch: Partial<Settings>): void; onLimit?: LimitSetter; orch?: OrchStatusParts }) {
+// `onSettingsChange`: where this device may save the app's settings, for what the account menu manages (AccountRotation.tsx). `onAccountsSettings`: its page in the settings.
+export function ChatStatusLine({ settings, context, only, onSettings, onAccountsSettings, onAccount, onRotate, onSettingsChange, onLimit, orch }: { settings: Settings; context: ChatStatusContext; only?: string[]; onSettings?(): void; onAccountsSettings?(): void; onAccount?: AccountPick; onRotate?: RotationSetter; onSettingsChange?(patch: Partial<Settings>): void; onLimit?: LimitSetter; orch?: OrchStatusParts }) {
   // The usage item cannot be switched off: a chat always shows which login pays for it.
   const layout = chatStatusLayout(settings), shown = new Set([...settings.chatStatusItems, 'share'].filter(id => (!only || only.includes(id)) && (!orch?.keep || orch.keep.includes(id)))), separator = settings.chatStatusSeparator;
   // Each item's view is computed once (it was computed again inside the item).
-  const nodes = (ids: string[], align: 'left' | 'right') => ids.filter(id => shown.has(id)).flatMap(id => { const view = chatItemView(id, context); if (view && id === 'cost' && orch?.cost) return [{ id, node: orch.cost(context.state) }]; return view ? [{ id, node: <ChatItem id={id} view={view} align={align} state={context.state} share={context.share} settings={settings} onSettings={onSettings} onAccount={onAccount} onRotate={onRotate} onSettingsChange={onSettingsChange} /> }] : []; });
+  const nodes = (ids: string[], align: 'left' | 'right') => ids.filter(id => shown.has(id)).flatMap(id => { const view = chatItemView(id, context); if (view && id === 'cost' && orch?.cost) return [{ id, node: orch.cost(context.state) }]; return view ? [{ id, node: <ChatItem id={id} view={view} align={align} state={context.state} share={context.share} settings={settings} onSettings={onSettings} onAccountsSettings={onAccountsSettings} onAccount={onAccount} onRotate={onRotate} onSettingsChange={onSettingsChange} /> }] : []; });
   const render = (list: { id: string; node: ReactNode }[]) => list.map((item, index) => <Fragment key={item.id}>{index > 0 && separator && <span className="chat-sep" aria-hidden="true">{separator}</span>}{item.node}</Fragment>);
   // This chat's own limit: always reachable here (a quiet icon until one is set), and shown whenever one is set, whatever the status line settings say.
   return <footer className="statusbar chat-statusbar" aria-label="채팅 상태 표시줄">

@@ -74,7 +74,7 @@ export function cacheFromLine(line, requests) {
   let entry;
   try { entry = JSON.parse(line); } catch { return; }
   const usage = entry?.message?.usage;
-  if (entry.type !== 'assistant' || entry.isSidechain || !usage) return;
+  if (entry.type !== 'assistant' || entry.isSidechain || !usage || entry.message.model === '<synthetic>') return; // written by ADE or the CLI itself: no request, so no cache
   const created = usage.cache_creation ?? {};
   // Requested TTL first: server tools add their own 5-minute writes to a 1-hour request.
   const ttl = TTL[entry.promptCacheRequested] ?? (created.ephemeral_1h_input_tokens > 0 ? 3600 : 300);

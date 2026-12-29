@@ -13,6 +13,7 @@
 // - a chat or terminal the device does not show sends only its status: `chat/state` with the status keys, `terminal/status` with title and
 //   whether its agent asks something. A chat is shown from `chat/open` until `chat/unwatch`; a terminal while `terminal/watch` is on.
 // - `chat/state` goes out as the keys that changed since the last one (`patch: true`).
+import { isRoleTool, roleTail } from './account-roles.js';
 import { artifactToolName } from './artifact-account.js';
 
 export const HEAD = 1000;      // what the first step of a text card shows
@@ -22,7 +23,7 @@ const KEEP_NAMES = 4000, KEEP_SLOTS = 256, SUMMARY_TEXT = 300, KEPT_RESULT = 200
 const keptResult = name => name === 'ExitPlanMode' || name === 'AskUserQuestion' || artifactToolName(name) === 'Artifact' || /^mcp__.+__(batch|create|update|publish)$/.test(name);
 const shortResult = name => name === 'Agent' || name === 'Task';
 // Tool cards that are never under a folded process (chat-model.ts processGroups, isJobTool): they keep their summary in a finished turn too.
-const alwaysShown = (name, input) => name === 'Agent' || name === 'Task' || name === 'Monitor' || name === 'SendMessage' || name === 'mcp__agent_bus__send_message' || input?.run_in_background === true;
+const alwaysShown = (name, input) => isRoleTool(name) || name === 'Agent' || name === 'Task' || name === 'Monitor' || name === 'SendMessage' || name === 'mcp__agent_bus__send_message' || input?.run_in_background === true;
 // What the status of a chat not on screen is made of (the sidebar dot, attention, the prompt-cache timer, the tab title): Workspace.tsx onChatState.
 export const STATUS_KEYS = ['status', 'pending', 'liveTasks', 'chatTitle', 'cache', 'error', 'recoverable'];
 // Same count the cards show: lines of the text without its trailing newlines.
@@ -80,7 +81,10 @@ export const filledMessage = event => Array.isArray(event.blocks) ? { ...event, 
 function slimResult(event, name) {
   if (typeof event.content !== 'string' || !event.content) return event;
   const content = event.content, keep = event.isError ? SUMMARY_TEXT : keptResult(name) ? KEPT_RESULT : shortResult(name) ? SUMMARY_TEXT : 0;
-  const shown = head(content, keep);
+  let shown = head(content, keep);
+  // The card of work handed to a role shows its pictures and opens its chat: both stand at the end of the answer.
+  if (isRoleTool(name) && content.length > KEPT_RESULT) shown = `${head(content, SUMMARY_TEXT)}\n…\n${roleTail(content)}`;
+  else if (isRoleTool(name)) return event;
   return shown === content ? event : { ...event, content: shown, lazy: { size: content.length, lines: linesOf(content) } };
 }
 
@@ -202,6 +206,7 @@ export function createLazyOutput({ out = () => {}, terminalInfo = () => ({}) } =
         const patch = statePatch(value.id, value.state, chats.has(value.id) ? Object.keys(value.state ?? {}) : STATUS_KEYS);
         return Object.keys(patch).length ? out({ ...value, state: patch, patch: true }) : undefined;
       }
+      if (type === 'chat/agent') { flush(value.id); sentStates.delete(value.id); return out({ ...value, state: statePatch(value.id, value.state, Object.keys(value.state ?? {})) }); }
       if (type === 'snapshot' && Array.isArray(value.snapshot?.chats)) {
         const listed = value.snapshot.chats.map(item => { const state = statusOnly(item.state); statePatch(item.id, state, Object.keys(state)); return { ...item, state }; });
         return out({ ...value, snapshot: { ...value.snapshot, chats: listed } });

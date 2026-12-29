@@ -54,7 +54,9 @@ test('a side chat is named by its question and starts only from a conversation i
   assert.equal(sideTitle('> quoted\n> more\n\n왜   그래?\n둘째 줄'), '왜 그래? 둘째 줄'); assert.equal(sideTitle('> only a quote'), '');
   assert.ok(sideLead('왜?').startsWith(SIDE_RULE)); assert.equal(sideLead('/compact'), '');
   assert.deepEqual(cleanSides([{ id: 'a' }, { id: '../x' }, null, { id: 'b', title: 'B', extra: 1 }]), [{ id: 'a', title: '' }, { id: 'b', title: 'B' }]);
-  assert.equal(cleanSides(Array.from({ length: 20 }, (_, i) => ({ id: `s${i}` }))).length, SIDE_LIMIT);
+  assert.equal(cleanSides(Array.from({ length: 60 }, (_, i) => ({ id: `s${i}` }))).length, 40, 'side chats and helpers together');
+  assert.deepEqual(cleanSides([{ id: 'c', agent: 'codex' }, { id: 'h', agent: 'codex', helper: { role: 'r', name: '그림', x: 1 }, owed: 5 }, { id: 'n', agent: 'other', helper: { role: 'r' }, owed: 5 }]),
+    [{ id: 'c', title: '', agent: 'codex' }, { id: 'h', title: '', agent: 'codex', helper: { role: 'r', name: '그림' }, owed: 5 }, { id: 'n', title: '' }]);
   const from = (extra = {}) => sideMeta({ agent: 'claude', cwd: '/r', meta: { sessionId: 's', ...extra.meta }, state: { model: 'opus', effort: 'high' }, ...extra.top });
   const made = from({ meta: { permissionMode: 'bypassPermissions', resumeAt: 'u', chrome: true } });
   assert.deepEqual({ ...made.side, at: 0 }, { session: 's', at: 0, resumeAt: 'u', reads: true }); assert.equal(made.permissionMode, 'default'); assert.equal(made.model, 'opus'); assert.equal(made.effort, 'high'); assert.equal(made.sessionId, undefined);

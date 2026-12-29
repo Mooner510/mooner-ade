@@ -61,6 +61,7 @@ export async function searchChats({ directory, agent, query, exclude, cwd, confi
   const needle = fold(query).replace(/\s+/g, ' ').trim();
   if (needle.length < 2) return { results: [], partial: false };
   // The excluded chat's transcript is not listed either, nor a side chat's: it begins with a copy of the chat it belongs to.
+  // Nor a session that a chat left for another tool: it is a part of that chat, whichever tool runs it now.
   const stored = await listChatSessions({ directory, agent, sides: true }), known = new Set(stored.map(chat => chat.sessionId)), chats = stored.filter(chat => !chat.side);
   const targets = chats.filter(chat => chat.id !== exclude).map(chat => ({ row: { id: chat.id, sessionId: chat.sessionId, title: chat.title, createdAt: chat.createdAt, updatedAt: chat.updatedAt, model: chat.model }, file: path.join(directory, 'chat', chat.id, 'events.jsonl'), parse: parseEvent, updatedAt: chat.updatedAt }));
   if (agent === 'claude') for (const dir of new Set(configDirs)) {

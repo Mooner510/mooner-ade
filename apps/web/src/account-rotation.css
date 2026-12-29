@@ -1,4 +1,4 @@
-/* 여러 계정 돌려쓰기: the ordered accounts with their own limits (AccountRotation.tsx), on the settings page and, closer together, in a chat's account menu. */
+/* 여러 계정: the ordered accounts with their own limits (AccountRotation.tsx) and the roles (AccountRoles.tsx), on the settings page and, closer together, in a chat's account menu. */
 .rotation { padding: 8px 0 10px; border-bottom: 1px solid var(--border); }
 .rotation > .setting-note { margin: 0; }
 .rotation-list { display: flex; flex-direction: column; margin: 4px 0 8px; padding: 0; list-style: none; }
@@ -6,6 +6,7 @@
 .rotation-item + .rotation-item { border-top: 1px solid color-mix(in srgb, var(--border) 60%, transparent); }
 .rotation-item[data-off] :is(.account-icon, .account-text, .rotation-limits) { opacity: .55; }
 .rotation-order { display: flex; flex: none; }
+:is(.rotation-item, .role-item) > .account-icon { display: inline-flex; flex: none; }
 .rotation-limits { display: flex; flex: none; gap: 12px; }
 .rotation-limits label { display: inline-flex; flex-direction: row; align-items: center; gap: 5px; margin: 0; color: var(--muted); font-size: 12px; white-space: nowrap; }
 .rotation-limits input[type=number] { width: 58px; }
@@ -16,8 +17,30 @@
   .rotation-limits { order: 1; flex: 1 0 100%; justify-content: flex-end; }
 }
 
+/* The roles: one row each, and the form a row turns into while it is changed. */
+.account-roles { padding: 2px 0 10px; border-bottom: 1px solid var(--border); }
+.account-roles > ul { display: flex; flex-direction: column; margin: 0 0 8px; padding: 0; list-style: none; }
+.role-item { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-height: 48px; padding: 6px 0; }
+.role-item + .role-item { border-top: 1px solid color-mix(in srgb, var(--border) 60%, transparent); }
+.role-item[data-off] :is(.account-icon, .account-text) { opacity: .55; }
+.role-item .account-text { flex: 1 1 0; }
+.account-roles small.warn { color: var(--warn); }
+.role-add { padding: 5px 12px 5px 9px; }
+.role-form { display: grid; gap: 10px; width: 100%; padding: 12px; box-sizing: border-box; border: 1px solid var(--border-strong); border-radius: 8px; background: var(--hover); }
+.role-form :is(label, .role-field) { display: grid; grid-template-columns: 76px minmax(0, 1fr); align-items: center; gap: 8px; margin: 0; color: var(--muted); font-size: 12px; }
+.role-form label:has(textarea) { align-items: start; }
+.role-form label:has(textarea)::before { display: none; }
+.role-form :is(input, textarea) { width: 100%; min-width: 0; box-sizing: border-box; font-size: 13px; color: var(--fg); }
+.role-form textarea { min-height: 52px; resize: vertical; line-height: 1.5; }
+.role-form .role-model { grid-template-columns: 76px minmax(0, 1fr) minmax(0, 1fr); }
+.role-form .dropdown { width: 100%; }
+.role-form .dropdown summary { align-items: center; min-height: 32px; padding: 6px 10px; border-color: var(--border-strong); border-radius: 7px; }
+.role-form .dropdown > div { min-width: var(--anchor-width); }
+.role-actions { display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
+.role-actions > small { margin-right: auto; }
+
 /* In a chat's account menu (ChatStatus.tsx). */
-.chat-stat-tip.usage-panel.usage-panel-rotate { width: 312px; }
+.chat-stat-tip.usage-panel.usage-panel-rotate { width: 328px; }
 .usage-rotation { display: grid; gap: 4px; min-width: 0; margin-top: 4px; border-top: 1px solid var(--border); white-space: normal; }
 .usage-panel .usage-rotation .usage-rotate { margin: 0; border-top: 0; }
 .usage-rotation small { color: var(--muted); font-size: 11px; line-height: 1.45; }
@@ -29,8 +52,24 @@
 .rotation-list.compact .account-text strong { font-size: 12px; font-weight: 500; }
 .rotation-list.compact .rotation-limits { display: flex; order: 1; flex: 1 0 100%; padding-left: 44px; }
 .rotation-list.compact .rotation-limits input[type=number] { width: 54px; padding: 3px 6px; font-size: 12px; }
-.usage-artifacts { display: grid; gap: 6px; padding: 8px 8px 6px; border-top: 1px solid var(--border); }
-.usage-artifacts > span { color: var(--fg); font-size: 12px; font-weight: 600; }
-.usage-artifacts > span small { display: block; font-weight: 400; }
+:is(.usage-artifacts, .usage-roles) { display: grid; gap: 6px; min-width: 0; padding: 8px 8px 6px; border-top: 1px solid var(--border); }
+:is(.usage-artifacts, .usage-roles) > span { color: var(--fg); font-size: 12px; font-weight: 600; }
+:is(.usage-artifacts, .usage-roles) > span small { display: block; font-weight: 400; }
+.account-roles.compact { padding: 0; border-bottom: 0; }
+.account-roles.compact > ul { margin-bottom: 4px; }
+.account-roles.compact .role-item { gap: 4px 6px; min-height: 0; padding: 5px 0; }
+.account-roles.compact .role-item .icon-btn { padding: 3px; }
+.account-roles.compact .account-text strong { font-size: 12px; font-weight: 500; }
+.account-roles.compact .role-add { min-height: 28px; padding: 3px 10px 3px 7px; font-size: 12px; }
+.account-roles.compact .role-form { padding: 10px; }
+.account-roles.compact .role-form :is(label, .role-field) { grid-template-columns: minmax(0, 1fr); gap: 4px; }
+.account-roles.compact .role-form .role-model { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+.account-roles.compact .role-form .role-model > span { grid-column: 1 / -1; }
+.usage-panel .usage-group { display: flex; align-items: center; gap: 6px; padding: 6px 8px 2px; color: var(--muted); font-size: 11px; }
 .usage-artifacts .dropdown { width: 100%; }
 .usage-artifacts .dropdown > div { min-width: var(--anchor-width); }
+/* What an account with a role made for this chat (role-result.ts), under its card or under the message its result came in with. */
+.role-media { display: flex; min-width: 0; margin: 4px 0 2px; }
+.role-media .chat-tool-media { display: flex; flex-wrap: wrap; gap: 8px; min-width: 0; }
+.role-media .md-media > button > img, .role-media .md-media > video { max-height: min(280px, 40vh); }
+.role-result > button { display: inline-flex; align-items: center; gap: 4px; margin-top: 6px; }

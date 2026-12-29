@@ -40,7 +40,7 @@ import { createTerminalStatus } from './terminal-status.js';
 import { createTerminalBuffer } from './terminal-buffer.js';
 import { createTerminalSize, typedInput, validSize } from './terminal-size.js';
 import { watchProjectFiles } from './project-watch.js';
-import { chatMcpServers, mcpHttpHeaders, mcpHttpServer, mcpServers as agentMcpServerList, readLiveClaudeSession, readTerminalSession, seedTerminalSession, setAgentMcpServers, setChatKey, setMcpGateway, syncClaudeSession, terminalAgentCommand, terminalSessionShell } from './terminal-sessions.js';
+import { chatMcpServers, keyedChatIds, mcpHttpHeaders, mcpHttpServer, mcpServers as agentMcpServerList, readLiveClaudeSession, readTerminalSession, seedTerminalSession, setAgentMcpServers, setChatKey, setMcpGateway, syncClaudeSession, terminalAgentCommand, terminalSessionShell } from './terminal-sessions.js';
 import { searchChats } from './chat-search.js';
 import { listCliSessions, importCliSession, defaultClaudeDir } from './cli-sessions.js';
 import { readCodexConversation } from './cli-conversations.js';
@@ -124,7 +124,9 @@ import { watchGitFolders } from './git-watch.js';
 import { perfCounters } from './perf-counters.js';
 import { createAgentAccounts, CLI as CLI_ACCOUNT, samePath } from './agent-accounts.js';
 import { moveAccountRefs } from './account-refs.js';
-import { accountRotation, createAccountRotation } from './account-rotation.js';
+import { accountKey, accountRotation, createAccountRotation, ROTATION_AGENTS } from './account-rotation.js';
+import { accountRoles, createAccountRoles } from './account-roles.js';
+import { crossOver, toolName } from './chat-cross.js';
 import { claudeStateFile, cliFolder, createLoginSync, plantLogin } from './login-folders.js';
 import { appSealer } from './secret-seal.js';
 import { ensureCodexHome, readCodexIdentity } from './codex-home.js';
@@ -419,10 +421,24 @@ let defaultChatBypass = false, defaultChatMode;
 let activeProjectId = '', terminalShell = '', feedbackAgentTool = true, claudeSyncedPlugins = true, mcpTrust = {};
 // 채팅 › 입력 › 다음 메시지 제안, 채팅 › 오래 걸리는 작업 › 한도 초기화 뒤 이어서 하기, 일하는 동안 잠자기 방지.
 let promptSuggestions = true, limitResume = false, keepAwake = true, interactiveUi = true;
-// 설정 › AI 툴 › Claude Code › 여러 계정: the accounts chats go on with when one is used up, and the one artifacts are made on (account-rotation.js).
-let rotationSettings = accountRotation(undefined), artifactAccount = '';
-const rotation = createAccountRotation({ settings: () => rotationSettings, account: id => agentKeys.get('claude', id), readUsage: id => usage.status('claude', { account: id }) });
+// 설정 › AI 툴 › 여러 계정: the accounts chats go on with when one is used up, the one artifacts are made on (account-rotation.js), and which does what kind of work (account-roles.js).
+let rotationSettings = accountRotation(undefined), artifactAccount = '', workRoles = accountRoles(undefined);
+const rotation = createAccountRotation({ settings: () => rotationSettings, account: (id, agent = 'claude') => agentKeys.get(agent, id), readUsage: (id, agent = 'claude') => usage.status(agent, { account: id }) });
 const artifactPages = createArtifactAccount({ chosen: () => artifactAccount, find: id => agentKeys.get('claude', id), launch: id => agentKeys.launch('claude', id), env: () => pluginEnv(), recover: () => checkAgents({ force: true }) });
+const roleWork = createAccountRoles({
+  roles: () => workRoles, artifactAccount: () => artifactAccount, find: (agent, id) => agentKeys.get(agent, id), room: (agent, id, model) => rotation.room(agent, id, model), authOf: (agent, id) => agentKeys.authOf(agent, id),
+  host: {
+    main: (projectId, id) => { const chat = projects.get(projectId)?.chats.get(id); return chat && !chat.role() ? chat : null; },
+    open: (projectId, id) => projects.get(projectId)?.chats.get(id) ?? null,
+    settled: id => crossings.get(id)?.catch(() => {}),
+    owns: self => chatKeys.valid(String(self.projectId), String(self.chatId), self.key),
+    async seed(projectId, main, id, meta) { const project = projects.get(projectId); await seedChat({ directory: project.directory, id, events: [], meta }); return openChat(project, id, { cwd: main.cwd, agent: meta.agent }); },
+    reopen(projectId, main, side) { const project = projects.get(projectId); return project.chatOpen(async () => project.chats.get(side.id) ?? openChat(project, side.id, { cwd: main.cwd, agent: side.agent ?? main.agent })); },
+    close: (projectId, id) => closeSide(projects.get(projectId), id, true)
+  }
+});
+// The orchestration mode and the scheduler name the accounts of their own work.
+const roleServer = project => context => project.internal || readingSchedulerChat(project.id, context.chatId) ? null : roleWork.server(context, keyedChatIds(context));
 // The orchestration mode's app-wide defaults (docs/ORCHESTRATOR.md), as saved in the app settings.
 let orchSettings = orchestrationSettings();
 // How much run history the scheduler keeps (docs/SCHEDULER.md "보관"): the store reads this object on each write, so a change applies at once.
@@ -436,8 +452,11 @@ function applyAppState(state) {
   limitResume = state?.settings?.limitResume === true;
   const rotationNow = accountRotation(state?.settings?.accountRotation), rotationMoved = JSON.stringify(rotationNow) !== JSON.stringify(rotationSettings);
   rotationSettings = rotationNow;
+  const rolesBefore = JSON.stringify([workRoles, artifactAccount]);
   if (artifactAccount !== (state?.settings?.artifactAccount ?? '')) { artifactAccount = state?.settings?.artifactAccount ?? ''; artifactPages.changed(); } // a chat reads it at every start of its Claude child, and before each message (chat.js launchStale)
-  if (rotationMoved) for (const project of projects.values()) for (const chat of project.chats.values()) chat.resyncRotation?.();
+  workRoles = accountRoles(state?.settings?.accountRoles); // read like the one above
+  const rolesMoved = JSON.stringify([workRoles, artifactAccount]) !== rolesBefore;
+  if (rotationMoved || rolesMoved) for (const project of projects.values()) for (const chat of project.chats.values()) { if (rotationMoved) chat.resyncRotation?.(); if (rolesMoved) chat.refreshRoles?.(); }
   interactiveUi = state?.settings?.interactiveUi !== false; // for the chats the server itself opens for the desk
   keepAwake = state?.settings?.keepAwake !== false; tellAwake();
   terminalShell = typeof state?.settings?.terminalShell === 'string' ? state.settings.terminalShell : '';
@@ -730,11 +749,11 @@ async function openChat(project, id, { cwd, agent, defaults }) {
     readUsage: (provider, options) => {
       const chat = project.chats.get(id), dir = chat?.usageDir?.();
       return verifyUsage?.(provider) ?? usage.status(provider, { ...options, project, account: chat?.accountId?.() ?? undefined, ...(dir && { dir }) });
-    }, rotation: agent === 'claude' ? rotation : null, artifactAway: account => artifactPages.away(account), onChildEnd: () => artifactPages.end(id), acpModels: agent === 'grok' ? dir => grokModels.bind(grokModels.key(dir, agentKeys.signature(agent))) : null,
-    onEvent: event => { if (event.kind === 'tool_result' || event.kind === 'result') wakatime.markAiActivity(); chatEventOut(project, id, event); orchRunners.onChatEvent(project.id, id, event); schedExecutor.onChatEvent(project.id, id, event); orchInbox.onChatEvent(project.id, id, event); orchAutopost.onChatEvent(project.id, id, event); orchArtifacts.onChatEvent(project.id, id, event); if (!project.internal) { orchClaims.onChatEvent(project.id, id, event); deskHost.onChatEvent(project.id, id, event); } }, onState: (state, patch) => { broadcast(project, { type: 'chat/state', id, state }, patch && { type: 'chat/state', id, state: patch, patch: true }); readWatch.touch('chats'); taskQueue?.poke(); if (!project.internal) deskHost.onChatState(id, state); if ((state.role === 'runner' || state.role === 'orchestrator') && state.orch) orchGroup.touch(state.orch); if (state.role === 'orchestrator' && state.orch) void orchAutoName.touch(state.orch, { chatTitle: project.chats.get(id)?.ownTitle?.() ?? state.chatTitle }); },
+    }, rotation: ROTATION_AGENTS.includes(agent) ? rotation : null, cross: ROTATION_AGENTS.includes(agent) ? target => crossChat(project, id, target) : null, artifactAway: account => artifactPages.away(account), roles: roleServer(project), onChildEnd: () => artifactPages.end(id), acpModels: agent === 'grok' ? dir => grokModels.bind(grokModels.key(dir, agentKeys.signature(agent))) : null,
+    onEvent: event => { if (event.kind === 'tool_result' || event.kind === 'result') wakatime.markAiActivity(); chatEventOut(project, id, event); orchRunners.onChatEvent(project.id, id, event); schedExecutor.onChatEvent(project.id, id, event); orchInbox.onChatEvent(project.id, id, event); orchAutopost.onChatEvent(project.id, id, event); orchArtifacts.onChatEvent(project.id, id, event); if (!project.internal) { orchClaims.onChatEvent(project.id, id, event); deskHost.onChatEvent(project.id, id, event); } }, onState: (state, patch) => { if (state.helper) roleWork.onState(project.id, id, state); broadcast(project, { type: 'chat/state', id, state }, patch && { type: 'chat/state', id, state: patch, patch: true }); readWatch.touch('chats'); taskQueue?.poke(); if (!project.internal) deskHost.onChatState(id, state); if ((state.role === 'runner' || state.role === 'orchestrator') && state.orch) orchGroup.touch(state.orch); if (state.role === 'orchestrator' && state.orch) void orchAutoName.touch(state.orch, { chatTitle: project.chats.get(id)?.ownTitle?.() ?? state.chatTitle }); },
     // A runner takes no message while a spending rule of its orchestrator covers it (orchestration/limits.js).
     guard: () => { const chat = project.chats.get(id); return chat?.role?.() === 'runner' ? orchLimits.guard(chat.orch(), id) : undefined; },
-    prepare: chatLaunchFiles(dataRoot, { syncedOff: () => !claudeSyncedPlugins, preload: context => schedExecutor.preload(context.projectId, context.chatId), artifacts: artifactPages }), recover: () => checkAgents({ force: true }), defaults, chatText, onPlanHandoff: input => handOffPlan(project, id, input),
+    prepare: chatLaunchFiles(dataRoot, { syncedOff: () => !claudeSyncedPlugins, preload: context => schedExecutor.preload(context.projectId, context.chatId), artifacts: artifactPages, roles: roleServer(project) }), recover: () => checkAgents({ force: true }), defaults, chatText, onPlanHandoff: input => handOffPlan(project, id, input),
     onWindows: (report, account, dir) => {
       if (!usage.observe(agent, account, report, dir)) return;
       tellUsage(agent, account);
@@ -750,8 +769,33 @@ async function openChat(project, id, { cwd, agent, defaults }) {
   project.chats.set(id, chat);
   return chat;
 }
-// The chats that count against a project's 16: a runner is counted by its orchestrator (orchestration/runners.js), a side chat by the chat it belongs to (chat-side.js).
-const tabChats = project => [...project.chats.values()].filter(chat => !['runner', 'side'].includes(chat.role())).length + project.openingChats;
+// A chat that goes on with another tool (chat-cross.js crossOver). Resolves with the chat that is open afterwards.
+const crossings = new Map(); // chat id -> the crossing on its way
+function crossChat(project, id, { agent, account, why, pick }) {
+  const crossing = project.chatOpen(async () => {
+    const old = project.chats.get(id);
+    if (!old) throw fault('NOT_FOUND', '채팅을 찾을 수 없습니다.', 404);
+    const cwd = old.projectCwd;
+    const next = await crossOver(old, { agent, account, auth: agentKeys.authOf(agent, account), why, pick }, {
+      open: tool => openChat(project, id, { cwd, agent: tool }), told: event => chatEventOut(project, id, event),
+      sorry: error => { rotation.skip(accountKey(agent, account)); return `${toolName(agent)}의 '${agentKeys.get(agent, account)?.label ?? '삭제된 계정'}' 계정으로 옮기지 못해 원래대로 이어 갑니다. ${error.message ?? ''}`.trim(); }
+    });
+    // A window showing it reads the whole chat again: whatever arrived on the way belonged to a session it does not show (ChatPane.tsx).
+    broadcast(project, { type: 'chat/agent', id, agent: next.agent, state: next.state() }); readWatch.touch('chats');
+    return next;
+  }).finally(() => crossings.delete(id));
+  crossings.set(id, crossing);
+  return crossing;
+}
+// The chats that count against a project's 16: a runner is counted by its orchestrator (orchestration/runners.js), a side chat and a helper by the chat it belongs to (chat-side.js, account-roles.js).
+const tabChats = project => [...project.chats.values()].filter(chat => !['runner', 'side', 'helper'].includes(chat.role())).length + project.openingChats;
+// Which tool a stored chat runs with, when a window can be wrong about it: one that went on with another tool (chat-cross.js), or one that belongs to a chat of another tool.
+const besides = chat => ['side', 'helper'].includes(chat.role?.());
+const ownAgent = chat => chat.crossed || besides(chat);
+async function storedAgent(project, id) {
+  const meta = await readJson(path.join(chatFolder(project.directory, id), 'meta.json'), null).catch(() => null);
+  return meta && (meta.tools || meta.side || meta.helper) ? meta.agent ?? 'claude' : undefined;
+}
 // A side chat that ends with its chat: `forget` drops what was said too. The meta of a dropped one stays behind, so the list of plain CLI conversations knows its session is not one of them.
 async function closeSide(project, id, forget) {
   const side = project.chats.get(id); project.chats.delete(id);
@@ -1012,7 +1056,7 @@ async function orchChat(orchId) {
   const home = await orchHome();
   return home.chats.get(entry.chatId) ?? orchHost.openChat(home, entry);
 }
-const orchMember = (projectId, chatId) => { const chat = projects.get(projectId)?.chats.get(chatId), role = chat?.role?.() ?? ''; return role && role !== 'side' ? { role, orchId: chat.orch() } : null; };
+const orchMember = (projectId, chatId) => { const chat = projects.get(projectId)?.chats.get(chatId), role = chat?.role?.() ?? ''; return role && !besides(chat) ? { role, orchId: chat.orch() } : null; };
 const orchGroupChat = async orchId => { const entry = await orchStore.get(orchId), home = [...projects.values()].find(project => project.internal); return home?.chats.get(entry?.chatId); };
 const orchGroup = createGroup({ store: orchStore, host: {
   chat: (projectId, chatId) => projects.get(projectId)?.chats.get(chatId),
@@ -1534,6 +1578,7 @@ const mcpGateway = createMcpGateway({ env: () => ({ ...process.env, ...pluginEnv
 if (process.env.ADE_MCP_SHARE !== '0') {
   try { await mcpGateway.start({ linkFile: path.join(dataRoot, 'mcp-gateway.json') }); setMcpGateway(mcpGateway); } catch { /* chats start their own copies */ }
 }
+try { await roleWork.start({ linkFile: path.join(dataRoot, 'role-mcp.json') }); } catch (error) { console.warn(`역할에 맞는 일을 맡기는 서버를 시작하지 못했습니다: ${error.message}`); }
 try { await artifactPages.start({ linkFile: path.join(dataRoot, 'artifact-mcp.json') }); } catch (error) { console.warn(`아티팩트를 한 계정에 모으는 서버를 시작하지 못했습니다: ${error.message}`); }
 const SLASH_NAME = /^[a-z][a-z0-9-]{1,31}$/;
 function configurePlugins(config) {
@@ -2133,7 +2178,7 @@ async function route(action, input, project, plugin = null) {
     const closed = input.closed === true && plugin === 'agent-bus' ? (await Promise.all(scope.filter(item => !item.internal).map(async item => (await closedChats({ directory: item.directory, open: id => item.chats.has(id) }))
       .map(({ updatedAt, ...chat }) => ({ ...chat, projectId: item.id, project: path.basename(item.root), status: 'closed', lastUsedAt: updatedAt, lastUser: null, lastUsers: [], ...(chat.agent === 'claude' && { cache: { at: updatedAt, ttl: 3600 } }) }))))).flat() : [];
     // The sidebar tab that holds each chat (a chat's id is its pane's id), from the saved layout: tabId lets an agent use a tab id where it would use a chat id.
-    const open = await Promise.all(scope.flatMap(item => [...item.chats.entries()].filter(([, chat]) => chat.role?.() !== 'side').map(async ([id, chat]) => {
+    const open = await Promise.all(scope.flatMap(item => [...item.chats.entries()].filter(([, chat]) => !besides(chat)).map(async ([id, chat]) => {
       const state = chat.state(), tab = tabOf(item, id);
       // For its orchestrator's own message to a runner, which quotes the user on that runner's work only (orchestration/words.js).
       const taskWords = chat.role?.() === 'runner' ? await orchRunners.quotesFor(chat.orch(), id).catch(() => []) : undefined;
@@ -2606,7 +2651,7 @@ async function route(action, input, project, plugin = null) {
         try {
           const cwd = input.path ? await workspace.resolve(text(input.path, '경로')).catch(async error => (await projectWorktree(project, input.path)) ?? Promise.reject(error)) : workspace.root;
           if (!(await fs.stat(cwd)).isDirectory()) throw fault('INVALID_INPUT', '폴더를 선택하세요.');
-          const agent = input.agent === undefined ? 'claude' : input.agent, defaults = input.defaults && typeof input.defaults === 'object' ? input.defaults : {};
+          const agent = await storedAgent(project, id) ?? (input.agent === undefined ? 'claude' : input.agent), defaults = input.defaults && typeof input.defaults === 'object' ? input.defaults : {};
           // What was last picked in this project (the mode, the sandbox; Grok Build's model) wins over the default; openChatSession only applies it to a new chat, and only what the agent supports.
           // Claude's and Codex's model and effort come from no pick: a new chat starts on the default the user set (Settings, or the CLI's own /model), and what is
           // picked in a chat stays in that chat (chat/set).
@@ -2638,9 +2683,10 @@ async function route(action, input, project, plugin = null) {
         } finally { project.openingChats--; }
       }
       // A side chat that was answering when the app went away left its agent running (chat.js detach). No pane may be showing it, so its chat takes it back.
-      for (const side of chat.sides()) if (!project.chats.has(side.id) && await fs.stat(path.join(chatFolder(project.directory, side.id), 'live.json')).then(() => true, () => false)) await openChat(project, side.id, { cwd: chat.cwd, agent: chat.agent }).catch(() => {});
+      for (const side of chat.sides()) if (!project.chats.has(side.id) && await fs.stat(path.join(chatFolder(project.directory, side.id), 'live.json')).then(() => true, () => false)) await openChat(project, side.id, { cwd: chat.cwd, agent: side.agent ?? chat.agent }).catch(() => {});
+      void roleWork.opened(project.id, id).catch(() => {});
       if (readingSchedulerChat(project.id, id)) await chat.forceSchedulerCompact();
-      if (input.agent !== undefined && chat.agent !== input.agent) throw fault('INVALID_INPUT', '저장된 대화의 에이전트가 다릅니다.');
+      if (input.agent !== undefined && chat.agent !== input.agent && !ownAgent(chat)) throw fault('INVALID_INPUT', '저장된 대화의 에이전트가 다릅니다.');
       // `outline`: a device that saves data asks for the newest turns only (the older ones come with `chat/history` as it scrolls up).
       return { id, agent: chat.agent, user: os.userInfo().username, ...(input.outline === true && !input.since ? chat.page() : chat.replay(input.since, { slim: input.slim === true })) };
     });
@@ -2776,15 +2822,16 @@ async function route(action, input, project, plugin = null) {
     case 'chat/side': return project.chatOpen(async () => {
       const chat = project.chats.get(input.id), id = text(input.newId, '채팅 ID', 128);
       if (!chat) throw fault('NOT_FOUND', '채팅을 찾을 수 없습니다.', 404);
-      if (chat.sides().length >= SIDE_LIMIT) throw fault('CHAT_LIMIT', `사이드 채팅은 채팅마다 ${SIDE_LIMIT}개까지 열 수 있습니다. 쓰지 않는 것을 지우고 다시 시도하세요.`, 409);
+      if (chat.sides().filter(side => !side.helper).length >= SIDE_LIMIT) throw fault('CHAT_LIMIT', `사이드 채팅은 채팅마다 ${SIDE_LIMIT}개까지 열 수 있습니다. 쓰지 않는 것을 지우고 다시 시도하세요.`, 409);
       await seedChat({ directory: project.directory, id, events: [], meta: chat.sideSeed() });
-      await chat.setSides(list => [...list, { id }]);
+      await chat.setSides(list => [...list, { id, agent: chat.agent }]);
       return { id };
     });
     case 'chat/side-close': return project.chatOpen(async () => {
       const chat = project.chats.get(input.id);
       if (!chat?.sides().some(side => side.id === input.sideId)) throw fault('NOT_FOUND', '사이드 채팅을 찾을 수 없습니다.', 404);
       await chat.setSides(list => list.filter(side => side.id !== input.sideId));
+      roleWork.closed(project.id, input.id, input.sideId);
       await closeSide(project, input.sideId, true);
       return {};
     });
@@ -2805,7 +2852,7 @@ async function route(action, input, project, plugin = null) {
     case 'chat/shell-stop': return { stopped: project.chats.get(input.id)?.stopShell(input.runId) === true };
     case 'chat/btw-cancel': return { cancelled: project.chats.get(input.id)?.cancelBtw(input.btwId) === true };
     case 'chat/cancel-steer': return { cancelled: await project.chats.get(input.id)?.cancelSteer() === true };
-    case 'chat/interrupt': await project.chats.get(input.id)?.interrupt({ sendSteers: input.sendSteers === true }); return {};
+    case 'chat/interrupt': await Promise.all([project.chats.get(input.id)?.interrupt({ sendSteers: input.sendSteers === true }), roleWork.stopped(project.id, input.id)]); return {};
     case 'chat/stop-task': await project.chats.get(input.id)?.stopTask(String(input.toolUseId ?? '')); return {};
     case 'chat/approve': {
       const chat = project.chats.get(input.id);
@@ -2895,6 +2942,14 @@ async function route(action, input, project, plugin = null) {
       if (!chat) throw fault('NOT_FOUND', '채팅을 찾을 수 없습니다.', 404);
       return 'value' in input ? chat.setRotation(input.value) : chat.setRotation();
     }
+    // The account menu: the chat goes on with an account of another tool (chat-cross.js).
+    case 'chat/account': {
+      const chat = project.chats.get(input.id);
+      if (!chat) throw fault('NOT_FOUND', '채팅을 찾을 수 없습니다.', 404);
+      if (!ROTATION_AGENTS.includes(input.agent) || typeof input.account !== 'string' || !agentKeys.get(input.agent, input.account)) throw fault('NOT_FOUND', '계정을 찾지 못했습니다.', 404);
+      await chat.pickAccount({ agent: input.agent, account: input.account });
+      return {};
+    }
     case 'chat/mcp': {
       const chat = project.chats.get(input.id);
       if (!chat) throw fault('NOT_FOUND', '채팅을 찾을 수 없습니다.', 404);
@@ -2902,13 +2957,15 @@ async function route(action, input, project, plugin = null) {
       return chat.mcp({ action: str(input.action), server: str(input.server), enabled: input.enabled === true, url: str(input.url) });
     }
     case 'chat/warm': await project.chats.get(input.id)?.warm(); return {};
-    case 'chat/reset': await project.chats.get(input.id)?.reset({ force: input.force === true }); return {};
+    case 'chat/reset': await project.chats.get(input.id)?.reset({ force: input.force === true }); await roleWork.ended(project.id, input.id); return {};
     case 'chat/close': {
+      await crossings.get(input.id)?.catch(() => {}); // closed on its way to another tool: the session there is the one to end
       const chat = project.chats.get(input.id);
       // A runner shown in a tab: closing the tab only takes it off the screen. Its orchestrator parks or retires it (runner_close).
       if (chat?.role() === 'runner') return {};
       if (chat) {
         // Its side chats go with it: they end, and come back with it from the history (a forgotten chat takes them along).
+        await roleWork.ended(project.id, input.id);
         for (const side of chat.sides()) await closeSide(project, side.id, input.forget === true);
         project.chats.delete(input.id); await chat.close({ forget: input.forget === true, ...(typeof input.archiveAs === 'string' && { archiveAs: input.archiveAs }) });
       }
@@ -3799,7 +3856,7 @@ async function shutdown({ keep = true, clearChatText = !keep, quit = true } = {}
   processTable.close();
   // One project failing to release must not leave the rest locked.
   for (const project of [...projects.values()]) await closeProject(project, { force: true, detach: true, keepChats: keep }).catch(error => console.error(`프로젝트 종료 실패 ${project.root}: ${error.message}`));
-  mcpGateway.close(); artifactPages.close();
+  mcpGateway.close(); artifactPages.close(); roleWork.close();
   for (const client of clients) client.close(); wss.close(); server.close(); ptyHost?.close(); void vite?.close();
 }
 // Exit explicitly: the IPC channel to the app would otherwise keep the process alive after shutdown.

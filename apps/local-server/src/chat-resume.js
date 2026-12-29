@@ -25,10 +25,27 @@ export function resumeStep(wait, now = Date.now()) {
   if (!wait?.on || now < wait.resetsAt + RESUME_MARGIN_MS) return 'wait';
   return now > wait.resetsAt + RESUME_LATE_MS ? 'late' : 'go';
 }
-// Codex says a turn hit the limit without saying which window; the full one of its last reading is it (the later reset when both are full).
-export function codexLimitEvent(rateLimits) {
+// Codex names the time in its words, on this PC's clock and cut to the minute: "… try again at 10:41 PM." today, "… try again at Dec 31st, 2026 3:05 PM." later on.
+function saidReset(message, now) {
+  const found = /try again at (?:([a-z]{3}) (\d{1,2})(?:st|nd|rd|th), (\d{4}) )?(\d{1,2}):(\d{2}) ([ap])m\b/i.exec(String(message ?? ''));
+  if (!found) return null;
+  const [, month, day, year, hour, minute, half] = found, at = new Date(now);
+  if (month) {
+    const index = 'janfebmaraprmayjunjulaugsepoctnovdec'.indexOf(month.toLowerCase());
+    if (index < 0 || index % 3) return null;
+    at.setFullYear(Number(year), index / 3, Number(day));
+  }
+  at.setHours(Number(hour) % 12 + (half.toLowerCase() === 'p' ? 12 : 0), Number(minute) + 1, 0, 0);
+  return at.getTime() > now ? at.getTime() / 1000 : null;
+}
+// Codex says a turn hit the limit without saying which window; the full one of its last reading is it (the later reset when both are full). With no such reading
+// (the first turn of a session, or a limit that is not one of the two windows) the time in the refusal's own words counts.
+export function codexLimitEvent(rateLimits, { message, now = Date.now() } = {}) {
   const full = [rateLimits?.primary, rateLimits?.secondary].filter(item => Number(item?.usedPercent) >= 99.5 && Number(item?.resetsAt) > 0);
-  if (!full.length) return null;
+  if (!full.length) {
+    const resetsAt = saidReset(message, now);
+    return resetsAt && { kind: 'limit', status: 'rejected', limit: null, utilization: 1, threshold: null, resetsAt, overage: false };
+  }
   const window = full.reduce((a, b) => b.resetsAt > a.resetsAt ? b : a), minutes = Number(window.windowDurationMins);
   return { kind: 'limit', status: 'rejected', limit: minutes === 300 ? 'five_hour' : minutes === 10080 ? 'seven_day' : null, utilization: 1, threshold: null, resetsAt: Number(window.resetsAt), overage: false };
 }

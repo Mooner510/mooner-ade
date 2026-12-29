@@ -4,6 +4,7 @@ import path from 'node:path';
 import { fault } from './files.js';
 import { transcriptEvents } from './chat-claude.js';
 import { seedFromTranscript } from './chat.js';
+import { parkedSessions } from './chat-cross.js';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const HEAD_BYTES = 256 * 1024, MAX_LISTED = 50;
@@ -33,7 +34,8 @@ async function chatsBySession(directory) {
     if (!entry.isDirectory()) continue;
     try {
       const meta = JSON.parse(await fs.readFile(path.join(root, entry.name, 'meta.json'), 'utf8'));
-      if ((meta?.agent ?? 'claude') === 'claude' && typeof meta.sessionId === 'string') bySession.set(meta.sessionId, meta.side ? SIDE : entry.name);
+      if ((meta?.agent ?? 'claude') === 'claude' && typeof meta.sessionId === 'string') bySession.set(meta.sessionId, meta.side || meta.helper ? SIDE : entry.name);
+      for (const session of parkedSessions(meta)) if (session.agent === 'claude') bySession.set(session.sessionId, meta.helper ? SIDE : entry.name); // the chat went on with another tool
     } catch { /* unreadable chat folder */ }
   }
   return bySession;

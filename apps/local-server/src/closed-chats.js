@@ -1,6 +1,6 @@
 // The chats of a project that were closed a while ago, for the agent bus: another agent may name one, and ADE opens it again to deliver the message
 // (index.js `chat/peers` with `closed`, `chat/wake`). Only the newest ones, and only what an agent can be shown: no runner or orchestrator chat, none
-// that never had a conversation, no side chat, none of an agent that is no longer supported.
+// that never had a conversation, no side chat, no helper (account-roles.js), none of an agent that is no longer supported.
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 
@@ -11,7 +11,7 @@ async function readMeta(root, id) {
   try { return JSON.parse(await fs.readFile(path.join(root, id, 'meta.json'), 'utf8')); }
   catch (error) { if (error.code === 'ENOENT' || error.code === 'ENOTDIR' || error instanceof SyntaxError) return null; throw error; }
 }
-const usable = meta => Boolean(meta) && AGENTS.has(meta.agent ?? 'claude') && typeof meta.sessionId === 'string' && meta.sessionId !== '' && !meta.role && !meta.side;
+const usable = meta => Boolean(meta) && AGENTS.has(meta.agent ?? 'claude') && typeof meta.sessionId === 'string' && meta.sessionId !== '' && !meta.role && !meta.side && !meta.helper;
 const entry = (id, meta, updatedAt) => ({
   id, agent: meta.agent ?? 'claude', sessionId: meta.sessionId, title: typeof meta.title === 'string' ? meta.title : '', permissionMode: meta.permissionMode,
   cwd: typeof meta.worktreePath === 'string' && meta.worktreePath ? meta.worktreePath : typeof meta.cwd === 'string' ? meta.cwd : '', updatedAt

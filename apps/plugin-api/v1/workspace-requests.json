@@ -15,6 +15,7 @@
     "app/update-prefs/set": "beta detect auto countdownPosition",
     "app/update-status": "",
     "app/version": "",
+    "chat/account": "id agent account",
     "chat/allow-blocked": "id toolUseIds retry",
     "chat/approve": "id requestId allow always allowTool answers message mode",
     "chat/autocompact": "id value",

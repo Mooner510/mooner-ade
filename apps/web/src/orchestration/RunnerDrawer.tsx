@@ -16,7 +16,7 @@ import { tintOf } from './TopicParts';
 import type { ChatAgent } from '../api';
 
 type Props = {
-  orchId: string; runner: BoardRunner; hub: Hub; active: boolean; focused: boolean; settings: Settings; onSettingsChange(settings: Settings): void; onOpenSettings(agent?: ChatAgent): void;
+  orchId: string; runner: BoardRunner; hub: Hub; active: boolean; focused: boolean; settings: Settings; onSettingsChange(settings: Settings): void; onOpenSettings(tab?: ChatAgent | 'accounts'): void;
   pick(title: string, items: QuickItem[]): Promise<string | null>; report(cause: unknown): void; onOpenInAde(runner: BoardRunner): void; onClose(): void;
   // Closed and fading out (motion.ts useLinger): it stays on screen a moment more and takes no input.
   leaving?: boolean;

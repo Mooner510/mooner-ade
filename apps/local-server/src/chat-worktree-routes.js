@@ -27,7 +27,7 @@ async function infoOf(chat) {
 async function owners(project) {
   const list = [];
   for (const [id, chat] of project.chats) {
-    if (chat.role?.() === 'side') continue; // it only reads there, beside the chat that is listed
+    if (['side', 'helper'].includes(chat.role?.())) continue; // it is there for the chat beside it, which is listed
     const info = chat.worktreeInfo?.(); if (info) list.push({ path: info.path, chatId: id, title: chat.state().chatTitle || '', open: true, inside: info.inside });
   }
   const root = path.join(project.directory, 'chat');

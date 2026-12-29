@@ -5,7 +5,7 @@ import { listenMcpHttp } from '../../desktop/builtin-plugins/mcp-shared.mjs';
 import { spawnAgent } from './agent-spawn.js';
 import { createRunner } from './mcp-gateway.js';
 
-// Every artifact on one Claude account (설정 › AI 툴 › Claude Code › 여러 계정 › 아티팩트를 모을 계정), whichever account a chat runs on.
+// Every artifact on one Claude account (설정 › AI 툴 › 여러 계정 › 아티팩트를 모을 계정), whichever account a chat runs on.
 // An artifact is private to the account that made it: only that one can open and change it. A chat that moves between accounts would leave its pages all over them.
 // So a chat on another account gets this MCP server in place of the CLI's own Artifact tools. Behind it runs Claude Code itself, `claude mcp serve`, signed in
 // as the chosen account: it offers the CLI's tools without a model, so a page costs the chosen account no usage, and ADE reads no login for it.
@@ -44,9 +44,9 @@ export function createArtifactAccount({ chosen, find, launch, env = () => ({}), 
   // Why no artifact can be made now, in words for the user, or null.
   const problem = () => {
     const found = account(), name = found?.label ?? '';
-    if (!found) return '아티팩트를 모을 계정이 정해져 있지 않습니다. 설정 › AI 툴 › Claude Code에서 고르세요.';
+    if (!found) return '아티팩트를 모을 계정이 정해져 있지 않습니다. 설정 › AI 툴 › 여러 계정에서 고르세요.';
     const missing = launch(found.id).missing;
-    if (missing === 'signed-out') return `아티팩트를 모으는 계정 '${name}'이(가) 로그아웃되어 있습니다. 설정 › AI 툴 › Claude Code에서 다시 로그인하거나 다른 계정을 고르세요.`;
+    if (missing === 'signed-out') return `아티팩트를 모으는 계정 '${name}'이(가) 로그아웃되어 있습니다. 설정 › AI 툴 › Claude Code에서 다시 로그인하거나 설정 › AI 툴 › 여러 계정에서 다른 계정을 고르세요.`;
     return missing ? `아티팩트를 모으는 계정 '${name}'을(를) 쓸 수 없습니다. 설정 › AI 툴 › Claude Code에서 확인하세요.` : null;
   };
   function environment(id) {
@@ -122,7 +122,7 @@ export function createArtifactAccount({ chosen, find, launch, env = () => ({}), 
     away: id => Boolean(link && account()) && account().id !== (find(id)?.id ?? id),
     // What such a chat gets among its MCP servers (chat-launch-files.js), or null.
     // A runner has it only when its orchestrator asked for the Artifact tools (runner_start artifact), as it is with the CLI's own.
-    server(context) { return context.agent === 'claude' && (!context.role || (context.role === 'runner' && context.artifact)) && this.away(context.account) ? { name: ARTIFACT_SERVER, http: link, gatewayCwd: context.cwd, env: { ADE_CHAT_ID: String(context.chatId ?? '') } } : null; },
+    server(context) { return context.agent === 'claude' && (!context.role || context.role === 'helper' || (context.role === 'runner' && context.artifact)) && this.away(context.account) ? { name: ARTIFACT_SERVER, http: link, gatewayCwd: context.cwd, env: { ADE_CHAT_ID: String(context.chatId ?? '') } } : null; },
     // The account changed (or was signed out, or in again): what runs on the old login ends.
     changed() { for (const [chatId, item] of [...runners]) if (item.account !== account()?.id || problem()) end(chatId); },
     end, running: () => runners.size,

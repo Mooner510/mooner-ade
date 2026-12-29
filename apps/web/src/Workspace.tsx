@@ -44,6 +44,7 @@ import { FeedbackCapture } from './FeedbackCapture';
 import { StatusMore, StatusSlot, useStatusFit } from './StatusFit';
 import { foldRank } from './status-fit';
 import { AccountUsageChip, AccountUsageList } from './AccountUsage';
+import { accountKey, usedAccounts, type UsedAccount } from './account-rotation';
 import { useBarFit } from './use-bar-fit';
 import { statusLabels } from './status-labels';
 import { aiContext, bytesToBase64, pendingReviewCount, progressNews } from './feedback-model';
@@ -223,7 +224,7 @@ function MobileUsageSection({ provider, account, chatId, projectId, sessionOn, c
     </>}
   </section>;
 }
-function MobileStatus({ settings, projectId, active, connection, branch, onBranch, accountOf, activeProvider, turn }: { activeProvider?: UsageProvider; turn?: { accounts: ChatAccount[]; current: string }; settings: Settings; projectId: string; active: boolean; connection: string; branch: string; onBranch(): void; accountOf(provider: UsageProvider): { account?: string; chatId?: string } }) {
+function MobileStatus({ settings, projectId, active, connection, branch, onBranch, accountOf, activeProvider, turn }: { activeProvider?: UsageProvider; turn?: { accounts: UsedAccount[]; current: string }; settings: Settings; projectId: string; active: boolean; connection: string; branch: string; onBranch(): void; accountOf(provider: UsageProvider): { account?: string; chatId?: string } }) {
   const [open, setOpen] = useState(false);
   const typing = useKeyboardOpen();
   // Only the agent of the focused pane, as on the desktop.
@@ -235,7 +236,7 @@ function MobileStatus({ settings, projectId, active, connection, branch, onBranc
     <RemoteClipButton connection={connection} />
     <button className="m-branch" onClick={onBranch} aria-label={`브랜치 ${branch || '없음'}, 전환`}><Icon name="branch" size={14} /><span>{branch || '브랜치 없음'}</span></button>
     {providers.length > 0 && <button className="m-usage" aria-label="사용량 자세히 보기" onClick={() => setOpen(true)}>
-      {turn ? turn.accounts.map(account => <MobileUsageChip key={account.id} provider="claude" account={account.id} other={account.id !== turn.current} projectId={projectId} active={active} refresh={settings.usageRefresh} sessionOn={settings.claudeSession} colors={settings.usageColors} />)
+      {turn ? turn.accounts.map(account => <MobileUsageChip key={accountKey(account)} provider={account.agent ?? 'claude'} account={account.id} other={accountKey(account) !== turn.current} projectId={projectId} active={active} refresh={settings.usageRefresh} sessionOn={sessionOn(account.agent ?? 'claude')} colors={settings.usageColors} />)
         : providers.map(provider => { const target = accountOf(provider); return <MobileUsageChip key={provider} provider={provider} account={target.account} chatId={target.chatId} projectId={projectId} active={active} refresh={settings.usageRefresh} sessionOn={sessionOn(provider)} colors={settings.usageColors} />; })}
     </button>}
     {open && <Modal className="m-usage-sheet" labelledBy="m-usage-title" onClose={() => setOpen(false)}>
@@ -347,7 +348,7 @@ export const Workspace = memo(forwardRef<WorkspaceHandle, WorkspaceProps>(functi
   // Each chat's latest state: `chat/state` brings the keys that changed (`patch`; a data-saving device only the status keys of a chat it has not opened), put together here for everyone below.
   const chatStates = useRef(new Map<string, ChatState>());
   // A remote device opens a chat only when its pane is shown, but its title (a status key, so no extra data) is all the sidebar needs: take it from the state.
-  const seedStates = (chats: { id: string; state?: object }[] | undefined) => { for (const chat of chats ?? []) if (chat.state) { chatStates.current.set(chat.id, { ...chatStates.current.get(chat.id), ...chat.state } as ChatState); noteTitle(chat.id, (chat.state as ChatState).chatTitle); noteAccount(chat.id, (chat.state as ChatState).account); noteRotation(chat.id, (chat.state as ChatState).rotation); } };
+  const seedStates = (chats: { id: string; state?: object }[] | undefined) => { for (const chat of chats ?? []) if (chat.state) { chatStates.current.set(chat.id, { ...chatStates.current.get(chat.id), ...chat.state } as ChatState); noteTitle(chat.id, (chat.state as ChatState).chatTitle); noteAccount(chat.id, (chat.state as ChatState).account); noteUsed(chat.id, chatStates.current.get(chat.id)!); } };
   // A phone opens only the chat on screen, and a chat nobody looked at yet gets only the status patches that come after the snapshot. What the sidebar shows
   // of every chat (asking, working, done, the cache timer) therefore starts from the state the snapshot carries. `silent`: it was already going on, so no alert.
   const seedStatus = (chats: { id: string; state?: object }[] | undefined) => { if (!isRemote) return; for (const chat of chats ?? []) { const state = chatStates.current.get(chat.id); if (state) paneActions.current.onChatState(chat.id, state, true); } };
@@ -355,10 +356,10 @@ export const Workspace = memo(forwardRef<WorkspaceHandle, WorkspaceProps>(functi
   const [chatAccounts, setChatAccounts] = useState<Record<string, string>>({});
   // The whole account too (id, kind, hint): the status bar reads the focused chat's account (usageAccount below) and names it.
   const [chatAccountInfo, setChatAccountInfo] = useState<Record<string, ChatAccount>>({});
-  // The accounts a chat uses in turn (여러 계정 돌려쓰기), while it does and there are at least two: the status bar shows the usage of each (AccountUsage.tsx).
-  const [chatRotation, setChatRotation] = useState<Record<string, ChatAccount[]>>({});
-  const noteRotation = (id: string, rotation: ChatState['rotation']) => setChatRotation(previous => {
-    const next = rotation?.on && rotation.accounts.length > 1 ? rotation.accounts : undefined, same = previous[id];
+  // The accounts a chat uses (여러 계정: in turn, or for the work it hands over), while there are at least two: the status bar shows the usage of each (AccountUsage.tsx).
+  const [usedByChat, setUsedByChat] = useState<Record<string, UsedAccount[]>>({});
+  const noteUsed = (id: string, state: ChatState) => setUsedByChat(previous => {
+    const next = usedAccounts(state), same = previous[id];
     if (same === next || (same && next && JSON.stringify(same) === JSON.stringify(next))) return previous;
     if (!next) { const { [id]: _gone, ...rest } = previous; return rest; }
     return { ...previous, [id]: next };
@@ -863,6 +864,12 @@ export const Workspace = memo(forwardRef<WorkspaceHandle, WorkspaceProps>(functi
             if (refs.snapshotSeen.current && !restoring && Array.isArray(message.snapshot?.ui?.paneTabs)) applyLayout(message.snapshot.ui.paneTabs); else refs.snapshotSeen.current = true;
             seedStates(message.snapshot?.chats); seedStatus(message.snapshot?.chats);
             setProject(message.snapshot); for (const listener of chatBus.current.values()) listener({ type: 'reconnect' }); for (const listener of fileListeners.current) listener([]); }
+          // The chat went on with an account of another tool (server chat-cross.js): its leaf and the state it is patched from are that tool's now.
+          else if (message.type === 'chat/agent') {
+            chatStates.current.set(message.id, message.state); chatPrev.current.delete(message.id);
+            noteChatAgent(message.id, message.agent); noteTitle(message.id, message.state?.chatTitle); noteAccount(message.id, message.state?.account); noteUsed(message.id, message.state);
+            chatBus.current.get(message.id)?.(message);
+          }
           else if (message.type === 'chat/event' || message.type === 'chat/state') {
             if (message.type === 'chat/state') {
               const state = message.patch ? { ...chatStates.current.get(message.id), ...message.state } : message.state;
@@ -1232,6 +1239,11 @@ export const Workspace = memo(forwardRef<WorkspaceHandle, WorkspaceProps>(functi
       return true;
     } finally { switchingChats.current.delete(id); }
   }
+  // The chat itself went on with another tool (여러 계정 돌려쓰기): the pane stays as it is, only what it is named by changes.
+  function noteChatAgent(id: string, agent: Agent) {
+    const tree = treeOf(id), old = findLeaf(tree, id);
+    if (tree && old?.kind === 'chat' && old.agent !== agent) commitFor(id, mapLeaf(tree, id, leaf => leaf.kind === 'chat' ? { ...leaf, agent } : leaf));
+  }
   // Closing a chat ends its child process and keeps the transcript for /resume.
   async function closeChat(id: string, { forceAsk = false, fromTab = false } = {}) {
     if (worktreeMergeRunning(id)) return;
@@ -1359,7 +1371,7 @@ export const Workspace = memo(forwardRef<WorkspaceHandle, WorkspaceProps>(functi
     // A chat waiting for the user to run a server script (handoff_wait) still works, but on the user: it is marked like a question.
     const status = state.status === 'working' && state.handoff ? 'attention' : state.status;
     const before = chatPrev.current.get(id); chatPrev.current.set(id, status);
-    noteWorktree(id, worktreeOf(state)); noteTitle(id, state.chatTitle); if ('account' in state) noteAccount(id, state.account); if ('rotation' in state) noteRotation(id, state.rotation);
+    noteWorktree(id, worktreeOf(state)); noteTitle(id, state.chatTitle); if ('account' in state) { noteAccount(id, state.account); noteUsed(id, state); }
     if (state.liveTasks?.length) bgChats.current.add(id); else bgChats.current.delete(id);
     onAgentWorking(id, state.status === 'working' || state.status === 'attention');
     // The chat's prompt cache feeds the sidebar timer like a terminal Claude's does; only changed values re-render.
@@ -1790,20 +1802,21 @@ export const Workspace = memo(forwardRef<WorkspaceHandle, WorkspaceProps>(functi
   const usageNow = refs.lastUsage.current, usageChat = usageNow?.chat ? chatAccountInfo[usageNow.chat] : undefined;
   const activeUsage = usageNow && settings.statusItems.includes(`${usageNow.provider}usage`) ? usageNow.provider : undefined;
   const usageAccount = (provider: Usage['provider']): { account?: string; accountInfo?: ChatAccount; chatId?: string } => activeUsage === provider && usageNow?.chat && usageChat?.kind !== 'missing' ? { ...(usageChat && usageChat.id !== 'cli' && { account: usageChat.id }), ...(usageChat && { accountInfo: usageChat }), chatId: usageNow.chat } : {};
-  // A chat that uses several accounts in turn shows all of them, in that order (AccountUsage.tsx). The one it runs on keeps the item's own id, so the others fold away first.
-  const usageTurn = activeUsage === 'claude' && usageNow?.chat && usageChat ? chatRotation[usageNow.chat] : undefined, usageAccounts = usageTurn?.some(account => account.id === usageChat!.id) ? usageTurn : undefined;
-  const statusSpots = (ids: string[]) => ids.filter(id => settings.statusItems.includes(id)).flatMap(id => id === 'claudeusage' && usageAccounts
-    ? usageAccounts.map(account => ({ id: account.id === usageChat!.id ? id : `${id}:${account.id}`, key: `${id}:${account.id}`, label: `${account.label} 사용량` })) : [{ id, key: id, label: statusLabels[id] }]);
+  // A chat that uses several accounts shows all of them, in that order (AccountUsage.tsx), but for a tool whose usage is not on the bar. The one it runs on keeps the item's own id, so the others fold away first.
+  const usageHere = usageChat ? `${activeUsage}:${usageChat.id}` : '', usageUsed = activeUsage && usageNow?.chat ? usedByChat[usageNow.chat]?.filter(account => settings.statusItems.includes(`${account.agent ?? 'claude'}usage`)) : undefined;
+  const usageAccounts = usageUsed && usageUsed.length > 1 && usageUsed.some(account => accountKey(account) === usageHere) ? usageUsed : undefined, usageSpot = (account: UsedAccount) => accountKey(account) === usageHere ? `${activeUsage}usage` : `usage:${accountKey(account)}`;
+  const statusSpots = (ids: string[]) => ids.filter(id => settings.statusItems.includes(id)).flatMap(id => id === `${activeUsage}usage` && usageAccounts
+    ? usageAccounts.map(account => ({ id: usageSpot(account), key: `usage:${accountKey(account)}`, label: `${account.label} 사용량` })) : [{ id, key: id, label: statusLabels[id] }]);
   const layout = statusLayout(settings), statusLeft = statusSpots(layout.left), statusRight = statusSpots(layout.right);
   // 상태바 접기: 훅이라 아래의 `!project` 조기 반환보다 위에 둔다(프로젝트가 열려 상태바가 생기면 그때 붙는다).
-  const statusBar = useRef<HTMLElement>(null), foldedStatus = useStatusFit(statusBar, statusRight.map(item => item.id), Boolean(project), usageAccounts ? { ...foldRank, ...Object.fromEntries(statusRight.filter(item => item.id.startsWith('claudeusage:')).map(item => [item.id, 2.5])) } : foldRank);
+  const statusBar = useRef<HTMLElement>(null), foldedStatus = useStatusFit(statusBar, statusRight.map(item => item.id), Boolean(project), usageAccounts ? { ...foldRank, ...Object.fromEntries(statusRight.filter(item => item.id.startsWith('usage:')).map(item => [item.id, 2.5])) } : foldRank);
   // The one-time cards wait their turn (notices.ts) and are drawn in the dock strip below the workspaces (main.tsx): none covers a button or another card.
   // One id per project (the id's part before ":" is its place in the order): every open project has its own Workspace, and a shared id would let an inactive one withdraw what the active one asked for.
   const gitCardOn = useTipNotice(`git:${root}`, [['gitgraph', active && project && project.repositories.length > 0 && settings.tips && settings.gitTipPending && settings.onboarded]]);
   const chatCardOn = useTipNotice(`chat-mode:${root}`, [['chatmode', active && project && chatModeTipDue(settings, findLeaf(activePane(), focus)?.kind, project.terminals.some(terminal => terminal.id === focus && !terminal.exited) ? agentOf(focus) : undefined)]]);
   const gitCard = useExit(Boolean(gitCardOn)), chatCard = useExit(Boolean(chatCardOn)), gitSheet = useExit(gitOpen);
   // Panes stay mounted across tab switches. Give them stable callbacks that still read the current workspace when invoked.
-  const actions = { addChatLeaf, closeTab, closeByKey, togglePinTab, closeGroup, pick, onChatState, closeTerminal, chatToTerminal, branchChat, resumeChat, importCliChat, switchChatAgent, onAgentEvent, splitTerminal, fillLauncher, terminalToChat, setFocusLeaf, startWorktreeMerge };
+  const actions = { addChatLeaf, closeTab, closeByKey, togglePinTab, closeGroup, pick, onChatState, closeTerminal, chatToTerminal, branchChat, resumeChat, importCliChat, switchChatAgent, noteChatAgent, onAgentEvent, splitTerminal, fillLauncher, terminalToChat, setFocusLeaf, startWorktreeMerge };
   const paneActions = useRef(actions);
   paneActions.current = actions;
   const onTitle = useCallback((id: string, title: string) => setTitles(previous => previous[id] === title ? previous : { ...previous, [id]: title }), []);
@@ -1836,6 +1849,7 @@ export const Workspace = memo(forwardRef<WorkspaceHandle, WorkspaceProps>(functi
     isOpen: id => paneTabs.some(tab => findLeaf(tab.pane, id)),
     importCliChat: (sessionId, from, agent) => paneActions.current.importCliChat(sessionId, from, agent),
     switchAgent: (id, agent, forget) => paneActions.current.switchChatAgent(id, agent, forget).catch(cause => { report(cause); return false; }),
+    onAgent: (id, agent) => paneActions.current.noteChatAgent(id, agent),
     newChat: (anchorId, agent) => paneActions.current.addChatLeaf(anchorId, 'row', undefined, agent),
     subscribe: (id, handler) => { chatBus.current.set(id, handler); return () => { if (chatBus.current.get(id) === handler) chatBus.current.delete(id); }; }
   }), [call, settings, root, project?.root, project?.id, onTitle, onOpenSettings, setSettings, report, paneTabs, worktreeMerge, mergeNotices, recordActivity]);
@@ -1941,10 +1955,10 @@ export const Workspace = memo(forwardRef<WorkspaceHandle, WorkspaceProps>(functi
     cpu: <SystemStat kind="cpu" />,
     memory: <SystemStat kind="memory" />,
     claudeusage: activeUsage === 'claude' && <UsageStat provider="claude" {...usageAccount('claude')} colors={settings.usageColors} projectId={project.id} active={active} showSession={settings.claudeSession} refresh={settings.usageRefresh} meters={settings.usageShown.claude} style={settings.usageStyle} />,
-    ...usageAccounts && Object.fromEntries(usageAccounts.map(account => [account.id === usageChat!.id ? 'claudeusage' : `claudeusage:${account.id}`,
-      <AccountUsageChip account={account} accounts={usageAccounts} current={usageChat!.id} colors={settings.usageColors} projectId={project.id} active={active} showSession={settings.claudeSession} refresh={settings.usageRefresh} meters={settings.usageShown.claude} style={settings.usageStyle} />])),
     codexusage: activeUsage === 'codex' && <UsageStat provider="codex" {...usageAccount('codex')} colors={settings.usageColors} projectId={project.id} active={active} showSession refresh={settings.usageRefresh} meters={settings.usageShown.codex} style={settings.usageStyle} />,
     grokusage: activeUsage === 'grok' && <UsageStat provider="grok" {...usageAccount('grok')} colors={settings.usageColors} projectId={project.id} active={active} showSession refresh={settings.usageRefresh} meters={settings.usageShown.grok} style={settings.usageStyle} />,
+    ...usageAccounts && Object.fromEntries(usageAccounts.map(account => [usageSpot(account),
+      <AccountUsageChip account={account} accounts={usageAccounts} current={usageHere} colors={settings.usageColors} projectId={project.id} active={active} showSession={settings.claudeSession} refresh={settings.usageRefresh} meters={settings.usageShown} style={settings.usageStyle} />])),
     // Only the project on screen: every open project keeps its status bar mounted (hidden), and each would otherwise poll and tick.
     wakatime: settings.wakatime && active && <WakaTimeStat />,
     clock: active && <Clock hour12={settings.clock12h} seconds={settings.clockSeconds} />,
@@ -2023,7 +2037,7 @@ export const Workspace = memo(forwardRef<WorkspaceHandle, WorkspaceProps>(functi
       {center}{rightOpen && rightPanel}{!settings.gitLogDock && gitDrawer}
     </div></SchedRootContext.Provider>
     {settings.gitLogDock && gitDrawer}
-{mobile ? <MobileStatus turn={usageAccounts && { accounts: usageAccounts, current: usageChat!.id }} accountOf={provider => { const { account, chatId } = usageAccount(provider); return { account, chatId }; }} activeProvider={activeUsage} settings={settings} projectId={project.id} active={active} connection={connection} branch={git.branch} onBranch={() => run(switchBranch)} />
+{mobile ? <MobileStatus turn={usageAccounts && { accounts: usageAccounts, current: usageHere }} accountOf={provider => { const { account, chatId } = usageAccount(provider); return { account, chatId }; }} activeProvider={activeUsage} settings={settings} projectId={project.id} active={active} connection={connection} branch={git.branch} onBranch={() => run(switchBranch)} />
       : <footer className="statusbar" data-feedback-region="상태바" ref={statusBar}>
       <div className="status-left">{statusLeft.map(({ id, key }) => <Fragment key={key}>{statusNodes[id]}</Fragment>)}</div>
       <div className="status-right">{schedHere && <QuickBar state={sched.state} where="status" roots={schedRoots} />}{schedHere && !mobile && <WidgetToggle state={sched.state} roots={schedRoots} />}{reviewCount > 0 && <button className="feedback-badge" title="검토할 피드백 초안, 피드백 요청 열기" aria-label={`검토할 피드백 초안 ${reviewCount}개`} onClick={showFeedback}><Icon name="feedback" size={13} />{reviewCount}</button>}<PluginBadges onOpen={onOpenPlugins} />{statusRight.map(({ id, key }) => <StatusSlot key={key} id={id}>{statusNodes[id]}</StatusSlot>)}<StatusMore ids={foldedStatus} labels={Object.fromEntries(statusRight.map(item => [item.id, item.label]))} nodes={statusNodes} /></div>
