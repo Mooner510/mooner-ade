@@ -16,7 +16,7 @@ import { PluginBadges, RemoteClipButton } from './ClipboardShare';
 import { currentWindows, usageAccountView } from './usage-account';
 import { accountSources, barWindows, CodexCreditRow, codexCreditsLabel, CreditRow, defaultAccountDir, defaultUsageMeters, headlinePercent, missingMeters, money, placeAbove, UsageRows, usageHueStyle, usageStatusShort, useUsage, type Usage, type UsageStyle } from './Usage';
 import type { ChatCtx } from './ChatPane';
-import { showCombo, type Block, type ChatAccount, type ChatState } from './chat-model';
+import { showCombo, type ChatAccount, type ChatState } from './chat-model';
 import { Icon, IconButton, type IconName } from './Icon';
 import { useHiddenAgents } from './installed-agents';
 import { chatAgent, consolePlugin, Launchers, markSplit, panelCommand, Panes, pluginPanel, tabPlugins, type Agent, type AgentEventKind, type ClaudeCache, type EditorCtx, type TerminalBus } from './Panes';
@@ -878,11 +878,6 @@ export const Workspace = memo(forwardRef<WorkspaceHandle, WorkspaceProps>(functi
               chatStates.current.set(message.id, state); message = { ...message, state, ...(message.patch && { delta: message.state }) };
             }
             chatBus.current.get(message.id)?.(message);
-            // Codex delivers async questions as live messages while its turn keeps working.
-            const event = message.event;
-            if (message.type === 'chat/event' && event?.kind === 'message' && event.blocks?.some((block: Block) => block.type === 'text' && block.questions?.length)) {
-              onAgentEvent(message.id, 'asyncQuestion');
-            }
           }
           // A plugin started a chat in this project (a header plugin's work): it shows up as a tab.
           // `background` (ADE control): the tab is added without moving the user to it; ade_focus does that.
@@ -1362,11 +1357,10 @@ export const Workspace = memo(forwardRef<WorkspaceHandle, WorkspaceProps>(functi
     if (choice === 'release') return call('chat/worktree/remove', { id, deleteBranch: true, onlyIfClean: true }).then(() => true, cause => { report(cause); return false; });
     return choice === 'keep';
   }
-  function onAgentEvent(id: string, event: AgentEventKind | 'asyncQuestion', silent = false) {
+  function onAgentEvent(id: string, kind: AgentEventKind, silent = false) {
     const owner = tabOf(id), leaf = findLeaf(owner?.pane ?? null, id);
     const agent = leaf?.kind === 'chat' ? (isRetiredAgent(leaf.agent) ? undefined : leaf.agent ?? 'claude') : agentOf(id);
     if (!agent || !owner) return;
-    const kind = event === 'asyncQuestion' ? 'attention' : event;
     const looking = refs.active.current && document.hasFocus() && refs.focus.current === id && refs.activeTab.current === owner.id;
     // Looking at it as it finishes or asks: that is seeing it, so the phone's push about it is not sent.
     if (looking) reportSeen(id);
@@ -1849,7 +1843,6 @@ export const Workspace = memo(forwardRef<WorkspaceHandle, WorkspaceProps>(functi
     isWorktreeMerging: worktreeMergeRunning,
     keepChatAfterMerge,
     onState: (id, state) => paneActions.current.onChatState(id, state),
-    onResolved: clearAttention,
     onClose: id => run(() => paneActions.current.closeTerminal(id)),
     toTerminal: (id, fresh) => run(() => paneActions.current.chatToTerminal(id, fresh)),
     pick: (title, items) => paneActions.current.pick(title, items),

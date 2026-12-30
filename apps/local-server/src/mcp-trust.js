@@ -8,6 +8,8 @@ export const acpMcp = toolCall => {
   const match = /^([\w.-]+): (\S.*)$/.exec(typeof toolCall?.title === 'string' ? toolCall.title : '');
   return match ? { server: match[1], tool: match[2] } : null;
 };
+// Codex asks for one with an elicitation tagged in `_meta`: the server is its own field, the tool is named there.
+export const codexMcp = params => { const server = params?.serverName, tool = params?._meta?.tool_name; return typeof server === 'string' && server && typeof tool === 'string' && tool ? { server, tool } : null; };
 export const isTrusted = (list, mcp) => !!mcp && (list ?? []).some(entry => entry.server === mcp.server && (entry.tool === undefined || entry.tool === mcp.tool));
 // The settings value, checked: the providers (Claude, Codex, Grok Build), each a short list of `{ server, tool? }`.
 export function validMcpTrust(value) {

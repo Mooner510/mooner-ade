@@ -71,7 +71,7 @@ import { chatImageFile, clipImageFromApp, clipImageFromBrowser } from './clipboa
 import { LAZY_HEAD, LazyMore, useLazyOutput, type LazyFetch, type LazyOutput } from './lazy-output';
 import { setupActivity, useChatWorktree, WorktreeSetupCard, type SetupChoice, type StartWorktreeMerge, type WorktreeMergeRequest } from './ChatWorktree';
 import { clearWorktreeQuestion, worktreeOf } from './chat-worktree';
-import { askedAnswers, isAcpAgent, isTodoTool, todoLine, workLine, pendingAsyncQuestions, compactLabel, idleCompactNote, type IdleCompactInfo } from './chat-model';
+import { askedAnswers, isAcpAgent, isTodoTool, todoLine, workLine, compactLabel, idleCompactNote, type IdleCompactInfo } from './chat-model';
 import { costPart, costSplit, type CostKind } from './cost-split';
 import { CardKey, GuideTextView, useCardBinding, useCardLabels, useKeyName, usePaneKeys, type CardActions, type CardKeyBinding, type CardKeyLabels } from './ChatKeys';
 import { ChatFind } from './ChatFind';
@@ -98,7 +98,7 @@ export type ChatCtx = {
   settings: Settings; root: string; projectId: string;
   worktreeMerge?: WorktreeMergeRequest | null; dismissWorktreeMerge?(id: string): void;
   startWorktreeMerge?: StartWorktreeMerge; isWorktreeMerging?(id: string): boolean; keepChatAfterMerge?(id: string): void;
-  onState(id: string, state: ChatState): void; onResolved?(id: string): void; onTitle(id: string, title: string): void; onClose(id: string): void; onOpenSettings(tab?: ChatAgent | 'accounts'): void;
+  onState(id: string, state: ChatState): void; onTitle(id: string, title: string): void; onClose(id: string): void; onOpenSettings(tab?: ChatAgent | 'accounts'): void;
   pick(title: string, items: QuickItem[]): Promise<string | null>; fail(cause: unknown): void;
   // Branch: opens a copy of chat `id` up to one assistant message as a new tab.
   branchChat(id: string, uuid: string, cwd?: string): Promise<void>;
@@ -148,7 +148,7 @@ const MODES = ['default', 'acceptEdits', 'plan', 'auto', 'bypassPermissions'];
 const ORCHESTRATOR_MODES = ['auto', 'bypassPermissions'];
 // Codex's sandbox is its own setting, apart from the approval mode: null follows the mode. Workspace-write has a network switch, shown as its own entry.
 const sandboxOptions = [
-  { value: 'follow', label: '권한 모드에 따름', icon: 'security', hint: '기본·편집 허용·자동은 작업 폴더 쓰기, Bypass는 전체 접근, 계획은 읽기 전용' },
+  { value: 'follow', label: '권한 모드에 따름', icon: 'security', hint: '기본, 편집 허용, 자동은 작업 폴더 쓰기, Bypass는 전체 접근, 계획은 읽기 전용' },
   { value: 'read-only', label: '읽기 전용', icon: 'visibility', color: 'var(--sandbox-read-only)', hint: '파일을 읽기만 합니다' },
   { value: 'workspace-write', label: '작업 폴더 쓰기', icon: 'edit_note', color: 'var(--sandbox-workspace)', hint: '작업 폴더와 추가 폴더에 쓰고 네트워크는 막습니다' },
   { value: 'workspace-write+network', label: '작업 폴더 쓰기 + 네트워크', icon: 'public', color: 'var(--sandbox-network)', hint: '작업 폴더와 추가 폴더에 쓰고 네트워크를 허용합니다' },
@@ -552,6 +552,7 @@ function BlockView({ block, result, settings, running, plainThinking, enter, mes
   const live = Boolean(block.partial);
   // A thought a device that saves data knows only by size: opening it fetches it (an opened process already did).
   if (block.type === 'thinking' && isStub(block)) return <LazyThinking messageId={messageId} />;
+  // A Codex question stored before such questions became AskUserQuestion records (chat-rpc.js askLater): to read only.
   if (block.type === 'text' && block.questions?.length) return <details className="chat-thinking"><summary>질문</summary>
     <QuestionList questions={block.questions.map(({ title, options }) => ({ question: title, options: options?.map(label => ({ label })) }))} />
   </details>;
@@ -1041,7 +1042,7 @@ const Message = memo(function Message({ item, onRecover, recovering }: { item: I
   if (item.kind === 'user') {
     const preview = item.text.replace(/\s+/g, ' ').trim() || (item.images > 0 ? `이미지 ${item.images}장` : '');
     const slash = parseChatSlashCommand(item.text);
-    const steerNote = item.noRecall && <small className="chat-steer">스티어링 · 반영됨 · 회수 불가</small>;
+    const steerNote = item.noRecall && <small className="chat-steer">스티어링, 반영됨, 회수 불가</small>;
     if (slash) return <div className="chat-msg user" data-enter={enter} data-user-key={item.key} data-user-preview={preview.slice(0, 280)}>{steerNote}<UserImages previews={item.previews} count={item.images} /><UserMessageBubble text={item.text} className="command" markdown={false}><span className="chat-command-name">/{slash.name || '…'}</span>{slash.args ? ` ${slash.args}` : ''}</UserMessageBubble></div>;
     const bus = parseBusMessages(item.text);
     if (bus) return <div className="chat-msg user" data-enter={enter} data-user-key={item.key} data-user-preview={busPreview(bus).slice(0, 280)}><UserMessageBubble text={item.text} className="bus"><BusCards messages={bus} /></UserMessageBubble></div>;
@@ -1230,7 +1231,7 @@ export function ApprovalCard({ approval, modes, settings, claude, autoMode, hand
   // The menu next to 허용 (which allows this request only): this chat keeps allowing the tool (Claude; the other agents' own session allow), or an MCP tool / server is trusted for good in the settings.
   const trustAnd = (entry: McpTrust) => { setMenu(null); trust?.(entry); onAnswer(true, false); };
   if (approval.questions?.length) return <QuestionCard questions={approval.questions} title={approval.tool === 'AskUserQuestion' ? '질문' : approval.tool} onAnswer={onAnswer} onInterrupt={onInterrupt} keys={keys} order={order} />;
-  // Claude's ExitPlanMode and the ACP create_plan ('계획 승인') read the same; only Claude picks the mode it continues in.
+  // Claude's ExitPlanMode and the ACP create_plan ('계획 승인') read the same; only an ExitPlanMode (Claude, and Codex through chat-rpc.js) picks the mode it continues in.
   if ((approval.tool === 'ExitPlanMode' || approval.tool === '계획 승인') && typeof approval.input?.plan === 'string') return <PlanCard plan={approval.input.plan} modes={modes} choices={approval.tool === 'ExitPlanMode'} handoff={handoff} onAnswer={onAnswer} keys={keys} order={order} onInterrupt={onInterrupt} />;
   const cwd = useContext(CwdContext), input = approval.input ?? {}, canAlways = approval.suggestions.length > 0, hasMenu = claude || canAlways || (!!approval.mcp && !!trust), summary = toolSummary(approval.tool, input, cwd), filePath = String(input.file_path ?? '');
   // An ACP agent names a shell request by the whole command ("`…`"): the header keeps one line of it, and the body shows all of it.
@@ -1357,11 +1358,8 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
   const [queueSending, setQueueSending] = useState(false);
   const [attachingPaste, setAttachingPaste] = useState(false);
   const pasteUploads = useRef({ pending: 0, tail: Promise.resolve() });
-  const [dismissedQuestions, setDismissedQuestions] = useState<ReadonlySet<string>>(new Set());
   // 무시한 차단 항목: 질문 카드가 뜨는 동안 BlockedCard가 언마운트되므로 카드 안이 아니라 여기에 기억해, 질문에 답한 뒤 다시 나타나지 않게 한다.
   const [dismissedBlocked, setDismissedBlocked] = useState<ReadonlySet<string>>(new Set());
-  const [sendingQuestion, setSendingQuestion] = useState(false), sendingQuestionRef = useRef(false);
-  const asyncQuestions = useMemo(() => agent === 'codex' ? pendingAsyncQuestions(view.items, dismissedQuestions) : [], [agent, view.items, dismissedQuestions]);
   // Pictures of a steering message: the server keeps them only while the turn has not taken the message in, so the composer remembers them by uuid to restore them on withdraw (↑).
   const pendingSteers = useRef(new Map<string, { text: string; images: Attachment[] }>()), queuedSteers = useRef(new Map<string, { text: string; images: Attachment[] }>());
   const [commands, setCommands] = useState<CommandInfo[]>([]), [menuAt, setMenuAt] = useState(0), [openError, setOpenError] = useState(''), [user, setUser] = useState(''), [away, setAway] = useState(false);
@@ -1679,14 +1677,14 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
   // One-time pointers at the header buttons: the CLI switch whenever the chat is idle, the stats once a request was answered here.
   // Before those, the composer's keys, each right after the user did by mouse what the key does (`picked`, set once the change went through):
   // gone again when a message is sent, and never shown once the key itself was used.
-  // 자동 계획 / 계획서 전달 (PlanFlow.tsx): these belong to a regular chat's plan approval.
+  // 자동 계획 / 계획서 전달 (PlanFlow.tsx): only where a plan has an approval to decide, never in an orchestrator's chat.
   const planFlowOn = state.permissionMode === 'plan' && caps?.planFlow !== false && !embed;
   // What the pointers wait for: a message sent in Plan mode, a model picked in Plan mode, a mode picked. Each is gone again when the next message is sent.
   const [handoffOpen, setHandoffOpen] = useState(false), [planSent, setPlanSent] = useState(false), [planModelPicked, setPlanModelPicked] = useState(false), [modePicked, setModePicked] = useState(false);
   const [answered, setAnswered] = useState(false), [picked, setPicked] = useState('');
   useEffect(() => { if (busy) setAnswered(true); }, [busy]);
-  // One pointer at a time in the whole app, after the cards (notices.ts).
-  const hint = useTipNotice(`hint:${leaf.id}`, focused && visible && view.ready ? hintCandidates(ctx.settings, [
+  // One pointer at a time in the whole app, after the cards (notices.ts). None while a card waits: the composer it points into is hidden then.
+  const hint = useTipNotice(`hint:${leaf.id}`, focused && visible && view.ready && !view.approvals.length ? hintCandidates(ctx.settings, [
     ['keymodel', picked === 'keymodel'], ['keyeffort', picked === 'keyeffort'], ['modeedit', modePicked && !embed], ['keymode', picked === 'keymode'], ['keystash', picked === 'keystash'], ['keyturn', picked === 'keyturn'],
     ['planauto', planFlowOn && planSent], ['planhandoff', planFlowOn && (planSent || planModelPicked)],
     // An embedded chat hides its header (orchestration.css), so the two pointers at it have nothing to point at there.
@@ -2405,22 +2403,7 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
   // A picture the phone's keyboard put into the input (its clipboard strip): the chat whose input has the focus attaches it.
   const attachRemote = useRef(attach); attachRemote.current = attach;
   useEffect(() => isRemote ? onRemoteImage(file => { if (!box.current || document.activeElement !== box.current) return false; void attachRemote.current([file]); return true; }) : undefined, []);
-  // The sidebar's red mark for a Codex question goes out once nothing is left to answer.
-  useEffect(() => { if (agent === 'codex' && !asyncQuestions.length) ctx.onResolved?.(id); }, [agent, asyncQuestions.length, id]); // eslint-disable-line react-hooks/exhaustive-deps
   const answer = (approval: Approval, allow: boolean, always: boolean, answers?: Record<string, string[]>, extra?: PlanAnswer) => void (extra?.handoff ? ctx.call('chat/plan-handoff', { id, requestId: approval.requestId }) : ctx.call('chat/approve', { id, requestId: approval.requestId, allow, always, answers, ...extra })).catch(ctx.fail);
-  async function answerAsyncQuestion(allow: boolean, _always: boolean, answers?: Record<string, string[]>) {
-    if (sendingQuestionRef.current) return;
-    if (allow && answers) {
-      const message = asyncQuestions.map(question => `질문: ${question.prompt}\n답변: ${answers[question.id].join(', ')}`).join('\n\n');
-      sendingQuestionRef.current = true;
-      setSendingQuestion(true);
-      const sent = await transmit(message, [], busy && foldIn);
-      sendingQuestionRef.current = false;
-      setSendingQuestion(false);
-      if (!sent) return;
-    }
-    setDismissedQuestions(current => new Set([...current, ...asyncQuestions.map(question => question.id)]));
-  }
   const interrupt = (sendSteers = false) => { releaseUiSends(id); void ctx.call('chat/interrupt', { id, sendSteers }).catch(ctx.fail); };
   const allowBlocked = (toolUseIds: string[], retry: boolean) => ctx.call('chat/allow-blocked', { id, toolUseIds, retry }).catch(ctx.fail);
   const stopTask = (toolUseId: string) => void ctx.call('chat/stop-task', { id, toolUseId }).catch(ctx.fail);
@@ -2639,7 +2622,7 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
   const forcePanel = otherAcpOptions.length >= 2;
   const modeDd = <Dropdown labelOnlyTip locked={locked} label="권한 모드" className={`chat-mode${hint === 'keymode' || hint === 'modeedit' || hint === 'planauto' || hint === 'planhandoff' ? ' hint-anchor' : ''}`} value={state.permissionMode} options={modes.map(mode => ({ value: mode, label: permissionLabel(mode, agent), icon: MODE_ICONS[mode] ?? 'tune', color: permissionModeColor(mode) }))} onChange={mode => { void chooseMode(mode).then(pickedBy('keymode'), ctx.fail); if (agent === 'codex' && mode === 'auto' && busy) note('자동 승인은 진행 중인 응답이 끝난 뒤 다음 응답부터 적용됩니다. (Bypass는 바로 적용됩니다)'); }} />;
   const sandboxReadOnly = state.permissionMode === 'plan' || state.role === 'orchestrator';
-  const sandboxDd = agent === 'codex' && !helper && embed !== 'side' && caps?.sandboxes?.length ? sandboxReadOnly ? <span className="chat-foot-note">샌드박스 · 읽기 전용</span>
+  const sandboxDd = agent === 'codex' && !helper && embed !== 'side' && caps?.sandboxes?.length ? sandboxReadOnly ? <span className="chat-foot-note">샌드박스: 읽기 전용</span>
     : <Dropdown locked={locked} label="샌드박스" className="chat-mode chat-sandbox" value={sandboxKey(state.sandbox, state.network)} options={sandboxOptions} onChange={key => { const [sandbox, network] = sandboxFromKey(key); void setChat({ id, sandbox, network }).catch(ctx.fail); }} /> : null;
   const planFlowCtl = planFlowOn ? <PlanFlowControls auto={state.autoPlan === true} target={state.planHandoff} locked={locked || undefined} onAuto={() => { void ctx.call('chat/plan-flow', { id, autoPlan: !state.autoPlan }).catch(ctx.fail); }} onTarget={() => setHandoffOpen(true)} /> : null;
   const bypassBtn = isAcpAgent(agent) && caps?.runEverything ? <button type="button" className="chat-switch run-everything" aria-pressed={state.runEverything === true} aria-label="Run Everything" disabled={Boolean(locked)} title={locked || '명령 실행 확인 생략'} onClick={() => { void setChat({ id, runEverything: !state.runEverything }).catch(ctx.fail); }}>Bypass</button> : null;
@@ -2700,7 +2683,7 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
         <RoleWorkContext.Provider value={roleWork}><TurnFilesContext.Provider value={turnFiles}>{renderedTurns.map(items => <Turn key={items[0].key} items={items} agentIds={agentIds} settled={items !== workingTurn} working={items === workingTurn} results={view.results} settings={ctx.settings} plainThinking={agent === 'claude' || agent === 'codex'} quiet={embed === 'side'} onBranch={embed || caps?.branch === false ? undefined : branch} onRewind={caps?.rewind === false ? undefined : rewind} onRecover={state.recoverable ? recoverSession : undefined} recovering={recovering} />)}</TurnFilesContext.Provider></RoleWorkContext.Provider>
         {rewindAsk && <FilePlanDialog mode={{ kind: 'rewind', uuid: rewindAsk, changes: rewindChanges(view.items, rewindAsk) }} ctx={turnFiles} onClose={() => setRewindAsk('')} />}
         {!empty && <ChatStatusRow active={busy} visible={visible} turnStartedAt={state.turnStartedAt} effort={state.effort} tokens={view.thinkingTokens} label={view.compacting ? '컨텍스트를 압축하는 중… 대화가 길수록 오래 걸립니다' : activityLabel || (state.configuring ? '설정을 적용하는 중' : busy ? setupActivity(view.items) : '')} />}
-        {view.steers.map(item => { const bus = parseBusMessages(item.text), notice = bus ? null : parseAdeNotice(item.text), back = bus || notice ? null : parseRoleResult(item.text); return back ? <div className="chat-msg user" key={item.uuid}><UserMessageBubble text={item.text} className="bus"><RoleResultCard result={back} /></UserMessageBubble></div> : notice ? <div className="chat-msg user" key={item.uuid}><UserMessageBubble text={item.text} className="bus"><NoticeCard notice={notice} /></UserMessageBubble></div> : bus ? <div className="chat-msg user" key={item.uuid}><UserMessageBubble text={item.text} className="bus"><BusCards messages={bus} /></UserMessageBubble></div> : <div className="chat-msg user" key={item.uuid}><UserImages previews={item.previews} count={item.images} /><UserMessageBubble text={item.text} className="steer" markdown={false}><small className="chat-steer">{item.held ? heldSteerLabel(item.held) : agent === 'codex' ? '스티어링 · 반영 대기 중 · 회수 불가' : steerLabel(caps?.cancelSteer !== false, embed === 'orchestrator')}</small><span className="chat-bubble-plain">{item.text}</span></UserMessageBubble></div>; })}
+        {view.steers.map(item => { const bus = parseBusMessages(item.text), notice = bus ? null : parseAdeNotice(item.text), back = bus || notice ? null : parseRoleResult(item.text); return back ? <div className="chat-msg user" key={item.uuid}><UserMessageBubble text={item.text} className="bus"><RoleResultCard result={back} /></UserMessageBubble></div> : notice ? <div className="chat-msg user" key={item.uuid}><UserMessageBubble text={item.text} className="bus"><NoticeCard notice={notice} /></UserMessageBubble></div> : bus ? <div className="chat-msg user" key={item.uuid}><UserMessageBubble text={item.text} className="bus"><BusCards messages={bus} /></UserMessageBubble></div> : <div className="chat-msg user" key={item.uuid}><UserImages previews={item.previews} count={item.images} /><UserMessageBubble text={item.text} className="steer" markdown={false}><small className="chat-steer">{item.held ? heldSteerLabel(item.held) : agent === 'codex' ? '스티어링, 반영 대기 중, 회수 불가' : steerLabel(caps?.cancelSteer !== false, embed === 'orchestrator')}</small><span className="chat-bubble-plain">{item.text}</span></UserMessageBubble></div>; })}
         {handable && !view.state.role && promoting && <SuggestCard projectId={ctx.projectId} chatId={id} onClose={() => setPromoting(false)} report={ctx.fail} />}
         {state.error && state.status === 'idle' && !turnError && <ChatErrorAlert message={state.error} recoverable={state.recoverable} recovering={recovering} onRecover={state.recoverable ? recoverSession : undefined} />}
       </div>
@@ -2719,9 +2702,8 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
       {away && <button type="button" className="chat-jump" aria-label="맨 아래로 이동" title={`맨 아래로 (${keyName('threadBottom')})`} onClick={() => { jumpToEnd(); setPicked('keyturn'); }}><Icon name="arrowDown" size={16} /></button>}
       {dockTop}
       {!mobile && workStatus}
-      {view.approvals.map((approval, index) => <ApprovalCard key={approval.requestId} handoff={state.planHandoff ? handoffLabel(state.planHandoff) : undefined} keys={index === 0 && focused ? cardBinding : undefined} order={view.approvals.length > 1 ? `${index + 1}/${view.approvals.length}` : undefined} approval={approval} modes={modes} settings={ctx.settings} claude={agent === 'claude'} autoMode={modes.includes('auto') && state.permissionMode !== 'auto' ? agent === 'claude' ? 'now' : agent === 'codex' ? 'nextTurn' : undefined : undefined} trust={agent === 'codex' ? undefined : entry => agent === 'claude' && agentSettingsHere() ? void ctx.call('agent-settings/trust', { ...entry, on: true }).catch(ctx.fail) : ctx.onSettingsChange({ ...ctx.settings, mcpTrust: { ...ctx.settings.mcpTrust, [agent]: addTrust(ctx.settings.mcpTrust[agent] ?? [], entry) } })} asker={agentsValue.agents.get(askingAgents.get(approval.requestId) ?? '')} askerColor={agentColors.get(askingAgents.get(approval.requestId) ?? '')} onAnswer={(allow, always, answers, extra) => answer(approval, allow, always, answers, extra)} onInterrupt={() => interrupt()} />)}
-      {!view.approvals.length && asyncQuestions.length > 0 && <QuestionCard key={asyncQuestions[0].id} questions={asyncQuestions} submitting={sendingQuestion} onAnswer={answerAsyncQuestion} />}
-      {view.approvals.length === 0 && view.blocked && <BlockedCard items={Object.values(view.blocked).filter(item => !dismissedBlocked.has(item.toolUseId))} onAllow={agent === 'claude' || agent === 'codex' ? allowBlocked : undefined} codexReviews={agent === 'codex' ? state.codexReviews ?? {} : undefined} retryLocked={agent === 'codex' && (state.configuring || view.compacting)} onDismiss={ids => setDismissedBlocked(current => new Set([...current, ...ids]))} />}
+      {view.approvals.map((approval, index) => <ApprovalCard key={approval.requestId} handoff={state.planHandoff ? handoffLabel(state.planHandoff) : undefined} keys={index === 0 && focused ? cardBinding : undefined} order={view.approvals.length > 1 ? `${index + 1}/${view.approvals.length}` : undefined} approval={approval} modes={modes} settings={ctx.settings} claude={agent === 'claude'} autoMode={modes.includes('auto') && state.permissionMode !== 'auto' ? agent === 'claude' ? 'now' : agent === 'codex' ? 'nextTurn' : undefined : undefined} trust={entry => agent === 'claude' && agentSettingsHere() ? void ctx.call('agent-settings/trust', { ...entry, on: true }).catch(ctx.fail) : ctx.onSettingsChange({ ...ctx.settings, mcpTrust: { ...ctx.settings.mcpTrust, [agent]: addTrust(ctx.settings.mcpTrust[agent] ?? [], entry) } })} asker={agentsValue.agents.get(askingAgents.get(approval.requestId) ?? '')} askerColor={agentColors.get(askingAgents.get(approval.requestId) ?? '')} onAnswer={(allow, always, answers, extra) => answer(approval, allow, always, answers, extra)} onInterrupt={() => interrupt()} />)}
+      {view.approvals.length === 0 && view.blocked && <BlockedCard items={Object.values(view.blocked).filter(item => !dismissedBlocked.has(item.toolUseId))} onAllow={allowBlocked} codexReviews={agent === 'codex' ? state.codexReviews ?? {} : undefined} retryLocked={agent === 'codex' && (state.configuring || view.compacting)} onDismiss={ids => setDismissedBlocked(current => new Set([...current, ...ids]))} />}
       {queue.length > 0 && <div className="chat-queue"><div role="status">{embed === 'runner' ? `전송 대기 ${queue.length}건, 창을 닫으면 대기가 취소됩니다` : sendQueueLabel(queue, embed === 'orchestrator')}</div>
         <ol>{queue.map((item, index) => editOpen && editingQueue!.item === item
           ? <li key={index} className="editing"><textarea autoFocus rows={2} aria-label="대기 메시지 수정" value={editingQueue!.text} onChange={event => setEditingQueue({ item, text: event.target.value })}
