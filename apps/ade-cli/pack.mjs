@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, join, resolve } from 'node:path';
 
@@ -15,6 +15,7 @@ const stage = mkdtempSync(join(out, '.pack-'));
 try {
   const files = [
     'apps/ade-cli/ade.mjs', 'apps/ade-cli/hub.mjs', 'apps/ade-cli/host.mjs', 'apps/ade-cli/link.mjs', 'apps/ade-cli/wire.mjs', 'apps/ade-cli/hosts.mjs',
+    'apps/ade-cli/client.mjs', 'apps/ade-cli/conversations.mjs', 'apps/ade-cli/claude-code.mjs', 'apps/ade-cli/desktop-mcp.mjs',
     'apps/desktop/src/vendor/noise.js', 'apps/local-server/src/pty-safety.js', 'apps/local-server/src/shells.js'
   ];
   for (const file of files) {
@@ -34,6 +35,10 @@ try {
       // Keep the published prebuilds. Linux builds the PTY for itself at install time.
       filter: file => !file.endsWith('.pdb') && !(name === 'node-pty' && file === join(source, 'build'))
     });
+  }
+  for (const arch of ['arm64', 'x64']) {
+    const helper = join(stage, 'node_modules', 'node-pty', 'prebuilds', `darwin-${arch}`, 'spawn-helper');
+    if (existsSync(helper)) chmodSync(helper, 0o755);
   }
   writeFileSync(join(stage, 'package.json'), JSON.stringify({
     name: '@mooner/ade-cli', version, type: 'module', license: 'GPL-3.0-only', engines,

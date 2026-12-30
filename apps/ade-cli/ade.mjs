@@ -1,18 +1,27 @@
 #!/usr/bin/env node
 import { parseArgs } from 'node:util';
-import { createHubSession } from './hub.mjs';
+import { randomUUID } from 'node:crypto';
+import { fileURLToPath } from 'node:url';
+import { createHubSession, hubOrigin, stateDirectory } from './hub.mjs';
 import { cleanLabel as clean, findCommandHost, listCommandHosts } from './hosts.mjs';
-import { bytes, CHUNK, COMMAND_LIMIT, dial, record, secureLink, size } from './link.mjs';
+import { bytes, CHUNK, COMMAND_LIMIT, record, size } from './link.mjs';
+import { callHost, openHost } from './client.mjs';
 
 const usage = `ADE CLI
 
   ade login [--name NAME]             Sign in as a command client
   ade login --host [--name NAME]      Register this PC as a command host
   ade logout [--host]                 Revoke this CLI registration
-  ade host                            Accept commands until stopped
+  ade host [--messages-only] [--claude-code]
+                                      Keep this host online; optionally start Claude Code chat
   ade hosts [--json]                  List command hosts on your Hub account
   ade run HOST [-t|--tty] [--cwd DIR] -- "COMMAND"
                                       Run one command and return its exit status
+  ade profile [--alias TEXT] [--note TEXT] [--memory TEXT]
+                                      Read or update this PC's persistent CLI profile
+  ade message HOST [--provider desktop|code] [--text TEXT]
+                                      Read the remote conversation or send text
+  ade desktop-config                  Print the Claude Desktop MCP configuration
 
 HOST is the ID or name from ade hosts. COMMAND uses the host's shell.
 `;
@@ -74,13 +83,9 @@ async function run(hub, args, signal) {
   }
   const tty = values.tty === true;
   const host = await findCommandHost(hub, target);
-  const session = hub.get();
-  const link = await dial(hub, `/v1/connect/${host.id}?mode=session`, signal);
+  const { link, channel } = await openHost(hub, host, signal);
   let disconnectInput, heartbeat;
   try {
-    const channel = await secureLink(link, {
-      initiator: true, session, hostId: host.id, clientId: session.id, hostKey: Buffer.from(host.key, 'base64')
-    });
     await channel.send(record.RUN, { command, tty, cwd: values.cwd, ...size(process.stdout) });
     disconnectInput = connectInput(channel, link, tty);
     heartbeat = setInterval(() => { channel.send(record.PING).catch(link.destroy); }, 20_000);
@@ -111,7 +116,31 @@ async function main([action, ...args], signal) {
     console.log(usage.trimEnd());
     return;
   }
-  if (!['login', 'logout', 'host', 'hosts', 'run'].includes(action)) throw new Error('Unknown command. See ade --help.');
+  if (action === 'desktop-config') {
+    options(args);
+    console.log(JSON.stringify({ mcpServers: { ade_cli: {
+      command: process.execPath, args: [fileURLToPath(import.meta.url), 'desktop-mcp'],
+      env: { ADE_CLI_STATE_DIR: stateDirectory(), ADE_HUB_URL: hubOrigin() }
+    } } }, null, 2));
+    return;
+  }
+  if (action === 'desktop-mcp') {
+    options(args);
+    const { serveDesktopMcp } = await import('./desktop-mcp.mjs');
+    await serveDesktopMcp(signal);
+    return;
+  }
+  if (action === 'profile') {
+    const { values } = options(args, {
+      alias: { type: 'string' }, note: { type: 'string' }, memory: { type: 'string' }
+    });
+    const { conversations } = await import('./conversations.mjs');
+    const store = conversations('');
+    try { console.log(JSON.stringify(store.setProfile(values), null, 2)); }
+    finally { store.close(); }
+    return;
+  }
+  if (!['login', 'logout', 'host', 'hosts', 'run', 'message'].includes(action)) throw new Error('Unknown command. See ade --help.');
   const auth = ['login', 'logout'].includes(action);
   const flags = auth ? options(args, {
     host: { type: 'boolean' }, ...(action === 'login' && { name: { type: 'string' } })
@@ -132,9 +161,9 @@ async function main([action, ...args], signal) {
         console.error(`Signed out (${role}).`);
         break;
       case 'host': {
-        options(args);
+        const { values } = options(args, { 'messages-only': { type: 'boolean' }, 'claude-code': { type: 'boolean' } });
         const { serveHost } = await import('./host.mjs');
-        await serveHost(hub, signal, console.error);
+        await serveHost(hub, signal, console.error, { commands: !values['messages-only'], code: !!values['claude-code'] });
         break;
       }
       case 'hosts': {
@@ -145,6 +174,17 @@ async function main([action, ...args], signal) {
         break;
       }
       case 'run': return await run(hub, args, signal);
+      case 'message': {
+        const { values, positionals } = options(args, { provider: { type: 'string' }, text: { type: 'string' } }, true);
+        if (positionals.length !== 1) throw new Error('Choose one CLI host.');
+        const host = await findCommandHost(hub, positionals[0]);
+        const provider = values.provider ?? 'desktop';
+        const request = values.text === undefined
+          ? { op: 'messages', provider }
+          : { op: 'send', provider, id: randomUUID(), text: values.text };
+        console.log(JSON.stringify(await callHost(hub, host, request, signal), null, 2));
+        break;
+      }
     }
   } finally {
     hub.close();

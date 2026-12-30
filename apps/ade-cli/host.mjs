@@ -1,11 +1,14 @@
 import { spawn, execFile } from 'node:child_process';
 import { once } from 'node:events';
+import { accessSync, chmodSync, constants } from 'node:fs';
 import { PassThrough } from 'node:stream';
-import { resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { ignoreSocketErrors } from '../local-server/src/pty-safety.js';
 import { resolveShell } from '../local-server/src/shells.js';
 import { ID } from './hub.mjs';
+import { conversations, provider } from './conversations.mjs';
+import { runClaudeCode } from './claude-code.mjs';
 import { bytes, CHUNK, COMMAND_LIMIT, dial, isSize, record, requireRuntime, secureLink, WIRE_VERSION } from './link.mjs';
 
 const MAX_COMMANDS = 4;
@@ -18,7 +21,9 @@ function launch(input, pty) {
   const cwd = resolve(input.cwd ?? '.');
   const shell = resolveShell().path;
   let args = ['-lc', input.command];
-  if (windows) {
+  if (input.shell) {
+    args = windows ? ['-NoLogo'] : ['-l'];
+  } else if (windows) {
     // Preserve PowerShell quoting across CreateProcess and propagate the last native exit status.
     const script = `[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
 $OutputEncoding = [Console]::OutputEncoding
@@ -80,6 +85,9 @@ function signalExit(signal) {
 function runOptions(frame) {
   if (frame.type !== record.RUN) throw new Error('Expected one command.');
   const input = bytes(frame.data);
+  if (input?.shell === true && input.tty === true && isSize(input.cols) && isSize(input.rows)) {
+    return { shell: true, tty: true, cols: input.cols, rows: input.rows };
+  }
   if (typeof input?.command !== 'string' || !input.command.trim() || input.command.includes('\0') ||
       Buffer.byteLength(input.command) > COMMAND_LIMIT || typeof input.tty !== 'boolean' ||
       (input.cwd !== undefined && (typeof input.cwd !== 'string' || !input.cwd || input.cwd.includes('\0') || input.cwd.length > 4096)) ||
@@ -125,7 +133,20 @@ async function commandInput(channel, child, tty, signal) {
   }
 }
 
-async function serve(hub, request, pty, signal) {
+function hostRequest(store, access, input) {
+  switch (input?.op) {
+    case 'alias': return { alias: store.getProfile().alias };
+    case 'profile': return { ...store.getProfile(), ...access };
+    case 'profile/save': return { ...store.setProfile(input), ...access };
+    case 'messages': return store.list(input.provider, input.before);
+    case 'send':
+      if (provider(input.provider) === 'code' && !access.code) throw new Error('Claude Code is disabled on this host.');
+      return store.send(input.provider, input.id, input.text);
+    default: throw new Error('Invalid CLI host request.');
+  }
+}
+
+async function serve(hub, request, pty, signal, store, access) {
   const link = await dial(hub, `/v1/relay/${request.relayId}`, signal);
   let channel, child, finished = false, deadline;
   try {
@@ -133,8 +154,22 @@ async function serve(hub, request, pty, signal) {
       initiator: false, session: hub.get(), hostId: hub.get().id, clientId: request.device.id
     });
     deadline = setTimeout(link.destroy, 15_000);
-    const input = runOptions(await channel.receive());
+    const frame = await channel.receive();
     clearTimeout(deadline);
+    if (frame.type === record.REQUEST) {
+      try {
+        await channel.send(record.RESULT, hostRequest(store, access, bytes(frame.data)));
+      } catch (error) {
+        const message = error.code || error instanceof SyntaxError ? 'The host could not complete the request.' : error.message;
+        await channel.send(record.ERROR, { message }).catch(() => {});
+      }
+      return;
+    }
+    if (!access.commands) {
+      await channel.send(record.ERROR, { message: 'This host accepts messages only.' });
+      return;
+    }
+    const input = runOptions(frame);
     deadline = setTimeout(link.destroy, MAX_RUNTIME);
     signal.throwIfAborted();
     child = launch(input, pty);
@@ -158,7 +193,7 @@ async function serve(hub, request, pty, signal) {
   }
 }
 
-async function control(hub, pty, signal, log) {
+async function control(hub, pty, signal, log, store, access) {
   const link = await dial(hub, '/v1/host', signal);
   const jobs = new Map();
   const { name, id } = hub.get();
@@ -191,7 +226,7 @@ async function control(hub, pty, signal, log) {
         const controller = new AbortController();
         const job = { controller, deviceId: device.id };
         jobs.set(relayId, job);
-        job.done = serve(hub, message, pty, controller.signal).catch(() => {}).finally(() => jobs.delete(relayId));
+        job.done = serve(hub, message, pty, controller.signal, store, access).catch(() => {}).finally(() => jobs.delete(relayId));
       }
     }
     if (closed === 4003) throw Object.assign(new Error('The Hub revoked this host. Sign in again.'), { status: 401 });
@@ -205,19 +240,46 @@ async function control(hub, pty, signal, log) {
   }
 }
 
-export async function serveHost(hub, signal, log) {
-  hub.get();
+export async function serveHost(hub, signal, log, access = { commands: true, code: false }) {
+  const scope = `${hub.origin}|${hub.get().id}`;
   let pty;
-  try { pty = requireRuntime('node-pty'); } catch { throw new Error('Could not load the native PTY module. Reinstall ADE CLI for this platform.'); }
-  while (!signal.aborted) {
+  if (access.commands) {
     try {
-      await control(hub, pty, signal, log);
-      if (!signal.aborted) log('Hub connection closed. Reconnecting…');
-    } catch (error) {
-      if (signal.aborted) return;
-      if ([401, 403, 409].includes(error.status)) throw error;
-      log(`${error.message} Reconnecting…`);
+      if (process.platform === 'darwin') {
+        const root = dirname(requireRuntime.resolve('node-pty/package.json'));
+        const helper = join(root, 'prebuilds', `darwin-${process.arch}`, 'spawn-helper');
+        // A fresh pnpm install can lose the executable bit on the macOS prebuild.
+        try { accessSync(helper, constants.X_OK); } catch (error) {
+          if (error.code !== 'ENOENT') chmodSync(helper, 0o755);
+        }
+      }
+      pty = requireRuntime('node-pty');
+    } catch { throw new Error('Could not load the native PTY module. Reinstall ADE CLI for this platform.'); }
+  }
+  const store = conversations(scope);
+  const worker = new AbortController();
+  const workerSignal = AbortSignal.any([signal, worker.signal]);
+  const code = access.code && runClaudeCode(store, workerSignal, log).catch(error => {
+    if (!workerSignal.aborted) {
+      access.code = false;
+      log(`Claude Code worker stopped: ${error.message}`);
     }
-    if (!signal.aborted) await delay(3000, undefined, { signal });
+  });
+  try {
+    while (!signal.aborted) {
+      try {
+        await control(hub, pty, signal, log, store, access);
+        if (!signal.aborted) log('Hub connection closed. Reconnecting…');
+      } catch (error) {
+        if (signal.aborted) return;
+        if ([401, 403, 409].includes(error.status)) throw error;
+        log(`${error.message} Reconnecting…`);
+      }
+      if (!signal.aborted) await delay(3000, undefined, { signal });
+    }
+  } finally {
+    worker.abort();
+    await code;
+    store.close();
   }
 }
