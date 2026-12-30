@@ -77,8 +77,10 @@ test('two runners started together on one topic: the second starts after the fir
   const r = await orchRig(t, { contextMode: 'auto', packInstructions: true, gateWaitMs: 5000 });
   r.chat.asked.push({ text: '로그인 화면 개편 부탁', at: 1 });
   const [a, b] = await startTwo(r, '로그인 개편');
-  await new Promise(resolve => setTimeout(resolve, 150));
-  const runners = (await r.store.ledger(r.entry.id)).runners, sent = runners.map(runner => r.chatAt('p-allowed', runner.id).sent.length);
+  const started = async () => (await r.store.ledger(r.entry.id)).runners, sentOf = list => list.map(runner => r.chatAt('p-allowed', runner.id)?.sent.length ?? 0);
+  await r.until(async () => { const list = await started(); return list.length === 2 && sentOf(list).includes(1); });
+  await new Promise(resolve => setTimeout(resolve, 150)); // time in which the other one would have gone too
+  const runners = await started(), sent = sentOf(runners);
   assert.deepEqual(sent.slice().sort(), [0, 1], 'one went, the other is held at the gate: ' + JSON.stringify(sent));
   const lead = runners[sent.indexOf(1)];
   r.runners.onChatEvent('p-allowed', lead.id, { kind: 'delta', phase: 'text', text: '네' });

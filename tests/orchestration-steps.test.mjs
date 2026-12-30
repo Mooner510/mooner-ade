@@ -97,8 +97,9 @@ test('the orchestrator is told which steps a closed task left unstarted, so it d
   await me('task_step', { step: 1, state: 'doing' });
   await me('task_done', { summary: '빌드했습니다.', check: [] });
   r.runners.onChatEvent('p-allowed', made.runner, r.chatAt('p-allowed', made.runner).answer('빌드했습니다.'));
-  await r.settled(); await r.fire();
-  const told = r.chat.sent.find(item => /never started/.test(item.text));
+  const heard = () => r.chat.sent.find(item => /never started/.test(item.text));
+  await r.until(async () => { await r.settled(); await r.fire(); return heard(); });
+  const told = heard();
   assert.ok(told, 'the orchestrator is told');
   assert.match(told.text, /"배포 확인" were never started, so the board shows them skipped, not done/);
 });
