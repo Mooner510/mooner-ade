@@ -220,8 +220,9 @@ export const isResultText = (text: string) => { const value = text.trim(); retur
 export type ProcessGroup = { start: number; end: number; steps: number; tools: number; answered: boolean; plan?: true }; // blocks [start, end) of the turn; `answered`: a result follows
 // `blocks` are the turn's visible blocks in order. `plain[i]` is true for the ones drawn as plain text; each group is one unbroken stretch of the rest.
 // `plan` marks what was said in Plan mode (or EnterPlanMode itself): that stretch is its own group (`plan: true`, the "계획" box), never joined with the work around it.
+// `breakAfter` ends the process at a result card rendered between blocks.
 export const isPlanBlock = (entry: { block: Block; plan?: boolean }) => entry.plan === true || (entry.block.type === 'tool_use' && entry.block.name === 'EnterPlanMode');
-export function processGroups(blocks: { block: Block; sub: boolean; plan?: boolean }[]): { plain: boolean[]; groups: ProcessGroup[] } {
+export function processGroups(blocks: { block: Block; sub: boolean; plan?: boolean; breakAfter?: boolean }[]): { plain: boolean[]; groups: ProcessGroup[] } {
   let cut = blocks.length;
   while (cut > 0 && blocks[cut - 1].block.type === 'text' && !blocks[cut - 1].sub) cut -= 1; // the closing text
   const isStep = (entry: { block: Block; sub: boolean }) => entry.block.type !== 'text' || entry.sub; // a sub-agent's text is process by nature
@@ -231,11 +232,12 @@ export function processGroups(blocks: { block: Block; sub: boolean; plan?: boole
   const groups: ProcessGroup[] = [];
   for (let at = 0; at < blocks.length;) {
     if (plain[at]) { at += 1; continue; }
-    let end = at; while (end < blocks.length && !plain[end] && isPlanBlock(blocks[end]) === isPlanBlock(blocks[at])) end += 1;
+    let end = at + 1;
+    while (end < blocks.length && !blocks[end - 1].breakAfter && !plain[end] && isPlanBlock(blocks[end]) === isPlanBlock(blocks[at])) end += 1;
     const steps = blocks.slice(at, end).filter(isStep);
     // Remarks with no tool or thought among them are just text: nothing to fold.
     if (!steps.length) for (let i = at; i < end; i++) plain[i] = true;
-    else groups.push({ start: at, end, steps: steps.length, tools: steps.filter(entry => entry.block.type === 'tool_use').length, answered: end < blocks.length, ...(isPlanBlock(blocks[at]) && { plan: true as const }) });
+    else groups.push({ start: at, end, steps: steps.length, tools: steps.filter(entry => entry.block.type === 'tool_use').length, answered: end < blocks.length || blocks[end - 1].breakAfter === true, ...(isPlanBlock(blocks[at]) && { plan: true as const }) });
     at = end;
   }
   return { plain, groups };

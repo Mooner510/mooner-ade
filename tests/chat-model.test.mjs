@@ -29,6 +29,17 @@ test('a generated picture stays in the reply: never folded under 과정 or bundl
   assert.equal(toolSummary('imageGeneration', made.input), '비 오는 카페의 고양이');
 });
 
+test('an artifact card ends its process and later tools never join its bundle', () => {
+  const publish = { block: { ...tool('publish'), name: 'Artifact' }, sub: false, breakAfter: true };
+  const first = flow(T('a'), T('b'), publish);
+  const later = flow(...first, T('c'), T('d'), T('e'), '완료했습니다.');
+  const before = processGroups(first).groups;
+  const after = processGroups(later).groups;
+  assert.equal(before[0].answered, true, 'the artifact is a result even before any text follows');
+  assert.deepEqual(after[0], before[0], 'further tools and text leave the artifact boundary in place');
+  assert.deepEqual(toolRuns(later, after).map(run => [run.start, run.end]), [[0, 3], [3, 6]]);
+});
+
 test('a server handoff wait is a card of its own: never folded under 과정 or bundled, and its run line is derived from the name', () => {
   const name = 'mcp__mooner_server__handoff_wait', wait = { ...tool('wait'), name, input: { name: 'install-clone-switch' } };
   assert.equal(isHandoffWait(name), true);
