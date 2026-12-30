@@ -194,6 +194,30 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
       if (text === 'auto-denial-held') return;
     }
     if (acp && text === 'empty') { reply(promptId, { stopReason: 'end_turn' }); return; }
+    if (!acp && text === 'handoffretry') { // the agent's wait runs out twice and it waits again each time; the third one sees the script end
+      const about = { threadId: sessionId, turnId };
+      const step = at => {
+        const item = { id: `hr-${at}`, type: 'mcpToolCall', server: 'mooner_server', tool: 'handoff_wait', status: 'inProgress', arguments: { name: 'deploy' }, result: null, error: null };
+        notify('item/started', { ...about, item });
+        setTimeout(() => {
+          notify('item/completed', { ...about, item: at < 3 ? { ...item, status: 'failed', error: { message: 'timed out awaiting tools/call after 300s' } } : { ...item, status: 'completed', result: { content: [{ type: 'text', text: 'deploy: 성공\n\n--- 실행 출력의 끝 ---\n' }] } } });
+          setTimeout(() => at < 3 ? step(at + 1) : finish(), 400);
+        }, 400);
+      };
+      step(1); return;
+    }
+    if (text === 'handoffwait') { // the mooner server's handoff_wait holds the turn until the user runs the script; each agent reports the call in its own shape
+      const id = `hw-${count}`, about = { threadId: sessionId, turnId };
+      const call = { sessionUpdate: 'tool_call', toolCallId: id, title: 'mooner_server__handoff_wait', kind: 'other', status: 'in_progress', rawInput: { variant: 'MCPTool', tool_name: 'mooner_server__handoff_wait', tool_input: { name: 'deploy' } } };
+      const item = { id, type: 'mcpToolCall', server: 'mooner_server', tool: 'handoff_wait', status: 'inProgress', arguments: { name: 'deploy' }, result: null, error: null };
+      if (acp) notify('session/update', { sessionId, update: call }); else notify('item/started', { ...about, item });
+      setTimeout(() => {
+        if (acp) notify('session/update', { sessionId, update: { sessionUpdate: 'tool_call_update', toolCallId: id, status: 'completed', content: [{ type: 'content', content: { type: 'text', text: 'deploy: ok' } }] } });
+        else notify('item/completed', { ...about, item: { ...item, status: 'completed', result: { content: [{ type: 'text', text: 'deploy: ok' }], structuredContent: null } } });
+        finish();
+      }, 600);
+      return;
+    }
     if (text === 'crash') { process.exit(2); return; }
     if (text === 'retry-once') {
       const flag = path.join(process.cwd(), '.ade-retry-once');

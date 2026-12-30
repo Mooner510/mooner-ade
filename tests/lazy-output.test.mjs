@@ -83,7 +83,7 @@ test('a chat not on screen sends only its status keys; state goes out as what ch
   lazy.message({ type: 'chat/event', id: 'c2', event: { kind: 'user', text: 'hi' } });
   assert.equal(sent.length, 0, 'events of a chat not on screen stay home');
   lazy.message({ type: 'chat/state', id: 'c2', state: { status: 'working', slashCommands: ['a'], tokens: 1 } });
-  assert.deepEqual(sent.pop(), { type: 'chat/state', id: 'c2', state: { status: 'working', pending: null, liveTasks: null, chatTitle: null, cache: null, error: null, recoverable: null }, patch: true });
+  assert.deepEqual(sent.pop(), { type: 'chat/state', id: 'c2', state: { status: 'working', pending: null, liveTasks: null, chatTitle: null, cache: null, error: null, recoverable: null, handoff: null }, patch: true });
   lazy.message({ type: 'chat/state', id: 'c2', state: { status: 'working', tokens: 2 } });
   assert.equal(sent.length, 0, 'a token tick of a chat not on screen is nothing to it');
   lazy.opened('c2', { status: 'working', tokens: 2 });

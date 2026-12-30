@@ -344,7 +344,7 @@ export const Workspace = memo(forwardRef<WorkspaceHandle, WorkspaceProps>(functi
     setAttention(previous => previous[id] === 'attention' ? previous : { ...previous, [id]: 'attention' });
   }, []);
   // Chat panes listen here for their own `chat/event` / `chat/state` messages; `chatPrev` remembers each chat's last status to tell "finished" from "started".
-  const chatBus = useRef(new Map<string, (message: any) => void>()), chatPrev = useRef(new Map<string, ChatState['status']>()), bgChats = useRef(new Set<string>());
+  const chatBus = useRef(new Map<string, (message: any) => void>()), handoffPrev = useRef(new Set<string>()), chatPrev = useRef(new Map<string, ChatState['status']>()), bgChats = useRef(new Set<string>());
   // Each chat's latest state: `chat/state` brings the keys that changed (`patch`; a data-saving device only the status keys of a chat it has not opened), put together here for everyone below.
   const chatStates = useRef(new Map<string, ChatState>());
   // A remote device opens a chat only when its pane is shown, but its title (a status key, so no extra data) is all the sidebar needs: take it from the state.
@@ -1373,7 +1373,8 @@ export const Workspace = memo(forwardRef<WorkspaceHandle, WorkspaceProps>(functi
     chatStates.current.set(id, state);
     // A chat waiting for the user to run a server script (handoff_wait) still works, but on the user: it is marked like a question.
     const status = state.status === 'working' && state.handoff ? 'attention' : state.status;
-    const before = chatPrev.current.get(id); chatPrev.current.set(id, status);
+    const before = chatPrev.current.get(id), waited = handoffPrev.current.delete(id); chatPrev.current.set(id, status);
+    if (status === 'attention' && state.status === 'working') handoffPrev.current.add(id);
     noteWorktree(id, worktreeOf(state)); noteTitle(id, state.chatTitle); if ('account' in state) { noteAccount(id, state.account); noteUsed(id, state); }
     if (state.liveTasks?.length) bgChats.current.add(id); else bgChats.current.delete(id);
     onAgentWorking(id, state.status === 'working' || state.status === 'attention');
@@ -1383,7 +1384,8 @@ export const Workspace = memo(forwardRef<WorkspaceHandle, WorkspaceProps>(functi
     else setCaches(previous => { const old = previous[id]; return old && old.at === cache.at && old.ttl === cache.ttl && old.tokens === cache.tokens && old.compactAt === cache.compactAt && old.compacted?.at === cache.compacted?.at ? previous : { ...previous, [id]: cache }; });
     if (status === 'attention' && before !== 'attention') onAgentEvent(id, 'attention', silent);
     else if (before === 'attention' && status !== 'attention') clearAttention(id);
-    if (status === 'idle' && before === 'working') onAgentEvent(id, 'done', silent);
+    // A turn can end while its script still waits (the wait ran out): that is the end of a running turn like any other.
+    if (status === 'idle' && (before === 'working' || waited)) onAgentEvent(id, 'done', silent);
   }
   async function closeTerminal(id: string, forceAsk = false, skipConfirmation = false) {
     const leaf = findLeaf(treeOf(id), id);

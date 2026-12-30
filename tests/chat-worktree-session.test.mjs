@@ -27,8 +27,9 @@ async function world(t, env = {}) {
   const events = [];
   const options = { directory: data, id: 'wtchat01-aaaa-bbbb-cccc-dddddddddddd', cwd: repo, agent: 'claude', executable: process.execPath, executableArgs: [fake], env: { CLAUDE_CONFIG_DIR: config, ADE_TEST_CLAUDE_SESSION: SESSION, ...env }, onEvent: event => events.push(event) };
   let session = await openChatSession(options);
-  t.after(async () => { await session.close(); await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); });
-  return { root, repo, data, config, events, options, get session() { return session; }, async reopen() { await session.close(); session = await openChatSession(options); return session; } };
+  const others = []; // a test's further chats: closed before their folder goes, or a late save fails on it
+  t.after(async () => { await session.close(); for (const other of others) await other.close(); await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); });
+  return { root, repo, data, config, events, options, others, get session() { return session; }, async reopen() { await session.close(); session = await openChatSession(options); return session; } };
 }
 const reply = session => fromReplay(session.replay()).items.filter(item => item.kind === 'assistant').at(-1);
 const lastText = session => JSON.stringify(reply(session));
@@ -155,7 +156,7 @@ test('Claude reporting a different cwd outside any chat worktree does not announ
   const session = await openChatSession({
     ...w.options, id: 'subfolder-chat', env: { ...w.options.env, ADE_TEST_REPORT_CWD: subfolder },
   });
-  t.after(() => session.close());
+  w.others.push(session);
   assert.equal(await session.refreshWorktree(), null);
 
   await session.send('hello');
@@ -170,7 +171,7 @@ test('a chat opened in a plain linked worktree (a project that is itself a workt
   const plain = path.join(w.root, 'plain');
   await git(w.repo, 'worktree', 'add', '-q', '-b', 'feature/plain', plain);
   const session = await openChatSession({ ...w.options, id: 'plainchat-0001', cwd: plain });
-  t.after(() => session.close());
+  w.others.push(session);
   assert.equal(await session.refreshWorktree(), null);
   // Going into its own worktree from there works, and its origin is that folder, not the main checkout.
   const info = await session.enterWorktree();

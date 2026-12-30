@@ -5,6 +5,7 @@ import { pathToFileURL } from 'node:url';
 import { fault } from './files.js';
 import { ATTRIBUTION_OFF } from './agent-signature.js';
 import { LEAN_SETTINGS } from './claude-lean.js';
+import { MCP_TOOL_TIMEOUT_SEC } from './mcp-call.js';
 
 const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
 // PowerShell also ends a single-quoted string at the typographic quotes U+2018-U+201B (a path such as a user or folder name
@@ -151,6 +152,7 @@ export async function terminalAgentCommand(directory, id, agent, restoreId, shel
     const mcp = terminalMcpServers().flatMap(server => [
       '-c', quote(`mcp_servers.${server.name}.command=${toml(server.command)}`),
       '-c', quote(`mcp_servers.${server.name}.args=[${server.args.map(toml).join(',')}]`),
+      '-c', quote(`mcp_servers.${server.name}.tool_timeout_sec=${MCP_TOOL_TIMEOUT_SEC}`),
       ...(server.disabledTools.length ? ['-c', quote(`mcp_servers.${server.name}.disabled_tools=[${server.disabledTools.map(toml).join(',')}]`)] : [])
     ]);
     return [command, '--no-daemon', '-c', quote(`log_dir=${root}`), ...mcp].join(' ');

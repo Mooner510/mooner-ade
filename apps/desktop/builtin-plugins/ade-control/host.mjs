@@ -83,7 +83,7 @@ function layoutOf(snapshot) {
         id: pane.id, kind: pane.kind ?? 'terminal', ...(pane.agent && { agent: pane.agent }),
         ...(pane.kind === 'editor' && { files: pane.tabs ?? [] }),
         ...(activeFile && { activeFile }),
-        ...(status === 'attention' && { asking: true }),
+        ...((status === 'attention' || (status === 'working' && chat.handoff === true)) && { asking: true }),
         ...((status === 'working' || (Array.isArray(chat?.liveTasks) && chat.liveTasks.length > 0)) && { working: true })
       });
     }

@@ -56,6 +56,7 @@ import { fitOverview } from './overview-fit.js';
 import { createStartGate, gateKeyOf } from './start-gate.js';
 import { IDLE_DONE_MS, OPEN_TASK, RECHECK_KEPT_MS, keepReason } from './lifecycle.js';
 import { createLiveLines } from './live-line.js';
+import { shownStatus } from '../mcp-call.js';
 
 // The runner tools ADE serves, as the CLI receives them: an app update that changes one changes every runner's prefix (stats.js prefixOf).
 const runnerToolsKey = () => JSON.stringify(toolsFor('runner'));
@@ -1148,7 +1149,7 @@ export function createRunners({ store, host, now = Date.now, newId = randomUUID,
       const ledger = await store.ledger(orchId), waiting = await host.waiting?.(orchId) ?? { byRunner: new Map() };
       return ledger.runners.map(runner => {
         const chat = host.chat(runner.projectId, runner.chatId), state = chat?.state(), digest = chat ? digestEvents(chat.storedEvents()) : null, last = digest?.lastAnswer, asked = waiting.byRunner.get(runner.id);
-        return { id: runner.id, title: runner.title, task: runner.task, state: runner.state, status: chat ? state.status : 'closed', agent: runner.agent, model: state?.model ?? runner.model ?? null, effort: state?.effort ?? runner.effort ?? null,
+        return { id: runner.id, title: runner.title, task: runner.task, state: runner.state, status: chat ? shownStatus(state) : 'closed', agent: runner.agent, model: state?.model ?? runner.model ?? null, effort: state?.effort ?? runner.effort ?? null,
           projectId: runner.projectId, chatId: runner.chatId, root: runner.root, cwd: state?.worktreeInfo?.path || state?.cwd || runner.cwd, turns: runner.turns ?? 0, costUsd: spentBy(runner, state), startedAt: runner.startedAt,
           // The account it runs on (the chat's own, which can be switched), so the status bar names the accounts in use.
           ...((state?.account?.id ?? runner.account) && { account: state?.account?.id ?? runner.account }),
