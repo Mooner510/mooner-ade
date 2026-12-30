@@ -26,7 +26,7 @@ import { createKeychainGuide } from './keychain-guide.js';
 import { clearRendezvous, markHostCopy, newEndpoint, prepareHostCopy, processAlive, readRendezvous, sweepHostCopies, writeRendezvous } from './pty-host-files.js';
 import { describeReasons, isPrerelease, normalizeReport, QUIT_CANCEL, QUIT_KEEP, quitPrompt, unknownReport } from './update-policy.js';
 import { bundledNodePath } from './installed-build.js';
-import { applyDownloadedUpdate, applyStagedUpdate, checkForUpdate, clearRemoteStatusCache, discardPendingUpdate, onUpdateStatus, preBuildStatus, setPreFollow, remoteUpdate, remoteUpdateStatus, skipRestartCountdown, stagedUpdateVersion, sweepStaleUpdates, updateRestartPending, updateStatus, UPDATE_CHECK_INTERVAL_MS } from './updater.js';
+import { applyDownloadedUpdate, applyStagedUpdate, checkForUpdate, clearRemoteStatusCache, discardPendingUpdate, onUpdateStatus, remoteUpdate, remoteUpdateStatus, skipRestartCountdown, stagedUpdateVersion, sweepStaleUpdates, updateRestartPending, updateStatus, UPDATE_CHECK_INTERVAL_MS } from './updater.js';
 import { confirmMacRemoteRestart, MAC_UPDATE_WORK } from './update-mac.js';
 
 // Keep the existing profile when changing the displayed product name. ADE_USER_DATA_DIR gives a copy of the app started from a shell
@@ -570,17 +570,6 @@ onUpdateStatus(state => {
 ipcMain.handle('ade:get-update-prefs', () => readUpdatePreferences());
 ipcMain.handle('ade:set-update-prefs', (event, patch) => fromMainWindow(event) ? setUpdatePreferences(patch) : readUpdatePreferences());
 ipcMain.handle('ade:check-update', event => fromMainWindow(event) && checkForUpdate(updateTarget(true)));
-// "따라갈 브랜치" (settings): the branch whose builds the update check takes instead of the releases (empty: the releases; on a pre-beta build that
-// is the way back). The status looks up the branch typed. Never from a remote device (the plugin API is frozen).
-const branchArg = value => typeof value === 'string' && value.trim() ? value.trim() : 'master';
-ipcMain.handle('ade:pre-build-status', (event, branch) => fromMainWindow(event) ? preBuildStatus(updateTarget(), branchArg(branch)).catch(error => ({ state: 'error', version: null, current: app.getVersion(), branch: branchArg(branch), message: error?.message ?? String(error) })) : null);
-ipcMain.handle('ade:set-pre-follow', (event, branch) => {
-  if (!fromMainWindow(event)) return null;
-  const next = setPreFollow(typeof branch === 'string' && branch.trim() ? branch.trim() : null);
-  // A changed source is looked at once rather than at the next 10-minute round (only with update detection on, as always).
-  if (!dev) setTimeout(() => void checkForUpdate(updateTarget()).catch(error => console.warn(`업데이트 확인 실패: ${error.message}`)), 1000);
-  return next;
-});
 ipcMain.handle('ade:update-status', event => fromMainWindow(event) ? updateStatus() : null);
 // A remote device (through the remote-access plugin) checks and installs this app's update without a dialog here (updater.js remoteUpdate).
 const remoteAppAction = async (action, input, { apiVersion, pluginId }) => {
