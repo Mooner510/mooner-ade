@@ -10,7 +10,7 @@ ADE CLI 호스트와 클라이언트는 같은 `ade` 실행 파일을 사용합�
 | Linux | `ade-linux-amd64` | `ade-linux-arm64` |
 | Windows | `ade-windows-amd64.exe` | `ade-windows-arm64.exe` |
 
-[플러그인 배포 페이지](https://github.com/Mooner510/mooner-ade-plugins/releases)에서 대상 PC에 맞는 실행 파일과 `ade-cli-SHA256SUMS`를 받습니다. 로컬에서 빌드한 경우 체크섬 파일 이름은 `SHA256SUMS`입니다. macOS·Linux는 `uname -m`의 `x86_64`가 amd64이고 `arm64` 또는 `aarch64`가 arm64입니다. Windows는 **설정 → 시스템 → 정보 → 시스템 종류**에서 확인합니다. Windows 대화형 터미널에는 ConPTY를 지원하는 Windows 10 버전 1809 이상이 필요합니다.
+[공개 ADE CLI 릴리스](https://github.com/Mooner510/mooner-ade-cli/releases/latest)에서 대상 PC에 맞는 실행 파일과 `ade-cli-SHA256SUMS`를 받습니다. GitHub 계정 없이 다운로드할 수 있습니다. [터미널 설치 안내](https://github.com/Mooner510/mooner-ade-cli#macos와-linux에서-설치)에는 OS별 설치 명령이 있습니다. 로컬에서 빌드한 경우 체크섬 파일 이름은 `SHA256SUMS`입니다. macOS·Linux는 `uname -m`의 `x86_64`가 amd64이고 `arm64` 또는 `aarch64`가 arm64입니다. Windows는 **설정 → 시스템 → 정보 → 시스템 종류**에서 확인합니다. Windows 대화형 터미널에는 ConPTY를 지원하는 Windows 10 버전 1809 이상이 필요합니다.
 
 macOS 예시입니다. Linux에서는 파일명을 바꾸고 `sha256sum`으로 해시를 계산할 수도 있습니다.
 
