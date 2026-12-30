@@ -21,10 +21,10 @@ test('a hand-off target is { agent, model, effort? } or null, nothing else', () 
   assert.deepEqual([handoffMode('claude'), handoffMode('codex')], ['auto', 'auto']);
 });
 
-test('only Claude has a plan to approve; the request is recognised by tool and text', () => {
-  assert.deepEqual(['claude', 'cursor', 'codex', 'grok'].map(planFlowAgent), [true, false, false, false]);
+test('Claude and Codex offer plan approval; the request is recognised by tool and text', () => {
+  assert.deepEqual(['claude', 'cursor', 'codex', 'grok'].map(planFlowAgent), [true, false, true, false]);
   assert.equal(chatCapabilities('claude').planFlow, true);
-  assert.equal(chatCapabilities('codex').planFlow, false);
+  assert.equal(chatCapabilities('codex').planFlow, true);
   const ask = (tool, plan) => ({ kind: 'approval', phase: 'request', requestId: 'r', tool, input: { plan } });
   assert.equal(isPlanRequest(ask('ExitPlanMode', '# x')), true);
   assert.equal(isPlanRequest(ask('계획 승인', '# x')), true);
@@ -167,11 +167,56 @@ test('자동 계획 with a target hands the plan over by itself; a failure shows
   assert.ok(events.some(event => event.kind === 'approval' && event.phase === 'request'), 'the user decides after all');
 });
 
-test('Codex has no plan to approve, so neither setting applies', { timeout: 20_000 }, async t => {
+test('Codex holds a completed plan for approval, restores it after closing, and implements it once', { timeout: 30_000 }, async t => {
   const directory = await mkdtemp(path.join(os.tmpdir(), 'ade-chat-plan-codex-'));
   const fixture = fileURLToPath(new URL('./fixtures/fake-chat-rpc.mjs', import.meta.url));
-  const session = await openChatSession({ directory, id: 'codex-plan', cwd: directory, agent: 'codex', executable: process.execPath, executableArgs: [fixture, 'codex'], env: {}, defaults: { autoPlan: true, planHandoff: { agent: 'claude', model: 'sonnet' } } });
+  const options = { directory, id: 'codex-plan', cwd: directory, agent: 'codex', executable: process.execPath, executableArgs: [fixture, 'codex'], defaults: { permissionMode: 'plan' } };
+  let session = await openChatSession(options);
   t.after(async () => { await session.close(); await rm(directory, { recursive: true, force: true }); });
-  assert.deepEqual([session.state().autoPlan, session.state().planHandoff], [false, null]);
-  await assert.rejects(session.setPlanFlow({ autoPlan: true }), { code: 'CHAT_UNSUPPORTED' });
+  await session.send('codex-plan');
+  await until(() => session.state().status === 'attention');
+  const [plan] = session.replay().approvals;
+  assert.equal(plan.input.plan, '# 계획\n테스트 파일을 작성합니다.');
+  assert.equal(session.state().turns, 1, 'planning has already finished');
+  const thread = session.state().sessionId;
+  await session.close();
+  session = await openChatSession(options);
+  assert.equal(session.replay().approvals[0].requestId, plan.requestId);
+  const approved = session.approve(plan.requestId, { allow: true, mode: 'auto' });
+  await assert.rejects(session.approve(plan.requestId, { allow: true, mode: 'auto' }), { code: 'CHAT_BUSY' });
+  await approved;
+  await until(() => session.state().turns === 2 && session.state().status === 'idle');
+  assert.equal(session.state().sessionId, thread);
+  assert.equal(session.state().permissionMode, 'auto');
+  await assert.rejects(session.approve(plan.requestId, { allow: true }), { code: 'NOT_FOUND' });
+});
+
+test('Codex can automatically hand a completed plan to the selected chat', { timeout: 30_000 }, async t => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'ade-chat-handoff-codex-'));
+  const fixture = fileURLToPath(new URL('./fixtures/fake-chat-rpc.mjs', import.meta.url));
+  const target = { agent: 'claude', model: 'sonnet' }, sent = [];
+  const session = await openChatSession({ directory, id: 'handoff', cwd: directory, agent: 'codex', executable: process.execPath, executableArgs: [fixture, 'codex'],
+    defaults: { permissionMode: 'plan', autoPlan: true, planHandoff: target }, onPlanHandoff: request => { sent.push(request); return { id: 'next-chat' }; } });
+  t.after(async () => { await session.close(); await rm(directory, { recursive: true, force: true }); });
+  await session.send('codex-plan');
+  await until(() => session.replay().events.some(event => event.kind === 'plan_flow' && event.phase === 'handoff'));
+  assert.equal(session.state().status, 'idle');
+  assert.equal(session.state().turns, 1);
+  assert.equal(sent.length, 1);
+  assert.deepEqual(sent[0].target, target);
+  assert.match(sent[0].text, /테스트 파일을 작성합니다/);
+});
+
+test('Codex automatic approval continues the same thread outside native plan mode', { timeout: 30_000 }, async t => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'ade-chat-autoplan-codex-'));
+  const fixture = fileURLToPath(new URL('./fixtures/fake-chat-rpc.mjs', import.meta.url));
+  const session = await openChatSession({ directory, id: 'auto', cwd: directory, agent: 'codex', executable: process.execPath, executableArgs: [fixture, 'codex'],
+    defaults: { permissionMode: 'plan', autoPlan: true } });
+  t.after(async () => { await session.close(); await rm(directory, { recursive: true, force: true }); });
+  await session.send('codex-plan');
+  const thread = session.state().sessionId;
+  await until(() => session.state().turns === 2 && session.state().status === 'idle');
+  assert.equal(session.state().sessionId, thread);
+  assert.equal(session.state().permissionMode, 'auto');
+  assert.ok(session.replay().events.some(event => event.kind === 'plan_flow' && event.phase === 'auto'));
 });

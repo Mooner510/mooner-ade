@@ -7,8 +7,7 @@ const MODEL = /^[\w.\[\],=:-]{1,200}$/;
 /** Claude's ExitPlanMode and the ACP create_plan ('계획 승인') both end planning with a plan to approve. */
 export const PLAN_TOOLS = ['ExitPlanMode', '계획 승인'];
 export const isPlanRequest = event => event?.kind === 'approval' && event.phase === 'request' && PLAN_TOOLS.includes(event.tool) && typeof event.input?.plan === 'string' && event.input.plan.trim().length > 0;
-/** Codex's Plan mode is a read-only sandbox with no plan to approve, so neither feature applies to it. */
-export const planFlowAgent = agent => agent === 'claude';
+export const planFlowAgent = agent => AGENTS.includes(agent);
 
 /** `{ agent, model, effort? }` or null (off). Anything else is refused. */
 export function validPlanHandoff(value) {

@@ -122,7 +122,7 @@ const previewsOf = (event: { previews?: unknown }) => Array.isArray(event.previe
 /** How a turn ended, kept on its last answer: when, how long it took and the tokens it used (no tokens for a CLI that does not report them). */
 export type TurnDone = { at: number; ms: number | null; tokens?: Tokens; costUsd?: number };
 export type Item = ItemBase & (
-  | { kind: 'user'; text: string; images: number; previews?: string[]; shells?: number }
+  | { kind: 'user'; text: string; images: number; previews?: string[]; shells?: number; noRecall?: true }
   | { kind: 'peer_message'; sender: string; text: string }
   | { kind: 'assistant'; id: string; uuid?: string; blocks: Block[]; sub: boolean; plan?: true; parent?: string; model?: string; done?: TurnDone; changes?: TurnChanges } // changes: files the turn this answer closed changed (turn-changes.ts)
   | { kind: 'divider' }
@@ -660,13 +660,13 @@ export function reduce(view: ChatView, event: any): ChatView {
       const drawn = view.items.some(item => item.kind === 'divider' && item.pending);
       return refreshViewTitle({ ...append({ ...view, items: settleItems(drawn ? view.items.filter(item => !(item.kind === 'divider' && item.pending)) : view.items) }, { kind: 'divider', key, fresh: fresh && !drawn }), blocked: {}, live: {}, liveId: null, approvals: [], steers: [], thinkingTokens: 0 }, {});
     }
-    // A steering message waits below the running reply until the turn takes it in; then it is an ordinary user message at that point. Cancelled: it just goes away.
+    // A steering message waits below the running reply until the turn takes it in. The applied message remains in the transcript.
     case 'steer': {
       // The drawn steer gives way by its client id; an event that lost the id on the way (an older PC, a filtered remote link) takes the oldest drawn one with the same text.
       const byId = view.steers.some(item => item.pending && item.uuid === event.clientMessageId), sameText = !event.clientMessageId && !byId && event.phase === 'queued' ? view.steers.findIndex(item => item.pending && item.text === String(event.text ?? '')) : -1;
       const rest = view.steers.filter((item, at) => item.uuid !== event.uuid && !(item.pending && item.uuid === event.clientMessageId) && at !== sameText);
       if (event.phase === 'queued') return { ...view, steers: [...rest, { uuid: String(event.uuid), text: String(event.text ?? ''), images: Number(event.images) || 0, previews: previewsOf(event), ...(typeof event.held === 'string' && event.held && { held: event.held }) }] };
-      if (event.phase === 'applied') return { ...append(view, { kind: 'user', key, text: String(event.text ?? ''), images: Number(event.images) || 0, previews: previewsOf(event), shells: Number(event.shells) || undefined, fresh }), steers: rest };
+      if (event.phase === 'applied') return { ...append(view, { kind: 'user', key, text: String(event.text ?? ''), images: Number(event.images) || 0, previews: previewsOf(event), shells: Number(event.shells) || undefined, ...(event.noRecall === true && { noRecall: true as const }), fresh }), steers: rest };
       return { ...view, steers: rest };
     }
     // What `chat/blocks` returned for an opened process (made by the page, never stored): the messages' blocks with their tools and thinking filled in.
