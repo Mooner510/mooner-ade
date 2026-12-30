@@ -48,10 +48,10 @@ test('steps, subagents and jobs share one line, and what needs a look comes firs
   assert.equal(said(steps, [agent('1', 'running'), agent('2', 'running')], ['2']), 'approval 승인 대기 / 일 2 / 2 0');
   assert.equal(said(steps, [agent('1', 'error'), agent('2', 'error')]), 'error 오류 / 일 1 외 1개 / 0 0');
   assert.equal(said(steps, [agent('1', 'error')], [], ['1']), 'running 2/2 / b / 0 0', 'a failure that was looked at gives the line back');
-  assert.equal(said(null, [agent('1', 'running'), agent('2', 'done')]), 'running 에이전트 1개 / 일 1 / 0 0');
-  assert.equal(said(null, [agent('1', 'running'), agent('2', 'running', job)]), 'running 에이전트 1개, 터미널 1개 / 실행 중 / 0 0');
-  assert.equal(said(null, [agent('1', 'done'), agent('2', 'done')]), 'done 에이전트 2개 / 모두 완료 / 0 0');
-  assert.equal(said(null, [agent('1', 'done'), agent('2', 'stopped')]), 'stopped 에이전트 2개 / 완료 1, 중단 1 / 0 0');
+  assert.equal(said(null, [agent('1', 'running'), agent('2', 'done')]), 'running null / 일 1 / 1 0');
+  assert.equal(said(null, [agent('1', 'running'), agent('2', 'running', job), agent('3', 'running', job)]), 'running null / 실행 중 / 1 2');
+  assert.equal(said(null, [agent('1', 'done'), agent('2', 'done', job)]), 'done null / 모두 완료 / 1 1');
+  assert.equal(said(null, [agent('1', 'done'), agent('2', 'stopped')]), 'stopped null / 완료 1, 중단 1 / 2 0');
   assert.equal(said(null, []), null);
 });
 

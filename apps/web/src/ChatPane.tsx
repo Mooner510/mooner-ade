@@ -51,8 +51,9 @@ import { ChatArtifacts, useTurnArtifacts } from './ChatArtifacts';
 import { dropMarks, hasMarks } from './chat-artifact-marks';
 import { dropOptimistic, mergeOptimistic, optimisticKeys, optimisticPatch, optimisticSettled, withOptimistic, type Optimistic } from './chat-optimistic';
 import { copyText, toastAttached } from './toast';
-import { MAX_CHAT_IMAGES, REMOTE_IMAGE_BYTES, prepareChatImage, chatThumbnail } from './image-fit';
+import { MAX_CHAT_IMAGES, REMOTE_IMAGE_BYTES, prepareChatImage, chatThumbnail, type ChatImageData, type ChatImageOriginal } from './image-fit';
 import { originalOf, rememberOriginal } from './sent-originals';
+import { sizeLabel } from './remote-media';
 import { UserMessageBubble } from './user-message-bubble';
 import { Dropdown, Modal, ModelLabel } from './views';
 import { useHiddenAgents } from './installed-agents';
@@ -133,12 +134,37 @@ const NOT_IN_SIDE = new Set(['resume', 'clear', 'permissions', 'btw', 'chrome'])
 // the screen hears: each message sent (the receipt line) and the conversation's last message (the one line that opens the conversation).
 export type { OrchLast } from './chat-last';
 export type OrchDock = { status: OrchStatusParts; topic?: string; onSent?(text: string): void; onLast?(last: OrchLast | null): void };
-type Attachment = { mime: string; data: string; url: string; reduced?: boolean };
+type Attachment = ChatImageData & { reduced?: boolean; original?: ChatImageOriginal; sendOriginal?: boolean };
+const attachedImage = (image: Attachment) => (image.sendOriginal && image.original?.image) || image;
+// The remote-access plugin limits the whole chat/send request, including base64 images and previews.
+const REMOTE_CHAT_SEND_CHARS = 24 * 1024 * 1024;
 
-/** The composer's picture thumbnails: open one large, or remove it. "줄임" marks a picture that was over 5MB and was shrunk before sending. */
-export function AttachmentStrip({ images, onOpen, onRemove }: { images: Pick<Attachment, 'url' | 'reduced'>[]; onOpen?(url: string): void; onRemove(index: number): void }) {
+export function AttachmentStrip({ images, onOpen, onRemove, onToggleOriginal, canUploadFile }: {
+  images: Pick<Attachment, 'url' | 'reduced' | 'original' | 'sendOriginal'>[];
+  onOpen?(url: string): void; onRemove(index: number): void; onToggleOriginal?(index: number): void; canUploadFile?: boolean;
+}) {
   const media = useMediaMenu();
-  return <ImageGallery separate><div className="chat-attachments">{images.map((image, index) => <span key={index}><ImageThumbnail photo={{ src: image.url, alt: `첨부 이미지 ${index + 1}` }} className="chat-attachment-open" title={image.reduced ? '5MB를 넘겨 조금 줄였습니다. 크게 보기' : '크게 보기'} aria-label={image.reduced ? `첨부 이미지 ${index + 1} (5MB 아래로 줄임) 크게 보기` : `첨부 이미지 ${index + 1} 크게 보기`} onClick={onOpen && (() => onOpen(image.url))} onContextMenu={media.open(image.url, 'image')}><img src={image.url} alt={`첨부 이미지 ${index + 1}`} />{image.reduced && <small className="chat-reduced" aria-hidden="true">줄임</small>}</ImageThumbnail><button type="button" className="chat-attachment-remove" aria-label="첨부 제거" onClick={() => onRemove(index)}><Icon name="x" size={11} /></button></span>)}{media.menu}</div></ImageGallery>;
+  return <ImageGallery separate><div className="chat-attachments">{images.map((image, index) => {
+    const { original, sendOriginal } = image;
+    const url = (sendOriginal && original?.image?.url) || image.url;
+    const alt = `첨부 이미지 ${index + 1}`;
+    const label = sendOriginal ? '원본' : image.reduced ? '줄임' : '';
+    const choice = original && (original.image
+      ? <button type="button" className="image-modal-original" onClick={() => onToggleOriginal?.(index)}>
+          {sendOriginal ? '줄인 이미지로 첨부' : `원본으로 첨부 (${sizeLabel(original.bytes)})`}
+        </button>
+      : <span className="image-modal-original chat-image-limit">
+          원본 {sizeLabel(original.bytes)}, 이미지 첨부는 장당 5MB까지
+          {canUploadFile && <><br />{isRemote && '8MB 이하는 '}+ 메뉴의 파일로 원본 첨부</>}
+        </span>);
+    return <span key={index}>
+      <ImageThumbnail photo={{ src: url, alt, original: choice }} className="chat-attachment-open" title="크게 보기" aria-label={`${alt}${label ? ` (${label})` : ''} 크게 보기`} onClick={onOpen && (() => onOpen(url))} onContextMenu={media.open(url, 'image')}>
+        <img src={url} alt={alt} />
+        {label && <small className="chat-reduced" aria-hidden="true">{label}</small>}
+      </ImageThumbnail>
+      <button type="button" className="chat-attachment-remove" aria-label="첨부 제거" onClick={() => onRemove(index)}><Icon name="x" size={11} /></button>
+    </span>;
+  })}{media.menu}</div></ImageGallery>;
 }
 type CommandInfo = { name: string; description: string; hint?: string };
 
@@ -1908,15 +1934,19 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
   const dropPending = (pendingId: string) => apply(view => reduce(view, { kind: 'pending-drop', id: pendingId }));
   const settlePending = (pendingId: string) => { window.setTimeout(() => dropPending(pendingId), PENDING_GRACE_MS); };
   const transmit = async (message: string, attachments: Attachment[], steer = false, clientMessageId?: string) => {
+    const pictures = attachments.map(attachedImage);
     readingTool.current = false; stick.current = true; jump.current = true;
     // The message shows at once; the server's `user` (or steer `queued`) event takes its place.
     const pendingId = clientMessageId ?? crypto.randomUUID();
-    apply(view => reduce(view, { kind: 'pending', action: steer ? 'steer' : 'user', id: pendingId, text: message, images: attachments.length, previews: attachments.map(item => item.url) }));
+    apply(view => reduce(view, { kind: 'pending', action: steer ? 'steer' : 'user', id: pendingId, text: message, images: pictures.length, previews: pictures.map(item => item.url) }));
     try {
-      const thumbs = await Promise.all(attachments.map(item => chatThumbnail(item.url)));
-      const previews = thumbs.filter((url): url is string => url !== null);
-      thumbs.forEach((url, index) => { if (url) rememberOriginal(url, attachments[index].url); });
-      const sent = await ctx.call<{ steered?: boolean; held?: boolean }>('chat/send', { id, text: message, steer, clientMessageId, interactiveUi: ctx.settings.interactiveUi, worktreeGuide: ctx.settings.worktreeGuide, artifact: ctx.settings.artifactAlways, images: attachments.map(({ mime, data }) => ({ mime, data })), previews: previews.length === attachments.length ? previews : [] });
+      const thumbs = await Promise.all(pictures.map(item => chatThumbnail(item.url)));
+      thumbs.forEach((url, index) => { if (url) rememberOriginal(url, pictures[index].url); });
+      const input = { id, text: message, steer, clientMessageId, interactiveUi: ctx.settings.interactiveUi, worktreeGuide: ctx.settings.worktreeGuide, artifact: ctx.settings.artifactAlways, images: pictures.map(({ mime, data }) => ({ mime, data })), previews: thumbs.every(url => url !== null) ? thumbs : [] };
+      if (isRemote && attachments.some(image => image.sendOriginal) && JSON.stringify({ ...input, projectId: ctx.projectId }).length > REMOTE_CHAT_SEND_CHARS) {
+        throw new Error('한 번에 보내기에는 원본 이미지가 너무 큽니다. 이미지 수를 줄이거나 일부를 줄인 이미지로 바꿔 주세요.');
+      }
+      const sent = await ctx.call<{ steered?: boolean; held?: boolean }>('chat/send', input);
       if (clientMessageId && !sent?.steered) pendingSteers.current.delete(clientMessageId);
       if (sent?.held) dropPending(pendingId); // held for a limit: the steering message below takes its place
       else settlePending(pendingId);
@@ -2407,11 +2437,14 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
     if (caps?.images === false && others.length < files.length) return ctx.fail(new Error('선택한 모델은 이미지 입력을 지원하지 않습니다.'));
     const accepted = files.filter(isImage);
     if (!accepted.length) return;
-    // 5MB가 넘는 그림은 줄이는 데 몇 초 걸릴 수 있어, 그동안 "줄이는 중"을 보여 준다(조용히 멈춘 것처럼 보이지 않게).
-    const large = accepted.filter(file => file.size > (isRemote ? REMOTE_IMAGE_BYTES : 4_500_000)).length; if (large) setShrinking(count => count + large);
+    const pending = accepted.slice(0, MAX_CHAT_IMAGES - images.length);
+    if (!pending.length) return;
+    const limit = isRemote ? REMOTE_IMAGE_BYTES : undefined;
+    const large = pending.filter(file => file.size > (limit ?? 4_500_000)).length; if (large) setShrinking(count => count + large);
     try {
-      const next = [...images, ...(await Promise.all(accepted.map(file => prepareChatImage(file, isRemote ? REMOTE_IMAGE_BYTES : undefined))))].slice(0, MAX_CHAT_IMAGES);
-      setImages(next); toastAttached(next.length - images.length || accepted.length);
+      const prepared = await Promise.all(pending.map(file => prepareChatImage(file, limit, { keepOriginal: true })));
+      setImages(items => [...items, ...prepared].slice(0, MAX_CHAT_IMAGES));
+      toastAttached(prepared.length);
     } catch (cause) { ctx.fail(cause); } finally { if (large) setShrinking(count => Math.max(0, count - large)); }
   }
   // A picture the phone's keyboard put into the input (its clipboard strip): the chat whose input has the focus attaches it.
@@ -2729,7 +2762,7 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
             }} />
             <IconButton icon="check" label="수정 저장 (Enter)" size={12} disabled={!editingQueue!.text.trim()} onClick={saveQueueEdit} />
             <IconButton icon="x" label="수정 취소 (Esc)" size={12} onClick={() => setEditingQueue(null)} /></li>
-          : <li key={index}><span>{item.text}</span><UserImages previews={item.images.map(image => image.url)} count={item.images.length} />
+          : <li key={index}><span>{item.text}</span><UserImages previews={item.images.map(image => attachedImage(image).url)} count={item.images.length} />
             <IconButton icon="edit" label="메시지 수정" size={12} onClick={() => setEditingQueue({ item, text: item.text })} />
             <IconButton icon="x" label="메시지 취소" size={12} onClick={() => { setQueue(items => items.filter((_, i) => i !== index)); if (editingQueue?.item === item) setEditingQueue(null); }} /></li>)}</ol></div>}
       {/* On the start screen only the usage item stays (API Usage / Plan Usage), where the meter sits once the chat has turns; after a /clear, the cost stays too. */}
@@ -2758,8 +2791,8 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
         {pasteRefs.notice}
         {commandDraft && <p className="chat-command-args stacked" role="status"><code>{commandDraft.hint}</code>{commandDraft.description ? <span>{commandDraft.description}</span> : null}</p>}
         {attachingPaste && <div className="chat-attachments"><span className="chat-shrinking" role="status"><i className="chat-spin" aria-hidden="true" />텍스트 파일 첨부 중…</span></div>}
-        {shrinking > 0 && <div className="chat-attachments"><span className="chat-shrinking" role="status"><i className="chat-spin" aria-hidden="true" />이미지를 5MB 아래로 줄이는 중…</span></div>}
-        {images.length > 0 && <AttachmentStrip images={images} onRemove={index => setImages(items => items.filter((_, i) => i !== index))} />}
+        {shrinking > 0 && <div className="chat-attachments"><span className="chat-shrinking" role="status"><i className="chat-spin" aria-hidden="true" />{isRemote ? '이미지를 줄이는 중…' : '이미지를 5MB 아래로 줄이는 중…'}</span></div>}
+        {images.length > 0 && <AttachmentStrip images={images} canUploadFile={!isRemote || can('files/upload')} onToggleOriginal={index => setImages(items => items.map((item, i) => i === index && item.original?.image ? { ...item, sendOriginal: !item.sendOriginal } : item))} onRemove={index => setImages(items => items.filter((_, i) => i !== index))} />}
         <div className="chat-input-row">
         <div className={`chat-input-field${commandHead ? ' has-command' : ''}`}>
         {commandHead && <div className="chat-input-mirror" aria-hidden ref={inputMirror}><span className="chat-input-command">{commandHead}</span>{`${text.slice(commandHead.length)} `}</div>}
