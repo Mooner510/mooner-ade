@@ -3,10 +3,11 @@ import assert from 'node:assert/strict';
 import { acpMcpCall, isHandoffWait, mcpResultText, shownStatus } from '../apps/local-server/src/mcp-call.js';
 import { STATUS_KEYS, slimMessage } from '../apps/local-server/src/lazy-output.js';
 
-test('an MCP answer is text in every chat: its parts, a picture as a mark, and the reason of a failure', () => {
-  assert.equal(mcpResultText({ content: [{ type: 'text', text: 'a' }, { type: 'image', data: 'x' }] }), 'a\n[image]');
+test('an MCP answer is text in every chat, keeps its pictures and data, and a failure says why', () => {
+  assert.equal(mcpResultText({ content: [{ type: 'text', text: 'a' }, { type: 'text', text: 'b' }] }), 'a\nb');
+  assert.equal(mcpResultText({ content: [{ type: 'image', data: 'x' }] }), '{"content":[{"type":"image","data":"x"}]}');
   assert.equal(mcpResultText(null, { message: 'timed out awaiting tools/call after 300s' }), 'timed out awaiting tools/call after 300s');
-  assert.equal(mcpResultText({ content: [], structuredContent: { ok: 1 } }), '{"ok":1}');
+  assert.equal(mcpResultText({ content: [], structuredContent: { ok: 1 } }), '{"content":[],"structuredContent":{"ok":1}}');
   assert.equal(mcpResultText(null), '완료');
 });
 test('Grok Build: only a wrapped MCP call takes the MCP name', () => {

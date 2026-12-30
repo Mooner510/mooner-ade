@@ -1,12 +1,17 @@
 // One shape for an MCP tool call, whichever agent makes it: the name Claude gives it (`mcp__<server>__<tool>`), the tool's own arguments as the input and
 // its answer as text. Everything that knows a tool by its name (the cards, the "확인 필요" mark, the phone, artifacts, the steps) then works in every chat.
+const ROLES_SERVER = 'ade_roles'; // account-roles.js, which imports a server's worth of modules this file must not
 export const mcpToolName = (server, tool) => `mcp__${server}__${tool}`;
 
-// The answer of an MCP call as Claude's stream gives it: the text parts, `[image]` for a picture. A failed call says why.
-export function mcpResultText(result, error) {
-  if (Array.isArray(result?.content) && result.content.length) return result.content.map(part => typeof part?.text === 'string' ? part.text : `[${part?.type ?? 'unknown'}]`).join('\n');
-  if (error) return typeof error === 'string' ? error : typeof error.message === 'string' ? error.message : JSON.stringify(error);
-  return typeof result === 'string' ? result : result?.structuredContent != null ? JSON.stringify(result.structuredContent) : result && !Array.isArray(result.content) ? JSON.stringify(result) : '완료';
+// The answer of an MCP call: text parts as text, as Claude's stream gives them. An answer with pictures or structured data keeps them, as JSON. A failed call says why.
+export function mcpResultText(result, error, server) {
+  if (typeof error?.message === 'string') return error.message;
+  const parts = result?.content, structuredContent = result?.structuredContent;
+  let output = result ?? error ?? '완료';
+  if (Array.isArray(parts)) output = server === ROLES_SERVER ? parts.map(part => part?.text ?? '').join('') // a role's answer is one message
+    : structuredContent == null && parts.every(part => part?.type === 'text' && typeof part.text === 'string') ? parts.map(part => part.text).join('\n')
+      : { content: parts, ...(structuredContent != null && { structuredContent }) };
+  return typeof output === 'string' ? output : JSON.stringify(output);
 }
 
 // Grok Build names the call `<server>__<tool>` and wraps the arguments: { variant: 'MCPTool', tool_name, tool_input }.
