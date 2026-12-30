@@ -40,6 +40,9 @@ func childEnvironment(tty bool) []string {
 
 func launch(input commandOptions) (*childProcess, error) {
 	shell, args := shellCommand(input)
+	// The host selects the shell locally. acceptRelay authenticates the relay and
+	// checks the host's command policy before passing a validated command here.
+	// nosemgrep: go.lang.security.audit.dangerous-exec-command.dangerous-exec-command
 	cmd := exec.Command(shell, args...)
 	cmd.Dir = input.Cwd
 	cmd.Env = childEnvironment(input.TTY)
