@@ -66,6 +66,7 @@ export type ChatState = {
   side?: boolean; sides?: ChatSide[]; helper?: { main: string; role: string; name: string };
   turnStartedAt?: number | null;
   liveTasks?: string[]; // Claude: the Agent calls whose subagent runs in the current child process
+  codexReviews?: Record<string, string>; // review details from the connected app-server, keyed by review ID
   handoff?: boolean; // a handoff_wait call waits for the user to run a server script (local server chat.js fold)
   cwd?: string; // the folder the CLI runs in (file paths under it are shown relative)
   limit?: ChatLimit | null; limitOptions?: { cost: boolean; windows: LimitWindow[] }; // what this chat can be limited by: cost where dollars are reported, plan windows on a plan login
