@@ -1923,6 +1923,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
   for (const orphan of retainedEvents().filter(event => event.kind === 'shell' && event.phase === 'start' && !events.some(item => item.kind === 'shell' && item.phase === 'end' && item.id === event.id))) emit({ kind: 'shell', phase: 'end', id: orphan.id, status: 'interrupted', exitCode: null, signal: null, ms: null, stdout: '', stderr: '' });
   // Likewise a worktree setup question nobody answered before the server stopped: it can no longer be answered (the chat went on without the setup).
   for (const orphan of retainedEvents().filter(event => event.kind === 'worktree' && event.phase === 'setup-ask' && !events.some(item => item.kind === 'worktree' && item.phase === 'setup-answer' && item.requestId === event.requestId))) emit({ kind: 'worktree', phase: 'setup-answer', requestId: orphan.requestId, choice: 'expired' });
+  await saveMeta(); setStatus(); syncHeldPoll();
   if (handed) await takeOver(handed); else keepCards();
   await refreshCache();
   // The agent a stopped server left running in the pty-host: attached again with the turn, approvals and background tasks it had.
