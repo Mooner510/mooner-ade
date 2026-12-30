@@ -188,7 +188,7 @@ export function ConsolePane({ leaf, focused, visible, settings, onFocus, onClose
       <span className="pane-actions">{!terminalMode && runs.length > 0 && !running.length && <IconButton icon="trash" label="지우기" onClick={() => setRuns([])} />}<IconButton icon="x" label="pane 닫기" onClick={() => onClose(leaf.id)} /></span>
     </div>
     {terminalMode && openNativeTerminal ? <PhoneTerminal id={leaf.id} front={visible && focused} target={() => ({ k: 'open-console', plugin: leaf.plugin!, name: plugin?.name ?? '콘솔' })} />
-      : terminalMode ? <><ConsoleTerminal plugin={leaf.plugin!} link={link} running={plugin?.state === 'running'} focused={focused} settings={settings} />{confirmCard && <div className="console-dock">{confirmCard}</div>}</> : <>
+      : terminalMode ? <><ConsoleTerminal plugin={leaf.plugin!} link={link} running={plugin?.state === 'running'} focused={focused} settings={settings} onExit={() => onClose(leaf.id)} />{confirmCard && <div className="console-dock">{confirmCard}</div>}</> : <>
     <div className="console-scroll" ref={scroller}>
       {runs.map(run => <div key={run.id} className="console-run" data-state={run.state} data-tone={run.result?.tone}>
         <div className="console-command"><span aria-hidden="true">$</span><span>{run.command}</span>
