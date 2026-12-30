@@ -145,6 +145,28 @@ export type LazySizes = { stdout: number; stderr: number; stdoutLines: number; s
 export type ToolResultValue = { content: string; isError: boolean; lazy?: { size: number; lines: number }; ms?: number }; // ms: how long the call took (the server times it)
 export type ShellStatus = 'running' | 'done' | 'failed' | 'stopped' | 'timeout' | 'limit' | 'interrupted' | 'error';
 export type AssistantItem = Extract<Item, { kind: 'assistant' }>;
+
+export function turnsOf(items: Item[], busy: boolean) {
+  const turns: Item[][] = [];
+  let current: Item[] = [], ended = false;
+  const startsTurn = (item: Item) => item.kind === 'user' || item.kind === 'peer_message' || item.kind === 'divider';
+  const isLocal = (entry?: Item) => entry?.kind === 'shell' || (entry?.kind === 'note' || entry?.kind === 'info' || entry?.kind === 'usage' || entry?.kind === 'btw' || entry?.kind === 'mcp') && entry.local === true;
+  // An ADE line typed while the answer is still going (a setting, /cost) stays inside that answer.
+  const insideRunning = (at: number) => { let next = at + 1; while (isLocal(items[next])) next++; const after = items[next]; return after ? !startsTurn(after) : busy; };
+  items.forEach((item, at) => {
+    const mainReply = item.kind === 'assistant' && !item.sub;
+    // A scheduled wakeup can start with a reply and no user message. The previous result still ends its turn.
+    const newReply = ended && mainReply;
+    const localGroup = isLocal(item) && !isLocal(current.at(-1)) && (ended || !(current.some(entry => entry.kind === 'user' || entry.kind === 'peer_message' || entry.kind === 'assistant') && insideRunning(at)));
+    if (current.length && (startsTurn(item) || newReply || localGroup)) { turns.push(current); current = []; ended = false; }
+    current.push(item);
+    if (mainReply && item.done) ended = true;
+  });
+  if (current.length) turns.push(current);
+  // Busy can arrive before the new reply. Keep the last completed turn settled in that interval.
+  return { turns, workingTurn: busy && !ended ? turns.at(-1) : undefined };
+}
+
 export type ChatView = {
   items: Item[]; results: Record<string, ToolResultValue>;
   // Streamed output grows inside `items` (the assistant item of its message id), so the stored message lands on the same item.
@@ -368,7 +390,7 @@ function stampDone(view: ChatView, event: any): ChatView {
   for (let i = view.items.length - 1; i >= 0; i--) {
     const item = view.items[i];
     if (item.kind === 'user' || item.kind === 'divider') break;
-    if (item.kind === 'assistant' && !item.sub) { at = i; break; }
+    if (item.kind === 'assistant' && !item.sub) { if (item.done) return view; at = i; break; }
   }
   if (at < 0) return view;
   const usage = event.usage, tokens = usage && ['input', 'output', 'cacheRead', 'cacheCreate'].every(key => Number.isFinite(usage[key])) ? usage as Tokens : undefined;
@@ -577,18 +599,18 @@ export function reduce(view: ChatView, event: any): ChatView {
         for (const item of view.items) if (item.kind === 'assistant') for (const block of item.blocks) if (block.type === 'tool_use' && !results[block.id]) { if (results === view.results && !replayOwned.has(results)) results = { ...results }; results[block.id] = { content: text, isError: true }; }
       }
       view = { ...view, items: settleItems(view.items), results, compacting: false, live: {}, liveId: null, thinkingTokens: 0 };
-      view = stampDone(view, event);
-      if (event.status === 'interrupted') return { ...append(view, { kind: 'note', key, text: '응답을 중단했습니다.', fresh }), approvals: [] };
+      if (event.status === 'interrupted') return { ...append(stampDone(view, event), { kind: 'note', key, text: '응답을 중단했습니다.', fresh }), approvals: [] };
       if (event.status === 'failed') {
         // The CLI also says the failure as a synthetic reply in the same words ("Invalid API key · …"); the error card says it once.
         const last = view.items[view.items.length - 1], said = String(event.text ?? '').trim();
-        if (said && last?.kind === 'assistant' && !last.sub && last.blocks.length === 1 && last.blocks[0].type === 'text' && last.blocks[0].text.trim() === said) view = { ...view, items: view.items.slice(0, -1) };
+        if (said && last?.kind === 'assistant' && !last.sub && !last.done && last.blocks.length === 1 && last.blocks[0].type === 'text' && last.blocks[0].text.trim() === said) view = { ...view, items: view.items.slice(0, -1) };
+        view = stampDone(view, event);
         // Codex says it once as an error and once more as the turn's end (with the plan limit's line in between when that is why).
         const before = view.items.slice(-4).reverse().find(item => !item.key.startsWith('limit:'));
         if (said && before?.kind === 'error' && before.message.trim() === said) return view;
         return append(view, { kind: 'error', key, message: event.text || '응답에 실패했습니다.', fresh });
       }
-      return commandFallback(view, event, key);
+      return commandFallback(stampDone(view, event), event, key);
     }
     case 'error': return { ...append(view, { kind: 'error', key, message: String(event.message ?? '오류'), recoverable: event.recoverable === true, fresh }), state: { ...view.state, error: String(event.message ?? '오류'), recoverable: event.recoverable === true || view.state.recoverable } };
     // The agent changed its own permission mode (EnterPlanMode, ...): a line says so, in the words and colour of the line a user's own switch gets.
