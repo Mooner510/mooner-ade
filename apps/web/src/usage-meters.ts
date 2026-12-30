@@ -34,7 +34,11 @@ export const missingMeters = (provider: UsageProvider, windows: { key: string }[
 // Per-model weekly windows (Claude's Fable): they have their own chip, row and color, and never speak for the account's overall limit.
 const modelScoped = new Set(['fable']);
 
-// The single number shown for a provider (phone status strip, bar tint): its highest account-wide reading. Model-scoped windows and the hidden 5-hour window are left out; credit percents count as readings. An account that only reports a model window shows that one rather than nothing.
+// The windows the phone's status strip lists: what the user left on, without the model-scoped ones (the sheet a tap opens has those).
+export const stripWindows = <T extends { key: string }>(windows: T[], meters: string[], showSession: boolean) =>
+  barWindows(windows, meters, showSession).filter(item => !modelScoped.has(item.key));
+
+// The single number that speaks for a provider (bar tint, another account's chip on the phone status strip): its highest account-wide reading. Model-scoped windows and the hidden 5-hour window are left out; credit percents count as readings. An account that only reports a model window shows that one rather than nothing.
 export const headlinePercent = (windows: { key: string; percent: number }[], sessionOn: boolean, credits: (number | null | undefined)[] = []): number | null => {
   const shown = windows.filter(item => item.key !== 'session' || sessionOn), overall = shown.filter(item => !modelScoped.has(item.key));
   const values = [...(overall.length ? overall : shown).map(item => item.percent), ...credits.map(value => value ?? -1)].filter(value => value >= 0);
