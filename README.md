@@ -80,23 +80,7 @@ ADE CLI는 같은 MoonerADE Hub 계정으로 등록한 Windows·macOS·Linux PC�
 
 ### ADE CLI 설치
 
-호스트와 클라이언트에 Node.js **24.21.0 이상**이 필요합니다. Linux에서 PTY 모듈을 빌드하려면 Python 3, make, C++ 컴파일러를 준비하세요. Windows는 ConPTY를 지원하는 Windows 10/11이 필요합니다. [node-pty 요구 사항](https://github.com/microsoft/node-pty#dependencies)
-
-설치 패키지는 이 저장소의 루트에서 만듭니다.
-
-```sh
-pnpm install --frozen-lockfile
-node apps/ade-cli/pack.mjs
-```
-
-생성된 `tmp/ade-cli-package/ade-cli.tgz`를 사용할 PC에 복사하고, 패키지가 있는 폴더에서 설치합니다.
-
-```sh
-npm install --global ./ade-cli.tgz
-ade --help
-```
-
-PowerShell 스크립트 실행 정책으로 npm 실행이 막히면 `npm.cmd install --global ./ade-cli.tgz`로 설치하고 `ade.cmd`를 사용하세요.
+[공개 릴리스](https://github.com/Mooner510/mooner-ade-cli/releases/latest)에서 대상 PC의 OS와 CPU에 맞는 실행 파일을 받습니다. [터미널 설치 안내](https://github.com/Mooner510/mooner-ade-cli#macos와-linux에서-설치)는 macOS·Linux·Windows에서 체크섬을 확인하고 설치하는 명령을 제공합니다. 다운로드는 GitHub 계정 없이 이용할 수 있습니다.
 
 ### 호스트 등록과 명령 실행
 

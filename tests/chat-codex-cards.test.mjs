@@ -8,9 +8,9 @@ import { fileURLToPath } from 'node:url';
 import { openChatSession } from '../apps/local-server/src/chat.js';
 import { ASK_SKIPPED } from '../apps/local-server/src/chat-claude.js';
 import { PLAN_HANDED_OFF } from '../apps/local-server/src/chat-plan.js';
-import { createChatProtocol, PLAN_BUILD } from '../apps/local-server/src/chat-rpc.js';
+import { autoReviewDenied, createChatProtocol, PLAN_BUILD } from '../apps/local-server/src/chat-rpc.js';
 import { digestEvents } from '../apps/local-server/src/orchestrator.js';
-import { askedAnswers, fromReplay, planVerdict } from '../apps/web/src/chat-model.ts';
+import { approvalAgents, askedAnswers, autoDenial, fromReplay, planVerdict } from '../apps/web/src/chat-model.ts';
 
 // Codex's plans and questions work like Claude's: a card holds the chat until the user decides, the decision is kept on the card's record, and no message of the
 // user's appears for it.
@@ -263,4 +263,64 @@ test('a waiting plan and question are carried to the next server, and a secret a
   await last.protocol.approve('7', { allow: true, answers: { k: ['hunter2'] } });
   assert.deepEqual(last.sent.at(-1).result, { answers: { k: { answers: ['hunter2'] } } });
   assert.equal(JSON.stringify(last.events).includes('hunter2'), false);
+});
+
+test('what the auto review refused can be allowed: Codex gets its own record of it back, and is asked to run it again', { timeout: 20_000 }, async t => {
+  const chat = await open(t, { mode: 'auto' });
+  await chat.session.send('auto-denial'); await chat.idle();
+  await assert.rejects(chat.session.allowBlocked(['command-1'], { retry: false }), { code: 'INVALID_INPUT' });
+  await chat.session.allowBlocked(['command-1']);
+  await until(() => chat.ends().length === 2); await chat.idle();
+  const [event] = await chat.answers();
+  assert.deepEqual([event.id, event.target_item_id, event.status, event.action.type, event.action.source, event.action.command], ['review-1', 'command-1', 'denied', 'command', 'unified_exec', 'pwd']);
+  assert.match((await chat.turns())[1].text, /제가 직접 승인합니다[\s\S]*Bash: `pwd`/);
+  assert.deepEqual(fromReplay(chat.session.replay()).blocked, {});
+  assert.deepEqual(autoDenial(autoReviewDenied('위험 [높음]')), { reason: '위험 높음' });
+});
+
+function wire({ trusted } = {}) {
+  const events = [], sent = [], answers = { initialize: {}, 'model/list': { data: [] }, 'skills/list': { data: [] }, 'thread/start': { thread: { id: 't' }, model: 'm' }, 'turn/start': { turn: { id: 'u' } } };
+  const protocol = createChatProtocol('codex', { trusted, emit: event => events.push({ ...event, seq: events.length + 1 }), write: async line => { const message = JSON.parse(line); sent.push(message); if (message.method in answers) queueMicrotask(() => protocol.handle({ id: message.id, result: answers[message.method] })); } });
+  return { protocol, events, sent, start: async () => { await protocol.initialize({ permissionMode: 'default', addDirs: [] }, '/repo'); await protocol.send('x', []); }, cards: () => events.filter(event => event.kind === 'approval' && event.phase === 'request') };
+}
+const mcpAsk = (id, extra = {}) => ({ id, method: 'mcpServer/elicitation/request', params: { threadId: 't', turnId: 'u', serverName: 'notes', mode: 'form', message: 'Allow the notes MCP server to run tool "save"?', requestedSchema: { type: 'object', properties: {} },
+  _meta: { codex_approval_kind: 'mcp_tool_call', persist: ['session', 'always'], tool_name: 'save', tool_params: { text: 'hi' } }, ...extra } });
+
+test('an MCP tool asks on a card that offers to trust it, and a trusted one does not ask', async () => {
+  const chat = wire(); await chat.start();
+  chat.protocol.handle({ method: 'item/started', params: { threadId: 't', turnId: 'u', item: { type: 'mcpToolCall', id: 'call', server: 'notes', tool: 'save', arguments: { text: 'hi' }, status: 'inProgress' } } });
+  chat.protocol.handle(mcpAsk(1));
+  const [card] = chat.cards();
+  assert.deepEqual([card.tool, card.input, card.toolUseId, card.mcp, card.suggestions], ['mcp__notes__save', { text: 'hi' }, 'call', { server: 'notes', tool: 'save' }, ['session']]);
+  assert.deepEqual(fromReplay({ events: [], approvals: [card] }).approvals[0].mcp, card.mcp, 'a reload keeps the trust choice');
+  await chat.protocol.approve('1', { allow: true });
+  assert.deepEqual(chat.sent.at(-1).result, { action: 'accept', content: {} });
+  chat.protocol.handle(mcpAsk(2)); await chat.protocol.approve('2', { allow: true, always: true });
+  assert.deepEqual(chat.sent.at(-1).result, { action: 'accept', content: {}, _meta: { persist: 'session' } });
+  chat.protocol.handle(mcpAsk(3)); await chat.protocol.approve('3', { allow: false });
+  assert.deepEqual(chat.sent.at(-1).result, { action: 'decline', content: null });
+  const trusting = wire({ trusted: () => [{ server: 'notes' }] }); await trusting.start();
+  trusting.protocol.handle(mcpAsk(4));
+  assert.deepEqual([trusting.sent.at(-1).id, trusting.sent.at(-1).result.action, trusting.cards().length], [4, 'accept', 0]);
+});
+
+test('a subagent of Codex asks the user too: its card names it and outlives the main turn', async () => {
+  const chat = wire(); await chat.start();
+  const ask = (id, threadId) => chat.protocol.handle({ id, method: 'item/commandExecution/requestApproval', params: { threadId, turnId: 'w', itemId: 'cmd', command: 'touch a' } });
+  ask(1, 'stranger');
+  assert.ok(chat.sent.at(-1).error);
+  chat.protocol.handle({ method: 'item/completed', params: { threadId: 't', turnId: 'u', item: { id: 'spawn', type: 'collabAgentToolCall', tool: 'spawnAgent', receiverThreadIds: ['w1'], agentsStates: { w1: { status: 'running' } }, prompt: '검증' } } });
+  ask(2, 'w1');
+  chat.protocol.handle({ method: 'turn/completed', params: { threadId: 't', turn: { id: 'u', status: 'completed' } } });
+  assert.equal(chat.events.at(-1).kind, 'result');
+  const [card] = chat.cards(), view = fromReplay({ events: chat.events, approvals: [card] });
+  assert.equal(approvalAgents(view.items, view.approvals).get('2'), card.asker);
+  assert.equal(chat.events.some(event => event.phase === 'cancel'), false);
+  await chat.protocol.approve('2', { allow: true });
+  assert.deepEqual(chat.sent.at(-1).result, { decision: 'accept' });
+  ask(3, 'w1'); chat.protocol.handle({ method: 'serverRequest/resolved', params: { threadId: 'w1', requestId: 3 } });
+  assert.deepEqual([chat.events.at(-1).phase, chat.events.at(-1).requestId], ['cancel', '3']);
+  await chat.protocol.send('y', []); ask(5, 'w1');
+  chat.protocol.handle({ method: 'turn/completed', params: { threadId: 't', turn: { id: 'u', status: 'interrupted' } } });
+  assert.deepEqual([chat.sent.at(-1).id, chat.sent.at(-1).result], [5, { decision: 'decline' }], 'stopping refuses it, so the subagent does not wait forever');
 });

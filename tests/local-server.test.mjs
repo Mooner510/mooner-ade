@@ -400,7 +400,7 @@ setInterval(()=>{}, 1000);
   }
 });
 
-test('terminal to Codex chat requires confirmation, restores native history, and leaves another terminal running', { skip: process.platform === 'win32' }, async t => {
+test('terminal to Codex chat can move an idle conversation and asks for confirmation if its status is unknown', { skip: process.platform === 'win32' }, async t => {
   const fixtureRoot = await mkdtemp(join(tmpdir(), 'ade-codex-switch-')), bin = join(fixtureRoot, 'bin'), cli = join(fixtureRoot, '@openai/codex/bin/codex.js');
   await mkdir(bin); await mkdir(join(fixtureRoot, '@openai/codex/bin'), { recursive: true });
   const quote = value => `'${value.replaceAll("'", "'\"'\"'")}'`;
@@ -414,7 +414,9 @@ if(args.includes('app-server')) readline.createInterface({input:process.stdin}).
 });
 else {const root=args[args.indexOf('-c')+1].slice('log_dir='.length),id=randomUUID();
 writeFileSync(path.join(root,'codex-tui.log'),'2026-11-17T00:00:00Z INFO session_loop{thread_id='+id+'}: codex_core::session: new\\n');
-writeFileSync(path.join(root,'pid'),String(process.pid)); console.log('switch-ready'); setInterval(()=>{},1000);}
+writeFileSync(path.join(root,'pid'),String(process.pid));
+if(process.env.ADE_TEST_CODEX_IDLE==='1') process.stdout.write(${JSON.stringify('\x1b]7501;state=idle:app=codex\x1b\\')});
+console.log('switch-ready'); setInterval(()=>{},1000);}
 `);
   await writeFile(join(bin, 'codex'), `#!/bin/sh\nexec ${quote(process.execPath)} ${quote(cli)} "$@"\n`, { mode: 0o700 });
   const ctx = await boot(t, { PATH: `${bin}:${process.env.PATH}`, CODEX_HOME: join(fixtureRoot, 'config') });
@@ -428,7 +430,7 @@ writeFileSync(path.join(root,'pid'),String(process.pid)); console.log('switch-re
   const terminals = [];
   for (let n = 0; n < 2; n++) {
     const terminal = await ctx.call('terminal/open', { agent: 'codex' }); terminals.push(terminal);
-    ws.send(JSON.stringify({ type: 'terminal/input', projectId: ctx.projectId, id: terminal.id, data: `export PATH=${quote(bin)}:"$PATH"; ${terminal.command}\r` }));
+    ws.send(JSON.stringify({ type: 'terminal/input', projectId: ctx.projectId, id: terminal.id, data: `export PATH=${quote(bin)}:"$PATH" ADE_TEST_CODEX_IDLE=${n === 0 ? 1 : 0}; ${terminal.command}\r` }));
     let ready = false;
     for (let i = 0; i < 400; i++) { if (messages.some(item => item.type === 'terminal' && item.id === terminal.id && item.data.includes('switch-ready'))) { ready = true; break; } await new Promise(resolve => setTimeout(resolve, 25)); }
     assert.equal(ready, true);
@@ -437,7 +439,7 @@ writeFileSync(path.join(root,'pid'),String(process.pid)); console.log('switch-re
   assert.ok(before.sessionId);
   const refused = await ctx.call('terminal/to-chat', { id: terminals[0].id, newId: 'continued' }, 409);
   assert.equal(refused.error.code, 'CHAT_SWITCH_UNSAFE');
-  const switched = await ctx.call('terminal/to-chat', { id: terminals[0].id, newId: 'continued', stop: true });
+  const switched = await ctx.call('terminal/to-chat', { id: terminals[0].id, newId: 'continued', tryIdle: true });
   assert.equal(switched.agent, 'codex');
   const chat = await ctx.call('chat/open', { id: 'continued', agent: 'codex' });
   assert.equal(chat.state.sessionId, before.sessionId);
@@ -445,6 +447,8 @@ writeFileSync(path.join(root,'pid'),String(process.pid)); console.log('switch-re
   assert.ok(chat.events.some(event => event.uuid === 'native-answer' && event.turnId === 'native-turn'));
   const sibling = await ctx.call('terminal/session', { id: terminals[1].id, agent: 'codex' });
   assert.ok(sibling.sessionId); assert.notEqual(sibling.sessionId, before.sessionId);
+  const confirmation = await ctx.call('terminal/to-chat', { id: terminals[1].id, newId: 'second', tryIdle: true }, 409);
+  assert.equal(confirmation.error.code, 'CHAT_SWITCH_CONFIRM_STOP');
   const state = await ctx.call('snapshot');
   assert.equal(state.terminals.some(item => item.id === terminals[1].id && !item.exited), true);
   await ctx.call('terminal/close', { id: terminals[1].id });
@@ -1166,6 +1170,71 @@ test('the settings pages get the model list of a new chat without naming a proje
   // A project that is not open, and everything else, still gets no answer.
   await api('chat/models', { agent: 'claude', projectId: 'closed' }, 404);
   await api('chat/commands', {}, 404);
+});
+
+test('Codex opens before model discovery finishes and the next chat opens with its Effort options', { skip: process.platform === 'win32', timeout: 90_000 }, async t => {
+  const bin = await mkdtemp(join(tmpdir(), 'ade-codex-preview-'));
+  const started = join(bin, 'started'), ready = join(bin, 'ready');
+  t.after(async () => { await writeFile(ready, ''); });
+  const fake = fileURLToPath(new URL('./fixtures/fake-chat-rpc.mjs', import.meta.url));
+  const quote = value => `'${value.replaceAll("'", "'\\''")}'`;
+  await writeFile(join(bin, 'codex'), `#!/bin/sh\nprintf 'start\\n' >> ${quote(started)}\nwhile [ ! -f ${quote(ready)} ]; do sleep 0.05; done\nexec ${quote(process.execPath)} ${quote(fake)} "$@"\n`, { mode: 0o700 });
+  const { call } = await boot(t, { PATH: `${bin}${delimiter}${process.env.PATH}` });
+  t.after(() => rm(bin, { recursive: true, force: true }));
+  const cold = await call('chat/open', { id: 'cold', agent: 'codex', modelPreview: true });
+  assert.deepEqual(cold.state.capabilities.efforts, []);
+  let launches = '';
+  for (const deadline = Date.now() + 30_000; Date.now() < deadline && !launches;) {
+    launches = await readFile(started, 'utf8').catch(error => { if (error.code !== 'ENOENT') throw error; return ''; });
+    if (!launches) await new Promise(resolve => setTimeout(resolve, 50));
+  }
+  assert.equal(launches, 'start\n', 'opening the pane starts the lookup in the background');
+  const lookup = call('chat/models', { id: 'cold', agent: 'codex' });
+  await writeFile(ready, '');
+  const models = await lookup;
+  assert.deepEqual(models.catalog[0].efforts, ['low', 'high']);
+  const warm = await call('chat/open', { id: 'warm', agent: 'codex', modelPreview: true });
+  assert.deepEqual(warm.state.capabilities.efforts, ['low', 'high']);
+  await call('chat/set', { id: 'warm', effort: 'high' });
+  assert.equal(await readFile(started, 'utf8'), 'start\n', 'the picker and both chats use the same discovery process');
+});
+
+test('Codex CLI history, Auto Compact and MCP use the same chat surfaces as Claude', { skip: process.platform === 'win32', timeout: 90_000 }, async t => {
+  const bin = await mkdtemp(join(tmpdir(), 'ade-codex-conversations-'));
+  t.after(() => rm(bin, { recursive: true, force: true }));
+  const fake = fileURLToPath(new URL('./fixtures/fake-chat-rpc.mjs', import.meta.url));
+  const quote = value => `'${value.replaceAll("'", "'\\''")}'`;
+  await writeFile(join(bin, 'codex'), `#!/bin/sh\nexec ${quote(process.execPath)} ${quote(fake)} "$@"\n`, { mode: 0o700 });
+  const logout = join(bin, 'logged-out');
+  const { call, repo } = await boot(t, { PATH: `${bin}${delimiter}${process.env.PATH}`, FAKE_CODEX_HISTORY: '1', FAKE_CODEX_MCP_LOGOUT_FILE: logout });
+
+  const rows = await call('chat/cli-sessions', { agent: 'codex' });
+  assert.deepEqual(rows.map(row => row.title), ['Codex CLI 대화']);
+  const [{ sessionId }] = rows;
+  const matches = await call('chat/search', { agent: 'codex', query: 'answer' });
+  assert.equal(matches.results[0].snippet, 'terminal answer');
+  await call('chat/import-cli', { agent: 'codex', sessionId: '12345678-1234-4234-8234-123456789002', newId: 'outside' }, 404);
+  assert.deepEqual(await call('chat/import-cli', { agent: 'codex', sessionId, newId: 'imported' }), { id: 'imported', cwd: repo });
+  assert.deepEqual(await call('chat/import-cli', { agent: 'codex', sessionId, newId: 'duplicate' }), { id: 'imported' });
+  const { state, events } = await call('chat/open', { agent: 'codex', id: 'imported' });
+  assert.equal(state.sessionId, sessionId);
+  assert.ok(events.some(event => event.kind === 'user' && event.text === 'terminal question'));
+  assert.deepEqual(await call('chat/cli-sessions', { agent: 'codex' }), []);
+
+  const compact = await call('chat/autocompact', { id: 'imported', value: '350k' });
+  assert.equal(compact.autoCompact.window, 350_000);
+  const status = await call('chat/mcp', { id: 'imported', action: 'status' });
+  assert.deepEqual(status.servers[0].tools, [{ name: 'lookup', description: 'Find a record' }]);
+  assert.doesNotMatch(JSON.stringify(status), /must-not-leave/);
+  await call('chat/mcp', { id: 'imported', server: 'example', action: 'toggle', enabled: false });
+  const disabled = await call('chat/mcp', { id: 'imported', action: 'status' });
+  assert.deepEqual(disabled.servers, [{ name: 'example', status: 'disabled', tools: [], actions: ['toggle'] }]);
+  await call('chat/mcp', { id: 'imported', server: 'example', action: 'toggle', enabled: true });
+  assert.equal((await call('chat/mcp', { id: 'imported', action: 'status' })).servers[0].status, 'connected');
+  await call('chat/mcp', { id: 'imported', server: 'example', action: 'clearAuth' });
+  assert.equal(await readFile(logout, 'utf8'), 'example');
+  assert.equal((await call('chat/mcp', { id: 'imported', action: 'status' })).servers[0].status, 'needs-auth');
+  assert.equal((await call('chat/autocompact', { id: 'imported', value: 'auto' })).autoCompact, null);
 });
 
 test('a streaming chat reaches a window as joined text pieces and state patches', { skip: process.platform === 'win32' }, async t => {

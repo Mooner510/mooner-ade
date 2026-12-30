@@ -4,15 +4,22 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { acpMessageText } from '../../apps/local-server/src/chat-prompt.js';
 
+if (process.env.FAKE_CODEX_MCP_LOGOUT_FILE && process.argv.includes('mcp') && process.argv.includes('logout')) {
+  fs.writeFileSync(process.env.FAKE_CODEX_MCP_LOGOUT_FILE, process.argv.at(-1));
+  process.exit(0);
+}
+
 // The ACP flavour is Grok Build (the only ACP agent left); Codex is the app-server flavour.
 const grok = process.argv.includes('grok'), acp = grok, send = value => process.stdout.write(JSON.stringify(value) + '\n');
 const reply = (id, result) => send({ id, result });
 let steerLate = null;
 const notify = (method, params) => send({ method, params });
 let sessionId = randomUUID(), turnId, promptId, requestId, count = 0;
-let acpMode = 'agent', planAccepted = false;
+let acpMode = 'agent', planAccepted = false, compactPrompt;
 const acpPlan = '# 계획\n테스트 파일을 작성합니다.';
 const queuedSteers = [];
+const cliThread = { id: '12345678-1234-4234-8234-123456789001', cwd: process.cwd(), name: 'Codex CLI 대화', model: 'codex-test', createdAt: 10, updatedAt: 20,
+  turns: [{ id: 'saved-turn', status: 'completed', items: [{ id: 'saved-user', type: 'userMessage', content: [{ type: 'text', text: 'terminal question' }] }, { id: 'saved-answer', type: 'agentMessage', text: 'terminal answer' }] }] };
 function userMessage(input, clientId) {
   const item = { type: 'userMessage', id: randomUUID(), clientId, content: input };
   notify('item/started', { threadId: sessionId, turnId, item });
@@ -69,7 +76,11 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
   if (acp && raw.method === 'initialize' && p.clientCapabilities?._meta?.subagents !== true) throw new Error('subagents must be advertised');
   if (raw.method === 'initialize') reply(raw.id, acp ? { agentCapabilities: { loadSession: true, promptCapabilities: { image: true } } } : {});
   else if (raw.method === 'initialized') {}
-  else if (raw.method === 'thread/read') reply(raw.id, { thread: { id: p.threadId, cwd: process.cwd(), createdAt: 1, updatedAt: 2, turns: [] } });
+  else if (raw.method === 'thread/read') {
+    const thread = process.env.FAKE_CODEX_HISTORY === '1' ? p.threadId === cliThread.id ? cliThread : { ...cliThread, id: p.threadId, cwd: path.dirname(process.cwd()) }
+      : { id: p.threadId, cwd: process.cwd(), createdAt: 1, updatedAt: 2, turns: [] };
+    reply(raw.id, { thread });
+  }
   else if (raw.method === 'thread/turns/list') reply(raw.id, { data: [{ id: 'history-turn', status: 'completed', items: [{ type: 'userMessage', content: [{ type: 'text', text: 'history question' }] }, { type: 'agentMessage', id: 'history-answer', text: 'history answer' }] }], nextCursor: null });
   else if (raw.method === 'session/set_config_option') {
     const option = configOptions().find(item => item.id === p.configId);
@@ -89,14 +100,22 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
   }
   else if (raw.method === 'authenticate' || raw.method.startsWith('session/set_')) reply(raw.id, {});
   else if (raw.method === 'model/list') reply(raw.id, { data: [{ model: 'codex-test', displayName: 'Codex test', isDefault: true, supportedReasoningEfforts: [{ reasoningEffort: 'low' }, { reasoningEffort: 'high' }] }] });
+  else if (process.env.FAKE_CODEX_HISTORY === '1' && raw.method === 'thread/list') reply(raw.id, { data: [cliThread, { ...cliThread, id: '12345678-1234-4234-8234-123456789002', cwd: path.dirname(process.cwd()), name: 'outside' }] });
+  else if (process.env.FAKE_CODEX_HISTORY === '1' && raw.method === 'thread/search') reply(raw.id, { data: [{ thread: cliThread, snippet: 'terminal answer' }] });
+  else if (raw.method === 'mcpServerStatus/list') {
+    const logoutFile = process.env.FAKE_CODEX_MCP_LOGOUT_FILE, loggedOut = logoutFile && fs.existsSync(logoutFile);
+    reply(raw.id, { data: [{ name: 'example', authStatus: loggedOut ? 'notLoggedIn' : logoutFile ? 'oAuth' : 'unsupported', runtimeStatus: loggedOut ? 'authenticationRequired' : 'connected', tools: { lookup: { name: 'lookup', description: 'Find a record' } }, httpUrl: 'https://example.invalid/?token=must-not-leave' }] });
+  }
   else if (raw.method === 'config/read') reply(raw.id, { config: { model_provider: process.env.FAKE_PROVIDER ?? null } });
   else if (raw.method === 'thread/start' || raw.method === 'thread/resume' || raw.method === 'thread/fork') {
     if (process.env.EXPECT_COLOR_CHIPS !== undefined && (p.developerInstructions?.includes('# Color chips') ?? false) !== (process.env.EXPECT_COLOR_CHIPS === 'yes')) throw new Error('unexpected color chip instructions');
     if (process.env.EXPECT_PROVIDER !== undefined && raw.method !== 'thread/start' && p.modelProvider !== process.env.EXPECT_PROVIDER) throw new Error(`resume must use provider ${process.env.EXPECT_PROVIDER}, got ${p.modelProvider}`);
     if (raw.method === 'thread/fork' && Boolean(p.lastTurnId) === (process.env.EXPECT_WHOLE_FORK === '1')) throw new Error('a branch forks through an exact turn, a side chat the whole thread');
+    compactPrompt = p.config?.compact_prompt;
     sessionId = raw.method === 'thread/resume' ? p.threadId : randomUUID(); reply(raw.id, { thread: { id: sessionId }, model: p.model ?? 'codex-test', ...(process.env.FAKE_CODEX_EFFORT && { reasoningEffort: p.config?.model_reasoning_effort ?? process.env.FAKE_CODEX_EFFORT }) });
   } else if (raw.method === 'session/new' || raw.method === 'session/load') { sessionId = p.sessionId ?? sessionId; reply(raw.id, acpInfo()); }
   else if (raw.method === 'turn/start' || raw.method === 'session/prompt') {
+    if (!acp && process.env.EXPECT_CODEX_COMPACT_PROMPT && compactPrompt) throw new Error('manual compaction instructions leaked into the next turn');
     turnId = `turn-${++count}`; promptId = raw.id;
     const sentText = (p.input ?? p.prompt).find(item => item.type === 'text').text;
     if (process.env.FAKE_CHAT_PROMPT_LOG) fs.writeFileSync(process.env.FAKE_CHAT_PROMPT_LOG, sentText);
@@ -155,6 +174,12 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
       notify('item/completed', { threadId: sessionId, turnId, item: { id, type: 'agentMessage', delivery: 'async', text: body, questions: [{ title, options }] } });
       return;
     }
+    if (!acp && text === 'auto-denial') {
+      const action = { type: 'command', source: 'unifiedExec', command: 'pwd', cwd: process.cwd() };
+      const denied = { threadId: sessionId, turnId, reviewId: 'review-1', targetItemId: 'command-1', action, review: { status: 'denied', rationale: '작업 검토에서 차단했습니다.' } };
+      notify('item/autoApprovalReview/completed', { ...denied, reviewId: 'review-2', targetItemId: 'command-2', review: { status: 'approved' } });
+      notify('item/autoApprovalReview/completed', denied);
+    }
     if (acp && text === 'empty') { reply(promptId, { stopReason: 'end_turn' }); return; }
     if (text === 'crash') { process.exit(2); return; }
     if (text === 'retry-once') {
@@ -169,6 +194,7 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
       else send({ id: requestId, method: acp ? 'session/request_permission' : 'item/commandExecution/requestApproval', params: acp ? { sessionId, toolCall: { title: 'Bash', rawInput: { command: 'pwd' } }, options: [{ optionId: 'allow', kind: 'allow_once' }, { optionId: 'always', kind: 'allow_always' }, { optionId: 'deny', kind: 'reject_once' }] } : { threadId: sessionId, itemId: 'tool-1', command: 'pwd', availableDecisions: process.env.FAKE_CODEX_CHOICES ? JSON.parse(process.env.FAKE_CODEX_CHOICES) : ['accept', 'acceptForSession', 'decline'] } });
     } else finish();
   } else if (raw.method === 'thread/compact/start') {
+    if (process.env.EXPECT_CODEX_COMPACT_PROMPT && !compactPrompt?.includes(process.env.EXPECT_CODEX_COMPACT_PROMPT)) throw new Error('manual compaction did not receive the user instructions');
     turnId = `compact-${++count}`; reply(raw.id, {}); notify('turn/started', { threadId: sessionId, turn: { id: turnId } });
     notify('item/started', { threadId: sessionId, turnId, item: { id: 'compact', type: 'contextCompaction' } });
     setTimeout(() => { notify('item/completed', { threadId: sessionId, turnId, item: { id: 'compact', type: 'contextCompaction' } }); setTimeout(() => notify('turn/completed', { threadId: sessionId, turn: { id: turnId, status: 'completed' } }), 100); }, 100);
@@ -187,6 +213,7 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
     if (requestId) queuedSteers.push(p);
     else userMessage(p.input, p.clientUserMessageId);
   }
+  else if (raw.method === 'thread/approveGuardianDeniedAction') { if (process.env.FAKE_ANSWER_LOG) fs.appendFileSync(process.env.FAKE_ANSWER_LOG, JSON.stringify(p.event) + '\n'); reply(raw.id, {}); }
   else if (raw.method === '_x.ai/interject') {
     if (!grok || p.sessionId !== sessionId) throw new Error('interject must name the session of a Grok chat');
     notify('_x.ai/session/interjection', { sessionId, text: p.text }); reply(raw.id, { result: { status: 'queued' } });

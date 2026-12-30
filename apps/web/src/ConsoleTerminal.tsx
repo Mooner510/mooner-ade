@@ -19,13 +19,15 @@ type Status = { state: 'opening' | 'running' | 'ended'; phase?: 'confirm' | 'con
 const ended = (event: ConsoleEvent & { op: 'exit' }) => event.timedOut ? '시간 제한으로 끝났습니다'
   : event.signal ? `${event.signal} 신호로 끝났습니다` : event.code === 0 ? '세션이 끝났습니다' : `세션이 끝났습니다. 종료 코드 ${event.code ?? '?'}`;
 
-export function ConsoleTerminal({ plugin, link, running, focused, settings }: { plugin: string; link: ConsoleLink | null; running: boolean; focused: boolean; settings: Settings }) {
+export function ConsoleTerminal({ plugin, link, running, focused, settings, onExit }: { plugin: string; link: ConsoleLink | null; running: boolean; focused: boolean; settings: Settings; onExit(): void }) {
   const host = useRef<HTMLDivElement>(null), term = useRef<Terminal | null>(null), fit = useRef<FitAddon | null>(null);
   const run = useRef<string | null>(null), statusRef = useRef<Status['state']>('opening'), settingsRef = useRef(settings);
   const screenId = useRef(crypto.randomUUID()), idleStopped = useRef(false), reopen = useRef<() => void>(() => {});
   const present = useScreenPresent(focused), presentRef = useRef(present);
+  const onExitRef = useRef(onExit);
   settingsRef.current = settings;
   presentRef.current = present;
+  onExitRef.current = onExit;
   // sudo waits for the password on this terminal: `saved` offers the one kept in the plugin's settings, `wrong` says it was refused.
   const [prompt, setPrompt] = useState<'saved' | 'wrong' | null>(null);
   const [status, setStatus] = useState<Status>({ state: 'opening' }), [now, setNow] = useState(Date.now());
@@ -78,7 +80,12 @@ export function ConsoleTerminal({ plugin, link, running, focused, settings }: { 
         if (presentRef.current) queueMicrotask(() => { if (idleStopped.current) { idleStopped.current = false; reopen.current(); } });
         else terminal.write('\r\n\x1b[2m[사용하지 않아 멈췄습니다. 이 화면으로 돌아오면 다시 연결됩니다]\x1b[0m\r\n');
       }
-      else if (event.op === 'exit') finish(event.run, ended(event));
+      else if (event.op === 'exit') {
+        if (!event.timedOut && event.signal === null && event.code !== null && event.code >= 0) {
+          run.current = null;
+          onExitRef.current();
+        } else finish(event.run, ended(event));
+      }
       else if (event.op === 'error') finish(event.run, event.message);
     });
     const observer = new ResizeObserver(() => { if (host.current?.clientWidth && host.current.clientHeight) addon.fit(); });

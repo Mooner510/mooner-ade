@@ -5,6 +5,8 @@ import { seedChat } from './chat.js';
 import { createChatProtocol } from './chat-rpc.js';
 import { fault } from './files.js';
 
+const CODEX_THREAD_ID = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
+
 // Short-lived protocol client for history and metadata only; never starts a model turn or resumes a writer.
 export async function withAgentRpc({ agent, cwd, env = {}, executable = agent, executableArgs = [], spawnProcess = spawnAgent }, read) {
   const child = spawnProcess(executable, [...executableArgs, 'app-server'], {
@@ -42,7 +44,7 @@ export function codexHistoryEvents(thread) {
 }
 
 export async function readCodexConversation(options, sessionId) {
-  if (!/^[a-f0-9-]{36}$/i.test(sessionId)) throw fault('INVALID_INPUT', '잘못된 세션 ID입니다.');
+  if (typeof sessionId !== 'string' || !CODEX_THREAD_ID.test(sessionId)) throw fault('INVALID_INPUT', '잘못된 세션 ID입니다.');
   return withAgentRpc({ ...options, agent: 'codex' }, async request => {
     const { thread } = await request('thread/read', { threadId: sessionId, includeTurns: true });
     if (!thread.turns?.length) {
@@ -55,5 +57,32 @@ export async function readCodexConversation(options, sessionId) {
       thread.turns = turns;
     }
     return { thread, events: codexHistoryEvents(thread) };
+  });
+}
+
+export async function codexCliConversations(options, { resolveCwd, known, running, query }) {
+  const searching = query !== undefined, limit = searching ? 40 : 50;
+  return withAgentRpc({ ...options, agent: 'codex' }, async request => {
+    const results = [], cursors = new Set(), seen = new Set(known);
+    let cursor;
+    for (let index = 0; index < 8; index++) {
+      const method = searching ? 'thread/search' : 'thread/list';
+      const page = await request(method, { currentAccountOnly: true, limit: 100, sortKey: searching ? 'updated_at' : 'created_at',
+        ...(searching && { searchTerm: query }), ...(cursor && { cursor }) }, 5000);
+      const rows = await Promise.all((page.data ?? []).map(async match => {
+        const thread = searching ? match.thread : match;
+        if (!thread || !CODEX_THREAD_ID.test(thread.id ?? '') || seen.has(thread.id) || thread.ephemeral || thread.parentThreadId || thread.attachedToThreadId) return null;
+        if (typeof thread.cwd !== 'string' || !(await resolveCwd(thread.cwd))) return null;
+        const title = String(thread.name || thread.preview || `대화 ${thread.id.slice(0, 8)}`).replace(/\s+/g, ' ').trim().slice(0, 120);
+        return { sessionId: thread.id, title, createdAt: (thread.createdAt || thread.updatedAt) * 1000, updatedAt: (thread.updatedAt || thread.createdAt) * 1000,
+          ...(thread.model && { model: thread.model }), running: running.has(thread.id) || thread.status?.type === 'active',
+          ...(searching && { snippet: String(match.snippet ?? '').replace(/\s+/g, ' ').slice(0, 250) }) };
+      }));
+      for (const row of rows) if (row && !seen.has(row.sessionId)) { seen.add(row.sessionId); results.push(row); }
+      cursor = page.nextCursor;
+      if (results.length >= limit || !cursor || cursors.has(cursor)) break;
+      cursors.add(cursor);
+    }
+    return { results: results.slice(0, limit), partial: Boolean(cursor) || results.length > limit };
   });
 }

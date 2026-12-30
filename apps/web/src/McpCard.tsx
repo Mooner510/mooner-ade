@@ -1,13 +1,12 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Icon } from './Icon';
 
-// /mcp for a Claude chat, inline in the conversation: the CLI's own MCP controls (server: chat.js `mcp`). Nothing restarts.
 type Tool = { name: string; description?: string };
-type Server = { name: string; status: string; error?: string; config?: { type?: string }; tools?: Tool[] };
+type Server = { name: string; status: string; error?: string; config?: { type?: string }; tools?: Tool[]; actions?: string[] };
 export type McpCall = (input: Record<string, unknown>) => Promise<any>;
 
 const STATUS: Record<string, [label: string, tone: string]> = {
-  connected: ['연결됨', 'ok'], pending: ['연결 중…', 'warn'], failed: ['연결 실패', 'err'], 'needs-auth': ['로그인 필요', 'warn'], disabled: ['꺼짐', 'off']
+  connected: ['연결됨', 'ok'], pending: ['연결 중…', 'warn'], failed: ['연결 실패', 'err'], 'needs-auth': ['로그인 필요', 'warn'], disabled: ['꺼짐', 'off'], inactive: ['대기 중', 'off'], unknown: ['상태 미확인', 'off']
 };
 
 export function McpCard({ call }: { call: McpCall }) {
@@ -50,8 +49,9 @@ export function McpCard({ call }: { call: McpCall }) {
     {error && <p className="mc-error" role="alert">{error}{!servers && !loading && <button type="button" onClick={() => { setError(''); void refresh(); }}>다시 시도</button>}</p>}
     {!servers ? loading && <p className="mc-empty mc-wait" role="status"><i className="mc-spin" />MCP 서버 상태를 확인하는 중…{waited >= 3 && <small>채팅을 처음 시작하는 중이라 몇 초 더 걸릴 수 있어요 ({waited}초)</small>}</p> : !servers.length ? <p className="mc-empty">설정된 MCP 서버가 없습니다.</p> : <ul>{servers.map(server => {
       const [label, tone] = STATUS[server.status] ?? [server.status, 'off'], tools = server.tools ?? [], working = busy?.server === server.name, expanded = open === server.name;
-      const main = server.status === 'needs-auth' ? <button type="button" disabled={working} onClick={() => void signIn(server.name)}>로그인</button>
-        : server.status === 'failed' ? <button type="button" disabled={working} onClick={() => void run(server.name, { action: 'reconnect' }, undefined, '다시 연결했어요')}>{working && busy!.action === 'reconnect' ? BUSY.reconnect : '다시 연결'}</button> : null;
+      const allows = (action: string) => !server.actions || server.actions.includes(action);
+      const main = server.status === 'needs-auth' && allows('auth') ? <button type="button" disabled={working} onClick={() => void signIn(server.name)}>로그인</button>
+        : ['failed', 'inactive', 'unknown'].includes(server.status) && allows('reconnect') ? <button type="button" disabled={working} onClick={() => void run(server.name, { action: 'reconnect' }, undefined, '다시 연결하도록 요청했어요')}>{working && busy!.action === 'reconnect' ? BUSY.reconnect : '다시 연결'}</button> : null;
       return <li key={server.name}>
         <div className="mc-row">
           <button type="button" className="mc-name" aria-expanded={tools.length ? expanded : undefined} onClick={() => tools.length && setOpen(expanded ? '' : server.name)}>
@@ -59,12 +59,12 @@ export function McpCard({ call }: { call: McpCall }) {
             <span className="mc-sub">{working ? BUSY[busy!.action] ?? '처리 중…' : signing && server.status === 'needs-auth' ? '브라우저에서 로그인을 마치면 자동으로 반영돼요…' : server.status === 'connected' ? `도구 ${tools.length}개` : server.status === 'failed' && server.error ? `${label}: ${server.error}` : label}</span>
           </button>
           {main}
-          <button type="button" disabled={working} onClick={() => void run(server.name, { action: 'toggle', enabled: server.status === 'disabled' }, undefined, server.status === 'disabled' ? '켰어요' : '껐어요')}>{working && (busy!.action === 'on' || busy!.action === 'off') ? BUSY[busy!.action] : server.status === 'disabled' ? '켜기' : '끄기'}</button>
+          {allows('toggle') && <button type="button" disabled={working} onClick={() => void run(server.name, { action: 'toggle', enabled: server.status === 'disabled' }, undefined, server.status === 'disabled' ? '켰어요' : '껐어요')}>{working && (busy!.action === 'on' || busy!.action === 'off') ? BUSY[busy!.action] : server.status === 'disabled' ? '켜기' : '끄기'}</button>}
         </div>
         {expanded && <div className="mc-more">
           <p>{tools.map(tool => <code key={tool.name} title={tool.description}>{tool.name}</code>)}</p>
-          <span><button type="button" disabled={working} onClick={() => void run(server.name, { action: 'reconnect' }, undefined, '다시 연결했어요')}>{working && busy!.action === 'reconnect' ? BUSY.reconnect : '다시 연결'}</button>
-            {server.config?.type !== 'stdio' && <button type="button" disabled={working} onClick={() => void run(server.name, { action: 'clearAuth' }, undefined, '로그인을 해제했어요')}>로그인 해제</button>}</span>
+          <span>{allows('reconnect') && <button type="button" disabled={working} onClick={() => void run(server.name, { action: 'reconnect' }, undefined, '다시 연결하도록 요청했어요')}>{working && busy!.action === 'reconnect' ? BUSY.reconnect : '다시 연결'}</button>}
+            {allows('clearAuth') && server.config?.type !== 'stdio' && <button type="button" disabled={working} onClick={() => void run(server.name, { action: 'clearAuth' }, undefined, '로그인을 해제했어요')}>로그인 해제</button>}</span>
         </div>}
       </li>;
     })}</ul>}

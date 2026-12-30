@@ -183,15 +183,20 @@ test('Codex: a line typed as a steer during /compact waits as a steer and goes o
   assert.deepEqual(events.filter(event => event.kind === 'steer' && event.phase === 'cancelled').map(event => [event.text, event.resent]), [['first', true], ['second', true]], 'the cards give way to the real message, without returning the text to the input');
   assert.ok(events.findIndex(event => event.kind === 'result') < events.findIndex(event => event.kind === 'user' && event.text === 'first\n\nsecond'), 'sent after the compaction ended');
 });
-test('Codex: ↑ takes the last steer held during /compact back, and /compact with instructions says they are not used', async t => {
-  const { session, events } = await setup(t, 'codex');
+test('Codex: ↑ takes a steer held during /compact back, and compaction instructions apply once', async t => {
+  const { session, events } = await setup(t, 'codex', () => ({ EXPECT_CODEX_COMPACT_PROMPT: 'keep the API notes' }));
   await session.send('/compact keep the API notes');
-  assert.ok(events.some(event => event.kind === 'command_output' && /지침/.test(event.text)));
   await session.send('mine', [], { steer: true });
   assert.equal(await session.cancelSteer(), true);
   assert.deepEqual(events.filter(event => event.kind === 'steer' && event.phase === 'cancelled').map(event => [event.text, event.resent]), [['mine', undefined]]);
   await until(() => session.state().status === 'idle');
   assert.equal(events.filter(event => event.kind === 'user').length, 1, 'a withdrawn line is not sent');
+  assert.ok(events.some(event => event.kind === 'compact'));
+  const thread = session.state().sessionId;
+  await session.send('continue');
+  await until(() => session.state().turns === 2 && session.state().status === 'idle');
+  assert.equal(session.state().sessionId, thread);
+  assert.equal(session.state().error, null);
 });
 test('Grok: Enter during a turn folds the line into it (interject) and the steer card becomes a message when Grok takes it in', async t => {
   const { session, events } = await setup(t, 'grok');
@@ -218,6 +223,8 @@ test('Codex steers wait for a user-message echo in the same turn', async t => {
   const [first, second, appliedFirst, appliedSecond] = steerEvents();
   assert.notEqual(first.uuid, second.uuid);
   assert.deepEqual([appliedFirst, appliedSecond].map(event => [event.phase, event.uuid]), [['applied', first.uuid], ['applied', second.uuid]]);
+  assert.equal([appliedFirst, appliedSecond].every(event => event.noRecall === true), true);
+  assert.equal(fromReplay(session.replay()).items.filter(item => item.kind === 'user' && item.noRecall).length, 2);
   assert.deepEqual(events.filter(event => event.kind === 'user').map(event => event.text), ['approval']);
   assert.equal(events.filter(event => event.kind === 'result').length, 1);
 
@@ -228,6 +235,17 @@ test('Codex steers wait for a user-message echo in the same turn', async t => {
   await until(() => session.state().status === 'idle');
   assert.equal(steerEvents().at(-1).phase, 'cancelled');
 });
+test('Codex automatic review shows completed denials and their reasons without creating a pending approval', async t => {
+  const { session } = await setup(t, 'codex');
+  await session.send('auto-denial');
+  await until(() => session.state().status === 'idle');
+  const view = fromReplay(session.replay());
+  assert.deepEqual(view.approvals, []);
+  assert.deepEqual(view.blocked, {
+    'command-1': { toolUseId: 'command-1', tool: 'Bash', input: { command: 'pwd' }, reason: '작업 검토에서 차단했습니다.', rules: [] },
+  });
+});
+
 for (const agent of ['codex', 'grok']) {
   test(`${agent}: streaming, images, restart and exact session restore`, async t => {
     const ctx = await setup(t, agent), { session } = ctx;
@@ -443,6 +461,29 @@ test('Codex: a command can be refused though the request names no such choice; a
   const [{ requestId, suggestions }] = ctx.session.replay().approvals; assert.deepEqual(suggestions, [], '"이 세션에서 허용" is not offered');
   await assert.rejects(ctx.session.approve(requestId, { allow: true, always: true }), /승인 선택지/);
   await ctx.session.approve(requestId, { allow: false }); await until(() => ctx.session.state().status === 'idle'); assert.equal(ctx.session.state().error, null);
+});
+
+test('Codex subagent updates and replies stay on the same tracker card, and stop targets its turn', async t => {
+  const sent = [], events = [];
+  const answers = { initialize: {}, 'model/list': { data: [] }, 'skills/list': { data: [] }, 'thread/start': { thread: { id: 'parent' }, model: 'm' }, 'turn/interrupt': {} };
+  const protocol = createChatProtocol('codex', { write: async line => {
+    const message = JSON.parse(line); sent.push(message);
+    if (message.id !== undefined) queueMicrotask(() => protocol.handle({ id: message.id, result: answers[message.method] }));
+  }, emit: event => events.push({ ...event, seq: events.length + 1 }) });
+  t.after(() => protocol.dispose());
+  await protocol.initialize({ addDirs: [], permissionMode: 'default' }, '/repo');
+  const notify = (method, params) => protocol.handle({ method, params });
+  notify('item/completed', { threadId: 'parent', turnId: 'main', item: { id: 'spawn', type: 'collabAgentToolCall', tool: 'spawnAgent', receiverThreadIds: ['worker'], agentsStates: { worker: { status: 'running' } }, prompt: '검증', model: 'm' } });
+  notify('turn/started', { threadId: 'worker', turn: { id: 'child-turn' } });
+  await protocol.stopCodexAgent('worker');
+  assert.deepEqual(sent.at(-1).params, { threadId: 'worker', turnId: 'child-turn' });
+  notify('item/completed', { threadId: 'worker', turnId: 'child-turn', item: { id: 'child-reply', type: 'agentMessage', text: '검증 완료' } });
+  notify('item/completed', { threadId: 'parent', turnId: 'main', item: { id: 'wait', type: 'collabAgentToolCall', tool: 'wait', receiverThreadIds: ['worker'], agentsStates: { worker: { status: 'completed', message: '통과' } } } });
+  const view = fromReplay({ events });
+  const [worker] = agentsOf(view.items, view.results, view.tasks, false);
+  assert.equal(worker.status, 'done');
+  assert.equal(worker.report, '통과');
+  assert.equal(worker.items[0].blocks[0].text, '검증 완료');
 });
 
 test('Codex: approving a tool with auto mode changes the reviewer for the next turn and persists the mode', async t => {
@@ -1899,7 +1940,7 @@ test('Claude: denying a request grants nothing, even when the tool button was me
   assert.equal(events.filter(event => event.kind === 'message').flatMap(event => event.blocks.map(block => block.text ?? '')).at(-1), 'grants=[]');
 });
 
-test('Codex elicitation forms become question cards and approval-tagged ones stay unsupported', async () => {
+test('Codex elicitation forms become question cards and approval-tagged ones permission cards', async () => {
   const events = [], sent = [];
   let protocol;
   const answers = { initialize: {}, 'model/list': { data: [] }, 'skills/list': { data: [] }, 'thread/start': { thread: { id: 't1' }, model: 'm' } };
@@ -1912,7 +1953,8 @@ test('Codex elicitation forms become question cards and approval-tagged ones sta
   await protocol.approve('f1', { allow: true, answers: { name: ['Ada'], ok: ['true'] } });
   assert.deepEqual(sent.find(message => message.id === 'f1').result, { action: 'accept', content: { name: 'Ada', ok: true } });
   protocol.handle({ id: 'e1', method: 'mcpServer/elicitation/request', params: { threadId: 't1', message: 'Allow?', requestedSchema: {}, _meta: { codex_approval_kind: 'mcp_tool_call' } } });
-  assert.equal(sent.find(message => message.id === 'e1').error.code, -32601);
+  const permission = events.findLast(event => event.kind === 'approval' && event.phase === 'request');
+  assert.deepEqual([permission.requestId, permission.questions, permission.input], ['e1', undefined, { description: 'Allow?' }]);
   assert.deepEqual(elicitationQuestions({ message: '하나만' }), [{ id: 'answer', prompt: '하나만', allowOther: true }]);
   assert.deepEqual(elicitationContent({ requestedSchema: { properties: { n: { type: 'integer' } } } }, { n: ['3'] }), { n: 3 });
 });

@@ -103,7 +103,9 @@ export type Block = BlockBase & ({ type: 'text'; text: string; questions?: Async
 export const isStub = (block: Block) => (block.type === 'tool_use' && block.lazyInput === 'stub') || (block.type === 'thinking' && !block.text && Number(block.lazy) > 0);
 /** A tool call the auto-mode classifier refused, as the server recorded it. `rule` is the exact session allow rule it can offer (null: only "allow and retry" by message). `allowed`: the user allowed it without a retry. */
 export type BlockedAction = { toolUseId: string; tool: string; input: Record<string, unknown>; reason: string; rules: string[]; allowed?: boolean };
-export type Approval = { requestId: string; tool: string; input: any; toolUseId?: string; suggestions: unknown[]; questions?: ChatQuestion[]; exists?: boolean; mcp?: { server: string; tool: string } };
+export type Approval = { requestId: string; tool: string; input: any; toolUseId?: string; asker?: string; /* the subagent that asks, when the server names it (Codex) */ suggestions: unknown[]; questions?: ChatQuestion[]; exists?: boolean; mcp?: { server: string; tool: string } };
+// One waiting request as the page keeps it, the same from a live event and from a replay (a reload must not lose the MCP trust choice).
+const approvalOf = (event: any): Approval => ({ requestId: event.requestId, tool: event.tool, input: event.input, toolUseId: event.toolUseId, ...(typeof event.asker === 'string' && { asker: event.asker }), questions: event.questions, suggestions: event.suggestions ?? [], ...(typeof event.exists === 'boolean' && { exists: event.exists }), ...(typeof event.mcp?.server === 'string' && typeof event.mcp?.tool === 'string' && { mcp: { server: event.mcp.server, tool: event.mcp.tool } }) });
 export type ChatQuestion = { id: string; prompt: string; header?: string; secret?: boolean; allowMultiple?: boolean; allowOther?: boolean; options?: { id: string; label: string; description?: string }[] };
 // `fresh`: created by a live event (not a replay), so it plays its entrance animation once.
 // `pending`: drawn by this device before the server confirmed it (a sent message, /clear's divider): the id of that send. The server's own item takes its place.
@@ -122,7 +124,7 @@ const previewsOf = (event: { previews?: unknown }) => Array.isArray(event.previe
 /** How a turn ended, kept on its last answer: when, how long it took and the tokens it used (no tokens for a CLI that does not report them). */
 export type TurnDone = { at: number; ms: number | null; tokens?: Tokens; costUsd?: number };
 export type Item = ItemBase & (
-  | { kind: 'user'; text: string; images: number; previews?: string[]; shells?: number }
+  | { kind: 'user'; text: string; images: number; previews?: string[]; shells?: number; noRecall?: true }
   | { kind: 'peer_message'; sender: string; text: string }
   | { kind: 'assistant'; id: string; uuid?: string; blocks: Block[]; sub: boolean; plan?: true; parent?: string; model?: string; done?: TurnDone; changes?: TurnChanges } // changes: files the turn this answer closed changed (turn-changes.ts)
   | { kind: 'divider' }
@@ -215,7 +217,7 @@ export const isPartial = (item: Item) => item.kind === 'assistant' && item.block
 // (heading, table, code, list), spans paragraphs, or asks something.
 const STRUCTURED = /^\s*(?:#{1,6}\s|\|.*\||```|(?:[-*]|\d+\.)\s.+\n\s*(?:[-*]|\d+\.)\s)/m;
 /** A tool call the Claude Code auto-mode classifier refused: not a tool failure, so it is drawn apart from errors. Returns the classifier's reason (may be empty), or null when the text is anything else. */
-export const autoDenial = (text: string): { reason: string } | null => /denied by the Claude Code auto mode classifier/i.test(text) ? { reason: /Reason:\s*\[([^\]]+)\]/.exec(text)?.[1] ?? '' } : null;
+export const autoDenial = (text: string): { reason: string } | null => /denied by the (?:Claude Code auto mode classifier|Codex auto review)/i.test(text) ? { reason: /Reason:\s*\[([^\]]+)\]/.exec(text)?.[1] ?? '' } : null;
 export const isResultText = (text: string) => { const value = text.trim(); return value.length > 240 || (value.length > 120 && /\n\s*\n/.test(value)) || STRUCTURED.test(value) || /[?？]$/.test(value); };
 export type ProcessGroup = { start: number; end: number; steps: number; tools: number; answered: boolean; plan?: true }; // blocks [start, end) of the turn; `answered`: a result follows
 // `blocks` are the turn's visible blocks in order. `plain[i]` is true for the ones drawn as plain text; each group is one unbroken stretch of the rest.
@@ -589,7 +591,7 @@ export function reduce(view: ChatView, event: any): ChatView {
       return { ...view, blocked };
     }
     case 'approval': {
-      if (event.phase === 'request') return { ...view, approvals: [...view.approvals.filter(item => item.requestId !== event.requestId), { requestId: event.requestId, tool: event.tool, input: event.input, toolUseId: event.toolUseId, questions: event.questions, suggestions: event.suggestions ?? [], ...(typeof event.exists === 'boolean' && { exists: event.exists }), ...(typeof event.mcp?.server === 'string' && typeof event.mcp?.tool === 'string' && { mcp: { server: event.mcp.server, tool: event.mcp.tool } }) }] };
+      if (event.phase === 'request') return { ...view, approvals: [...view.approvals.filter(item => item.requestId !== event.requestId), approvalOf(event)] };
       const answered = view.approvals.find(item => item.requestId === event.requestId);
       const denied = event.allow === false && answered?.toolUseId && !answered.questions?.length ? { denied: { ...view.denied, [answered.toolUseId]: true as const } } : {};
       return { ...view, ...denied, approvals: view.approvals.filter(item => item.requestId !== event.requestId) };
@@ -660,13 +662,13 @@ export function reduce(view: ChatView, event: any): ChatView {
       const drawn = view.items.some(item => item.kind === 'divider' && item.pending);
       return refreshViewTitle({ ...append({ ...view, items: settleItems(drawn ? view.items.filter(item => !(item.kind === 'divider' && item.pending)) : view.items) }, { kind: 'divider', key, fresh: fresh && !drawn }), blocked: {}, live: {}, liveId: null, approvals: [], steers: [], thinkingTokens: 0 }, {});
     }
-    // A steering message waits below the running reply until the turn takes it in; then it is an ordinary user message at that point. Cancelled: it just goes away.
+    // A steering message waits below the running reply until the turn takes it in. The applied message remains in the transcript.
     case 'steer': {
       // The drawn steer gives way by its client id; an event that lost the id on the way (an older PC, a filtered remote link) takes the oldest drawn one with the same text.
       const byId = view.steers.some(item => item.pending && item.uuid === event.clientMessageId), sameText = !event.clientMessageId && !byId && event.phase === 'queued' ? view.steers.findIndex(item => item.pending && item.text === String(event.text ?? '')) : -1;
       const rest = view.steers.filter((item, at) => item.uuid !== event.uuid && !(item.pending && item.uuid === event.clientMessageId) && at !== sameText);
       if (event.phase === 'queued') return { ...view, steers: [...rest, { uuid: String(event.uuid), text: String(event.text ?? ''), images: Number(event.images) || 0, previews: previewsOf(event), ...(typeof event.held === 'string' && event.held && { held: event.held }) }] };
-      if (event.phase === 'applied') return { ...append(view, { kind: 'user', key, text: String(event.text ?? ''), images: Number(event.images) || 0, previews: previewsOf(event), shells: Number(event.shells) || undefined, fresh }), steers: rest };
+      if (event.phase === 'applied') return { ...append(view, { kind: 'user', key, text: String(event.text ?? ''), images: Number(event.images) || 0, previews: previewsOf(event), shells: Number(event.shells) || undefined, ...(event.noRecall === true && { noRecall: true as const }), fresh }), steers: rest };
       return { ...view, steers: rest };
     }
     // What `chat/blocks` returned for an opened process (made by the page, never stored): the messages' blocks with their tools and thinking filled in.
@@ -713,7 +715,7 @@ export function fromReplay(replay: { events?: any[]; activeTaskEvents?: any[]; s
   for (const lost of view.approvals.filter(item => !(replay.approvals ?? []).some(live => live.requestId === item.requestId)))
     view = append(view, { kind: 'note', key: `approval-lost-${lost.requestId}`, text: `${lost.tool === 'ExitPlanMode' ? '계획 승인' : lost.tool === 'AskUserQuestion' ? '질문 답변' : `${lost.tool} 실행 승인`}을 기다리던 중 앱이 종료되어 요청이 사라졌습니다. 에이전트에게 다시 요청해 주세요.`, fresh: false });
   return { ...view, seq: Math.max(view.seq, replay.seq ?? 0), state: replay.state ?? view.state, ready: true,
-    approvals: (replay.approvals ?? []).map(item => ({ requestId: item.requestId, tool: item.tool, input: item.input, toolUseId: item.toolUseId, questions: item.questions, suggestions: item.suggestions ?? [] })) };
+    approvals: (replay.approvals ?? []).map(approvalOf) };
 }
 
 
@@ -1513,11 +1515,11 @@ export function awaitingTools(items: readonly Item[], approvals: readonly Approv
 // Which subagent asked for each pending approval (requestId -> the subagent's Agent tool call id): the approved tool call sits in one of that
 // subagent's messages. Approvals from the main conversation are not in the map.
 export function approvalAgents(items: readonly Item[], approvals: readonly Approval[]): ReadonlyMap<string, string> {
-  if (!approvals.some(approval => approval.toolUseId)) return NO_AGENTS;
+  if (!approvals.some(approval => approval.toolUseId || approval.asker)) return NO_AGENTS;
   const out = new Map<string, string>();
   const owner = new Map<string, string>();
   for (const item of items) if (item.kind === 'assistant' && item.parent) for (const block of item.blocks) if (block.type === 'tool_use') owner.set(block.id, item.parent);
-  for (const approval of approvals) { const agent = approval.toolUseId ? owner.get(approval.toolUseId) : undefined; if (agent) out.set(approval.requestId, agent); }
+  for (const approval of approvals) { const agent = approval.asker ?? (approval.toolUseId ? owner.get(approval.toolUseId) : undefined); if (agent) out.set(approval.requestId, agent); }
   return out;
 }
 
