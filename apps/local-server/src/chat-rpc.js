@@ -6,6 +6,7 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { cleanChatTitle } from './chat-title.js';
 import { codexLimitEvent } from './chat-resume.js';
+import { codexDeniedReview } from './codex-guardian.js';
 import { acpPromptText } from './chat-prompt.js';
 import { ROLES_SERVER } from './account-roles.js';
 import { mergeAcpCommands } from './slash-commands.js';
@@ -24,14 +25,6 @@ export function acpMcpServers(servers, canHttp = false) {
     if (!server.disabledTools?.length) return { name: server.name, command: server.command, args: server.args, env };
     return { name: server.name, command: process.execPath, args: [mcpFilter, server.command, ...server.args], env: [...env, { name: 'ADE_MCP_HIDE', value: server.disabledTools.join('\n') }] };
   });
-}
-// A refusal of Codex's auto review as `thread/approveGuardianDeniedAction` takes it back: the core's own event, every name (and enum value) in snake case.
-const snake = text => text.replace(/[A-Z]/g, letter => `_${letter.toLowerCase()}`);
-const snakeKeys = value => Array.isArray(value) ? value.map(snakeKeys) : value && typeof value === 'object' ? Object.fromEntries(Object.entries(value).map(([key, item]) => [snake(key), snakeKeys(item)])) : value;
-export function guardianDenial({ reviewId, targetItemId, turnId, startedAtMs, completedAtMs, decisionSource, review, action }) {
-  const { type, source, protocol } = action ?? {};
-  return { id: reviewId, target_item_id: targetItemId ?? null, turn_id: turnId, started_at_ms: startedAtMs, completed_at_ms: completedAtMs, status: 'denied', risk_level: review.riskLevel ?? null, user_authorization: review.userAuthorization ?? null,
-    rationale: review.rationale ?? null, decision_source: decisionSource ?? null, action: { ...snakeKeys(action ?? {}), ...(type && { type: snake(type) }), ...(source && { source: snake(source) }), ...(protocol && { protocol: snake(protocol) }) } };
 }
 // What the refused call shows as its result; the page tells it from a failure by these words (autoDenial in chat-model.ts).
 export const autoReviewDenied = reason => `Denied by the Codex auto review.${reason ? ` Reason: [${reason.replace(/[[\]]/g, '')}]` : ''}`;
@@ -173,6 +166,8 @@ export function createChatProtocol(agent, { write, emit, fail, trusted = () => [
   let held = false, owed = [], lines = [], telling = null;
   const codexAgents = new Map(); // the subagents of this chat, by thread
   const mcpCalls = new Map(), refusals = new Map(); // Codex: the running MCP call by `server/tool` (its approval does not name it), and why the auto review refused an item
+  const codexReviews = new Map(), usedCodexReviews = new Set(); // what the auto review refused in this turn, as Codex takes it back (codex-guardian.js)
+  let codexReviewTurn;
   const pending = new Map(), approvals = new Map(), chunks = new Map(), skills = new Map();
   const send = value => write(JSON.stringify({ jsonrpc: '2.0', ...value }) + '\n');
   // ACP agents report a missing session as -32602 "Invalid params"; the useful text is data.message ("Session … not found").
@@ -353,17 +348,27 @@ export function createChatProtocol(agent, { write, emit, fail, trusted = () => [
         : keepGeneratedImage(item, mediaDir) ?? (item.result || item.savedPath || '완료');
       emit({ kind: 'tool_result', toolUseId: item.id, isError: failed, content });
     } else {
-      // Work handed to a role (account-roles.js) is a card of its own: it carries the name Claude gives it, and its answer is read as text.
       if (item.type === 'mcpToolCall') { const key = `${item.server}/${item.tool}`; if (completed) mcpCalls.delete(key); else mcpCalls.set(key, item.id); }
       const refusal = completed && item.status === 'declined' ? refusals.get(item.id) : undefined; refusals.delete(item.id);
-      const handed = item.type === 'mcpToolCall' && item.server === ROLES_SERVER, answer = handed && Array.isArray(item.result?.content) ? item.result.content.map(part => part?.text ?? '').join('') : undefined;
-      const name = item.type === 'commandExecution' ? 'Bash' : item.type === 'fileChange' ? 'Patch' : handed ? `mcp__${ROLES_SERVER}__${item.tool}` : item.tool ?? item.type;
+      const mcp = item.type === 'mcpToolCall';
+      const name = item.type === 'commandExecution' ? 'Bash' : item.type === 'fileChange' ? 'Patch'
+        : mcp && item.server && item.tool ? `mcp__${item.server}__${item.tool}` : item.tool ?? item.type;
       const input = item.type === 'commandExecution' ? { command: item.command, cwd: item.cwd } : item.type === 'fileChange' ? { changes: item.changes }
         : item.arguments ?? { query: item.query, path: item.path, description: item.prompt ?? item.review };
       if (!completed) { emit({ kind: 'delta', phase: 'tool', messageId: item.id, index: 0, id: item.id, name, input, ...parent }); return; }
       show(item.id, [{ type: 'tool_use', id: item.id, name, input }]);
-      if (completed) emit({ kind: 'tool_result', toolUseId: item.id, isError: item.status === 'failed' || item.status === 'declined' || (item.exitCode != null && item.exitCode !== 0),
-        content: refusal !== undefined ? autoReviewDenied(refusal) : item.status === 'declined' ? '승인되지 않아 실행하지 않았습니다.' : answer ?? item.aggregatedOutput ?? (typeof item.result === 'string' ? item.result : JSON.stringify(item.result ?? item.error ?? item.changes ?? item.results ?? '완료')) });
+      let output = item.result ?? item.error ?? item.changes ?? item.results ?? '완료';
+      if (mcp) {
+        const parts = item.result?.content;
+        const structuredContent = item.result?.structuredContent;
+        if (typeof item.error?.message === 'string') output = item.error.message;
+        // Role answers are joined as one message. Other text blocks stay separate, and structured results retain their data.
+        else if (Array.isArray(parts) && item.server === ROLES_SERVER) output = parts.map(part => part?.text ?? '').join('');
+        else if (Array.isArray(parts) && structuredContent == null && parts.every(part => part?.type === 'text' && typeof part.text === 'string')) output = parts.map(part => part.text).join('\n');
+        else if (Array.isArray(parts)) output = { content: parts, ...(structuredContent != null && { structuredContent }) };
+      }
+      emit({ kind: 'tool_result', toolUseId: item.id, isError: item.status === 'failed' || item.status === 'declined' || (item.exitCode != null && item.exitCode !== 0),
+        content: refusal !== undefined ? autoReviewDenied(refusal) : item.status === 'declined' ? '승인되지 않아 실행하지 않았습니다.' : item.aggregatedOutput ?? (typeof output === 'string' ? output : JSON.stringify(output)) });
     }
   }
   // An ACP agent streams a turn's text as one run per stretch between tools: `<turn>-text-<n>` (and `-thinking-<n>`).
@@ -423,23 +428,24 @@ export function createChatProtocol(agent, { write, emit, fail, trusted = () => [
       }
       else if (method === 'thread/prediction/updated') { if (params.result?.type === 'completed' && typeof params.result.text === 'string') emit({ kind: 'suggestion', text: params.result.text }); }
       else if (method === 'turn/plan/updated') emit({ kind: 'todos', list: params.plan });
-      else if (method === 'turn/started') { turnId = params.turn.id; startedAt ||= Date.now(); }
-      else if (method === 'model/rerouted') emit({ kind: 'settings', model: params.toModel, from: params.fromModel, reason: params.reason, by: 'agent' });
-      else if (method === 'item/autoApprovalReview/completed' && params.review?.status === 'denied' && typeof params.reviewId === 'string') {
-        const action = params.action ?? {};
-        const input = {};
-        let tool = '도구 실행';
-        switch (action.type) {
-          case 'command': tool = 'Bash'; input.command = action.command; break;
-          case 'execve': tool = 'Bash'; input.command = action.program; break;
-          case 'writeStdin': tool = '터미널 입력'; break;
-          case 'applyPatch': tool = 'Patch'; input.changes = Array.isArray(action.files) ? action.files.map(path => ({ path })) : []; break;
-          case 'networkAccess': tool = '네트워크 접근'; input.description = action.target; break;
-          case 'mcpToolCall': tool = `mcp__${action.server}__${action.toolName}`; break;
-          case 'requestPermissions': tool = '권한 요청'; input.description = action.reason; break;
+      else if (method === 'turn/started') {
+        turnId = params.turn.id; startedAt ||= Date.now();
+        if (params.threadId === sessionId && turnId !== codexReviewTurn) {
+          codexReviewTurn = turnId;
+          codexReviews.clear(); usedCodexReviews.clear();
         }
-        if (params.targetItemId) refusals.set(params.targetItemId, params.review.rationale ?? '');
-        emit({ kind: 'auto_denied', toolUseId: params.targetItemId ?? params.reviewId, tool, input, reason: params.review.rationale ?? '', denial: guardianDenial(params) });
+      }
+      else if (method === 'model/rerouted') emit({ kind: 'settings', model: params.toModel, from: params.fromModel, reason: params.reason, by: 'agent' });
+      else if (method === 'item/autoApprovalReview/completed') {
+        const review = codexDeniedReview(params);
+        if (review && params.targetItemId) refusals.set(params.targetItemId, review.event.reason);
+        if (!review || usedCodexReviews.has(params.reviewId)) return;
+        if (review.payload && params.threadId === sessionId && params.turnId === codexReviewTurn) {
+          codexReviews.delete(params.reviewId);
+          codexReviews.set(params.reviewId, review);
+          if (codexReviews.size > 10) codexReviews.delete(codexReviews.keys().next().value);
+        }
+        emit(review.event);
       }
       else if (method === 'item/started' || method === 'item/completed') codexItem(params.item, method === 'item/completed', params.turnId);
       else if (method === 'item/agentMessage/delta' || method === 'item/reasoning/summaryTextDelta' || method === 'item/reasoning/textDelta' || method === 'item/plan/delta') {
@@ -826,8 +832,16 @@ export function createChatProtocol(agent, { write, emit, fail, trusted = () => [
       } while (cursor);
       return { servers: [...servers, ...[...disabled].map(name => ({ name, status: 'disabled', tools: [], actions: ['toggle'] }))] };
     },
-    /** The user allows what the auto review refused (`denial` of auto_denied): the reviewer then knows it when Codex tries again. */
-    approveDenied: event => request('thread/approveGuardianDeniedAction', { threadId: sessionId, event }),
+    codexReviewDetails: () => config?.permissionMode === 'auto' ? Object.fromEntries([...codexReviews].map(([id, review]) => [id, review.details])) : {},
+    canApproveCodexDenials: ids => !disposed && Boolean(sessionId) && config?.permissionMode === 'auto' && ids.every(id => codexReviews.has(id)),
+    async approveCodexDenial(id) {
+      const review = codexReviews.get(id);
+      if (!review || disposed || !sessionId || config?.permissionMode !== 'auto') throw fault('NOT_FOUND', '현재 자동 모드에서 승인할 수 없는 차단 기록입니다.', 404);
+      // A failed or timed-out response can arrive after Codex has already accepted the approval.
+      // Never resubmit it automatically or let the same notification re-arm it.
+      codexReviews.delete(id); usedCodexReviews.add(id);
+      await request('thread/approveGuardianDeniedAction', { threadId: sessionId, event: review.payload });
+    },
     async stopCodexAgent(thread) {
       const turnId = codexAgents.get(thread)?.turnId;
       if (!turnId) throw fault('CHAT_TASK', '이 서브에이전트가 실행 중인 턴을 확인할 수 없습니다.', 409);

@@ -17,7 +17,7 @@ const notify = (method, params) => send({ method, params });
 let sessionId = randomUUID(), turnId, promptId, requestId, count = 0;
 let acpMode = 'agent', planAccepted = false, compactPrompt;
 const acpPlan = '# 계획\n테스트 파일을 작성합니다.';
-const queuedSteers = [];
+const queuedSteers = [], guardianApprovals = [];
 const cliThread = { id: '12345678-1234-4234-8234-123456789001', cwd: process.cwd(), name: 'Codex CLI 대화', model: 'codex-test', createdAt: 10, updatedAt: 20,
   turns: [{ id: 'saved-turn', status: 'completed', items: [{ id: 'saved-user', type: 'userMessage', content: [{ type: 'text', text: 'terminal question' }] }, { id: 'saved-answer', type: 'agentMessage', text: 'terminal answer' }] }] };
 function userMessage(input, clientId) {
@@ -106,6 +106,16 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
     const logoutFile = process.env.FAKE_CODEX_MCP_LOGOUT_FILE, loggedOut = logoutFile && fs.existsSync(logoutFile);
     reply(raw.id, { data: [{ name: 'example', authStatus: loggedOut ? 'notLoggedIn' : logoutFile ? 'oAuth' : 'unsupported', runtimeStatus: loggedOut ? 'authenticationRequired' : 'connected', tools: { lookup: { name: 'lookup', description: 'Find a record' } }, httpUrl: 'https://example.invalid/?token=must-not-leave' }] });
   }
+  else if (raw.method === 'thread/approveGuardianDeniedAction') {
+    const event = p.event;
+    const expected = process.env.EXPECT_GUARDIAN_ID ?? 'review-3';
+    if (p.threadId !== sessionId || event.id !== expected || event.turn_id !== turnId
+      || event.status !== 'denied' || event.decision_source !== 'agent' || guardianApprovals.length) throw new Error('expected one approval for the selected review in the original thread');
+    if (event.action.type !== 'execve' || event.action.source !== 'unified_exec' || event.action.cwd !== process.cwd()
+      || event.action.program !== 'printf' || JSON.stringify(event.action.argv) !== JSON.stringify(['printf', '%s', 'one argument'])) throw new Error('the re-review action changed');
+    guardianApprovals.push(event.id);
+    reply(raw.id, {});
+  }
   else if (raw.method === 'config/read') reply(raw.id, { config: { model_provider: process.env.FAKE_PROVIDER ?? null } });
   else if (raw.method === 'thread/start' || raw.method === 'thread/resume' || raw.method === 'thread/fork') {
     if (process.env.EXPECT_COLOR_CHIPS !== undefined && (p.developerInstructions?.includes('# Color chips') ?? false) !== (process.env.EXPECT_COLOR_CHIPS === 'yes')) throw new Error('unexpected color chip instructions');
@@ -131,6 +141,7 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
       notify('turn/started', { threadId: sessionId, turn: { id: turnId } });
       userMessage(p.input, null);
     }
+    if (text === '방금 재시도에 동의한 작업만 다시 시도해 주세요.' && guardianApprovals.length !== 1) throw new Error('native approval must precede retry');
     if (text === 'hold') return;
     // Plan mode (the thread keeps it until a turn names another): the turn ends with a plan item. `plan-fail` presents one and then fails.
     if (!acp && (/^plan(-fail)?$/.test(text) || text.startsWith('The user rejected this plan'))) {
@@ -174,11 +185,13 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
       notify('item/completed', { threadId: sessionId, turnId, item: { id, type: 'agentMessage', delivery: 'async', text: body, questions: [{ title, options }] } });
       return;
     }
-    if (!acp && text === 'auto-denial') {
-      const action = { type: 'command', source: 'unifiedExec', command: 'pwd', cwd: process.cwd() };
-      const denied = { threadId: sessionId, turnId, reviewId: 'review-1', targetItemId: 'command-1', action, review: { status: 'denied', rationale: '작업 검토에서 차단했습니다.' } };
-      notify('item/autoApprovalReview/completed', { ...denied, reviewId: 'review-2', targetItemId: 'command-2', review: { status: 'approved' } });
+    if (!acp && (text === 'auto-denial' || text === 'auto-denial-held')) {
+      const action = { type: 'command', source: 'shell', command: 'pwd', cwd: process.cwd() };
+      const denied = { threadId: sessionId, turnId, reviewId: 'review-1', targetItemId: 'command-1', action, startedAtMs: 1, completedAtMs: 2, decisionSource: 'agent', review: { status: 'denied', rationale: '작업 검토에서 차단했습니다.' } };
+      notify('item/autoApprovalReview/completed', { ...denied, reviewId: 'review-2', review: { status: 'approved' } });
       notify('item/autoApprovalReview/completed', denied);
+      notify('item/autoApprovalReview/completed', { ...denied, reviewId: 'review-3', action: { type: 'execve', source: 'unifiedExec', program: 'printf', argv: ['printf', '%s', 'one argument'], cwd: process.cwd() } });
+      if (text === 'auto-denial-held') return;
     }
     if (acp && text === 'empty') { reply(promptId, { stopReason: 'end_turn' }); return; }
     if (text === 'crash') { process.exit(2); return; }
@@ -211,9 +224,14 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
     reply(raw.id, { turnId });
     if (process.env.FAKE_TURN_LOG) fs.appendFileSync(process.env.FAKE_TURN_LOG, JSON.stringify({ steer: p.input[0].text }) + '\n');
     if (requestId) queuedSteers.push(p);
-    else userMessage(p.input, p.clientUserMessageId);
+    else {
+      userMessage(p.input, p.clientUserMessageId);
+      if (p.input.some(part => part.text === '방금 재시도에 동의한 작업만 다시 시도해 주세요.')) {
+        if (guardianApprovals.length !== 1) throw new Error('native approval must precede steering a retry');
+        finish();
+      }
+    }
   }
-  else if (raw.method === 'thread/approveGuardianDeniedAction') { if (process.env.FAKE_ANSWER_LOG) fs.appendFileSync(process.env.FAKE_ANSWER_LOG, JSON.stringify(p.event) + '\n'); reply(raw.id, {}); }
   else if (raw.method === '_x.ai/interject') {
     if (!grok || p.sessionId !== sessionId) throw new Error('interject must name the session of a Grok chat');
     notify('_x.ai/session/interjection', { sessionId, text: p.text }); reply(raw.id, { result: { status: 'queued' } });

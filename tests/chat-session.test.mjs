@@ -235,15 +235,56 @@ test('Codex steers wait for a user-message echo in the same turn', async t => {
   await until(() => session.state().status === 'idle');
   assert.equal(steerEvents().at(-1).phase, 'cancelled');
 });
-test('Codex automatic review shows completed denials and their reasons without creating a pending approval', async t => {
-  const { session } = await setup(t, 'codex');
+test('Codex submits only the selected native auto-review denial before asking for a retry', async t => {
+  const { session, events } = await setup(t, 'codex', () => ({ EXPECT_AUTO_REVIEW: '1' }));
+  await session.set({ permissionMode: 'auto' });
   await session.send('auto-denial');
   await until(() => session.state().status === 'idle');
   const view = fromReplay(session.replay());
   assert.deepEqual(view.approvals, []);
-  assert.deepEqual(view.blocked, {
-    'command-1': { toolUseId: 'command-1', tool: 'Bash', input: { command: 'pwd' }, reason: '작업 검토에서 차단했습니다.', rules: [], once: true },
-  });
+  assert.deepEqual(Object.keys(view.blocked), ['review-1', 'review-3']);
+  assert.equal(view.blocked['review-1'].reason, '작업 검토에서 차단했습니다.');
+  assert.match(session.state().codexReviews['review-3'], /one argument/);
+  await session.set({ permissionMode: 'bypassPermissions' });
+  await assert.rejects(session.allowBlocked(['review-3']), error => error.code === 'NOT_FOUND');
+  await session.set({ permissionMode: 'auto' });
+  await assert.rejects(session.allowBlocked(['review-2']), error => error.code === 'NOT_FOUND');
+  await assert.rejects(session.allowBlocked(['review-3'], { retry: false }), error => error.code === 'CHAT_UNSUPPORTED');
+  await session.allowBlocked(['review-3']);
+  await until(() => session.state().status === 'idle');
+  assert.equal(events.filter(event => event.kind === 'denial_allow').length, 1);
+  assert.deepEqual(events.find(event => event.kind === 'denial_allow').toolUseIds, ['review-3']);
+  assert.deepEqual(session.state().codexReviews, {});
+  await assert.rejects(session.allowBlocked(['review-3']), error => error.code === 'NOT_FOUND');
+  assert.equal(session.lastUserInstruction().text, 'auto-denial');
+});
+
+test('Codex steers a retry into an active turn after recording the exact approval', async t => {
+  const { session, events } = await setup(t, 'codex', () => ({ EXPECT_AUTO_REVIEW: '1' }));
+  await session.set({ permissionMode: 'auto' });
+  await session.send('auto-denial-held');
+  await until(() => session.state().codexReviews['review-3']);
+  assert.equal(session.state().status, 'working');
+  await session.allowBlocked(['review-3']);
+  await until(() => session.state().status === 'idle');
+  const decision = events.findIndex(event => event.kind === 'denial_allow');
+  const steer = events.findIndex(event => event.kind === 'steer' && event.phase === 'applied');
+  assert.deepEqual(events[decision].toolUseIds, ['review-3']);
+  assert.ok(steer > decision);
+  assert.equal(events[steer].noRecall, true);
+  assert.equal(events.filter(event => event.kind === 'user').length, 1);
+  assert.equal(events.filter(event => event.kind === 'result').length, 1);
+});
+
+test('Codex shows a saved denial after the CLI has been replaced without re-authorizing it', async t => {
+  const ctx = await setup(t, 'codex');
+  await ctx.session.set({ permissionMode: 'auto' });
+  await ctx.session.send('auto-denial');
+  await until(() => ctx.session.state().status === 'idle');
+  const restored = await ctx.reopen();
+  assert.ok(fromReplay(restored.replay()).blocked['review-3']);
+  assert.deepEqual(restored.state().codexReviews, {});
+  await assert.rejects(restored.allowBlocked(['review-3']), error => error.code === 'NOT_FOUND');
 });
 
 for (const agent of ['codex', 'grok']) {

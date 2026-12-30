@@ -66,6 +66,7 @@ export type ChatState = {
   side?: boolean; sides?: ChatSide[]; helper?: { main: string; role: string; name: string };
   turnStartedAt?: number | null;
   liveTasks?: string[]; // Claude: the Agent calls whose subagent runs in the current child process
+  codexReviews?: Record<string, string>; // review details from the connected app-server, keyed by review ID
   handoff?: boolean; // a handoff_wait call waits for the user to run a server script (local server chat.js fold)
   cwd?: string; // the folder the CLI runs in (file paths under it are shown relative)
   limit?: ChatLimit | null; limitOptions?: { cost: boolean; windows: LimitWindow[] }; // what this chat can be limited by: cost where dollars are reported, plan windows on a plan login
@@ -102,7 +103,7 @@ export type Block = BlockBase & ({ type: 'text'; text: string; questions?: Async
 /** A block whose content this device has not fetched yet (a folded process's tool or thought). */
 export const isStub = (block: Block) => (block.type === 'tool_use' && block.lazyInput === 'stub') || (block.type === 'thinking' && !block.text && Number(block.lazy) > 0);
 /** A tool call the auto-mode classifier refused, as the server recorded it. `rule` is the exact session allow rule it can offer (null: only "allow and retry" by message). `allowed`: the user allowed it without a retry. */
-export type BlockedAction = { toolUseId: string; tool: string; input: Record<string, unknown>; reason: string; rules: string[]; once?: true; allowed?: boolean }; // `once`: Codex, whose reviewer is told of the approval of this one action (no rule)
+export type BlockedAction = { toolUseId: string; tool: string; input: Record<string, unknown>; reason: string; rules: string[]; allowed?: boolean };
 export type Approval = { requestId: string; tool: string; input: any; toolUseId?: string; asker?: string; /* the subagent that asks, when the server names it (Codex) */ suggestions: unknown[]; questions?: ChatQuestion[]; exists?: boolean; mcp?: { server: string; tool: string } };
 // One waiting request as the page keeps it, the same from a live event and from a replay (a reload must not lose the MCP trust choice).
 const approvalOf = (event: any): Approval => ({ requestId: event.requestId, tool: event.tool, input: event.input, toolUseId: event.toolUseId, ...(typeof event.asker === 'string' && { asker: event.asker }), questions: event.questions, suggestions: event.suggestions ?? [], ...(typeof event.exists === 'boolean' && { exists: event.exists }), ...(typeof event.mcp?.server === 'string' && typeof event.mcp?.tool === 'string' && { mcp: { server: event.mcp.server, tool: event.mcp.tool } }) });
@@ -584,7 +585,7 @@ export function reduce(view: ChatView, event: any): ChatView {
       return { ...view, items, liveId: messageId };
     }
     case 'auto_denied': return typeof event.toolUseId === 'string' && typeof event.tool === 'string'
-      ? { ...view, blocked: { ...view.blocked, [event.toolUseId]: { toolUseId: event.toolUseId, tool: event.tool, input: event.input && typeof event.input === 'object' ? event.input : {}, reason: String(event.reason ?? ''), rules: Array.isArray(event.rules) ? event.rules.filter((rule: unknown) => typeof rule === 'string') : typeof event.rule === 'string' ? [event.rule] : [], ...(event.denial ? { once: true as const } : {}) } } } : view;
+      ? { ...view, blocked: { ...view.blocked, [event.toolUseId]: { toolUseId: event.toolUseId, tool: event.tool, input: event.input && typeof event.input === 'object' ? event.input : {}, reason: String(event.reason ?? ''), rules: Array.isArray(event.rules) ? event.rules.filter((rule: unknown) => typeof rule === 'string') : typeof event.rule === 'string' ? [event.rule] : [] } } } : view;
     case 'denial_allow': {
       const blocked = { ...view.blocked };
       for (const id of Array.isArray(event.toolUseIds) ? event.toolUseIds : []) if (blocked[id]) { if (event.retry === false) blocked[id] = { ...blocked[id], allowed: true }; else delete blocked[id]; }

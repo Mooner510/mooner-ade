@@ -530,6 +530,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
       limit: meta.limit ? limitView(meta.limit, { ...limitNow, ...(typeof limitedCost === 'number' && { cost: limitedCost }) }) : null, limitOptions: limitOptions({ agent, cost: state.capabilities.cost, apiKey: state.apiKey }),
       ...(mayRotate() && { rotation: { chat: typeof meta.rotation === 'boolean' ? meta.rotation : null, on: rotationOn(), accounts: rotation.accounts().map(({ agent: tool, id }) => ({ agent: tool, ...nameAccount(rotation.find(id, tool)) })) } }),
       ...(ROTATION_AGENTS.includes(agent) && { roleAccounts: roleAccounts?.map(({ agent: tool, role, found }) => ({ agent: tool, role, ...nameAccount(found) })) ?? [] }),
+      ...(agent === 'codex' && { codexReviews: protocol?.codexReviewDetails() ?? {} }),
       ...(agent === 'claude' && { idleCompact: { chat: schedulerCompact || meta.role === 'orchestrator' ? true : typeof meta.idleCompact === 'boolean' ? meta.idleCompact : null, on: idleSetting().on, ...(idleSetting().minK !== undefined && { minK: idleSetting().minK }), ...(meta.role === 'orchestrator' && { forced: true }), ...(schedulerCompact && { forced: true, scheduler: true }) } }) };
   };
   // Windows get the keys that changed since the last publish (`patch`) instead of the whole state several times a second: during a turn that is the
@@ -880,6 +881,20 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
     }
     kept = approvals.size > 0;
   }
+  let decidingCodexDenial = false;
+  async function approveCodexRetry(ids) {
+    const rpc = protocol;
+    const stale = () => fault('NOT_FOUND', '현재 연결에서 승인할 수 없는 차단 기록입니다.', 404);
+    if (!rpc?.canApproveCodexDenials(ids) || await launchStale().catch(() => true) || protocol !== rpc) throw stale();
+    if (approvals.size || configuring || compactOn) throw fault('CHAT_BUSY', '승인 또는 컨텍스트 압축이 끝난 뒤 다시 시도하세요.', 409);
+    for (const id of ids) {
+      if (rpc !== protocol) throw stale();
+      await rpc.approveCodexDenial(id);
+      emit({ kind: 'denial_allow', toolUseIds: [id], retry: true });
+    }
+    if (rpc !== protocol || state.permissionMode !== 'auto') throw stale();
+    return rpc;
+  }
   // The steps of the work in hand (chat-todos.js): the last list the main conversation gave. It outlives a restart and an interrupted turn, so the user sees where
   // the work stopped. It goes when everything on it is done and the turn is over, at /clear and a rewind, and when a whole request passed without a word about it.
   function noteTodos(list) {
@@ -1162,7 +1177,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
         if (agent === 'claude') void refreshAutoCompact(event.model ?? state.model, { ask: true }); // a new process (or a new model in it): the CLI's window is read again
         void saveMeta().catch(reportStorage); publish();
       }
-      if (event.kind === 'capabilities' || event.kind === 'usage' || event.kind === 'settings' || event.kind === 'compact') publish();
+      if (event.kind === 'capabilities' || event.kind === 'usage' || event.kind === 'settings' || event.kind === 'compact' || (agent === 'codex' && event.kind === 'auto_denied')) publish();
       if (event.kind === 'compact' && agent === 'claude') {
         if (inflight && (event.trigger === 'manual' || event.trigger === 'idle')) inflight.compacted = true;
         refreshCacheSoon();
@@ -2280,21 +2295,28 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
     // What the CLI's /permissions "Recently blocked" does: allow actions auto mode refused, for this chat only (and, with retry, tell the agent to run them again).
     async allowBlocked(toolUseIds, { retry = true } = {}) {
       live();
-      if (agent !== 'claude' && agent !== 'codex') throw fault('CHAT_UNSUPPORTED', '이 채팅에서는 쓸 수 없습니다.', 409);
+      if (agent !== 'claude' && agent !== 'codex') throw fault('CHAT_UNSUPPORTED', '이 채팅에서는 차단된 작업을 승인할 수 없습니다.', 409);
       if (!Array.isArray(toolUseIds) || !toolUseIds.length || toolUseIds.length > 16 || toolUseIds.some(value => typeof value !== 'string')) throw fault('INVALID_INPUT', '승인할 작업을 확인하세요.');
       const open = new Map(pendingBlocked(retainedEvents()).map(event => [event.toolUseId, event]));
       const picked = [...new Set(toolUseIds)].map(id => open.get(id));
       if (picked.some(item => !item)) throw fault('NOT_FOUND', '이미 처리됐거나 찾을 수 없는 차단 기록입니다.', 404);
+      if (agent === 'codex') {
+        if (!retry) throw fault('CHAT_UNSUPPORTED', 'Codex에서는 선택한 작업을 다시 심사할 때만 동의를 전달할 수 있습니다.', 409);
+        if (approvals.size || configuring || compactOn || decidingCodexDenial) throw fault('CHAT_BUSY', '승인 또는 컨텍스트 압축이 끝난 뒤 다시 시도하세요.', 409);
+        decidingCodexDenial = true;
+        try {
+          await this.send('방금 재시도에 동의한 작업만 다시 시도해 주세요.', [], { by: 'ade', steer: turnOpen, codexReviewIds: picked.map(item => item.toolUseId) });
+        } finally { decidingCodexDenial = false; setStatus(); }
+        return;
+      }
       const rules = [...new Set(picked.flatMap(rulesOf))];
-      if (!retry && picked.some(item => !rulesOf(item).length && !item.denial)) throw fault('INVALID_INPUT', '허용 규칙으로 만들 수 없는 작업은 "승인하고 다시 시도"로만 허용할 수 있습니다.');
+      if (!retry && picked.some(item => !rulesOf(item).length)) throw fault('INVALID_INPUT', '허용 규칙으로 만들 수 없는 작업은 "승인하고 다시 시도"로만 허용할 수 있습니다.');
       if (rules.length) {
         const next = [...new Set([...(meta.sessionAllow ?? []), ...rules])].slice(-100);
         await start();
         if (!await applySessionAllow(next)) throw fault('AGENT_UNAVAILABLE', '허용 규칙을 적용하지 못했습니다. 잠시 뒤 다시 시도하세요.', 504);
         meta.sessionAllow = next; await saveMeta();
       }
-      // Codex's reviewer is told of the approval; without it (an older CLI) it still reads the message below as the user's own word.
-      if (protocol || agent === 'codex') { await start(); for (const item of picked) if (item.denial) await protocol.approveDenied(item.denial).catch(error => { if (!retry) throw error; }); }
       emit({ kind: 'denial_allow', toolUseIds: picked.map(item => item.toolUseId), retry, rules });
       if (retry) await this.send(retryText(picked), [], { steer: turnOpen, by: 'ade' });
     },
@@ -2427,11 +2449,15 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
     // `by`: who wrote it when not the user: 'plugin' (a plugin's workspace session, the agent bus included) or 'ade' (ADE's own notes, retries, /compact).
     // Only text without `by` is quoted to other agents as the user's own words (recentUserInstructions).
     async send(input, images = [], options = {}) {
-      if (moved) return (await moved).send(input, images, options);
-      const { artifact = false, previews = [], clientMessageId, idle = false, prompt, by } = options;
+      const { artifact = false, previews = [], clientMessageId, idle = false, prompt, by, codexReviewIds } = options;
+      if (moved) {
+        if (codexReviewIds) throw fault('NOT_FOUND', '대화 연결이 바뀌어 이전 차단 작업을 승인할 수 없습니다.', 404);
+        return (await moved).send(input, images, options);
+      }
       const author = by === 'plugin' || by === 'ade' ? { by } : {};
       live();
       if (retired) throw retiredFault();
+      if (decidingCodexDenial && !codexReviewIds) throw fault('CHAT_BUSY', '차단 작업의 재시도가 시작된 뒤 보내세요.', 409);
       const prepared = await chatText.prepare(input), agentText = typeof prompt === 'string' ? prompt : prepared;
       // A bus message names this chat's secret tag for the agent only; the thread (and every device or export that reads it) shows the plain header.
       const text = meta.busTag ? prepared.replaceAll(`[ADE agent bus #${meta.busTag}]`, '[ADE agent bus]').replaceAll(`[ADE orchestration #${meta.busTag}]`, '[ADE orchestration]') : prepared;
@@ -2439,7 +2465,12 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
       // A card that waits since before the chat was opened: another agent's message or ADE's own waits for it, the user's own takes its place.
       let { steer = false } = options;
       if (kept && (by || text.startsWith('[ADE '))) { await adoptCards(); steer = true; } else if (kept) dropKept();
-      if (steer && turnOpen && compactHolding()) {
+      let retryProtocol = null;
+      if (codexReviewIds && steer && turnOpen && child) {
+        await guard?.();
+        retryProtocol = await approveCodexRetry(codexReviewIds);
+      }
+      if (steer && turnOpen && compactHolding() && !codexReviewIds) {
         const uuid = randomUUID(), data = images;
         compactHeld.push({ uuid, text, images: data, previews });
         emit({ kind: 'steer', phase: 'queued', uuid, text, images: data.length, previews, held: 'compact', ...author, ...(validMessageUuid(clientMessageId) && { clientMessageId }) });
@@ -2460,7 +2491,10 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
         return { steered: true };
       }
       const hit = await assertLimit({ idle });
-      if (moved) return (await moved).send(input, images, options); // it went on with another tool
+      if (moved) {
+        if (codexReviewIds) throw fault('NOT_FOUND', '대화 연결이 바뀌어 이전 차단 작업을 승인할 수 없습니다.', 404);
+        return (await moved).send(input, images, options); // it went on with another tool
+      }
       // Only the user's own plain message waits: another agent's or ADE's own text, a slash command or a plugin prompt must not be re-sent joined with it or as the user's words.
       const mayHold = !(meta.role === 'runner' || by || idle || typeof prompt === 'string' || text.startsWith('/'));
       if (hit && !mayHold) throw limitFault(hit);
@@ -2472,10 +2506,12 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
       }
       if (turnOpen) throw fault('CHAT_BUSY', '이전 응답이 끝난 뒤 보내세요.', 409);
       if (meta.modelSwap) await chatApi.settleModel();
+      if (decidingCodexDenial && !codexReviewIds) throw fault('CHAT_BUSY', '차단 작업의 재시도가 시작된 뒤 보내세요.', 409);
       const codexCompact = agent === 'codex' && /^\/compact(?:\s|$)/.test(text);
       const compactInstructions = codexCompact ? text.slice('/compact'.length).trim() : '';
       if (compactInstructions && state.liveTasks.length) throw fault('CHAT_BUSY', '백그라운드 작업이 끝난 뒤 지침을 붙여 압축하세요.', 409);
       const compactPrompt = compactInstructions ? `Summarize the conversation for the next agent. Preserve the current task, progress, decisions, constraints, relevant files and remaining work. Follow these additional instructions from the user:\n\n${compactInstructions}` : undefined;
+      if (codexReviewIds && !retryProtocol) retryProtocol = await approveCodexRetry(codexReviewIds);
       state.error = null; turnOpen = true; reopened = false; turnSeq += 1; sawHeaders = false; stopIdleCompact(); dropLimitWait();
       if (!todosTouched) setTodos(undefined);
       todosTouched = false;
@@ -2492,8 +2528,12 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
         if (agent === 'claude' && !meta.artifact && (artifact || (!meta.role && !meta.side && wantsArtifact(input)))) await enableArtifact(); // a runner turns it on only when its orchestrator asked (runner_start artifact): the words of a task must not move the tool list
         // A process that started from other instructions, tools or settings than a start would use now (an update, a changed rule) is replaced before
         // this turn when nothing of it still runs (no background task, no open question), so the turn reads what holds now (launchStale).
-        if (child && !approvals.size && !state.liveTasks.length && await launchStale().catch(() => false)) restart();
-        await start(compactPrompt); await saveMeta();
+        if (retryProtocol) {
+          if (retryProtocol !== protocol || state.permissionMode !== 'auto') throw fault('NOT_FOUND', '대화 연결이나 권한 모드가 바뀌어 승인한 작업을 재시도하지 못했습니다.', 404);
+        } else {
+          if (child && !approvals.size && !state.liveTasks.length && await launchStale().catch(() => false)) restart();
+          await start(compactPrompt); await saveMeta();
+        }
         if (meta.limit?.stop && !limitBypass) throw fault('CHAT_LIMIT', `제한 규칙(${meta.limit.stop.rule})에 도달해 보내지 못했습니다.`, 409); // a limit was reached while the agent was starting
         if (protocol) await protocol.send(sendText, images);
         else await write(userLine(sendText, images, inflight.uuid));

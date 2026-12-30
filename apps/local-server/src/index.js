@@ -2844,6 +2844,7 @@ async function route(action, input, project, plugin = null) {
     case 'chat/allow-blocked': {
       const chat = project.chats.get(input.id);
       if (!chat) throw fault('NOT_FOUND', '채팅을 찾을 수 없습니다.', 404);
+      if (plugin && chat.agent === 'codex') throw fault('FORBIDDEN', 'Codex에서 차단된 작업은 채팅에서 직접 승인해야 합니다.', 403);
       await chat.allowBlocked(input.toolUseIds, { retry: input.retry !== false });
       return {};
     }

@@ -1188,16 +1188,18 @@ const writeLabel = (file: string, content: string, exists?: boolean) => {
   const lines = content ? content.replace(/\n+$/, '').split('\n').length : 0;
   return [file, exists === true ? '덮어쓰기' : exists === false ? '새 파일' : '', `${lines.toLocaleString()}줄`].filter(Boolean).join(', ');
 };
-// What auto mode refused since the user's last message, with the choice the CLI's /permissions "Recently blocked" tab gives: allow for this chat (Enter), or allow and
-// have the agent run it again (r). Rows are picked by checkbox (all by default); the server applies what it recorded for each refusal, the page only names them.
-export function BlockedCard({ items, onAllow, onDismiss }: { items: BlockedAction[]; onAllow(ids: string[], retry: boolean): Promise<unknown>; onDismiss?(ids: string[]): void }) {
+// The client selects review IDs. The server keeps the original actions and validates the selection.
+export function BlockedCard({ items, onAllow, onDismiss, codexReviews, retryLocked }: { items: BlockedAction[]; onAllow?(ids: string[], retry: boolean): Promise<unknown>; onDismiss?(ids: string[]): void; codexReviews?: Record<string, string>; retryLocked?: boolean }) {
   const played = usePlayedEntrance();
   const cwd = useContext(CwdContext), [hidden, setHidden] = useState<ReadonlySet<string>>(new Set()), [skipped, setSkipped] = useState<ReadonlySet<string>>(new Set()), [busy, setBusy] = useState(false);
-  const shown = items.filter(item => !hidden.has(item.toolUseId)), chosen = shown.filter(item => !skipped.has(item.toolUseId));
+  const shown = items.filter(item => !hidden.has(item.toolUseId));
   if (!shown.length) return null;
+  const canPick = (item: BlockedAction) => Boolean(onAllow && (!codexReviews || Object.hasOwn(codexReviews, item.toolUseId)));
+  const selectable = shown.filter(canPick), chosen = selectable.filter(item => !skipped.has(item.toolUseId));
   const toggle = (id: string) => setSkipped(current => { const next = new Set(current); if (!next.delete(id)) next.add(id); return next; });
-  const run = async (retry: boolean) => { setBusy(true); try { await onAllow(chosen.map(item => item.toolUseId), retry); } finally { setBusy(false); } };
-  const canRule = chosen.length > 0 && chosen.every(item => item.rules.length || item.once) && chosen.some(item => !item.allowed);
+  const run = async (retry: boolean) => { if (!onAllow || !chosen.length) return; setBusy(true); try { await onAllow(chosen.map(item => item.toolUseId), retry); } finally { setBusy(false); } };
+  const canRule = !codexReviews && chosen.length > 0 && chosen.every(item => item.rules.length) && chosen.some(item => !item.allowed);
+  const canAct = Boolean(onAllow && selectable.length);
   return <div className="chat-approval chat-blocked" {...played} role="region" aria-label="자동 모드가 차단한 작업">
     <header><Icon name="block" size={15} /><strong>자동 모드가 작업 {shown.length}개를 차단했습니다</strong><span>분류기가 위험하다고 판단해 실행하지 않았습니다</span></header>
     <div className="chat-approval-body">
@@ -1205,16 +1207,17 @@ export function BlockedCard({ items, onAllow, onDismiss }: { items: BlockedActio
         const summary = toolSummary(item.tool, item.input, cwd);
         const main = <span className="chat-blocked-main"><b>{toolLabel(item.tool)}</b>{summary && <code title={summary}>{summary}</code>}</span>;
         return <li key={item.toolUseId}>
-          <label><input type="checkbox" checked={!skipped.has(item.toolUseId)} disabled={busy} onChange={() => toggle(item.toolUseId)} />{main}</label>
-          <small>{item.reason ? `사유: ${item.reason}` : '분류기가 사유를 알려 주지 않았습니다'}{item.allowed ? ', 허용됨, 아직 다시 시도하지 않음' : item.rules.length ? `, 허용 규칙 ${item.rules.join(', ')}` : item.once ? ', 승인하면 이 작업만 허용합니다' : ', 규칙으로 만들 수 없어 메시지로만 승인합니다'}</small>
+          {canPick(item) ? <label><input type="checkbox" checked={!skipped.has(item.toolUseId)} disabled={busy} onChange={() => toggle(item.toolUseId)} />{main}</label> : main}
+          <small>{item.reason ? `사유: ${item.reason}` : '분류기가 사유를 알려 주지 않았습니다'}{onAllow && !codexReviews && (item.allowed ? ', 허용됨, 아직 다시 시도하지 않음' : item.rules.length ? `, 허용 규칙 ${item.rules.join(', ')}` : ', 규칙으로 만들 수 없어 메시지로만 승인합니다')}</small>
+          {codexReviews && canPick(item) && <details className="chat-tool-result"><summary>검토한 작업</summary><CodeBlock code={codexReviews[item.toolUseId]} lang="json" /></details>}
         </li>;
       })}</ul>
-      <p className="chat-blocked-note">승인은 이 채팅에서만 적용되고 설정 파일에는 저장되지 않습니다.</p>
+      {canAct && <p className="chat-blocked-note">{codexReviews ? retryLocked ? '설정 변경 또는 컨텍스트 압축이 끝나면 다시 시도할 수 있습니다.' : '선택한 작업에만 동의를 전달합니다. Codex는 재시도 전에 이 작업을 다시 심사합니다.' : '승인은 이 채팅에서만 적용되고 설정 파일에는 저장되지 않습니다.'}</p>}
     </div>
     <footer>
-      <button type="button" className="secondary approval-explain" disabled={busy} onClick={() => { const ids = shown.map(item => item.toolUseId); setHidden(current => new Set([...current, ...ids])); onDismiss?.(ids); }} title="카드 닫기, 차단 유지">무시</button>
-      <button type="button" disabled={busy || !canRule} onClick={() => void run(false)} title={canRule ? '이 채팅에서만 허용, 자동 재시도 없음' : '규칙 등록 불가, 승인 후 재시도 필요'}>승인만</button>
-      <button type="button" className="primary" disabled={busy || !chosen.length} onClick={() => void run(true)}>승인하고 다시 시도</button>
+      <button type="button" className={canAct ? 'secondary approval-explain' : 'secondary'} disabled={busy} onClick={() => { const ids = shown.map(item => item.toolUseId); setHidden(current => new Set([...current, ...ids])); onDismiss?.(ids); }} title="카드 닫기, 차단 유지">{canAct ? '무시' : '닫기'}</button>
+      {canAct && !codexReviews && <button type="button" disabled={busy || !canRule} onClick={() => void run(false)} title={canRule ? '이 채팅에서만 허용, 자동 재시도 없음' : '규칙 등록 불가, 승인 후 재시도 필요'}>승인만</button>}
+      {canAct && <button type="button" className="primary" disabled={busy || retryLocked || !chosen.length} onClick={() => void run(true)}>승인하고 다시 시도</button>}
     </footer>
   </div>;
 }
@@ -2700,7 +2703,7 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
       {dockTop}
       {!mobile && workStatus}
       {view.approvals.map((approval, index) => <ApprovalCard key={approval.requestId} handoff={state.planHandoff ? handoffLabel(state.planHandoff) : undefined} keys={index === 0 && focused ? cardBinding : undefined} order={view.approvals.length > 1 ? `${index + 1}/${view.approvals.length}` : undefined} approval={approval} modes={modes} settings={ctx.settings} claude={agent === 'claude'} autoMode={modes.includes('auto') && state.permissionMode !== 'auto' ? agent === 'claude' ? 'now' : agent === 'codex' ? 'nextTurn' : undefined : undefined} trust={entry => agent === 'claude' && agentSettingsHere() ? void ctx.call('agent-settings/trust', { ...entry, on: true }).catch(ctx.fail) : ctx.onSettingsChange({ ...ctx.settings, mcpTrust: { ...ctx.settings.mcpTrust, [agent]: addTrust(ctx.settings.mcpTrust[agent] ?? [], entry) } })} asker={agentsValue.agents.get(askingAgents.get(approval.requestId) ?? '')} askerColor={agentColors.get(askingAgents.get(approval.requestId) ?? '')} onAnswer={(allow, always, answers, extra) => answer(approval, allow, always, answers, extra)} onInterrupt={() => interrupt()} />)}
-      {view.approvals.length === 0 && view.blocked && <BlockedCard items={Object.values(view.blocked).filter(item => !dismissedBlocked.has(item.toolUseId))} onAllow={allowBlocked} onDismiss={ids => setDismissedBlocked(current => new Set([...current, ...ids]))} />}
+      {view.approvals.length === 0 && view.blocked && <BlockedCard items={Object.values(view.blocked).filter(item => !dismissedBlocked.has(item.toolUseId))} onAllow={allowBlocked} codexReviews={agent === 'codex' ? state.codexReviews ?? {} : undefined} retryLocked={agent === 'codex' && (state.configuring || view.compacting)} onDismiss={ids => setDismissedBlocked(current => new Set([...current, ...ids]))} />}
       {queue.length > 0 && <div className="chat-queue"><div role="status">{embed === 'runner' ? `전송 대기 ${queue.length}건, 창을 닫으면 대기가 취소됩니다` : sendQueueLabel(queue, embed === 'orchestrator')}</div>
         <ol>{queue.map((item, index) => editOpen && editingQueue!.item === item
           ? <li key={index} className="editing"><textarea autoFocus rows={2} aria-label="대기 메시지 수정" value={editingQueue!.text} onChange={event => setEditingQueue({ item, text: event.target.value })}
