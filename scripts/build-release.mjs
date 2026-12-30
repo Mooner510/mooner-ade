@@ -16,8 +16,7 @@ assert.ok(process.platform !== 'darwin' || process.env.ADE_SIGN_IDENTITY, 'macOS
 const root = path.resolve(import.meta.dirname, '..');
 const { version } = JSON.parse(readFileSync(path.join(root, 'package.json'), 'utf8'));
 const repo = 'Mooner510/mooner-ade';
-// A pre-beta build (.github/workflows/pre-build.yml rewrites the version to <beta>.pre.<run>) gets a pre- tag no other app can read as a version.
-const tag = version.includes('.pre.') ? `pre-${version}` : `v${version}`;
+const tag = `v${version}`;
 const dist = path.join(root, 'apps/desktop/dist');
 const mac = process.platform === 'darwin';
 const name = `MoonerADE-${process.platform}-${process.arch}`;
@@ -43,9 +42,6 @@ if (!mac) {
 }
 
 const assets = mac ? [zip] : [zip, appZip, manifest];
-// The pre build workflow builds a branch's code without a token that can write; its publish job attaches the files (pre-build.yml).
-if (process.env.ADE_RELEASE_UPLOAD === '0') { console.log(`built ${assets.map(file => path.basename(file)).join(', ')} (not uploaded)`); process.exit(0); }
-// nosemgrep: javascript.lang.security.audit.spawn-shell-true.spawn-shell-true -- Windows needs a shell to run gh.exe/gh.cmd; arguments come from our own release script
 const exists = spawnSync('gh', ['release', 'view', tag, '--repo', repo], { cwd: root, stdio: 'ignore', shell: !mac }).status === 0;
 if (exists) execFileSync('gh', ['release', 'upload', tag, ...assets, '--repo', repo, '--clobber'], { cwd: root, stdio: 'inherit', shell: !mac });
 else execFileSync('gh', ['release', 'create', tag, ...assets, '--repo', repo, '--title', tag, '--generate-notes', ...(version.includes('-') ? ['--prerelease'] : [])], { cwd: root, stdio: 'inherit', shell: !mac });

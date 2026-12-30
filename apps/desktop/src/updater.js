@@ -11,7 +11,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
-import { compareVersions, createDeclined, createFailures, describeFailure, describeReasons, isNewer, isPrerelease, isPreBuild, normalizeReport, pickBranchBuild, pickRelease, branchBuildState, validBranchName, pluginApiSupported, staleUpdateDirs, unknownReport, VERSION_PATTERN } from './update-policy.js';
+import { compareVersions, createDeclined, createFailures, describeFailure, describeReasons, isNewer, isPrerelease, isPreBuild, normalizeReport, pickRelease, pluginApiSupported, staleUpdateDirs, unknownReport, VERSION_PATTERN } from './update-policy.js';
 import { APPLY, HELPER_STARTED, helperCommandLine, startHelperArguments, startHelperScript } from './update-windows.js';
 import { APPLY_MAC, MAC_UPDATE_WORK } from './update-mac.js';
 
@@ -102,9 +102,6 @@ export async function checkForUpdate({ repo, asset, window, manual = false, beta
   if (running || applying) return 'updating';
   running = true;
   try {
-    // A branch in the settings field replaces the releases as what is looked at, the button and the timer alike.
-    const follow = preFollow();
-    if (follow) return await followBranch({ repo, asset, window, branch: follow, manual, auto: detect && auto, getBusy, getCountdownPosition, beforeRestart, remoteGuard });
     if (pendingUpdate) return manual ? await manageStaged({ window, getBusy, beforeRestart, remoteGuard }) : 'staged';
     if (isPreBuild(app.getVersion())) return await backToRelease({ repo, asset, beta, window, manual, auto: detect && auto, getBusy, getCountdownPosition, beforeRestart, remoteGuard });
     return await check({ repo, asset, window, manual, beta, auto: detect && auto, getBusy, getCountdownPosition, beforeRestart, remoteGuard });
@@ -374,73 +371,11 @@ async function probeLatest(repo, beta) {
     const response = await fetch(`${UPDATE_WEB}/${repo}/releases.atom`, init);
     if (!response.ok) return null;
     const feed = await response.text();
-    return [...feed.matchAll(/<link [^>]*href="[^"]*\/releases\/tag\/([^"/]+)"/g)].map(match => tagOf(match[1])).filter(version => VERSION_PATTERN.test(version)).sort(compareVersions).at(-1) ?? null;
+    return [...feed.matchAll(/<link [^>]*href="[^"]*\/releases\/tag\/([^"/]+)"/g)].map(match => tagOf(match[1])).filter(version => VERSION_PATTERN.test(version) && !isPreBuild(version)).sort(compareVersions).at(-1) ?? null;
   } catch { return null; }
 }
 
-// ---- pre-beta builds (settings: branch field, "받기", "이 브랜치 따라가기"): the newest build of a branch (.github/workflows/pre-build.yml,
-// update-policy.js pickBranchBuild). What is remembered (pre-build.json in userData): the branch followed, and which branch each build installed
-// from here came from, so the app knows the branch it runs (a lower version is installed only when moving to another branch).
-let preFile = null;
-const preStateFile = () => preFile ??= path.join(app.getPath('userData'), 'pre-build.json');
-function readPreState() {
-  let saved = null;
-  try { saved = JSON.parse(fs.readFileSync(preStateFile(), 'utf8')); } catch { /* nothing yet */ }
-  const builds = saved?.builds && typeof saved.builds === 'object' && !Array.isArray(saved.builds) ? saved.builds : {};
-  return { follow: validBranchName(saved?.follow) ? saved.follow : null, builds: Object.fromEntries(Object.entries(builds).filter(([, branch]) => validBranchName(branch)).slice(-20)) };
-}
-function writePreState(next) {
-  fs.writeFileSync(`${preStateFile()}.tmp`, JSON.stringify(next));
-  fs.renameSync(`${preStateFile()}.tmp`, preStateFile());
-}
-const rememberBuild = (version, branch) => { const state = readPreState(); writePreState({ ...state, builds: { ...state.builds, [version]: branch } }); };
-// The branch this app was built from, when it was installed from here (null for a regular release or a build installed some other way).
-const runningBranch = () => readPreState().builds[app.getVersion()] ?? null;
-export const preFollow = () => readPreState().follow;
-// The branch whose builds the update check takes (a name), or the releases (null). Back to null on a pre build, the next check offers the release.
-export function setPreFollow(branch) {
-  if (branch === '') branch = null;
-  if (branch !== null && !validBranchName(branch)) throw new Error('브랜치 이름이 올바르지 않습니다.');
-  writePreState({ ...readPreState(), follow: branch });
-  return branch;
-}
-
-async function listBranchBuild(repo, asset, branch) {
-  const response = await fetch(`${UPDATE_API}/repos/${repo}/releases?per_page=100`, { headers: { Accept: 'application/vnd.github+json', 'User-Agent': app.getName() }, signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
-  if (!response.ok) throw new Error(`GitHub 응답 오류 (HTTP ${response.status})`);
-  return pickBranchBuild(await response.json(), { asset, branch });
-}
-
-// For the settings: { state: 'unsupported' | 'none' | 'older' | 'available' | 'switch', version, current, branch, running, follow }. One request, only when asked.
-export async function preBuildStatus({ repo, asset }, branch = 'master') {
-  const current = app.getVersion(), base = { current, branch, running: runningBranch(), follow: preFollow() };
-  if (!portable()) return { ...base, state: 'unsupported', version: null };
-  if (!validBranchName(branch)) return { ...base, state: 'none', version: null };
-  const picked = await listBranchBuild(repo, asset, branch);
-  return { ...base, state: branchBuildState(picked, current, base.running), version: picked?.version ?? null };
-}
-
-// The settings field "따라갈 브랜치": with a branch, the update check looks at that branch's builds instead of the releases, under the same
-// settings (detection on: it is offered; automatic update on: it is downloaded without asking and applied like a release's automatic update,
-// with the countdown restart once no running work would be cut off, or on quit). A newer build of the branch, or the first one after moving to
-// it (update-policy.js branchBuildState), counts; a newer build replaces one still waiting.
-async function followBranch({ repo, asset, window, branch, manual, auto, getBusy, getCountdownPosition, beforeRestart, remoteGuard }) {
-  const picked = await listBranchBuild(repo, asset, branch);
-  const state = branchBuildState(picked, app.getVersion(), runningBranch());
-  if (state !== 'available' && state !== 'switch') {
-    if (manual) await say(window, { type: 'info', title: '업데이트', message: picked ? `${branch}의 최신 빌드(v${picked.version})를 쓰고 있거나 이 앱이 더 새롭습니다.` : `${branch} 브랜치의 빌드가 없습니다.`, detail: `현재 버전은 ${app.getVersion()}입니다.` });
-    return 'latest';
-  }
-  if (pendingUpdate?.version === picked.version) return manual ? manageStaged({ window, getBusy, beforeRestart, remoteGuard }) : 'staged';
-  if (!manual && failures.blocked(picked.version)) return 'error';
-  if (pendingUpdate) discardPendingUpdate();
-  rememberBuild(picked.version, branch);
-  return offer({ picked, asset, window, manual, auto, getBusy, getCountdownPosition, beforeRestart, remoteGuard });
-}
-
-// No branch in the field while a pre-beta build runs: the newest release of the user's channel (beta: betas included) is taken even when it is
-// older than this build (0.7.0-beta27 < 0.7.0-beta27.pre.47), so clearing the field is the way back to the released app. Asked like any
-// update; with the automatic update on, it is taken without asking.
+// An existing pre-beta install can return to its release channel even if the release sorts below that build.
 async function backToRelease({ repo, asset, beta, window, manual, auto, getBusy, getCountdownPosition, beforeRestart, remoteGuard }) {
   const response = await fetch(`${UPDATE_API}/repos/${repo}/releases?per_page=30`, { headers: { Accept: 'application/vnd.github+json', 'User-Agent': app.getName() }, signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
   if (!response.ok) throw new Error(`GitHub 응답 오류 (HTTP ${response.status})`);
@@ -484,9 +419,9 @@ async function check({ repo, asset, window, manual, beta, auto, getBusy, getCoun
   return offer({ picked, asset, window, manual, auto, getBusy, getCountdownPosition, beforeRestart, remoteGuard });
 }
 
-// What a found release does: ask (or, automatic, stage it) and install it. The settings button for a pre-beta build comes here too.
+// What a found release does: ask (or, automatic, stage it) and install it.
 async function offer({ picked, asset, window, manual, auto, revert = false, getBusy, getCountdownPosition, beforeRestart, remoteGuard }) {
-  const { release, version } = picked, label = isPreBuild(version) ? 'pre-beta 빌드' : isPrerelease(version) ? '베타 버전' : '버전';
+  const { release, version } = picked, label = isPrerelease(version) ? '베타 버전' : '버전';
   // The timer does not ask again about a version the user answered "later" to (and so does not even fetch its manifest).
   if (!manual && declined.has(version)) return 'declined';
   // It could not be installed a moment ago: the timer does not ask again about it until its wait is over (the settings button does).
@@ -497,7 +432,7 @@ async function offer({ picked, asset, window, manual, auto, revert = false, getB
   const prepare = quiet => prepareUpdate({ version, file, signature, kind, window, auto: quiet, manual, quiet, getCountdownPosition });
 
   // Automatic update: what "지금 업데이트" does, without asking. A restart never cuts off running work on its own: the downloaded update waits
-  // (sidebar card, and it is installed on quit) until nothing would be interrupted, then the countdown starts. Branch builds included.
+  // (sidebar card, and it is installed on quit) until nothing would be interrupted, then the countdown starts.
   if (auto && !manual) {
     const current = await prepare(true);
     current.onQuit = true;
