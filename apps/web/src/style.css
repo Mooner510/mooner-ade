@@ -220,8 +220,8 @@ header, nav, .actions { display: flex; align-items: center; gap: 4px; flex-wrap:
 .tabbar { height: 40px; flex-shrink: 0; flex-wrap: nowrap; gap: 6px; padding: 0 8px 0 max(8px, calc(env(titlebar-area-x, var(--desktop-controls-width, 0px)) - var(--rail-w))); padding-right: max(8px, calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw))); background: var(--bg); -webkit-app-region: drag; app-region: drag; }
 .tabbar button, .tabbar [role=tab] { -webkit-app-region: no-drag; app-region: no-drag; }
 .split-button { position: relative; display: inline-flex; align-items: center; -webkit-app-region: no-drag; app-region: no-drag; }
-.split-button .new-tab { display: inline-flex; align-items: center; justify-content: center; gap: 6px; padding: 0 10px; border-radius: 6px 0 0 6px; color: var(--fg); background: var(--raised); border: 1px solid var(--border); border-right: 0; }
-.split-button .new-tab:hover { background: var(--overlay); }
+.split-button > .bar-button.new-tab { justify-content: center; padding: 0 10px; border-radius: 6px 0 0 6px; color: var(--fg); background: var(--raised); border: 1px solid var(--border); border-right: 0; }
+.split-button > .bar-button.new-tab:hover { background: var(--overlay); }
 .split-button .caret { padding: 0 6px; border-radius: 0 6px 6px 0; background: var(--raised); border: 1px solid var(--border); }
 .split-button .caret:hover { color: var(--fg); background: var(--overlay); }
 .context-dismiss, .context-dismiss:hover { position: fixed; inset: 0; z-index: 40; padding: 0; background: transparent; border: 0; cursor: default; -webkit-app-region: no-drag; }
@@ -1914,6 +1914,8 @@ dialog.closing[open]::backdrop { animation: fade-out .14s cubic-bezier(.4, 0, 1,
 .chat-msg.user:has(.md-table) .chat-bubble { max-width: 100%; width: 100%; }
 .chat-bubble.steer { --chat-bubble-surface: color-mix(in srgb, var(--fg) 9%, var(--raised)); border: 1px dashed color-mix(in srgb, var(--fg) 50%, transparent); background: var(--chat-bubble-surface); }
 .chat-steer { display: block; margin-bottom: 2px; font-size: 10.5px; color: var(--muted); letter-spacing: .02em; }
+.chat-steer-row { display: flex; align-items: flex-end; justify-content: flex-end; gap: 2px; width: 100%; min-width: 0; }
+.chat-steer-cancel::after { content: ''; position: absolute; inset: -8px; }
 /* A message from another agent (agent bus): a card with who it is from, not the raw header. */
 .chat-bubble.bus { --chat-bubble-surface: color-mix(in srgb, var(--agent) 6%, var(--raised)); display: flex; flex-direction: column; gap: 8px; border-style: dashed; border-color: color-mix(in srgb, var(--agent) 40%, var(--border)); background: var(--chat-bubble-surface); }
 .chat-bus { display: flex; flex-direction: column; gap: 4px; min-width: 0; }

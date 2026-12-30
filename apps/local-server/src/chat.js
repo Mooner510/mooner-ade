@@ -2977,15 +2977,17 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
     noteWorktree(event) { emit({ kind: 'worktree', ...event }); return refreshWorktree(); },
     sessionRef() { return { agent, sessionId: state.sessionId ?? meta.sessionId ?? null, configDir: meta.configDir, cwd, worktreePath: meta.worktreePath, costUsd: typeof state.costUsd === 'number' ? state.costUsd : null }; },
     // Esc on a queued steering message: the CLI withdraws it if the running turn has not taken it in yet (cancel_async_message).
-    async cancelSteer() {
+    // `target`: the message whose x was pressed on a phone; without it (↑) the newest one comes back.
+    async cancelSteer(target) {
       live();
       // A message held for a limit comes back first (↑): the rule stays, the text returns to the input box.
-      const compactItem = compactHeld.pop();
+      const take = list => { const at = target ? list.findIndex(item => item.uuid === target) : list.length - 1; return at < 0 ? undefined : list.splice(at, 1)[0]; };
+      const compactItem = take(compactHeld);
       if (compactItem) { emit({ kind: 'steer', phase: 'cancelled', uuid: compactItem.uuid, text: compactItem.text }); return true; }
-      const heldItem = limitHeld.pop();
+      const heldItem = take(limitHeld);
       if (heldItem) { saveHeld(); syncHeldPoll(); emit({ kind: 'steer', phase: 'cancelled', uuid: heldItem.uuid, text: heldItem.text }); return true; }
       if (!state.capabilities.cancelSteer) throw fault('CHAT_UNSUPPORTED', state.capabilities.limitations.cancelSteer, 409);
-      const uuid = [...steers.keys()].at(-1), item = steers.get(uuid);
+      const uuid = target || [...steers.keys()].at(-1), item = steers.get(uuid);
       if (!item || !child) return false;
       const response = await control({ subtype: 'cancel_async_message', message_uuid: uuid }, 3000);
       if (response?.response?.cancelled !== true) return false;

@@ -1991,7 +1991,7 @@ export const Workspace = memo(forwardRef<WorkspaceHandle, WorkspaceProps>(functi
   </div>)}</div>;
   const projectName = basename(project.root.replace(/\\/g, '/'));
   const newTabButton = <div className="split-button">
-    <button ref={compactHeader ? launcherButton : undefined} className="bar-button new-tab" aria-label="새 터미널 탭" onClick={() => run(() => newTab())}><Icon name="plus" /><span>새 탭</span></button>
+    <button type="button" ref={compactHeader ? launcherButton : undefined} className={compactHeader ? 'icon-btn bar-icon new-tab' : 'bar-button new-tab'} aria-label="새 터미널 탭" onClick={() => run(() => newTab())}><Icon name="plus" />{!compactHeader && <span>새 탭</span>}</button>
     {!compactHeader && <button ref={launcherButton} className="bar-button caret" data-tip={withKey('새 탭 종류 선택', showAppKey(appKeysOf(settings), 'launcher'))} aria-label="새 탭 종류 선택" aria-haspopup="dialog" aria-expanded={menuOpen} onPointerDown={event => { if (menuOpen) event.preventDefault(); }} onKeyDown={event => { if (event.key === 'ArrowDown') { event.preventDefault(); setMenuOpen(true); } }} onClick={() => { if (menuOpen) closeLauncherMenu(); else setMenuOpen(true); }}><Icon name="chevronDown" size={14} /></button>}
     {menuOpen && <><button className="context-dismiss" aria-label="메뉴 닫기" tabIndex={-1} onClick={closeLauncherMenu} />
       <LauncherMenu mode={settings.defaultMode} items={launchers} nudge={settings.chatTipPending} consoles={tabPlugins(consolePlugins).map(({ plugin, command, detail }) => ({ id: plugin.id!, name: plugin.name, icon: <PluginIcon plugin={plugin} size={18} />, command, detail })).concat((pluginPanels ?? []).map(panel => { const plugin = pluginsState?.plugins.find(item => item.id === panel.id); return { id: panelCommand(panel), name: panel.name, icon: plugin ? <PluginIcon plugin={plugin} size={18} /> : <Icon name="plugin" size={18} />, command: panelCommand(panel), detail: plugin?.name ?? '플러그인 패널' }; }))} onModeChange={onModeChange} onClose={closeLauncherMenu} onLaunch={command => { closeLauncherMenu(); run(() => launch(command, 'tab')); }} /></>}
@@ -2009,20 +2009,18 @@ export const Workspace = memo(forwardRef<WorkspaceHandle, WorkspaceProps>(functi
   return <main className={`app ${settings.dimInactivePanes ? 'dim-inactive' : ''}`} hidden={!active}>
     <header className="tabbar" data-feedback-region="상단 바" ref={topBar} data-mobile={compactHeader || undefined}>
       {compactHeader ? <>
-        {/* The two things used most stay on the bar: the sidebar button (projects and all tabs) and this project's tabs (a tap switches).
-            The side slots share leftover width, so the tab strip stays on the screen's center even though the right side has two buttons. */}
         <div className="m-bar-side">
           {mobile ? <button type="button" className="icon-btn bar-icon m-project" aria-label={`프로젝트와 탭 목록 (지금 ${projectName})`} onClick={() => setDrawer(true)}><Icon name="panelLeft" /></button>
             : <div className="m-title"><span className="m-title-name">{projectName}</span></div>}
         </div>
         <nav className="m-tabs" role="tablist" aria-label="탭">
           {(JSON.parse(tabInfo) as TabInfo[]).map(tab => <button key={tab.id} type="button" role="tab" aria-selected={tab.id === activeTab} className={`m-tab ${tab.id === activeTab ? 'on' : ''}`} data-agent={tab.agent} data-agent-state={tab.asking ? 'asking' : tab.attention ? 'attention' : tab.working ? 'working' : undefined} onClick={() => selectTab(tab.id)}>
-            <span className="folder-tab-mark" aria-hidden="true"><Icon name={tab.kind === 'launcher' ? 'plus' : tab.agent || (tab.kind === 'chat' ? 'claude' : 'terminal')} size={13} /></span>
+            {tab.kind !== 'launcher' && <span className="folder-tab-mark" aria-hidden="true"><Icon name={tab.agent || (tab.kind === 'chat' ? 'claude' : 'terminal')} size={13} /></span>}
             <span className="m-tab-label">{tab.label}</span>
             {tab.asking ? <span className="question-alert" role="img" aria-label="응답 필요"><Icon name="alert" size={13} /></span> : tab.attention ? <i className="attn-dot" aria-label="확인 필요" /> : tab.working ? <i className="m-working" aria-label="작업 중" /> : null}
           </button>)}
         </nav>
-        <div className="m-bar-side m-bar-end">
+        <div className="m-bar-side">
           {newTabButton}
           <button type="button" className="icon-btn bar-icon mobile-tools-toggle" aria-label="작업 메뉴" popoverTarget={mobileTools}><Icon name="menu" /></button>
         </div>

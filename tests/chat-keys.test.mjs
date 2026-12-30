@@ -254,7 +254,7 @@ test('a lone Ctrl/Shift/Alt/Meta press never runs an unbound chat key (it used t
 });
 
 test('the send queue and a waiting steer say when the message goes out; the orchestrator\'s wording differs from a chat\'s', async t => {
-  const { sendQueueLabel, steerLabel } = await load(t);
+  const { sendQueueLabel, steerLabel, touchSteerLabel } = await load(t);
   assert.equal(sendQueueLabel([{}, {}]), 'Follow-up 2개, 현재 응답이 끝나면 순서대로 전송');
   assert.equal(sendQueueLabel([{ now: true }]), '응답을 끊고 바로 보냅니다');
   assert.equal(sendQueueLabel([{ now: true }, {}]), '응답을 끊고 보낼 메시지 1개, 그 뒤 Follow-up 1개');
@@ -266,6 +266,8 @@ test('the send queue and a waiting steer say when the message goes out; the orch
   assert.equal(steerLabel(false), '스티어링, 반영 대기 중');
   assert.equal(steerLabel(true, true), '지금 턴에 반영 대기 중, ↑ 수정, Esc 바로 보내기');
   assert.equal(steerLabel(false, true), '지금 턴에 반영 대기 중');
+  // A phone has no ↑ or Esc: the x beside the bubble cancels, so the line names no key.
+  for (const label of [touchSteerLabel(), touchSteerLabel('compact'), touchSteerLabel('비용'), touchSteerLabel(undefined, true)]) assert.doesNotMatch(label, /↑|Esc/);
 });
 
 test('the orchestrator pane gets the same send queue, steer line and placeholder as a chat, only worded for it', async () => {
