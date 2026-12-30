@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { agentsOf, planSections, autoDenial, emptyPick, isResultText, pickOption, pickOther, processGroups, toolRuns, isHandoffWait, isImageMaker, handoffArgs, handoffRunLine, questionAnswers, questionsAnswered, toolSummary, toolLabel, artifactsOf, classifyArtifactUrl, awaitingTools, approvalAgents, keepAgents, enqueueSendNow } from '../apps/web/src/chat-model.ts';
-import { contextEnds, contextWindow, contextGauge, contextPercent, contextReported, acpSettingName, effortLabel, effortLevel, emptyView, fillFormat, fromReplay, acpModelGroups, isChatSlashCommand, isAcpEffort, isAcpSwitch, modelDisplayName, modelAppearance, modelProvider, modelColor, modelQuickDefaults, modelQuickRows, modelRows, cvpActive, modelOnMenu, modelValue, parseChatSlashCommand, parseContextSetting, partialToolInput, permissionLabel, permissionModeColor, reduce, ro, settingsLine, shortModel, withSettingChange, hasStarted, turnAllowsMessageActions, turnDoneParts, turnTokenRows, agoText } from '../apps/web/src/chat-model.ts';
+import { contextEnds, contextWindow, contextGauge, contextPercent, contextReported, acpSettingName, effortLabel, effortLevel, emptyView, fillFormat, fromReplay, acpModelGroups, isChatSlashCommand, isAcpEffort, isAcpSwitch, modelDisplayName, modelAppearance, modelProvider, modelColor, modelQuickDefaults, modelQuickRows, modelRows, cvpActive, modelOnMenu, modelValue, parseChatSlashCommand, parseContextSetting, partialToolInput, permissionLabel, permissionModeColor, reduce, ro, settingsLine, shortModel, withSettingChange, hasStarted, turnsOf, turnAllowsMessageActions, turnDoneParts, turnTokenRows, agoText } from '../apps/web/src/chat-model.ts';
 
 const tool = id => ({ type: 'tool_use', id, name: 'Bash', input: {} }), say = text => ({ type: 'text', text });
 const flow = (...entries) => entries.map(entry => typeof entry === 'string' ? { block: say(entry), sub: false } : entry);
@@ -966,6 +966,38 @@ test('a finished turn keeps its end time, duration and tokens on the last answer
     { icon: 'database', label: '캐시', up: { label: '쓰기', value: '30' }, down: { label: '읽기', value: '500' } }]);
   assert.deepEqual(turnTokenRows({ at: 1, ms: null, tokens: { input: 1, output: 2, cacheRead: 0, cacheCreate: 0 } }).map(row => row.icon), ['token']);
   assert.deepEqual(turnTokenRows({ at: 1, ms: null }), []);
+});
+
+test('scheduled replies activate only the newest turn, even without another user message', () => {
+  const saved = [
+    { kind: 'user', text: 'schedule a recurring check', seq: 1 },
+    { kind: 'message', id: 'setup', blocks: [tool('setup-tool')], seq: 2 },
+    { kind: 'message', id: 'setup-reply', blocks: [say('scheduled')], seq: 3 },
+    { kind: 'result', status: 'success', at: 1000, seq: 4 },
+    { kind: 'message', id: 'first-run', blocks: [tool('first-tool')], seq: 5 },
+    { kind: 'message', id: 'first-reply', blocks: [say('first check done')], seq: 6 },
+    { kind: 'result', status: 'success', at: 2000, seq: 7 },
+  ];
+  const view = fromReplay({ events: saved });
+  const between = turnsOf(view.items, true);
+  assert.deepEqual(between.turns.map(turn => turn.map(item => item.key)), [['e1', 'e2', 'e3'], ['e5', 'e6']]);
+  assert.equal(between.workingTurn, undefined, 'working status alone leaves both completed turns settled');
+
+  const stream = reduce(view, { kind: 'delta', phase: 'tool', messageId: 'second-run', index: 0, id: 'second-tool', name: 'Bash' });
+  const active = turnsOf(stream.items, true);
+  assert.deepEqual(active.turns.slice(0, -1), between.turns);
+  assert.equal(active.workingTurn, active.turns[2]);
+  assert.deepEqual(active.workingTurn.map(item => item.id), ['second-run']);
+
+  const failed = [
+    ...saved,
+    { kind: 'message', id: 'second-run', blocks: [tool('second-tool')], seq: 8 },
+    { kind: 'message', id: 'second-reply', blocks: [say('second check failed')], seq: 9 },
+    { kind: 'result', status: 'failed', text: 'second check failed', at: 3000, seq: 10 },
+  ];
+  const finished = turnsOf(fromReplay({ events: failed }).items, true);
+  assert.deepEqual(finished.turns.map(turn => turn.map(item => item.key)), [['e1', 'e2', 'e3'], ['e5', 'e6'], ['e8', 'e10']]);
+  assert.equal(finished.workingTurn, undefined, 'the error replaces the duplicate reply and the result still settles the turn');
 });
 
 test('a subagent shows the model its messages report and the effort it was given, else the session\'s', () => {
