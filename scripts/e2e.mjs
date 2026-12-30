@@ -225,6 +225,34 @@ async function main() {
   await closeKey(true);
   await until(`${tabCount} === 2 && !document.querySelector('.quick')`, 'modified shortcut closes without confirmation');
   console.log('e2e: tab close confirmation, cancel, sidebar Shift-click and keyboard bypass passed');
+
+  await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
+  const mobileBar = 'main.app:not([hidden]) .tabbar[data-mobile]';
+  const mobileTabs = `${mobileBar} .m-tabs`;
+  await until(visible(`${mobileTabs} .m-tab`), 'mobile tab bar');
+  const measureTabBar = () => evaluate(`(() => {
+    const bar = document.querySelector(${JSON.stringify(mobileBar)});
+    const sidebar = bar.querySelector('.m-project').getBoundingClientRect();
+    const firstTab = bar.querySelector('.m-tab').getBoundingClientRect();
+    const tools = bar.querySelector('.mobile-tools-toggle').getBoundingClientRect();
+    return { gap: firstTab.left - sidebar.right, menuInset: bar.getBoundingClientRect().right - tools.right };
+  })()`);
+  const { gap, menuInset } = await measureTabBar();
+  assert.equal(gap, 4, 'the first mobile tab starts next to the sidebar button');
+  assert.equal(menuInset, 6, 'the tools menu stays at the right edge');
+  for (let count = 3; count <= 6; count++) {
+    await evaluate(`document.querySelector(${JSON.stringify(`${mobileBar} .new-tab`)}).click()`);
+    await until(`${tabCount} === ${count}`, `mobile tab ${count}`);
+  }
+  await until(`(() => {
+    const strip = document.querySelector(${JSON.stringify(mobileTabs)});
+    const active = strip.querySelector('[aria-selected="true"]').getBoundingClientRect();
+    return strip.scrollLeft > 0 && active.right <= strip.getBoundingClientRect().right + 1;
+  })()`, 'the mobile strip scrolls to the selected tab');
+  assert.equal((await measureTabBar()).menuInset, 6, 'overflowing tabs leave the tools menu at the right edge');
+  console.log('e2e: mobile tabs align beside the sidebar and scroll without displacing the tools menu');
+  await send('Emulation.clearDeviceMetricsOverride');
+
   assert.deepEqual(problems, [], `browser errors: ${problems.join('\n')}`);
   await new Promise((resolve, reject) => {
     const child = spawn(process.execPath, ['--test', 'tests/sidebar-drag.test.mjs'], { cwd: root, env: { ...process.env, ADE_TEST_CDP: endpoint }, stdio: 'inherit' });
