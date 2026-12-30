@@ -242,7 +242,7 @@ test('Codex automatic review shows completed denials and their reasons without c
   const view = fromReplay(session.replay());
   assert.deepEqual(view.approvals, []);
   assert.deepEqual(view.blocked, {
-    'command-1': { toolUseId: 'command-1', tool: 'Bash', input: { command: 'pwd' }, reason: '작업 검토에서 차단했습니다.', rules: [] },
+    'command-1': { toolUseId: 'command-1', tool: 'Bash', input: { command: 'pwd' }, reason: '작업 검토에서 차단했습니다.', rules: [], once: true },
   });
 });
 

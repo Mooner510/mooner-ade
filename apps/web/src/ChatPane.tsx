@@ -148,7 +148,7 @@ const MODES = ['default', 'acceptEdits', 'plan', 'auto', 'bypassPermissions'];
 const ORCHESTRATOR_MODES = ['auto', 'bypassPermissions'];
 // Codex's sandbox is its own setting, apart from the approval mode: null follows the mode. Workspace-write has a network switch, shown as its own entry.
 const sandboxOptions = [
-  { value: 'follow', label: '권한 모드에 따름', icon: 'security', hint: '기본·편집 허용·자동은 작업 폴더 쓰기, Bypass는 전체 접근, 계획은 읽기 전용' },
+  { value: 'follow', label: '권한 모드에 따름', icon: 'security', hint: '기본, 편집 허용, 자동은 작업 폴더 쓰기, Bypass는 전체 접근, 계획은 읽기 전용' },
   { value: 'read-only', label: '읽기 전용', icon: 'visibility', color: 'var(--sandbox-read-only)', hint: '파일을 읽기만 합니다' },
   { value: 'workspace-write', label: '작업 폴더 쓰기', icon: 'edit_note', color: 'var(--sandbox-workspace)', hint: '작업 폴더와 추가 폴더에 쓰고 네트워크는 막습니다' },
   { value: 'workspace-write+network', label: '작업 폴더 쓰기 + 네트워크', icon: 'public', color: 'var(--sandbox-network)', hint: '작업 폴더와 추가 폴더에 쓰고 네트워크를 허용합니다' },
@@ -1042,7 +1042,7 @@ const Message = memo(function Message({ item, onRecover, recovering }: { item: I
   if (item.kind === 'user') {
     const preview = item.text.replace(/\s+/g, ' ').trim() || (item.images > 0 ? `이미지 ${item.images}장` : '');
     const slash = parseChatSlashCommand(item.text);
-    const steerNote = item.noRecall && <small className="chat-steer">스티어링 · 반영됨 · 회수 불가</small>;
+    const steerNote = item.noRecall && <small className="chat-steer">스티어링, 반영됨, 회수 불가</small>;
     if (slash) return <div className="chat-msg user" data-enter={enter} data-user-key={item.key} data-user-preview={preview.slice(0, 280)}>{steerNote}<UserImages previews={item.previews} count={item.images} /><UserMessageBubble text={item.text} className="command" markdown={false}><span className="chat-command-name">/{slash.name || '…'}</span>{slash.args ? ` ${slash.args}` : ''}</UserMessageBubble></div>;
     const bus = parseBusMessages(item.text);
     if (bus) return <div className="chat-msg user" data-enter={enter} data-user-key={item.key} data-user-preview={busPreview(bus).slice(0, 280)}><UserMessageBubble text={item.text} className="bus"><BusCards messages={bus} /></UserMessageBubble></div>;
@@ -1197,7 +1197,7 @@ export function BlockedCard({ items, onAllow, onDismiss }: { items: BlockedActio
   if (!shown.length) return null;
   const toggle = (id: string) => setSkipped(current => { const next = new Set(current); if (!next.delete(id)) next.add(id); return next; });
   const run = async (retry: boolean) => { setBusy(true); try { await onAllow(chosen.map(item => item.toolUseId), retry); } finally { setBusy(false); } };
-  const canRule = chosen.length > 0 && chosen.every(item => item.rules.length) && chosen.some(item => !item.allowed);
+  const canRule = chosen.length > 0 && chosen.every(item => item.rules.length || item.once) && chosen.some(item => !item.allowed);
   return <div className="chat-approval chat-blocked" {...played} role="region" aria-label="자동 모드가 차단한 작업">
     <header><Icon name="block" size={15} /><strong>자동 모드가 작업 {shown.length}개를 차단했습니다</strong><span>분류기가 위험하다고 판단해 실행하지 않았습니다</span></header>
     <div className="chat-approval-body">
@@ -1206,7 +1206,7 @@ export function BlockedCard({ items, onAllow, onDismiss }: { items: BlockedActio
         const main = <span className="chat-blocked-main"><b>{toolLabel(item.tool)}</b>{summary && <code title={summary}>{summary}</code>}</span>;
         return <li key={item.toolUseId}>
           <label><input type="checkbox" checked={!skipped.has(item.toolUseId)} disabled={busy} onChange={() => toggle(item.toolUseId)} />{main}</label>
-          <small>{item.reason ? `사유: ${item.reason}` : '분류기가 사유를 알려 주지 않았습니다'}{item.allowed ? ', 허용됨, 아직 다시 시도하지 않음' : item.rules.length ? `, 허용 규칙 ${item.rules.join(', ')}` : ', 규칙으로 만들 수 없어 메시지로만 승인합니다'}</small>
+          <small>{item.reason ? `사유: ${item.reason}` : '분류기가 사유를 알려 주지 않았습니다'}{item.allowed ? ', 허용됨, 아직 다시 시도하지 않음' : item.rules.length ? `, 허용 규칙 ${item.rules.join(', ')}` : item.once ? ', 승인하면 이 작업만 허용합니다' : ', 규칙으로 만들 수 없어 메시지로만 승인합니다'}</small>
         </li>;
       })}</ul>
       <p className="chat-blocked-note">승인은 이 채팅에서만 적용되고 설정 파일에는 저장되지 않습니다.</p>
@@ -2619,7 +2619,7 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
   const forcePanel = otherAcpOptions.length >= 2;
   const modeDd = <Dropdown labelOnlyTip locked={locked} label="권한 모드" className={`chat-mode${hint === 'keymode' || hint === 'modeedit' || hint === 'planauto' || hint === 'planhandoff' ? ' hint-anchor' : ''}`} value={state.permissionMode} options={modes.map(mode => ({ value: mode, label: permissionLabel(mode, agent), icon: MODE_ICONS[mode] ?? 'tune', color: permissionModeColor(mode) }))} onChange={mode => { void chooseMode(mode).then(pickedBy('keymode'), ctx.fail); if (agent === 'codex' && mode === 'auto' && busy) note('자동 승인은 진행 중인 응답이 끝난 뒤 다음 응답부터 적용됩니다. (Bypass는 바로 적용됩니다)'); }} />;
   const sandboxReadOnly = state.permissionMode === 'plan' || state.role === 'orchestrator';
-  const sandboxDd = agent === 'codex' && !helper && embed !== 'side' && caps?.sandboxes?.length ? sandboxReadOnly ? <span className="chat-foot-note">샌드박스 · 읽기 전용</span>
+  const sandboxDd = agent === 'codex' && !helper && embed !== 'side' && caps?.sandboxes?.length ? sandboxReadOnly ? <span className="chat-foot-note">샌드박스: 읽기 전용</span>
     : <Dropdown locked={locked} label="샌드박스" className="chat-mode chat-sandbox" value={sandboxKey(state.sandbox, state.network)} options={sandboxOptions} onChange={key => { const [sandbox, network] = sandboxFromKey(key); void setChat({ id, sandbox, network }).catch(ctx.fail); }} /> : null;
   const planFlowCtl = planFlowOn ? <PlanFlowControls auto={state.autoPlan === true} target={state.planHandoff} locked={locked || undefined} onAuto={() => { void ctx.call('chat/plan-flow', { id, autoPlan: !state.autoPlan }).catch(ctx.fail); }} onTarget={() => setHandoffOpen(true)} /> : null;
   const bypassBtn = isAcpAgent(agent) && caps?.runEverything ? <button type="button" className="chat-switch run-everything" aria-pressed={state.runEverything === true} aria-label="Run Everything" disabled={Boolean(locked)} title={locked || '명령 실행 확인 생략'} onClick={() => { void setChat({ id, runEverything: !state.runEverything }).catch(ctx.fail); }}>Bypass</button> : null;
@@ -2680,7 +2680,7 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
         <RoleWorkContext.Provider value={roleWork}><TurnFilesContext.Provider value={turnFiles}>{renderedTurns.map(items => <Turn key={items[0].key} items={items} agentIds={agentIds} settled={items !== workingTurn} working={items === workingTurn} results={view.results} settings={ctx.settings} plainThinking={agent === 'claude' || agent === 'codex'} quiet={embed === 'side'} onBranch={embed || caps?.branch === false ? undefined : branch} onRewind={caps?.rewind === false ? undefined : rewind} onRecover={state.recoverable ? recoverSession : undefined} recovering={recovering} />)}</TurnFilesContext.Provider></RoleWorkContext.Provider>
         {rewindAsk && <FilePlanDialog mode={{ kind: 'rewind', uuid: rewindAsk, changes: rewindChanges(view.items, rewindAsk) }} ctx={turnFiles} onClose={() => setRewindAsk('')} />}
         {!empty && <ChatStatusRow active={busy} visible={visible} turnStartedAt={state.turnStartedAt} effort={state.effort} tokens={view.thinkingTokens} label={view.compacting ? '컨텍스트를 압축하는 중… 대화가 길수록 오래 걸립니다' : activityLabel || (state.configuring ? '설정을 적용하는 중' : busy ? setupActivity(view.items) : '')} />}
-        {view.steers.map(item => { const bus = parseBusMessages(item.text), notice = bus ? null : parseAdeNotice(item.text), back = bus || notice ? null : parseRoleResult(item.text); return back ? <div className="chat-msg user" key={item.uuid}><UserMessageBubble text={item.text} className="bus"><RoleResultCard result={back} /></UserMessageBubble></div> : notice ? <div className="chat-msg user" key={item.uuid}><UserMessageBubble text={item.text} className="bus"><NoticeCard notice={notice} /></UserMessageBubble></div> : bus ? <div className="chat-msg user" key={item.uuid}><UserMessageBubble text={item.text} className="bus"><BusCards messages={bus} /></UserMessageBubble></div> : <div className="chat-msg user" key={item.uuid}><UserImages previews={item.previews} count={item.images} /><UserMessageBubble text={item.text} className="steer" markdown={false}><small className="chat-steer">{item.held ? heldSteerLabel(item.held) : agent === 'codex' ? '스티어링 · 반영 대기 중 · 회수 불가' : steerLabel(caps?.cancelSteer !== false, embed === 'orchestrator')}</small><span className="chat-bubble-plain">{item.text}</span></UserMessageBubble></div>; })}
+        {view.steers.map(item => { const bus = parseBusMessages(item.text), notice = bus ? null : parseAdeNotice(item.text), back = bus || notice ? null : parseRoleResult(item.text); return back ? <div className="chat-msg user" key={item.uuid}><UserMessageBubble text={item.text} className="bus"><RoleResultCard result={back} /></UserMessageBubble></div> : notice ? <div className="chat-msg user" key={item.uuid}><UserMessageBubble text={item.text} className="bus"><NoticeCard notice={notice} /></UserMessageBubble></div> : bus ? <div className="chat-msg user" key={item.uuid}><UserMessageBubble text={item.text} className="bus"><BusCards messages={bus} /></UserMessageBubble></div> : <div className="chat-msg user" key={item.uuid}><UserImages previews={item.previews} count={item.images} /><UserMessageBubble text={item.text} className="steer" markdown={false}><small className="chat-steer">{item.held ? heldSteerLabel(item.held) : agent === 'codex' ? '스티어링, 반영 대기 중, 회수 불가' : steerLabel(caps?.cancelSteer !== false, embed === 'orchestrator')}</small><span className="chat-bubble-plain">{item.text}</span></UserMessageBubble></div>; })}
         {handable && !view.state.role && promoting && <SuggestCard projectId={ctx.projectId} chatId={id} onClose={() => setPromoting(false)} report={ctx.fail} />}
         {state.error && state.status === 'idle' && !turnError && <ChatErrorAlert message={state.error} recoverable={state.recoverable} recovering={recovering} onRecover={state.recoverable ? recoverSession : undefined} />}
       </div>

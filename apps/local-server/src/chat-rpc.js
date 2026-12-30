@@ -297,7 +297,7 @@ export function createChatProtocol(agent, { write, emit, fail, trusted = () => [
     if (!entry || (prompt && !entry.prompt)) {
       entry = { ...entry, toolUseId, prompt: prompt ?? entry?.prompt };
       codexAgents.set(thread, entry);
-      message(toolUseId, [{ type: 'tool_use', id: toolUseId, name: 'Agent', input: { description: path || 'Codex 서브에이전트', prompt, model, effort, run_in_background: true } }]);
+      message(toolUseId, [{ type: 'tool_use', id: toolUseId, name: 'Agent', input: { description: path?.replace(/^\/root\//, '') || 'Codex 서브에이전트', prompt, model, effort, run_in_background: true } }]);
     }
     if (!status || status === entry.status) return;
     const running = ['running', 'pendingInit'].includes(status), wasRunning = ['running', 'pendingInit'].includes(entry.status);

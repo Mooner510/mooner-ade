@@ -230,6 +230,7 @@ API 키는 설정 › AI 툴 › Claude Code·Codex 탭에서 한 곳에만 등�
   - **상세**: 도구마다 한 줄씩 나열합니다.
 - **MCP 도구**: 호출 이름 `mcp__<서버>__<도구>`는 카드 머리글에 `서버 · 도구`(예: `Claude Docs · update`)로, 한 줄 요약은 입력에서 읽을 만한 첫 필드(title·name·query·path 등)로 보입니다(`chat-model.ts`의 `toolLabel`, `mcpTool`, `mcpSummary`). 도구 묶음 머리글에서도 같은 이름을 씁니다.
 - **자동 모드가 막은 도구**: 오류 결과가 "denied by the Claude Code auto mode classifier"를 포함하면(`autoDenial`) 오류 대신 "자동 모드가 차단함" 상태(사유가 있으면 함께)로 표시하고, "분류기가 이 작업을 위험하다고 판단해 실행하지 않았습니다. 허용하려면 입력창 위의 승인 카드를 쓰거나 직접 다시 요청하세요."
+- **Codex의 자동 모드 차단**: Codex의 자동 심사가 거절한 작업(`item/autoApprovalReview/completed`)도 같은 차단 카드로 보이고, 승인하면 `thread/approveGuardianDeniedAction`으로 심사 쪽에 알립니다. 허용 규칙은 만들지 않고 그 작업만 허용하므로 "승인만"도 쓸 수 있습니다.
 - **자동 모드가 막은 작업 허용·재시도** (CLI `/permissions` › Recently blocked와 같은 선택): 서버가 거부 결과를 보면 그 호출(도구·입력)과 사유, 만들 수 있는 정확한 허용 규칙 목록(`rules`)을 `auto_denied` 이벤트로 기록합니다. 사용자가 마지막 메시지를 보낸 뒤의 거부는 입력창 위 **차단 카드**에 모입니다(`BlockedCard`, 행마다 체크박스, 기본 전체 선택). 카드를 닫아도 다시 열면 기록에서 복원됩니다.
   - **승인하고 다시 시도**(CLI의 `r`): 규칙이 있으면 `apply_flag_settings`로 `permissions.allow`에 넣고(이 채팅의 CLI 프로세스에만 적용, 설정 파일에는 쓰지 않음, 자식 프로세스를 다시 띄우면 서버가 같은 목록을 다시 넣음), 이어서 "제가 직접 승인합니다 … 다시 실행해 주세요" 메시지를 보냅니다. 응답 중이면 스티어링으로 끼워 넣습니다. 규칙을 만들 수 없는 호출은 메시지로만 승인합니다.
   - **승인만**(CLI의 Enter): 규칙만 넣고 메시지는 보내지 않습니다. 해당 행은 "허용됨, 아직 다시 시도하지 않음"으로 남습니다. 선택한 행이 모두 규칙을 만들 수 있을 때만 켜집니다.
@@ -263,7 +264,7 @@ API 키는 설정 › AI 툴 › Claude Code·Codex 탭에서 한 곳에만 등�
   - **자동 모드로 변경**은 현재 요청을 허용하고 이 채팅을 자동 모드로 바꿉니다. Claude는 즉시, Codex는 다음 응답부터 자동 모드로 동작합니다. 자동 모드로 전환할 수 있을 때 별도 버튼으로 표시합니다.
   - **허용**은 이번 한 번만 허용합니다. 오른쪽 ▾ 메뉴에서 더 넓게 허용합니다.
     - **이 세션에서 허용**: 이 채팅에서는 그 도구를 입력과 상관없이 묻지 않고 허용합니다(같은 MCP의 다른 도구는 따로 묻습니다). Claude는 채팅이 규칙을 보관해 CLI가 다시 시작돼도 유지되고, Codex·Grok Build는 그 에이전트의 세션 허용을 씁니다.
-    - **이 도구 신뢰** / **이 MCP 신뢰**(Claude·Grok Build의 MCP 도구에만 보임): 그 도구 하나, 또는 그 MCP 서버의 모든 도구를 앞으로 어떤 채팅에서도 묻지 않고 허용합니다. 목록은 ADE 설정(`settings.mcpTrust`)에 Provider별로 저장되고, 설정 → AI 툴 → 각 에이전트의 "신뢰한 MCP"에서 해제합니다. 요청마다 한 번씩만 허용하므로(에이전트의 "항상 허용"은 쓰지 않음) 해제하면 바로 다시 묻습니다. Codex는 MCP 승인이 서버·도구 이름 없는 질문으로 와서 아직 지원하지 않습니다.
+    - **이 도구 신뢰** / **이 MCP 신뢰**(MCP 도구에만 보임): 그 도구 하나, 또는 그 MCP 서버의 모든 도구를 앞으로 어떤 채팅에서도 묻지 않고 허용합니다. 목록은 ADE 설정(`settings.mcpTrust`)에 Provider별로 저장되고, 설정 → AI 툴 → 각 에이전트의 "신뢰한 MCP"에서 해제합니다. 요청마다 한 번씩만 허용하므로(에이전트의 "항상 허용"은 쓰지 않음) 해제하면 바로 다시 묻습니다. Codex의 MCP 승인은 elicitation으로 오며(`_meta.codex_approval_kind`), 이름과 도구를 읽어 같은 카드로 띄우고, 신뢰한 도구에는 ADE가 바로 답합니다(`mcp-trust.js`의 `codexMcp`).
   - 승인을 기다리는 도구 줄은 스피너 대신 분홍 ⚠ "승인 대기"로 보이고, 도구 묶음 머리줄도 "승인 대기 · Bash · …"로 바뀝니다(`awaitingTools`: Claude는 요청의 tool_use id로, 다른 에이전트는 결과가 아직 없는 같은 이름의 마지막 도구로 짝을 맞춤).
 - Bash는 명령 전체를, Edit·Write는 파일 경로를 보여 줍니다.
 - **질문 카드**(`QuestionCard.tsx`): 에이전트가 묻는 질문은 승인 카드가 아니라 질문 카드로 뜹니다. Claude의 `AskUserQuestion`, Codex의 사용자 입력 요청, Grok Build의 `ask_question`이 같은 카드를 씁니다.
@@ -300,7 +301,7 @@ API 키는 설정 › AI 툴 › Claude Code·Codex 탭에서 한 곳에만 등�
 - **에이전트 버스 메시지**(내장 플러그인 `agent-bus`): 다른 채팅이 보낸 메시지는 승인 없이 바로 전달되고, 받는 쪽은 새 턴을 시작합니다. 자세한 규칙은 [docs/AGENT_BUS.md](docs/AGENT_BUS.md)를 보세요. 이 도구는 기본 설정("에이전트 도구 호출 자동 허용" 켬)에서 Claude·Codex 모두 권한을 묻지 않습니다. 플러그인 설정에서 끄면 묻습니다. 바꾼 값은 새로 시작하는 채팅부터 적용됩니다.
 - 승인 종류별 매핑
   - Claude: `can_use_tool` 요청(`--permission-prompt-tool stdio`). `AskUserQuestion`은 질문 카드, `ExitPlanMode`는 계획 검토로 갑니다.
-  - Codex: 명령 실행, 파일 변경, 사용자 입력 요청(`AskUserQuestion`으로 바꿔 질문 카드), 계획(`ExitPlanMode`로 바꿔 계획 검토), 추가 권한 요청.
+  - Codex: 명령 실행, 파일 변경, 사용자 입력 요청(`AskUserQuestion`으로 바꿔 질문 카드), 계획(`ExitPlanMode`로 바꿔 계획 검토), MCP 도구, 추가 권한 요청. 서브에이전트가 요청한 것도 같은 카드로 오고(`asker`), 본 턴이 끝나도 답할 때까지 남습니다.
   - Grok Build(ACP): 권한 요청, 질문(`cursor/ask_question`, 질문 카드), 계획 승인(`cursor/create_plan`, 계획 검토).
 
 ---

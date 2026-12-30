@@ -2285,7 +2285,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
       const picked = [...new Set(toolUseIds)].map(id => open.get(id));
       if (picked.some(item => !item)) throw fault('NOT_FOUND', '이미 처리됐거나 찾을 수 없는 차단 기록입니다.', 404);
       const rules = [...new Set(picked.flatMap(rulesOf))];
-      if (!retry && picked.some(item => !rulesOf(item).length)) throw fault('INVALID_INPUT', '허용 규칙으로 만들 수 없는 작업은 "승인하고 다시 시도"로만 허용할 수 있습니다.');
+      if (!retry && picked.some(item => !rulesOf(item).length && !item.denial)) throw fault('INVALID_INPUT', '허용 규칙으로 만들 수 없는 작업은 "승인하고 다시 시도"로만 허용할 수 있습니다.');
       if (rules.length) {
         const next = [...new Set([...(meta.sessionAllow ?? []), ...rules])].slice(-100);
         await start();
@@ -2293,7 +2293,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
         meta.sessionAllow = next; await saveMeta();
       }
       // Codex's reviewer is told of the approval; without it (an older CLI) it still reads the message below as the user's own word.
-      if (protocol || agent === 'codex') { await start(); for (const item of picked) if (item.denial) await protocol.approveDenied(item.denial).catch(() => {}); }
+      if (protocol || agent === 'codex') { await start(); for (const item of picked) if (item.denial) await protocol.approveDenied(item.denial).catch(error => { if (!retry) throw error; }); }
       emit({ kind: 'denial_allow', toolUseIds: picked.map(item => item.toolUseId), retry, rules });
       if (retry) await this.send(retryText(picked), [], { steer: turnOpen, by: 'ade' });
     },

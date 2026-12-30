@@ -268,10 +268,13 @@ test('a waiting plan and question are carried to the next server, and a secret a
 test('what the auto review refused can be allowed: Codex gets its own record of it back, and is asked to run it again', { timeout: 20_000 }, async t => {
   const chat = await open(t, { mode: 'auto' });
   await chat.session.send('auto-denial'); await chat.idle();
-  await assert.rejects(chat.session.allowBlocked(['command-1'], { retry: false }), { code: 'INVALID_INPUT' });
+  assert.equal(fromReplay(chat.session.replay()).blocked['command-1'].once, true);
+  await chat.session.allowBlocked(['command-1'], { retry: false }); // 승인만: the reviewer is told, nothing is sent
+  assert.equal((await chat.answers()).length, 1); assert.equal((await chat.turns()).length, 1);
+  assert.equal(fromReplay(chat.session.replay()).blocked['command-1'].allowed, true);
   await chat.session.allowBlocked(['command-1']);
   await until(() => chat.ends().length === 2); await chat.idle();
-  const [event] = await chat.answers();
+  const event = (await chat.answers()).at(-1);
   assert.deepEqual([event.id, event.target_item_id, event.status, event.action.type, event.action.source, event.action.command], ['review-1', 'command-1', 'denied', 'command', 'unified_exec', 'pwd']);
   assert.match((await chat.turns())[1].text, /제가 직접 승인합니다[\s\S]*Bash: `pwd`/);
   assert.deepEqual(fromReplay(chat.session.replay()).blocked, {});
