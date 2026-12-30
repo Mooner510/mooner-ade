@@ -265,6 +265,7 @@ MoonerADE 안드로이드 앱(`mooner-webapps/apps/ade`)은 PC가 이 화면을 
 ### 웹 UI
 
 - 원격 창에는 이 PC의 파일 경로가 없다(`pathForFile` 없음). 터미널에 파일을 끌어 놓거나 채팅 `@` 목록의 **내 기기에서 파일 선택**으로 고른 파일은 `files/upload`로 그 PC에 올리고, 돌아온 그 PC의 경로를 쓴다(`upload.ts`). 터미널에 붙이는 경로의 따옴표는 그 PC의 OS(`hello.host.platform`)를 따른다. 올린 파일은 붙여넣은 이미지와 함께 오래되면 지워진다(`prunePastes`).
+- 채팅의 이미지 첨부는 원격 기기에서 1,200,000바이트를 넘으면 기본으로 줄인다. 보내기 전에 **줄임** 썸네일을 열고 **원본으로 첨부**를 누르면 장당 5MB까지 원본 그대로 보낼 수 있다. 장당 5MB를 넘는 이미지는 **+ → 파일**에서 고르면 8MB까지 PC에 원본 파일을 올리고 채팅에 `@경로`를 넣는다.
 
 - `transport.ts`가 `AdeRemoteNative.client`로 `html[data-remote-client="phone"|"desktop"]`를 설정한다. 폰 전용(한글 웹폰트 생략)은 `phone`일 때만 적용하고, 데스크톱 창은 PC와 같은 폰트를 쓴다.
 - 초록 테두리는 `style.css`(`:root[data-remote-client="desktop"]`)의 고정색 `--remote-green`이다. 테마나 강조색이 바꾸지 못한다. 폰에는 그리지 않는다.

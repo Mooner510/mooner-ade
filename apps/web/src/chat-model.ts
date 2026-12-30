@@ -30,8 +30,8 @@ export function todoLine(todos: ChatTodo[] | null | undefined, status: ChatState
   if (!running && !background) return { phase: 'paused' as const, done, total, at, count: '멈춤', text: `${left}개 남음` };
   return { phase: status === 'working' ? 'running' as const : 'waiting' as const, done, total, at, count: `${Math.min(done + 1, total)}/${total}`, text: todos[at].text };
 }
-export type WorkLine = { tone: 'running' | 'waiting' | 'paused' | 'done' | 'stopped' | 'approval' | 'error'; head: string; text: string;
-  agents: number; jobs: number; // running beside what the line names, as small counts at its end
+export type WorkLine = { tone: 'running' | 'waiting' | 'paused' | 'done' | 'stopped' | 'approval' | 'error'; head: string | null; text: string;
+  agents: number; jobs: number; // lead the summary when head is null; otherwise show what's running beside it
   steps: ReturnType<typeof todoLine> };
 /** The one line over the composer (ChatWork.tsx). What needs a look comes first: a subagent waiting for an approval, then one that failed and was not looked at yet
  * (`seen`); otherwise the step in hand; with no steps, the subagents and jobs themselves. Null: nothing to say. */
@@ -43,11 +43,12 @@ export function workLine(steps: ReturnType<typeof todoLine>, agents: { id: strin
   if (failed.length) return { tone: 'error', head: '오류', text: named(failed), ...counts };
   if (steps) return { tone: steps.phase, head: steps.count, text: steps.text, ...counts };
   if (!agents.length) return null;
-  const list = live.length ? live : agents, bots = list.filter(item => !item.job).length, head = [bots && `에이전트 ${bots}개`, list.length - bots && `터미널 ${list.length - bots}개`].filter(Boolean).join(', ');
-  if (live.length) return { tone: 'running', head, text: live.length === 1 ? named(live) : '실행 중', agents: 0, jobs: 0, steps };
+  if (live.length) return { tone: 'running', head: null, text: live.length === 1 ? named(live) : '실행 중', ...counts };
+  const finishedJobs = agents.filter(item => item.job).length;
+  const summary = { head: null, agents: agents.length - finishedJobs, jobs: finishedJobs, steps };
   const count = (status: string) => agents.filter(item => item.status === status).length, done = count('done');
-  if (done === agents.length) return { tone: 'done', head, text: '모두 완료', agents: 0, jobs: 0, steps };
-  return { tone: count('error') ? 'error' : 'stopped', head, text: [done && `완료 ${done}`, count('error') && `오류 ${count('error')}`, count('stopped') && `중단 ${count('stopped')}`].filter(Boolean).join(', '), agents: 0, jobs: 0, steps };
+  if (done === agents.length) return { tone: 'done', text: '모두 완료', ...summary };
+  return { tone: count('error') ? 'error' : 'stopped', text: [done && `완료 ${done}`, count('error') && `오류 ${count('error')}`, count('stopped') && `중단 ${count('stopped')}`].filter(Boolean).join(', '), ...summary };
 }
 // Grok Build is driven over ACP: its model picker, permission modes and the way a message is sent while a reply runs.
 export const isAcpAgent = (agent?: string) => agent === 'grok';

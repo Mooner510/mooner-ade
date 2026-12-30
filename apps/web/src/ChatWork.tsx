@@ -13,9 +13,40 @@ const STATE_LABEL = { todo: '할 일', doing: '진행 중', done: '완료' } as 
 const MARKS = { approval: 'alert', error: 'x', waiting: 'clock', paused: 'stop', stopped: 'stop', done: 'check' } as const;
 
 const Mark = ({ tone }: { tone: WorkLine['tone'] }) => tone === 'running' ? <i className="chat-spin" aria-hidden="true" /> : <span className="chat-work-mark"><Icon name={MARKS[tone]} size={13} /></span>;
-const Count = ({ icon, label, count }: { icon: 'bot' | 'terminal'; label: string; count: number }) => count > 0 ? <span className="chat-work-count" role="img" aria-label={`${label} ${count}개 실행 중`}><Icon name={icon} size={13} /><em>{label}</em>{count}</span> : null;
-const Line = ({ line }: { line: WorkLine }) => <><Mark tone={line.tone} /><strong>{line.head}</strong><span className="chat-work-text">{line.text}</span>
-  <Count icon="bot" label="에이전트" count={line.agents} /><Count icon="terminal" label="터미널" count={line.jobs} /></>;
+function Count({ icon, label, count, summary }: { icon: 'bot' | 'terminal'; label: string; count: number; summary: boolean }) {
+  if (count === 0) return null;
+  const name = `${label} ${count}개${summary ? '' : ' 실행 중'}`;
+  return <span className="chat-work-count" data-kind={icon} role="img" aria-label={name} title={name}>
+    <Icon name={icon} size={summary ? 14 : 13} /><em>{label}</em><b>{count}</b>
+  </span>;
+}
+
+function Line({ line, open }: { line: WorkLine; open: boolean }) {
+  const summary = line.head === null;
+  const steps = line.steps?.phase === line.tone ? line.steps : null;
+  const stepNumber = !steps || steps.phase === 'paused' ? null : steps.at < 0 ? steps.total : steps.at + 1;
+  const counts = <>
+    <Count icon="bot" label="에이전트" count={line.agents} summary={summary} />
+    <Count icon="terminal" label="터미널" count={line.jobs} summary={summary} />
+  </>;
+  return <><Mark tone={line.tone} />
+    {summary ? <span className="chat-work-counts">{counts}</span> : <strong className={steps ? 'chat-work-step-label' : undefined}>
+      {steps && stepNumber !== null ? <>{stepNumber}<span> / {steps.total} 단계</span></> : line.head}
+    </strong>}
+    <span className="chat-work-text" title={steps ? line.text : undefined}>{line.text}</span>
+    {!summary && counts}
+    <span className="chat-agents-fold"><Icon name={open ? 'chevronDown' : 'chevronRight'} size={14} /></span>
+  </>;
+}
+
+function StepProgress({ steps }: { steps: WorkLine['steps'] }) {
+  if (!steps) return <i className="chat-work-progress" aria-hidden="true" />;
+  const description = `전체 ${steps.total}단계 중 ${steps.done}단계 완료`;
+  return <div className="chat-work-progress" data-phase={steps.phase} role="progressbar" aria-label="완료한 단계"
+    aria-valuemin={0} aria-valuemax={steps.total} aria-valuenow={steps.done} aria-valuetext={description} title={description}>
+    <i style={{ width: `${steps.done / steps.total * 100}%` }} />
+  </div>;
+}
 
 function Body({ line, todos, agents }: Pick<Props, 'line' | 'todos' | 'agents'>) {
   const box = useRef<HTMLDivElement>(null), now = useRef<HTMLLIElement>(null), at = line.steps?.at ?? -1, paused = line.steps?.phase === 'paused';
@@ -37,10 +68,11 @@ export function WorkCard({ line, todos, agents, fading, onOpened, onHide }: Prop
   return <div className="chat-agents chat-work" data-running={line.tone === 'running' || undefined} data-tone={line.tone} data-fading={fading || undefined} role="region" aria-label="진행 상황">
     <div className="chat-agents-head">
       <button type="button" className="chat-agents-toggle" aria-expanded={open} onClick={() => setOpen(value => !value)}>
-        <Line line={line} /><span className="chat-agents-fold"><Icon name={open ? 'chevronDown' : 'chevronRight'} size={14} /></span>
+        <Line line={line} open={open} />
       </button>
       {onHide && <IconButton icon="x" label="닫기" size={13} onClick={onHide} />}
     </div>
+    {line.steps && <StepProgress steps={line.steps} />}
     <Collapse open={open}><Body line={line} todos={todos} agents={agents} /></Collapse>
   </div>;
 }
@@ -59,8 +91,8 @@ export function WorkStrip({ line, todos, agents, fading, onOpened, covered }: Pr
   }, [open]);
   if (typing) return null;
   return <div ref={box} className="m-work" data-tone={line.tone} data-fading={fading || undefined} role="region" aria-label="진행 상황">
-    <button type="button" aria-expanded={open} onClick={() => setOpen(value => !value)}><Line line={line} /></button>
-    <i className="m-work-bar" aria-hidden="true">{line.steps && <i style={{ width: `${line.steps.done / line.steps.total * 100}%` }} />}</i>
+    <button type="button" aria-expanded={open} onClick={() => setOpen(value => !value)}><Line line={line} open={open} /></button>
+    <StepProgress steps={line.steps} />
     {open && <div className="chat-agents m-work-panel"><Body line={line} todos={todos} agents={agents} /></div>}
   </div>;
 }

@@ -96,17 +96,21 @@ const encodeCanvas = async (image: CanvasImageSource, spec: FitSpec): Promise<Fi
 
 // `limit` below the API's cap shrinks more (a phone sends over a slow link: ChatPane passes REMOTE_IMAGE_BYTES there).
 export const REMOTE_IMAGE_BYTES = 1_200_000;
-export async function prepareChatImage(file: File, limit = MAX_IMAGE_BYTES): Promise<{ mime: string; data: string; url: string; reduced: boolean }> {
+export type ChatImageData = { mime: string; data: string; url: string };
+export type ChatImageOriginal = { bytes: number; image?: ChatImageData };
+export async function prepareChatImage(file: File, limit = MAX_IMAGE_BYTES, { keepOriginal = false } = {}): Promise<ChatImageData & { reduced: boolean; original?: ChatImageOriginal }> {
   limit = Math.min(limit, MAX_IMAGE_BYTES);
   const url = await readAsDataUrl(file), data = url.slice(url.indexOf(',') + 1);
   const byteLength = Math.max(file.size, base64Bytes(data));
-  if (byteLength <= limit && data.length <= 4 * Math.ceil(limit / 3)) return { mime: file.type, data, url, reduced: false };
+  const source = { mime: file.type, data, url };
+  if (byteLength <= limit && data.length <= 4 * Math.ceil(limit / 3)) return { ...source, reduced: false };
   const image = await loadImage(url);
   if (!image.naturalWidth || !image.naturalHeight) throw new Error('이미지를 열지 못했습니다. 손상되었거나 지원하지 않는 형식일 수 있어요. PNG, JPEG, WebP, GIF 파일로 다시 시도하세요.');
   const opaque = file.type === 'image/png' && !hasTransparency(image);
   const fitted = await fitImageBytes({ mime: file.type, byteLength, width: image.naturalWidth, height: image.naturalHeight, opaque }, spec => encodeCanvas(image, spec), limit);
   const out = bytesToBase64(fitted.bytes);
-  return { mime: fitted.mime, data: out, url: `data:${fitted.mime};base64,${out}`, reduced: true };
+  const original = keepOriginal ? { bytes: byteLength, image: imageWithinLimit(byteLength, data.length) ? source : undefined } : undefined;
+  return { mime: fitted.mime, data: out, url: `data:${fitted.mime};base64,${out}`, reduced: true, original };
 }
 
 // The thread shows these instead of the full images (which only go to the agent): small JPEGs that fit the event log. Failure just means no preview.
