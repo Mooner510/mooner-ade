@@ -4,6 +4,10 @@ ADE CLI는 같은 MoonerADE Hub 계정으로 등록한 PC에서 터미널 명령
 
 ## 설치
 
+대상 PC에 실행 파일 하나로 설치하려면 [Go 실행 파일 설치 안내](go/README.md)를 참고하세요.
+
+### Node.js 패키지
+
 호스트와 클라이언트 각각에 Node.js 24.21 이상을 설치하고 같은 설치 패키지를 사용합니다. 아래 명령은 Windows PowerShell, macOS, Linux에서 실행할 수 있습니다.
 
 ```sh
