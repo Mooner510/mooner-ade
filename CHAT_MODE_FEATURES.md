@@ -248,7 +248,7 @@ API 키는 설정 › AI 툴 › Claude Code·Codex 탭에서 한 곳에만 등�
   - 메시지에 `artifact` 또는 `아티팩트`가 들어 있으면 그 턴을 시작하기 전에 `enableArtifact()`가 도구를 켭니다. 실행 중인 CLI에는 `apply_flag_settings`(`env.CLAUDE_CODE_ARTIFACT=1`)로, 아직 안 떠 있으면 실행 환경 변수로 넘깁니다. 켜기 요청이 거절되면 아무것도 기억하지 않고 다음 메시지에서 다시 시도합니다.
   - 한 번 켠 채팅은 `meta.artifact`에 남아, 다시 시작·재개할 때마다 `CLAUDE_CODE_ARTIFACT=1`로 켭니다(CLI가 세션 중간에 되돌릴 수 없기 때문이라는 코드 주석).
   - 설정 › 채팅 › "Artifact 항상 켜기"(`artifactAlways`, 기본 끔)를 켜면 보내는 모든 메시지에 `artifact: true`가 실려 처음부터 켭니다(§17).
-- **Artifact 링크 카드**: 한 턴의 도구 결과에서 `https://claude.ai/artifact/<id>` 링크를 찾아 그 턴 맨 아래에 "Artifact 생성됨" 카드로 보입니다(`chat-model.ts`의 `artifactsOf`). 대상은 `Artifact` 도구와 이름이 `batch`·`create`·`update`·`publish`로 끝나는 MCP 도구의 성공한 결과뿐이고(읽기·가이드 결과에 인용된 링크는 제외), 같은 링크는 한 장입니다. 제목은 입력의 `title`·`name` 등에서 가져오며 없으면 링크를 보입니다. 클릭하면 외부 링크로 엽니다(`target="_blank"`).
+- **Artifact 링크 카드**: 한 턴의 도구 결과에서 `https://claude.ai/artifact/<id>` 링크를 찾아 해당 도구 호출 바로 아래에 "Artifact 생성됨" 카드로 보입니다. 후속 답장이 와도 카드는 그 자리에 남습니다(`chat-model.ts`의 `artifactsOf`). 대상은 `Artifact` 도구와 이름이 `batch`·`create`·`update`·`publish`로 끝나는 MCP 도구의 성공한 결과뿐이고(읽기·가이드 결과에 인용된 링크는 제외), 같은 링크는 한 장입니다. 제목은 입력의 `title`·`name` 등에서 가져오며 없으면 링크를 보입니다. 클릭하면 외부 링크로 엽니다(`target="_blank"`).
 
 ### 구분선·알림 줄
 - `/clear` 뒤는 "새 대화" 구분선. 압축 뒤는 "컨텍스트 압축 · 전 → 후 토큰 (N% 감소)" 또는 "자동 압축" 구분선. 제한에 닿아 멈추면 "제한 규칙(…)에 따라 중지되었습니다" 줄(§11).

@@ -834,9 +834,11 @@ function LazyThinking({ messageId }: { messageId?: string }) {
   return <details className="chat-thinking" onToggle={event => { if ((event.currentTarget as HTMLDetailsElement).open && messageId) fill([messageId]); }}><summary>생각</summary><p className="chat-tool-note">불러오는 중…</p></details>;
 }
 const NO_AGENTS: ReadonlySet<string> = new Set();
-// bare: a subagent's run inside its drawer: no copy / branch / rewind icons and no artifact links under it. quiet: a side chat: no branch and no rewind.
+// bare: a subagent's run inside its drawer: no copy / branch / rewind icons or artifact links. quiet: a side chat: no branch and no rewind.
 type TurnProps = { items: Item[]; agentIds: ReadonlySet<string>; settled: boolean; working: boolean; results: ChatView['results']; settings: Settings; plainThinking?: boolean; bare?: boolean; quiet?: boolean; onBranch?(uuid: string): void; onRewind?(uuid: string): void; onRecover?(): void; recovering?: boolean };
-type Part = { kind: 'block'; key: string; item: AssistantItem; block: Block } | { kind: 'item'; key: string; item: Item };
+type Artifact = ReturnType<typeof artifactsOf>[number];
+type BlockPart = { kind: 'block'; key: string; item: AssistantItem; block: Block; breakAfter?: boolean };
+type Part = BlockPart | { kind: 'item'; key: string; item: Item } | { kind: 'artifact'; artifact: Artifact };
 const toolIds = (items: Item[]) => items.flatMap(item => item.kind === 'assistant' ? item.blocks.flatMap(block => block.type === 'tool_use' ? [block.id] : []) : []);
 // A turn re-renders only when one of its own items, its own tools' results or its phase changes: a delta in the last turn leaves the others alone.
 const sameTurn = (a: TurnProps, b: TurnProps) => a.items.length === b.items.length && a.items.every((item, index) => item === b.items[index]) && a.agentIds === b.agentIds && a.settled === b.settled && a.working === b.working
@@ -865,7 +867,7 @@ function TurnTokens({ done }: { done: TurnDone }) {
 
 // A published artifact in the thread. A durable claude.ai page still offers 열기, through the app's external-link dialog.
 // A temporary, invalid, or expired address is only a note: nothing navigates.
-function ArtifactCard({ artifact }: { artifact: ReturnType<typeof artifactsOf>[number] }) {
+function ArtifactCard({ artifact }: { artifact: Artifact }) {
   const broken = artifact.problem != null;
   return <ArtifactLink url={artifact.url} label="Artifact 생성됨" title={artifact.title || (broken ? '아티팩트' : artifact.url)} broken={broken}
     detail={artifact.preview || (broken ? undefined : artifact.url.replace('https://', ''))} />;
@@ -874,14 +876,29 @@ function ArtifactCard({ artifact }: { artifact: ReturnType<typeof artifactsOf>[n
 const Turn = memo(function Turn({ items, agentIds, settled, working, results, settings, plainThinking, bare, quiet, onBranch, onRewind, onRecover, recovering }: TurnProps) {
   const lead = items[0]?.kind === 'user' || items[0]?.kind === 'peer_message' || items[0]?.kind === 'divider' ? items[0] : null;
   const body = lead ? items.slice(1) : items;
+  const artifacts = bare ? [] : artifactsOf(body.flatMap(item => item.kind === 'assistant' ? item.blocks : []), results);
+  const artifactByTool = new Map(artifacts.map(artifact => [artifact.toolUseId, artifact]));
   const parts: Part[] = [];
+  const flat: BlockPart[] = [];
   for (const item of body) {
     if (item.kind !== 'assistant') { parts.push({ kind: 'item', key: item.key, item }); continue; }
-    if (item.parent && agentIds.has(item.parent)) continue; // a tracked subagent's steps live in its card's drawer, not in the thread
-    item.blocks.forEach((block, index) => { if (shownBlock(block)) parts.push({ kind: 'block', key: `${item.key}|${block.key ?? index}`, item, block }); });
+    const inDrawer = item.parent && agentIds.has(item.parent);
+    item.blocks.forEach((block, index) => {
+      if (!inDrawer && shownBlock(block)) {
+        const part: BlockPart = { kind: 'block', key: `${item.key}|${block.key ?? index}`, item, block };
+        parts.push(part);
+        flat.push(part);
+      }
+      const artifact = block.type === 'tool_use' ? artifactByTool.get(block.id) : undefined;
+      if (!artifact) return;
+      // The card stays in the thread next to its source, outside any folded or bundled tool rows.
+      const previous = flat.at(-1);
+      if (previous) previous.breakAfter = true;
+      parts.push({ kind: 'artifact', artifact });
+      artifactByTool.delete(artifact.toolUseId);
+    });
   }
-  const flat = parts.filter((part): part is Extract<Part, { kind: 'block' }> => part.kind === 'block');
-  const entries = flat.map(part => ({ block: part.block, sub: part.item.sub, plan: part.item.plan }));
+  const entries = flat.map(part => ({ block: part.block, sub: part.item.sub, plan: part.item.plan, breakAfter: part.breakAfter }));
   const { plain, groups } = processGroups(entries);
   const cut = plain.lastIndexOf(false) + 1; // the answer is the plain text after the last process; earlier results stay where they were said
   const groupAt = new Map<string, number>();
@@ -917,6 +934,11 @@ const Turn = memo(function Turn({ items, agentIds, settled, working, results, se
   let answerEnd = -1; // the rows up to the turn's last assistant row: the change card goes right under them, above system lines said after the answer
   for (const part of parts) {
     if (part.kind === 'item') { rows.push(<Message key={part.key} item={part.item} onRecover={onRecover} recovering={recovering} />); continue; }
+    if (part.kind === 'artifact') {
+      rows.push(<ArtifactCard key={`artifact:${part.artifact.toolUseId}`} artifact={part.artifact} />);
+      answerEnd = rows.length;
+      continue;
+    }
     const group = groups[groupAt.get(part.key) ?? -1] as ProcessGroup | undefined, folded = group ? foldedOf(group) : false, closed = group ? closedOf(group) : false;
     if (group && closed && part.key === flat[group.start].key) rows.push(<button key={`process:${part.key}`} type="button" className="chat-process-head" aria-expanded={!folded} onClick={() => setOverrides(current => ({ ...current, [idOf(group)]: !folded }))}>
       <span className="icon material-symbols-outlined" data-plan={group.plan || undefined} style={{ fontSize: 16 }} aria-hidden="true">{group.plan ? 'assignment' : 'account_tree'}</span>
@@ -942,13 +964,11 @@ const Turn = memo(function Turn({ items, agentIds, settled, working, results, se
     answerEnd = rows.length;
   }
   const allowActions = !bare && finalItem && turnAllowsMessageActions(items);
-  const artifacts = bare ? [] : artifactsOf(items.flatMap(item => item.kind === 'assistant' ? item.blocks : []), results);
   const changes = bare || !settled ? undefined : turnChangesIn(items); // files changed during the turn (TurnChanges.tsx)
   return <div className="chat-turn">
     {lead && <Message item={lead} />}
     {changes ? [...rows.slice(0, answerEnd >= 0 ? answerEnd : rows.length), <TurnChangesCard key="turn-changes" changes={changes} enter={items.some(item => item.fresh)} />, ...rows.slice(answerEnd >= 0 ? answerEnd : rows.length)] : rows}
     {named && <ChatArtifacts value={named} />}
-    {artifacts.map(artifact => <ArtifactCard key={`${artifact.toolUseId}:${artifact.problem ?? artifact.url}`} artifact={artifact} />)}
     {allowActions && <div className="chat-msg-actions">{answer.trim() && <IconButton icon="copy" label="응답 복사" size={13} onClick={() => copyText(answer)} />}
       {!quiet && (finalItem.uuid || !onBranch) && <IconButton icon="branch" disabled={!onBranch} label={onBranch ? '여기서 분기 (새 탭에서 이 지점부터 이어가기)' : '이 CLI는 과거 지점 분기를 지원하지 않습니다'} size={13} onClick={() => onBranch?.(finalItem.uuid!)} />}
       {!quiet && (finalItem.uuid || !onRewind) && <IconButton icon="undo" disabled={!onRewind} label={onRewind ? '여기로 되돌리기 (이후 대화 삭제)' : '이 CLI는 과거 지점 복원을 지원하지 않습니다'} size={13} onClick={() => onRewind?.(finalItem.uuid!)} />}
