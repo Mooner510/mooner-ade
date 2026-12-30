@@ -1914,6 +1914,8 @@ dialog.closing[open]::backdrop { animation: fade-out .14s cubic-bezier(.4, 0, 1,
 .chat-msg.user:has(.md-table) .chat-bubble { max-width: 100%; width: 100%; }
 .chat-bubble.steer { --chat-bubble-surface: color-mix(in srgb, var(--fg) 9%, var(--raised)); border: 1px dashed color-mix(in srgb, var(--fg) 50%, transparent); background: var(--chat-bubble-surface); }
 .chat-steer { display: block; margin-bottom: 2px; font-size: 10.5px; color: var(--muted); letter-spacing: .02em; }
+.chat-steer-row { display: flex; align-items: flex-end; justify-content: flex-end; gap: 2px; width: 100%; min-width: 0; }
+.chat-steer-cancel::after { content: ''; position: absolute; inset: -8px; }
 /* A message from another agent (agent bus): a card with who it is from, not the raw header. */
 .chat-bubble.bus { --chat-bubble-surface: color-mix(in srgb, var(--agent) 6%, var(--raised)); display: flex; flex-direction: column; gap: 8px; border-style: dashed; border-color: color-mix(in srgb, var(--agent) 40%, var(--border)); background: var(--chat-bubble-surface); }
 .chat-bus { display: flex; flex-direction: column; gap: 4px; min-width: 0; }

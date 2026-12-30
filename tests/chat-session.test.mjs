@@ -183,6 +183,17 @@ test('Codex: a line typed as a steer during /compact waits as a steer and goes o
   assert.deepEqual(events.filter(event => event.kind === 'steer' && event.phase === 'cancelled').map(event => [event.text, event.resent]), [['first', true], ['second', true]], 'the cards give way to the real message, without returning the text to the input');
   assert.ok(events.findIndex(event => event.kind === 'result') < events.findIndex(event => event.kind === 'user' && event.text === 'first\n\nsecond'), 'sent after the compaction ended');
 });
+test('the x of one waiting steer cancels that one, not the newest', async t => {
+  const { session, events } = await setup(t, 'codex');
+  await session.send('/compact');
+  await until(() => events.some(event => event.kind === 'delta' && event.phase === 'compacting' && event.active));
+  await session.send('first', [], { steer: true }); await session.send('second', [], { steer: true });
+  const first = events.find(event => event.kind === 'steer' && event.phase === 'queued' && event.text === 'first');
+  assert.equal(await session.cancelSteer(first.uuid), true);
+  assert.deepEqual(events.filter(event => event.kind === 'steer' && event.phase === 'cancelled').map(event => event.text), ['first']);
+  await until(() => events.some(event => event.kind === 'user' && event.text === 'second'));
+  await until(() => session.state().status === 'idle');
+});
 test('Codex: ↑ takes a steer held during /compact back, and compaction instructions apply once', async t => {
   const { session, events } = await setup(t, 'codex', () => ({ EXPECT_CODEX_COMPACT_PROMPT: 'keep the API notes' }));
   await session.send('/compact keep the API notes');
