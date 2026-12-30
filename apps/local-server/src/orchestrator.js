@@ -31,7 +31,8 @@ export function finishPolicy(value) {
 const clip = (text, max) => { const flat = String(text ?? '').replace(/\s+/g, ' ').trim(); return flat.length > max ? `${flat.slice(0, max - 1)}…` : flat; };
 // The end of a text, for answers: their conclusion and their question come last.
 const clipEnd = (text, max) => { const flat = String(text ?? '').replace(/\s+/g, ' ').trim(); return flat.length > max ? `…${flat.slice(1 - max)}` : flat; };
-const answerText = event => (event.blocks ?? []).filter(block => block?.type === 'text' && typeof block.text === 'string').map(block => block.text).join('\n').trim();
+// A plan presented for approval is an answer too (its card holds the text): a run in Plan mode ends with it.
+const answerText = event => (event.blocks ?? []).map(block => block?.type === 'text' ? block.text : block?.type === 'tool_use' && block.name === 'ExitPlanMode' ? block.input?.plan : null).filter(text => typeof text === 'string').join('\n').trim();
 // An answer as the panel shows it in a line or two: file and colour chips as their plain text, no markdown marks.
 const plain = text => text.replace(/\[\[(?:file|c):([^\]]+?)(?::\d+(?::\d+)?)?\]\]/g, '$1').replace(/```[\w-]*\n?/g, '').replace(/`([^`\n]+)`/g, '$1').replace(/\*\*([^*\n]+)\*\*/g, '$1').replace(/^#{1,6}\s+/gm, '');
 // What the user typed (not a bus message, a plugin's or ADE's own text, or a slash command).

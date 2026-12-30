@@ -15,7 +15,7 @@ import { CODEX_KEY_ENV } from '../apps/local-server/src/agent-accounts.js';
 import { listCommands } from '../apps/local-server/src/slash-commands.js';
 import { chatCapabilities, codexPermissions, createChatProtocol, keepGeneratedImage, sandboxOf, elicitationContent, elicitationQuestions } from '../apps/local-server/src/chat-rpc.js';
 import { chatLaunchFiles } from '../apps/local-server/src/chat-launch-files.js';
-import { agentsOf, contextGauge, contextReported, fromReplay, pendingAsyncQuestions, reduce } from '../apps/web/src/chat-model.ts';
+import { agentsOf, contextGauge, contextReported, fromReplay, reduce } from '../apps/web/src/chat-model.ts';
 
 test('Claude peer input is shown before its reply from either stream or transcript, once after reopen', { timeout: 20_000 }, async t => {
   const directory = await mkdtemp(path.join(os.tmpdir(), 'ade-chat-peer-'));
@@ -287,28 +287,6 @@ test('Codex shows a saved denial after the CLI has been replaced without re-auth
   await assert.rejects(restored.allowBlocked(['review-3']), error => error.code === 'NOT_FOUND');
 });
 
-test('Codex async questions keep their choices in chat replay and allow steering while work continues', async t => {
-  const ctx = await setup(t, 'codex'), { session, events } = ctx;
-  await session.send('async-question');
-  await until(() => events.some(event => event.kind === 'message' && event.id === 'async-q1'));
-  const replay = session.replay(), view = fromReplay(replay);
-  assert.equal(session.state().status, 'working');
-  assert.deepEqual(view.approvals, []);
-  const question = view.items.find(item => item.kind === 'assistant' && item.id === 'async-q1');
-  assert.equal(question.blocks.length, 1);
-  assert.deepEqual(question.blocks[0].questions, [{ title: '어느 쪽에서 검증할까요?', options: ['실기기', '에뮬레이터'] }]);
-  const [card] = pendingAsyncQuestions(view.items, new Set());
-  assert.equal(card.prompt, '어느 쪽에서 검증할까요?');
-  assert.deepEqual(card.options.map(option => option.label), ['실기기', '에뮬레이터']);
-  assert.deepEqual(pendingAsyncQuestions(view.items, new Set([card.id])), []);
-  await session.send('에뮬레이터', [], { steer: true });
-  await until(() => events.some(event => event.kind === 'steer' && event.phase === 'applied' && event.text === '에뮬레이터'));
-  await session.interrupt();
-  await until(() => session.state().status === 'idle');
-  const restored = await ctx.reopen();
-  assert.deepEqual(restored.replay().events.find(event => event.kind === 'message' && event.id === 'async-q1').blocks[0].questions, question.blocks[0].questions);
-  assert.deepEqual(pendingAsyncQuestions(fromReplay(restored.replay()).items, new Set()), []);
-});
 for (const agent of ['codex', 'grok']) {
   test(`${agent}: streaming, images, restart and exact session restore`, async t => {
     const ctx = await setup(t, agent), { session } = ctx;
@@ -335,7 +313,7 @@ for (const agent of ['codex', 'grok']) {
     await session.send('question'); await until(() => session.state().status === 'attention');
     const question = session.replay().approvals[0];
     assert.equal(question.questions[0].id, 'q1');
-    await assert.rejects(session.approve(question.requestId, { allow: true, answers: { q1: ['wrong'] } }), /답변을 확인/);
+    await assert.rejects(session.approve(question.requestId, { allow: true, answers: { q1: [agent === 'codex' ? ' ' : 'wrong'] } }), /답변을 확인/); // a Codex question takes the user's own words, like Claude's
     await session.approve(question.requestId, { allow: true, answers: { q1: [agent === 'codex' ? 'A' : 'a'] } });
     await until(() => session.state().status === 'idle');
     await session.send('hold');
@@ -2003,7 +1981,7 @@ test('Claude: denying a request grants nothing, even when the tool button was me
   assert.equal(events.filter(event => event.kind === 'message').flatMap(event => event.blocks.map(block => block.text ?? '')).at(-1), 'grants=[]');
 });
 
-test('Codex elicitation forms become question cards and approval-tagged ones stay unsupported', async () => {
+test('Codex elicitation forms become question cards and approval-tagged ones permission cards', async () => {
   const events = [], sent = [];
   let protocol;
   const answers = { initialize: {}, 'model/list': { data: [] }, 'skills/list': { data: [] }, 'thread/start': { thread: { id: 't1' }, model: 'm' } };
@@ -2016,7 +1994,8 @@ test('Codex elicitation forms become question cards and approval-tagged ones sta
   await protocol.approve('f1', { allow: true, answers: { name: ['Ada'], ok: ['true'] } });
   assert.deepEqual(sent.find(message => message.id === 'f1').result, { action: 'accept', content: { name: 'Ada', ok: true } });
   protocol.handle({ id: 'e1', method: 'mcpServer/elicitation/request', params: { threadId: 't1', message: 'Allow?', requestedSchema: {}, _meta: { codex_approval_kind: 'mcp_tool_call' } } });
-  assert.equal(sent.find(message => message.id === 'e1').error.code, -32601);
+  const permission = events.findLast(event => event.kind === 'approval' && event.phase === 'request');
+  assert.deepEqual([permission.requestId, permission.questions, permission.input], ['e1', undefined, { description: 'Allow?' }]);
   assert.deepEqual(elicitationQuestions({ message: '하나만' }), [{ id: 'answer', prompt: '하나만', allowOther: true }]);
   assert.deepEqual(elicitationContent({ requestedSchema: { properties: { n: { type: 'integer' } } } }, { n: ['3'] }), { n: 3 });
 });

@@ -74,12 +74,13 @@ test('mail the runner did not read becomes its next turn, with the notice saying
   const [item] = (await r.store.ledger(r.entry.id)).mail;
   assert.deepEqual([item.state, item.via], ['read', 'turn']);
   await r.until(() => r.runners.waker.mailbox === undefined);
-  await r.until(async () => (await r.store.ledger(r.entry.id)).runners[0].state === 'live'); // the runner is patched after the mail is marked read
+  await r.until(async () => !(await r.store.ledger(r.entry.id)).runners[0].report); // the runner is patched after the mail is marked read
   const runner = (await r.store.ledger(r.entry.id)).runners[0];
   assert.deepEqual([runner.state, runner.report], ['live', undefined], 'the report is no longer its word');
   assert.equal(r.chatAt('p-allowed', id), chat, 'not parked: it has work again');
-  await r.fire();
-  assert.match(r.chat.sent.map(sent => sent.text).join('\n'), /ADE then gave it the 1 amendment you sent while it worked, as its next turn/);
+  const told = () => r.chat.sent.map(sent => sent.text).join('\n');
+  await r.until(async () => { await r.fire(); return /ADE then gave it/.test(told()); }); // the notice is noted last
+  assert.match(told(), /ADE then gave it the 1 amendment you sent while it worked, as its next turn/);
 });
 
 test('after the delay a held amendment is folded into the turn as an amendment; stops goes in at once; a grok runner waits for its turn end', async t => {
@@ -95,6 +96,7 @@ test('after the delay a held amendment is folded into the turn as an amendment; 
   assert.match(late.text, /Amendment from your orchestrator\. ADE held it for 3 minutes so it would not break into your work and sends it now/);
   assert.match(late.text, /It does not cancel what you were doing/);
   assert.match(late.text, /가입 화면은 이메일만/, 'both items went in together');
+  await r.until(async () => (await journalOf(r, 'steer')).length > 0); // written after the mail is marked read
   assert.deepEqual((await journalOf(r, 'steer')).map(line => [line.why, line.items]), [['amend-late', 2]], 'one break-in, however many items it carried');
   assert.equal((await r.store.ledger(r.entry.id)).mail[0].via, 'steer');
 

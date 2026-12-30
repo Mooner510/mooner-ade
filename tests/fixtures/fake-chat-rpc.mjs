@@ -12,9 +12,10 @@ if (process.env.FAKE_CODEX_MCP_LOGOUT_FILE && process.argv.includes('mcp') && pr
 // The ACP flavour is Grok Build (the only ACP agent left); Codex is the app-server flavour.
 const grok = process.argv.includes('grok'), acp = grok, send = value => process.stdout.write(JSON.stringify(value) + '\n');
 const reply = (id, result) => send({ id, result });
+let steerLate = null;
 const notify = (method, params) => send({ method, params });
 let sessionId = randomUUID(), turnId, promptId, requestId, count = 0;
-let acpMode = 'agent', planAccepted = false, nativePlanSeen = false, compactPrompt;
+let acpMode = 'agent', planAccepted = false, compactPrompt;
 const acpPlan = '# 계획\n테스트 파일을 작성합니다.';
 const queuedSteers = [], guardianApprovals = [];
 const cliThread = { id: '12345678-1234-4234-8234-123456789001', cwd: process.cwd(), name: 'Codex CLI 대화', model: 'codex-test', createdAt: 10, updatedAt: 20,
@@ -62,6 +63,7 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
   if (process.env.HISTORY_ONLY === '1' && !['initialize', 'initialized', 'thread/read', 'thread/turns/list'].includes(raw.method)) throw new Error('history must not start or resume a writer');
   if (!raw.method) {
     if (raw.id !== requestId) return;
+    if (process.env.FAKE_ANSWER_LOG) fs.appendFileSync(process.env.FAKE_ANSWER_LOG, JSON.stringify(raw.result) + '\n');
     if (requestId?.startsWith('plan-')) {
       const decision = raw.result?.outcome?.outcome;
       if (!['accepted', 'rejected'].includes(decision)) throw new Error('invalid plan decision');
@@ -128,6 +130,8 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
     const sentText = (p.input ?? p.prompt).find(item => item.type === 'text').text;
     if (process.env.FAKE_CHAT_PROMPT_LOG) fs.writeFileSync(process.env.FAKE_CHAT_PROMPT_LOG, sentText);
     const text = acp ? acpMessageText(sentText) : sentText;
+    // What each Codex turn was started with, one JSON line per turn.
+    if (process.env.FAKE_TURN_LOG) fs.appendFileSync(process.env.FAKE_TURN_LOG, JSON.stringify({ text: sentText, texts: (p.input ?? p.prompt).filter(item => item.type === 'text').map(item => item.text), mode: p.collaborationMode?.mode ?? null, settings: p.collaborationMode?.settings ?? null, sandbox: p.sandboxPolicy?.type }) + '\n');
     if (!acp) {
       if (process.env.EXPECT_AUTO_REVIEW === '1') {
         const reviewer = text === 'approval' ? 'user' : 'auto_review';
@@ -139,16 +143,26 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
     }
     if (text === '방금 재시도에 동의한 작업만 다시 시도해 주세요.' && guardianApprovals.length !== 1) throw new Error('native approval must precede retry');
     if (text === 'hold') return;
-    if (!acp && text === 'codex-plan') {
-      if (p.collaborationMode?.mode !== 'plan' || p.sandboxMode !== 'read-only') throw new Error('planning requires native plan mode and a read-only sandbox');
-      nativePlanSeen = true;
-      notify('item/completed', { threadId: sessionId, turnId, item: { id: `plan-${count}`, type: 'plan', text: acpPlan } });
-      setTimeout(() => notify('turn/completed', { threadId: sessionId, turn: { id: turnId, status: 'completed' } }), 100);
+    // Plan mode (the thread keeps it until a turn names another): the turn ends with a plan item. `plan-fail` presents one and then fails.
+    if (!acp && (/^plan(-fail)?$/.test(text) || text.startsWith('The user rejected this plan'))) {
+      if (p.collaborationMode?.mode !== 'plan' || p.sandboxPolicy.type !== 'readOnly') throw new Error('planning requires Plan mode and a read-only sandbox');
+      const item = { type: 'plan', id: `${turnId}-plan`, text: `# 계획 ${count}\n\n## 단계\n1. 구현` };
+      notify('item/started', { threadId: sessionId, turnId, item: { ...item, text: '' } });
+      notify('item/plan/delta', { threadId: sessionId, turnId, itemId: item.id, delta: '# 계획' });
+      notify('item/completed', { threadId: sessionId, turnId, item });
+      notify('turn/completed', { threadId: sessionId, turn: { id: turnId, status: text === 'plan-fail' ? 'failed' : 'completed', ...(text === 'plan-fail' && { error: { message: '한도' } }) } });
       return;
     }
-    if (!acp && text.startsWith('승인한 마지막 계획대로 구현해 주세요.')) {
-      if (p.sandboxMode === 'read-only' || !text.includes(acpPlan) || (nativePlanSeen && p.collaborationMode?.mode !== 'default')) throw new Error('implementation requires the approved plan in a write-enabled turn');
-      nativePlanSeen = false;
+    if (!acp && text.startsWith('The user approved your plan')) {
+      if (p.collaborationMode?.mode !== 'default' || p.sandboxPolicy.type === 'readOnly') throw new Error('building a plan requires Default mode and a sandbox that writes');
+      fs.writeFileSync(path.join(process.cwd(), 'built.txt'), 'done');
+    }
+    // A model that has only the async question tool: it asks and its turn ends (`async-two` asks twice, and once more the same).
+    if (!acp && (text === 'async-ask' || text === 'async-two')) {
+      const ask = (id, title) => notify('item/completed', { threadId: sessionId, turnId, item: { id: `${turnId}-${id}`, type: 'agentMessage', delivery: 'async', text: title, questions: [{ title, options: ['A', 'B'] }] } });
+      ask('a', '첫 질문?'); if (text === 'async-two') { ask('b', '둘째 질문?'); ask('c', '첫 질문?'); }
+      notify('turn/completed', { threadId: sessionId, turn: { id: turnId, status: 'completed' } });
+      return;
     }
     if (acp && text === 'plan') {
       if (acpMode !== 'plan') throw new Error('planning requires plan mode');
@@ -161,12 +175,14 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
       fs.writeFileSync(path.join(process.cwd(), 'built.txt'), 'done');
       planAccepted = false;
     }
-    if (!acp && text === 'async-question') {
+    if (!acp && /^async-(question|refused|unread)$/.test(text)) {
+      if (text !== 'async-question') steerLate = text.slice(6);
       const title = '어느 쪽에서 검증할까요?', options = ['실기기', '에뮬레이터'];
-      const text = [title, ...options.map(option => `- ${option}`)].join('\n');
+      const body = [title, ...options.map(option => `- ${option}`)].join('\n');
       const id = 'async-q1';
-      notify('item/agentMessage/delta', { threadId: sessionId, turnId, itemId: id, delta: text });
-      notify('item/completed', { threadId: sessionId, turnId, item: { id, type: 'agentMessage', delivery: 'async', text, questions: [{ title, options }] } });
+      // Codex writes this item itself, from the tool call: it starts and completes at once and streams nothing.
+      notify('item/started', { threadId: sessionId, turnId, item: { id, type: 'agentMessage', delivery: 'async', text: body, questions: [{ title, options }] } });
+      notify('item/completed', { threadId: sessionId, turnId, item: { id, type: 'agentMessage', delivery: 'async', text: body, questions: [{ title, options }] } });
       return;
     }
     if (!acp && (text === 'auto-denial' || text === 'auto-denial-held')) {
@@ -211,7 +227,7 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
     }
     if (text === 'approval' || text === 'question') {
       requestId = `approval-${count}`;
-      if (text === 'question') send({ id: requestId, method: acp ? 'cursor/ask_question' : 'item/tool/requestUserInput', params: { threadId: sessionId, questions: acp ? [{ id: 'q1', prompt: '선택', options: [{ id: 'a', label: 'A' }] }] : [{ id: 'q1', question: '선택', options: [{ label: 'A' }] }] } });
+      if (text === 'question') send({ id: requestId, method: acp ? 'cursor/ask_question' : 'item/tool/requestUserInput', params: { threadId: sessionId, ...(!acp && { itemId: `ask-${count}`, isBlocking: false, autoResolutionMs: 10 }), questions: acp ? [{ id: 'q1', prompt: '선택', options: [{ id: 'a', label: 'A' }] }] : [{ id: 'q1', question: '선택', options: [{ label: 'A' }] }] } });
       else send({ id: requestId, method: acp ? 'session/request_permission' : 'item/commandExecution/requestApproval', params: acp ? { sessionId, toolCall: { title: 'Bash', rawInput: { command: 'pwd' } }, options: [{ optionId: 'allow', kind: 'allow_once' }, { optionId: 'always', kind: 'allow_always' }, { optionId: 'deny', kind: 'reject_once' }] } : { threadId: sessionId, itemId: 'tool-1', command: 'pwd', availableDecisions: process.env.FAKE_CODEX_CHOICES ? JSON.parse(process.env.FAKE_CODEX_CHOICES) : ['accept', 'acceptForSession', 'decline'] } });
     } else finish();
   } else if (raw.method === 'thread/compact/start') {
@@ -221,7 +237,16 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
     setTimeout(() => { notify('item/completed', { threadId: sessionId, turnId, item: { id: 'compact', type: 'contextCompaction' } }); setTimeout(() => notify('turn/completed', { threadId: sessionId, turn: { id: turnId, status: 'completed' } }), 100); }, 100);
   } else if (raw.method === 'turn/steer') {
     if (p.threadId !== sessionId || p.expectedTurnId !== turnId) throw new Error('steer must target the running turn');
+    // The turn is just ending: the line is refused after its end was announced, or taken and never read.
+    if (steerLate) {
+      const refused = steerLate === 'refused'; steerLate = null;
+      if (!refused) reply(raw.id, { turnId });
+      notify('turn/completed', { threadId: sessionId, turn: { id: turnId, status: 'completed' } });
+      if (refused) send({ id: raw.id, error: { code: -32600, message: 'no active turn to steer' } });
+      return;
+    }
     reply(raw.id, { turnId });
+    if (process.env.FAKE_TURN_LOG) fs.appendFileSync(process.env.FAKE_TURN_LOG, JSON.stringify({ steer: p.input[0].text }) + '\n');
     if (requestId) queuedSteers.push(p);
     else {
       userMessage(p.input, p.clientUserMessageId);

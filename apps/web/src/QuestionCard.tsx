@@ -22,7 +22,7 @@ export function usePlayedEntrance() {
 // Esc closes the question and stops the turn at once (the same as the stop button next to the skip one): from inside the card, from the message box
 // (its own Esc handling), or with focus nowhere (the document listener below, which leaves any key another control already took).
 // `keys`: this card is the one the pane's keys answer (ChatKeys.tsx); `order`: "1/3" when several cards wait.
-export function QuestionCard({ questions, title = '질문', submitting = false, onAnswer, onInterrupt, keys, order }: { questions: ChatQuestion[]; title?: string; submitting?: boolean; onAnswer(allow: boolean, always: boolean, answers?: Record<string, string[]>): void; onInterrupt?(): void; keys?: CardKeyBinding; order?: string }) {
+export function QuestionCard({ questions, title = '질문', onAnswer, onInterrupt, keys, order }: { questions: ChatQuestion[]; title?: string; onAnswer(allow: boolean, always: boolean, answers?: Record<string, string[]>): void; onInterrupt?(): void; keys?: CardKeyBinding; order?: string }) {
   const played = usePlayedEntrance();
   const uid = useId();
   const [picks, setPicks] = useState<Record<string, QuestionPick>>({}), [active, setActive] = useState(0), [card, capture] = useHeightMorph<HTMLDivElement>();
@@ -47,7 +47,7 @@ export function QuestionCard({ questions, title = '질문', submitting = false, 
     clearTimeout(advance.current);
     if (at >= 0) advance.current = window.setTimeout(() => go(at), 260);
   };
-  const submit = () => { if (ready && !submitting) onAnswer(true, false, answers); };
+  const submit = () => { if (ready) onAnswer(true, false, answers); };
   // The pane's keys: the primary button (보내기, or 다음 while questions are open), Esc stops, Tab from nowhere lands on the question.
   useCardBinding(keys, { allow: () => { if (tabs && !ready) go(nextOpen); else submit(); }, deny: onInterrupt, focus: () => (card.current?.querySelector<HTMLElement>('fieldset input') ?? card.current?.querySelector<HTMLElement>('button'))?.focus() });
   // The primary button's action (보내기, or 다음 while questions are open): Ctrl/Cmd+Enter does what the button does, also while the last syllable is composed.
@@ -96,9 +96,9 @@ export function QuestionCard({ questions, title = '질문', submitting = false, 
       {/* Several questions: "다음" (to the next one still unanswered) until every one is answered, then that same button becomes "답변 보내기". */}
       <span className="chat-q-hint">{ready ? (noKeyboard() ? '답변을 보낼 수 있어요' : `${keys?.labels.allow ?? 'Ctrl/⌘+Enter'}로 보내기`) : questions.length > 1 ? `${done}/${questions.length}개 답변함` : '답을 고르세요'}</span>
       {onInterrupt && <button type="button" className="secondary" onClick={onInterrupt}>중단<CardKey label={keys?.labels.deny} /></button>}
-      <button type="button" disabled={submitting} onClick={() => onAnswer(false, false)}>{tabs ? '모두 건너뛰기' : '건너뛰기'}</button>
+      <button type="button" onClick={() => onAnswer(false, false)}>{tabs ? '모두 건너뛰기' : '건너뛰기'}</button>
       {tabs && !ready ? <button type="button" className="primary" onClick={() => go(nextOpen)}>다음<CardKey label={keys?.labels.allow} /></button>
-        : <button type="button" className="primary" disabled={!ready || submitting} onClick={submit}>{submitting ? '보내는 중…' : '답변 보내기'}<CardKey label={keys?.labels.allow} /></button>}
+        : <button type="button" className="primary" disabled={!ready} onClick={submit}>답변 보내기<CardKey label={keys?.labels.allow} /></button>}
     </footer>
   </div>;
 }

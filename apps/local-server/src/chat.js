@@ -886,14 +886,15 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
     steers.clear();
   }
   // Approvals that can no longer be answered (interrupt, child gone, /clear) are withdrawn on the screen too, not only forgotten here.
-  function clearApprovals({ keepPlans = false } = {}) {
-    for (const [requestId, request] of approvals) {
-      if (keepPlans && request.codexPlan) continue;
-      approvals.delete(requestId);
-      emit({ kind: 'approval', phase: 'cancel', requestId });
+  let kept = false; // Codex cards are open that no process knows of (keepCards)
+  // `keepCards`: the process ended, but a Codex plan or async question (`ade`) does not need it to be decided (keepCards).
+  function clearApprovals({ keepCards = false } = {}) {
+    for (const [requestId, event] of [...approvals]) {
+      if (keepCards && event.ade) continue;
+      approvals.delete(requestId); emit({ kind: 'approval', phase: 'cancel', requestId });
     }
+    kept = approvals.size > 0;
   }
-  const pendingCodexPlan = () => [...approvals.values()].find(request => request.codexPlan);
   let decidingCodexDenial = false;
   async function approveCodexRetry(ids) {
     const rpc = protocol;
@@ -907,11 +908,6 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
     }
     if (rpc !== protocol || state.permissionMode !== 'auto') throw stale();
     return rpc;
-  }
-  let decidingCodexPlan = false;
-  function dismissCodexPlan(request, allow = false) {
-    approvals.delete(request.requestId);
-    emit({ kind: 'approval', phase: 'answer', requestId: request.requestId, tool: request.tool, allow });
   }
   // The steps of the work in hand (chat-todos.js): the last list the main conversation gave. It outlives a restart and an interrupted turn, so the user sees where
   // the work stopped. It goes when everything on it is done and the turn is over, at /clear and a rewind, and when a whole request passed without a word about it.
@@ -996,16 +992,15 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
     for (const event of [...approvals.values()]) if (bypassAllows(event)) { approvals.delete(event.requestId); emit({ kind: 'approval', phase: 'cancel', requestId: event.requestId }); void bypassAllow(event); }
     setStatus();
   }
-  // 자동 계획 (and the hand-off it can carry): approve the waiting plan; Claude continues in Auto mode, Grok in its agent mode.
+  // 자동 계획 (and the hand-off it can carry): approve the waiting plan; Claude and Codex continue in Auto mode, Grok in its agent mode.
   async function autoApprovePlan(event) {
     if (cleanPlanHandoff(meta.planHandoff) && onPlanHandoff) { await chatApi.handoffPlan(event.requestId); return; }
-    const mode = state.capabilities.permissionModes.includes('auto') ? 'auto' : undefined;
+    const mode = planFlowAgent(agent) && state.capabilities.permissionModes.includes('auto') ? 'auto' : undefined;
     await chatApi.approve(event.requestId, { allow: true, ...(mode && { mode }) });
     emit({ kind: 'plan_flow', phase: 'auto', tool: event.tool, plan: String(event.input.plan).trim(), mode: mode ?? state.permissionMode });
   }
   function handleEvent(event) {
-      const codexPlan = event.kind === 'result' ? event.codexPlan : null;
-      if (codexPlan) { event = { ...event }; delete event.codexPlan; }
+
       // Feed the account meter directly without appending the provider event to the conversation.
       if (event.kind === 'windows') {
         if (!state.apiKey) {
@@ -1212,11 +1207,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
         // The turn's cost is known now (Claude reports it only here): a cost limit reached by it stops the chat before the turn counts as over.
         if (meta.limit && !meta.limit.stop && !limitBypass) { const hit = limitStep(limitCost(), null); if (hit) stopByLimit(hit, { interrupt: false }); }
         for (const stream of streamIds.keys()) if (!stream || !subLive.has(streamIds.get(stream))) streamIds.delete(stream);
-        toolInputSize.clear(); resetLive(); turnOpen = steers.size > 0; state.turnStartedAt = null; noteLimitWait(event);
-        if (codexPlan && state.permissionMode === 'plan' && !meta.limitWait && !meta.limit?.stop) {
-          handleEvent({ kind: 'approval', phase: 'request', requestId: `codex-plan:${codexPlan.id}`, tool: 'ExitPlanMode', input: { plan: codexPlan.text }, codexPlan: true });
-        }
-        setStatus(); limitAfterResult();
+        toolInputSize.clear(); resetLive(); turnOpen = steers.size > 0; state.turnStartedAt = null; noteLimitWait(event); setStatus(); limitAfterResult();
         if (compactHeld.length) queueMicrotask(flushCompactHeld);
         if (followText && !turnOpen) {
           const saying = followText;
@@ -1678,7 +1669,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
     proc.once('close', (code, signal) => {
       if (child !== proc) return;
       const wasTurn = turnOpen;
-      child = null; protocol?.dispose(); protocol = null; turnOpen = false; reopened = false; compacting = false; clearTimeout(activityTimer); clearApprovals({ keepPlans: true }); controls.clear(); dropSteers(); compactOn = false; dropCompactHeld(); streamIds.clear(); toolInputSize.clear(); state.liveTasks = []; foregroundTasks.clear(); subTools.clear(); // A turn cut off before its result still spent these tokens.
+      child = null; protocol?.dispose(); protocol = null; turnOpen = false; reopened = false; compacting = false; clearTimeout(activityTimer); clearApprovals({ keepCards: true }); controls.clear(); dropSteers(); compactOn = false; dropCompactHeld(); streamIds.clear(); toolInputSize.clear(); state.liveTasks = []; foregroundTasks.clear(); subTools.clear(); // A turn cut off before its result still spent these tokens.
       subLive.clear(); resetLive(); liveCost?.attach(false); onChildEnd();
       // The idle stop is ADE's own doing: on Windows taskkill ends the CLI with exit code 1, which is not a failure to show.
       const abort = !closed && idleStopped !== proc && !agentExitBenign(code, signal);
@@ -1961,13 +1952,8 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
   for (const orphan of retainedEvents().filter(event => event.kind === 'shell' && event.phase === 'start' && !events.some(item => item.kind === 'shell' && item.phase === 'end' && item.id === event.id))) emit({ kind: 'shell', phase: 'end', id: orphan.id, status: 'interrupted', exitCode: null, signal: null, ms: null, stdout: '', stderr: '' });
   // Likewise a worktree setup question nobody answered before the server stopped: it can no longer be answered (the chat went on without the setup).
   for (const orphan of retainedEvents().filter(event => event.kind === 'worktree' && event.phase === 'setup-ask' && !events.some(item => item.kind === 'worktree' && item.phase === 'setup-answer' && item.requestId === event.requestId))) emit({ kind: 'worktree', phase: 'setup-answer', requestId: orphan.requestId, choice: 'expired' });
-  if (agent === 'codex' && state.permissionMode === 'plan') {
-    const current = retainedEvents().slice(retainedEvents().findLastIndex(event => event.kind === 'divider') + 1);
-    const request = current.findLast(event => event.phase === 'request' && event.codexPlan);
-    if (request && current.findLast(event => event.kind === 'approval' && event.requestId === request.requestId) === request) approvals.set(request.requestId, request);
-  }
   await saveMeta(); setStatus(); syncHeldPoll();
-  if (handed) await takeOver(handed);
+  if (handed) await takeOver(handed); else keepCards();
   await refreshCache();
   // The agent a stopped server left running in the pty-host: attached again with the turn, approvals and background tasks it had.
   async function takeOver(saved) {
@@ -1979,6 +1965,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
     try { if (saved.v === 1 && procHost && typeof saved.procKey === 'string') proc = await procHost.attachProc(saved.procKey, saved.ack); } catch { /* gone meanwhile */ }
     if (proc?.missing) { proc.kill('SIGTERM'); proc = null; }
     if (!proc) {
+      if (keepCards()) return;
       if (saved.turnOpen || saved.approvals?.length) { state.error = '이전 서버에서 응답을 이어받지 못했습니다. 세션 복구를 시도하거나 다시 보내세요.'; emit({ kind: 'error', message: state.error, recoverable: canRetryTurn() }); publish(); }
       return;
     }
@@ -2006,6 +1993,29 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
     backgroundSnapshot = new Map(saved.backgroundSnapshot ?? [...taskIds].filter(([id]) => !foregroundTasks.has(id)).map(([, taskId]) => [taskId, null]));
     for (const [toolUseId, taskId] of taskIds) taskOwner.set(taskId, toolUseId);
     if (reopened) noteBackgroundActivity({ kind: 'message' });
+    setStatus();
+  }
+  // A Codex plan or async question the user has not decided outlives the process that asked (chat-rpc.js `ade`): a chat opened again shows its card, and the decision
+  // starts the process that goes on from it.
+  function keepCards() {
+    if (agent !== 'codex') return false;
+    const open = new Map();
+    for (const event of retainedEvents()) {
+      if (['user', 'result', 'divider'].includes(event.kind)) open.clear();
+      else if (event.kind === 'approval') { if (event.phase === 'request' && event.ade) open.set(event.requestId, event); else open.delete(event.requestId); }
+    }
+    for (const [requestId, event] of open) approvals.set(requestId, event);
+    if (kept = open.size > 0) setStatus();
+    return kept;
+  }
+  async function adoptCards() {
+    turnOpen = true; turnSeq += 1; setStatus();
+    try { await start(); protocol.adopt([...approvals.values()]); kept = false; }
+    catch (error) { turnOpen = false; setStatus(); throw error; }
+  }
+  function dropKept() {
+    const cards = [...approvals.values()]; kept = false; clearApprovals();
+    for (const card of cards) emit({ kind: 'tool_result', toolUseId: card.toolUseId, isError: true, content: '결정하지 않고 넘어갔습니다.' });
     setStatus();
   }
   // Codex can fold the note into the live turn. Grok Build cannot, so the note waits until that turn ends and goes out as the next message.
@@ -2380,19 +2390,13 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
     async handoffPlan(requestId) {
       live();
       const pending = approvals.get(requestId), target = cleanPlanHandoff(meta.planHandoff);
-      if (!pending || !isPlanRequest(pending) || (!child && !pending.codexPlan)) throw fault('NOT_FOUND', '이미 처리된 승인입니다.', 404);
+      if (!pending || !isPlanRequest(pending) || (!child && !kept)) throw fault('NOT_FOUND', '이미 처리된 승인입니다.', 404);
       if (!target || !onPlanHandoff) throw fault('INVALID_INPUT', '계획서를 전달할 모델을 먼저 정하세요.');
       const plan = String(pending.input.plan).trim();
-      if (pending.codexPlan && decidingCodexPlan) throw fault('CHAT_BUSY', '이미 계획을 처리하고 있습니다.', 409);
-      if (pending.codexPlan) decidingCodexPlan = true;
-      try {
-        const from = agent === 'claude' ? 'Claude' : agent === 'codex' ? 'Codex' : 'Grok Build';
-        const started = await onPlanHandoff({ text: handoffPrompt({ plan, digest: planDigest(events), from: [from, state.model].filter(Boolean).join(' ') }), target });
-        if (pending.codexPlan) { dismissCodexPlan(pending); setStatus(); }
-        else await chatApi.approve(requestId, { allow: false, handedOff: true });
-        emit({ kind: 'plan_flow', phase: 'handoff', tool: pending.tool, plan, target, chatId: started.id });
-        if (!pending.codexPlan) await chatApi.interrupt().catch(() => {});
-      } finally { if (pending.codexPlan) decidingCodexPlan = false; }
+      const started = await onPlanHandoff({ text: handoffPrompt({ plan, digest: planDigest(events), from: [agent === 'claude' ? 'Claude' : agent === 'codex' ? 'Codex' : 'Grok Build', state.model].filter(Boolean).join(' ') }), target });
+      await chatApi.approve(requestId, { allow: false, handedOff: true });
+      emit({ kind: 'plan_flow', phase: 'handoff', tool: pending.tool, plan, target, chatId: started.id });
+      if (agent !== 'codex') await chatApi.interrupt().catch(() => {}); // Codex's turn ended with the refusal
     },
     // `adopted`: a chat the user had in a tab, handed to an orchestrator (orchestration/runners.js adopt). The user still reads it, so its prompt keeps their blocks.
     async setRole(role, orch, { adopted = false } = {}) {
@@ -2459,7 +2463,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
     // `by`: who wrote it when not the user: 'plugin' (a plugin's workspace session, the agent bus included) or 'ade' (ADE's own notes, retries, /compact).
     // Only text without `by` is quoted to other agents as the user's own words (recentUserInstructions).
     async send(input, images = [], options = {}) {
-      const { steer = false, artifact = false, previews = [], clientMessageId, idle = false, prompt, by, planDecision = false, codexReviewIds } = options;
+      const { artifact = false, previews = [], clientMessageId, idle = false, prompt, by, codexReviewIds } = options;
       if (moved) {
         if (codexReviewIds) throw fault('NOT_FOUND', '대화 연결이 바뀌어 이전 차단 작업을 승인할 수 없습니다.', 404);
         return (await moved).send(input, images, options);
@@ -2467,12 +2471,14 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
       const author = by === 'plugin' || by === 'ade' ? { by } : {};
       live();
       if (retired) throw retiredFault();
-      if (decidingCodexPlan && !planDecision) throw fault('CHAT_BUSY', '계획을 처리한 뒤 보내세요.', 409);
       if (decidingCodexDenial && !codexReviewIds) throw fault('CHAT_BUSY', '차단 작업의 재시도가 시작된 뒤 보내세요.', 409);
       const prepared = await chatText.prepare(input), agentText = typeof prompt === 'string' ? prompt : prepared;
       // A bus message names this chat's secret tag for the agent only; the thread (and every device or export that reads it) shows the plain header.
       const text = meta.busTag ? prepared.replaceAll(`[ADE agent bus #${meta.busTag}]`, '[ADE agent bus]').replaceAll(`[ADE orchestration #${meta.busTag}]`, '[ADE orchestration]') : prepared;
       live();
+      // A card that waits since before the chat was opened: another agent's message or ADE's own waits for it, the user's own takes its place.
+      let { steer = false } = options;
+      if (kept && (by || text.startsWith('[ADE '))) { await adoptCards(); steer = true; } else if (kept) dropKept();
       let retryProtocol = null;
       if (codexReviewIds && steer && turnOpen && child) {
         await guard?.();
@@ -2514,15 +2520,12 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
       }
       if (turnOpen) throw fault('CHAT_BUSY', '이전 응답이 끝난 뒤 보내세요.', 409);
       if (meta.modelSwap) await chatApi.settleModel();
-      if (decidingCodexPlan && !planDecision) throw fault('CHAT_BUSY', '계획을 처리한 뒤 보내세요.', 409);
       if (decidingCodexDenial && !codexReviewIds) throw fault('CHAT_BUSY', '차단 작업의 재시도가 시작된 뒤 보내세요.', 409);
       const codexCompact = agent === 'codex' && /^\/compact(?:\s|$)/.test(text);
       const compactInstructions = codexCompact ? text.slice('/compact'.length).trim() : '';
       if (compactInstructions && state.liveTasks.length) throw fault('CHAT_BUSY', '백그라운드 작업이 끝난 뒤 지침을 붙여 압축하세요.', 409);
       const compactPrompt = compactInstructions ? `Summarize the conversation for the next agent. Preserve the current task, progress, decisions, constraints, relevant files and remaining work. Follow these additional instructions from the user:\n\n${compactInstructions}` : undefined;
       if (codexReviewIds && !retryProtocol) retryProtocol = await approveCodexRetry(codexReviewIds);
-      const priorPlan = pendingCodexPlan();
-      if (priorPlan) dismissCodexPlan(priorPlan);
       state.error = null; turnOpen = true; reopened = false; turnSeq += 1; sawHeaders = false; stopIdleCompact(); dropLimitWait();
       if (!todosTouched) setTodos(undefined);
       todosTouched = false;
@@ -2557,30 +2560,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
       // The worktree setup question (askSetup): allow and always = run and remember, allow = run once, else skip.
       if (setupAsk && requestId === setupAsk.requestId) { setupAsk.answer(answer.allow !== true ? 'skip' : answer.always === true ? 'remember' : 'once'); return; }
       const pending = approvals.get(requestId);
-      if (pending?.codexPlan) {
-        if (decidingCodexPlan) throw fault('CHAT_BUSY', '이미 계획을 처리하고 있습니다.', 409);
-        const allow = answer.allow === true, mode = answer.mode ?? prePlanMode;
-        if (allow && (!state.capabilities.permissionModes.includes(mode) || mode === 'plan')) throw fault('INVALID_INPUT', '계획 승인 후 사용할 수 없는 권한 모드입니다.');
-        const revision = typeof answer.message === 'string' ? answer.message.trim().slice(0, 4000) : '';
-        decidingCodexPlan = true;
-        try {
-          if (allow) {
-            const hit = await assertLimit();
-            if (hit) throw limitFault(hit);
-            await protocol?.setPermissions({ permissionMode: mode });
-            meta.permissionMode = state.permissionMode = mode;
-            await saveMeta();
-            try { onModePicked?.(mode); } catch { /* remembering is never worth the approval */ }
-          }
-          dismissCodexPlan(pending, allow);
-          if (allow || revision) {
-            const text = allow ? '승인한 마지막 계획대로 구현해 주세요.' : planRevision(revision);
-            await chatApi.send(text, [], { by: 'ade', planDecision: true, ...(allow && { prompt: `${text}\n\n${pending.input.plan}` }) });
-          }
-        } finally { decidingCodexPlan = false; setStatus(); }
-        return;
-      }
-      if (!pending || !child) throw fault('NOT_FOUND', '이미 처리된 승인입니다.', 404);
+      if (!pending || (!child && !kept)) throw fault('NOT_FOUND', '이미 처리된 승인입니다.', 404);
       if (pending.questions && answer.allow) {
         if (!answer.answers || typeof answer.answers !== 'object' || Array.isArray(answer.answers)) throw fault('INVALID_INPUT', '질문에 답변하세요.');
         for (const question of pending.questions) {
@@ -2588,8 +2568,8 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
           if (!Array.isArray(values) || !values.length || values.length > (question.allowMultiple ? 32 : 1) || values.some(value => typeof value !== 'string' || !value.trim() || value.length > 4000 || value.includes('\0') || (question.options?.length && !question.allowOther && !question.options.some(option => option.id === value)))) throw fault('INVALID_INPUT', '질문 답변을 확인하세요.');
         }
       }
-      // Approving a Claude plan can also pick the mode to work in (auto, accept edits, Bypass); anything else just returns to the mode before the plan.
-      const planMode = agent === 'claude' && pending.tool === 'ExitPlanMode' && answer.allow === true && answer.mode ? answer.mode : undefined;
+      // Approving a plan can also pick the mode to work in (auto, accept edits, Bypass); anything else just returns to the mode before the plan.
+      const planMode = planFlowAgent(agent) && pending.tool === 'ExitPlanMode' && answer.allow === true && answer.mode ? answer.mode : undefined;
       if (planMode !== undefined && (!PERMISSION_MODES.includes(planMode) || planMode === 'plan' || (meta.role === 'orchestrator' && !ORCHESTRATOR_MODES.includes(planMode)))) throw fault('INVALID_INPUT', '계획 승인 후 사용할 수 없는 권한 모드입니다.');
       const toolMode = planMode === undefined ? answer.mode : undefined;
       if (toolMode !== undefined && (toolMode !== 'auto' || answer.allow !== true || answer.always === true || answer.allowTool === true ||
@@ -2599,6 +2579,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
       // "Always allow" can carry a mode switch (allow all edits): an orchestrator keeps the rules and drops a switch out of its modes.
       const always = () => alwaysSuggestions(pending.tool, pending.suggestions).filter(item => item.type !== 'setMode' || meta.role !== 'orchestrator' || ORCHESTRATOR_MODES.includes(uiPermissionMode(item.mode)));
       if (agent === 'claude' && answer.allow === true) ownMode = planMode ?? toolMode ?? (answer.always === true ? uiPermissionMode(always().find(item => item.type === 'setMode')?.mode) : undefined);
+      if (kept) await adoptCards();
       if (protocol) {
         await protocol.approve(requestId, answer);
         // Codex sends the reviewer with turn/start. The pending request still receives a one-time approval.
@@ -2616,8 +2597,11 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
       }
       if (toolMode) { meta.permissionMode = state.permissionMode = toolMode; void saveMeta().catch(reportStorage); }
       // Approving a plan makes the CLI leave plan mode (back to what it was before); it says nothing about it, so the mode chip is moved here.
-      if (agent === 'claude' && pending.tool === 'ExitPlanMode' && answer.allow === true && state.permissionMode === 'plan') {
-        meta.permissionMode = state.permissionMode = planMode ?? prePlanMode; void saveMeta().catch(() => {}); publish();
+      // Codex takes the mode with its next turn, the one that builds the plan.
+      const planBuilt = pending.tool === 'ExitPlanMode' && answer.allow === true;
+      if (planBuilt && planFlowAgent(agent) && (state.permissionMode === 'plan' || (protocol && planMode))) {
+        meta.permissionMode = state.permissionMode = planMode ?? (prePlanMode === 'plan' ? 'default' : prePlanMode);
+        if (protocol) await protocol.setPermissions({ permissionMode: state.permissionMode }); void saveMeta().catch(() => {}); publish();
         // The mode an approved plan continues in (by hand or by 자동 계획) is the one the user ends up working in: the project remembers it like a pick.
         // A mode the AI changed by itself is not reported here.
         try { onModePicked?.(state.permissionMode); } catch { /* remembering is never worth the approval */ }
@@ -2628,7 +2612,9 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
       setStatus();
       // Only Claude reads a reason with a refusal; for Codex and Grok Build the note leaves as the next user message.
       const note = agent !== 'claude' && answer.allow !== true && typeof answer.message === 'string' ? answer.message.trim() : '';
-      if (note) await deliverNote(note);
+      // A Codex plan or async question goes on from here: its mode is in place, and a model or Effort picked while the card waited counts from this turn.
+      if (pending.ade) void protocol?.goOn({ model: meta.model, effort: meta.effort });
+      else if (note) await deliverNote(note);
     },
     // Ends one background task (shell, Monitor, subagent) on its own, without interrupting the turn. toolUseId is the Agent/Bash/Monitor call that started it.
     async stopTask(toolUseId) {
@@ -2648,6 +2634,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
       // Stopping while a worktree's setup asks or runs ends the setup (as skipped or stopped); the message then goes to the agent as it would after a failure.
       if (setupAsk) setupAsk.answer('skip');
       if (setupRun) shellRuns.get(setupRun.id)?.abort();
+      if (kept) { dropKept(); return; }
       if (!child) return;
       if (protocol) { await protocol.interrupt(); return; }
       const held = [];
@@ -2784,11 +2771,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
           finally { acpModelHold = null; acpSurfaceLive = true; acpModeHold = null; if (--configCount === 0) { configuring = false; state.configuring = false; } publish(); }
           return;
         }
-        if (agent === 'codex' && permissionMode !== undefined && permissionMode !== state.permissionMode) {
-          if (decidingCodexPlan) throw fault('CHAT_BUSY', '계획을 처리한 뒤 권한 모드를 바꾸세요.', 409);
-          if (permissionMode === 'plan') meta.prePlanMode = prePlanMode = state.permissionMode;
-          else { const request = pendingCodexPlan(); if (request) dismissCodexPlan(request); }
-        }
+        if (permissionMode === 'plan' && state.permissionMode !== 'plan') meta.prePlanMode = prePlanMode = state.permissionMode;
         for (const [key, value] of Object.entries({ model, effort, worktree, addDirs, permissionMode, sandbox, network })) if (value !== undefined) { meta[key] = value ?? undefined; state[key] = value; }
         // Codex gets the approval policy, reviewer and sandbox with every turn, so those never need a restart (which would also wait for the running turn).
         const permissionOnly = agent === 'codex' && [model, effort, worktree, addDirs].every(value => value === undefined) && [permissionMode, sandbox, network].some(value => value !== undefined);
