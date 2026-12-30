@@ -77,7 +77,7 @@ import { CardKey, GuideTextView, useCardBinding, useCardLabels, useKeyName, useP
 import { ChatFind } from './ChatFind';
 import { lastAnswer, lastCode, turnJumpTarget, type ThreadAction } from './chat-keys';
 import { slashMenu, loadRecentSlash, recordSlashUse, hangulToKeys } from './chat-slash';
-import { composerPlaceholder, HINTS, heldSteerLabel, idleCompactOffer, sendQueueLabel, steerLabel } from './chat-hints';
+import { composerPlaceholder, HINTS, heldSteerLabel, idleCompactOffer, sendQueueLabel, steerLabel, touchSteerLabel } from './chat-hints';
 import { toast } from './toast';
 import type { MutableRefObject } from 'react';
 import type { ChatAgent } from './api';
@@ -1015,6 +1015,12 @@ export function SystemLine({ text, error, enter, tones, rev }: { text: string; e
   </div>;
 }
 
+// A waiting steering message. Without a keyboard there is no ↑ or Esc, so a small x at the bubble's lower left withdraws it.
+function SteerRow({ cancel, children }: { cancel?(): Promise<void>; children: ReactNode }) {
+  const mobile = useMobile(), [busy, setBusy] = useState(false);
+  if (!mobile && !noKeyboard()) return children;
+  return <div className="chat-steer-row">{cancel && <IconButton icon="x" label="메시지 취소" size={14} className="chat-steer-cancel" disabled={busy} onClick={() => { setBusy(true); void cancel().finally(() => setBusy(false)); }} />}{children}</div>;
+}
 // Cards for what other agents sent through the agent bus. Used by the thread and by a steering message that still waits for the turn.
 function BusCards({ messages }: { messages: BusMessage[] }) {
   // Collapsed by default: the user rarely needs what another agent said; the whole text is one click away. Only the rendering is folded, the record and what the model got are untouched.
@@ -1892,6 +1898,8 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
     } else if (busy) pending.started = true;
     else if (pending.started) { compactThenSwitch.current = null; note('압축이 완료되지 않아 모델을 바꾸지 않았습니다.'); }
   }, [compactCount, busy]);
+  // The x beside a waiting steering message (phone): that one comes back to the input box, as ↑ does for the newest on a keyboard.
+  const cancelSteer = (uuid: string) => ctx.call<{ cancelled?: boolean }>('chat/cancel-steer', { id, uuid }).then(done => { if (!done?.cancelled) ctx.fail(new Error('이미 전달되어 취소할 수 없습니다.')); }, ctx.fail);
   function restoreDraft(message: string, attachments: Attachment[]) {
     if (message) setText(current => !current ? message : current === message ? current : `${message}\n\n${current}`);
     if (attachments.length) setImages(current => current.length ? current : attachments);
@@ -2690,7 +2698,7 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
         <HandoffLineContext.Provider value={handoffLine}><RoleWorkContext.Provider value={roleWork}><TurnFilesContext.Provider value={turnFiles}>{renderedTurns.map(items => <Turn key={items[0].key} items={items} agentIds={agentIds} settled={items !== workingTurn} working={items === workingTurn} results={view.results} settings={ctx.settings} plainThinking={agent === 'claude' || agent === 'codex'} quiet={embed === 'side'} onBranch={embed || caps?.branch === false ? undefined : branch} onRewind={caps?.rewind === false ? undefined : rewind} onRecover={state.recoverable ? recoverSession : undefined} recovering={recovering} />)}</TurnFilesContext.Provider></RoleWorkContext.Provider></HandoffLineContext.Provider>
         {rewindAsk && <FilePlanDialog mode={{ kind: 'rewind', uuid: rewindAsk, changes: rewindChanges(view.items, rewindAsk) }} ctx={turnFiles} onClose={() => setRewindAsk('')} />}
         {!empty && <ChatStatusRow active={busy} visible={visible} turnStartedAt={state.turnStartedAt} effort={state.effort} tokens={view.thinkingTokens} label={view.compacting ? '컨텍스트를 압축하는 중… 대화가 길수록 오래 걸립니다' : activityLabel || (state.configuring ? '설정을 적용하는 중' : busy ? setupActivity(view.items) : '')} />}
-        {view.steers.map(item => { const bus = parseBusMessages(item.text), notice = bus ? null : parseAdeNotice(item.text), back = bus || notice ? null : parseRoleResult(item.text); return back ? <div className="chat-msg user" key={item.uuid}><UserMessageBubble text={item.text} className="bus"><RoleResultCard result={back} /></UserMessageBubble></div> : notice ? <div className="chat-msg user" key={item.uuid}><UserMessageBubble text={item.text} className="bus"><NoticeCard notice={notice} /></UserMessageBubble></div> : bus ? <div className="chat-msg user" key={item.uuid}><UserMessageBubble text={item.text} className="bus"><BusCards messages={bus} /></UserMessageBubble></div> : <div className="chat-msg user" key={item.uuid}><UserImages previews={item.previews} count={item.images} /><UserMessageBubble text={item.text} className="steer" markdown={false}><small className="chat-steer">{item.held ? heldSteerLabel(item.held) : agent === 'codex' ? '스티어링, 반영 대기 중, 회수 불가' : steerLabel(caps?.cancelSteer !== false, embed === 'orchestrator')}</small><span className="chat-bubble-plain">{item.text}</span></UserMessageBubble></div>; })}
+        {view.steers.map(item => { const bus = parseBusMessages(item.text), notice = bus ? null : parseAdeNotice(item.text), back = bus || notice ? null : parseRoleResult(item.text); return back ? <div className="chat-msg user" key={item.uuid}><UserMessageBubble text={item.text} className="bus"><RoleResultCard result={back} /></UserMessageBubble></div> : notice ? <div className="chat-msg user" key={item.uuid}><UserMessageBubble text={item.text} className="bus"><NoticeCard notice={notice} /></UserMessageBubble></div> : bus ? <div className="chat-msg user" key={item.uuid}><UserMessageBubble text={item.text} className="bus"><BusCards messages={bus} /></UserMessageBubble></div> : <div className="chat-msg user" key={item.uuid}><UserImages previews={item.previews} count={item.images} /><SteerRow cancel={!item.pending && (caps?.cancelSteer !== false || item.held) ? () => cancelSteer(item.uuid) : undefined}><UserMessageBubble text={item.text} className="steer" markdown={false}><small className="chat-steer">{noKeyboard() || isMobile() ? touchSteerLabel(item.held, embed === 'orchestrator') : item.held ? heldSteerLabel(item.held) : agent === 'codex' ? '스티어링, 반영 대기 중, 회수 불가' : steerLabel(caps?.cancelSteer !== false, embed === 'orchestrator')}</small><span className="chat-bubble-plain">{item.text}</span></UserMessageBubble></SteerRow></div>; })}
         {handable && !view.state.role && promoting && <SuggestCard projectId={ctx.projectId} chatId={id} onClose={() => setPromoting(false)} report={ctx.fail} />}
         {state.error && state.status === 'idle' && !turnError && <ChatErrorAlert message={state.error} recoverable={state.recoverable} recovering={recovering} onRecover={state.recoverable ? recoverSession : undefined} />}
       </div>

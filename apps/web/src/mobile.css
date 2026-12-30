@@ -179,19 +179,28 @@
 
   /* ---- chat: full width, the composer stays above the keyboard (the page resizes with it) ---- */
   .chat-pane { --chat-width: 100%; }
-  .chat-composer { padding: 10px 8px 6px 12px; border-radius: 16px; }
+  .chat-composer { gap: 4px; border-radius: 16px; }
+  .chat-pane .chat-composer { margin-inline: 6px; padding: 14px; }
+  /* 14px on every side to what the eye sees (the text, the + glyph, the send circle), not to the boxes around it. Each negative margin below is the blank part of a box: line height above the text, the 28px button around the +, the foot's 36px row around the 28px circle. The :not(#_) only lifts the weight over style.css's one-line rules, so both modes match. */
+  .chat-pane .chat-composer:not(#_) > .chat-input-row { min-width: 0; min-height: 0; margin: 0; padding: 0; }
+  .chat-pane .chat-composer:not(#_) > :is(.chat-input-row:first-child, .chat-commands:first-child + .chat-input-row) { margin-top: -6px; }
+  .chat-pane .chat-composer:not(#_) > .chat-foot { min-width: 0; min-height: 36px; margin: 0 0 -4px -9px; padding: 0; }
+  .chat-composer > .chat-foot { gap: 2px; }
+  .chat-composer .chat-foot .chat-send { margin-inline-start: 0; }
+  .chat-composer > .chat-foot .drag-space { min-width: 6px; }
   /* The one-line composer folds the foot with display:contents and then clips whatever does not fit. On a phone that ate the Effort control. Keep the foot a real row under the field, and open its menus as a sheet: anchoring them to the button left a list a few pixels tall under the keyboard. */
-  .chat-composer[data-compact] { flex-direction: column; align-items: stretch; }
-  .chat-composer[data-compact] > .chat-foot { display: flex; flex-wrap: nowrap; width: 100%; }
+  .chat-composer[data-compact] { flex-direction: column; align-items: stretch; gap: 4px; }
+  .chat-composer[data-compact] > .chat-foot { display: flex; flex-wrap: nowrap; }
   /* style.css hides .drag-space in the one-line composer, because there the foot folds into the row. Here the foot is its own row, so bring the spacer back: it pushes the ring and the send/stop button to the right edge instead of leaving the whole row packed on the left. */
-  .chat-composer[data-compact] > .chat-foot .drag-space { display: block; flex: 1 1 0; min-width: 8px; }
-  .chat-composer[data-compact] > .chat-input-row { height: auto; min-height: 28px; }
+  .chat-composer[data-compact] > .chat-foot .drag-space { display: block; flex: 1 1 0; }
+  .chat-composer[data-compact] > .chat-input-row { flex: none; height: auto; min-height: 28px; }
   .chat-composer .dropdown > div:popover-open { left: 0 !important; right: 0 !important; top: auto !important; bottom: 0 !important; width: 100% !important; min-width: 0 !important; max-width: 100% !important; max-height: min(70dvh, 420px) !important; margin: 0; border-radius: 16px 16px 0 0; padding: 8px 8px calc(8px + env(safe-area-inset-bottom, 0px)); animation: none !important; transform: none !important; }
-  .chat-composer .effort-wrap summary { min-width: 40px; min-height: 40px; }
-  /* 15px: the page's own 16px rule for inputs is for iOS, which zooms in on a smaller one; the Android WebView does not, and 16px was larger than the messages above it. */
-  .chat-composer textarea { font-size: 15px; max-height: 40dvh; }
-  /* The command-colour mirror sits behind the (transparent) textarea and must have the same glyph size, or the text shrinks when the command turns coloured. */
-  .chat-composer .chat-input-mirror { font-size: 15px; }
+  .chat-composer .effort-wrap summary { min-width: 36px; min-height: 36px; }
+  .chat-composer textarea { max-height: 40dvh; }
+  @container (max-width: 400px) {
+    .chat-foot :is(.fit-mode .chat-mode, .effort-wrap) summary { padding-inline: 6px; }
+    .chat-foot :is(.fit-mode .chat-mode, .effort-wrap) summary .dd-label { font-size: 0; gap: 0; }
+  }
   /* Closer to the screen's edges: the thread's sides, top and bottom, the dock under it, and its own status line. No scrollbar gutter: a touch screen scrolls with an overlay bar. */
   .chat-scroll { scrollbar-gutter: auto; }
   .chat-thread { padding: 12px 12px 22px; gap: 12px; }
@@ -200,6 +209,22 @@
   .chat-bundle:not(.expanded) .chat-bundle-list { overflow-y: hidden; }
   .chat-dock { padding: 0 8px 6px; }
   .chat-statusbar { padding: 3px 12px 0; min-height: 0; }
+  /* Every item stays on the line. ChatStatus.tsx (fitStatus) measures it at its natural width and adds steps to data-fit until it fits; each step hides a little more. */
+  .chat-statusbar { gap: 6px; }
+  .chat-statusbar > :is(.status-left, .status-right) { flex: none; overflow: visible; }
+  .chat-statusbar > div:empty { display: none; }
+  .chat-statusbar > .status-right { margin-left: auto; }
+  .chat-statusbar .chat-stat { position: relative; flex: none; }
+  .chat-statusbar button.chat-stat::after { content: ''; position: absolute; inset: -8px -2px; } /* a finger needs more than the text's height */
+  .chat-statusbar .tok, .chat-statusbar .tok > span { display: inline-flex; align-items: center; gap: 4px; }
+  .chat-statusbar .tok { gap: 8px; font: inherit; color: inherit; border: 0; background: transparent; }
+  .chat-statusbar[data-fit~="1"] .tok-own, .chat-statusbar[data-fit~="2"] .tok-write, .chat-statusbar[data-fit~="3"] :is(.tok-read, .tok-text),
+  .chat-statusbar[data-fit~="4"] .chat-stat:not(.chat-stat-cost, .chat-stat-limit, .chat-stat-context) > .stat-text, .chat-statusbar[data-fit~="4"] .chat-sep,
+  .chat-statusbar[data-fit~="5"] .chat-stat-limit > .stat-text, .chat-statusbar[data-fit~="7"] .chat-stat > .stat-text,
+  .chat-statusbar[data-fit~="8"] .usage-basis > span:not(.icon) { display: none; }
+  .chat-statusbar[data-fit~="6"] .usage-account { max-width: 100px; }
+  .chat-statusbar[data-fit~="7"] .usage-account { max-width: 64px; }
+  .chat-statusbar[data-fit~="9"], .chat-statusbar[data-fit~="9"] > div { flex-wrap: wrap; max-width: 100%; }
   .chat-pane button { touch-action: manipulation; }
 
   /* ---- git log: the filter row wraps instead of squeezing every control ---- */

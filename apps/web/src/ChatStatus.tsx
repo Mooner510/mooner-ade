@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useId, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { Fragment, useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { api } from './api';
 import { placeAbove } from './Usage';
 import { accountDetail, accountIcon, accountKindWord } from './usage-account';
@@ -6,6 +6,8 @@ import { accountDefaults, RotationMenu, toolAccounts, type AccountDefaults, type
 import { accountKey, toolName, type AccountTool } from './account-rotation';
 import { Icon } from './Icon';
 import { chatStatusLayout, usageHue, type Settings } from './Editor';
+import { useMobile } from './mobile';
+import { shortAccountName } from './account-name';
 import { LimitButton, type LimitSetter } from './LimitButton';
 import { costKinds, costPart, costSplit } from './cost-split';
 import { compact, dollars, contextGauge, contextPendingText, contextPercent, contextReported, contextWindow, duration, fillFormat, displayCost, displayModel, limitChip, modelAppearance, permissionLabel, permissionModeColor, statusLabelsKo, type ChatState } from './chat-model';
@@ -119,18 +121,76 @@ export const chatItemView = (id: string, context: ChatStatusContext): { text: st
   return { text: fillFormat(def.format, values), icon: def.icon, extra, tip: def.tip?.(context), color: def.color?.(context) ?? (hue !== undefined ? `hsl(${hue} 65% var(--usage-l, 55%))` : undefined) };
 };
 
+// What a tooltip says: a title with one line, several lines, or a table (tab-separated rows, header first).
+const tipParts = (tip?: string) => { const chunks = tip?.split('\n') ?? [], rest = chunks.slice(1).filter(line => line.length > 0); return { title: chunks[0] ?? '', rows: rest.filter(line => line.includes('\t')).map(line => line.split('\t')), lines: rest.filter(line => !line.includes('\t')) }; };
+const TipTable = ({ rows }: { rows: string[][] }) => <table><thead><tr>{rows[0].map((cell, at) => <th key={at}>{cell}</th>)}</tr></thead><tbody>{rows.slice(1).map((cells, at) => <tr key={at} className={cells[0] === '합계' ? 'total' : undefined}>{cells.map((cell, col) => col === 0 ? <th key={col} scope="row">{cell}</th> : <td key={col}>{cell}</td>)}</tr>)}</tbody></table>;
+
+// The phone's tokens and cache in one button (fitStatus shortens it): whatever is left of it on the line, pressing it lists every token figure.
+const tokenPanelTip = (state: ChatState) => {
+  if (state.group) return groupTokenTip(state);
+  const { input, output, cacheRead, cacheCreate } = state.tokens;
+  return ['누적 토큰', '구분\t토큰', `입력\t${compact(input)}`, `출력\t${compact(output)}`, `캐시 쓰기\t${compact(cacheCreate)}`, `캐시 읽기\t${compact(cacheRead)}`, `합계\t${compact(totalTokens(state))}`].join('\n');
+};
+function TokenButton({ state, align }: { state: ChatState; align: 'left' | 'right' }) {
+  const popId = useId(), [open, setOpen] = useState(false), tokens = shownTokens(state), cached = tokens.cacheRead + tokens.cacheCreate > 0, { title, rows } = tipParts(tokenPanelTip(state));
+  const icon = (name: string) => <span className="icon material-symbols-outlined" style={{ fontSize: 15 }} aria-hidden="true">{name}</span>;
+  return <>
+    <button type="button" className="stat chat-stat chat-stat-tokens tok" aria-label="토큰과 캐시" aria-haspopup="dialog" aria-expanded={open} aria-controls={popId} popoverTarget={popId}>
+      <span className={cached ? 'tok-own' : 'tok-only'}>{icon('token')}<span className="tok-text">↑{compact(tokens.input)} ↓{compact(tokens.output)}</span></span>
+      {cached && <span>{icon('database')}<span className="tok-write">↑{compact(tokens.cacheCreate)}</span><span className="tok-read">↓{compact(tokens.cacheRead)}</span></span>}
+    </button>
+    <span id={popId} popover="auto" role="dialog" aria-label="토큰과 캐시" className="chat-stat-tip chat-stat-tip-table" onToggle={event => { const toggle = event as unknown as { newState: string; currentTarget: HTMLElement }; setOpen(toggle.newState === 'open'); placeAbove(toggle, align, 8); }}>
+      <strong>{title}</strong><TipTable rows={rows} />
+    </span>
+  </>;
+}
+
+// The phone's line keeps every item: while it is too wide it takes one more step, and the CSS of each step (mobile.css, data-fit~=) hides a little more.
+// 1 tokens, 2 cache writes, 3 cache reads (only the icon stays), 4 the text of minor items, 5 the limit's, 6 a long account name, 7 the cost's, 8 the account's; 9 a second row.
+const FIT_STEPS = 9;
+function fitStatus(line: HTMLElement) {
+  const style = getComputedStyle(line), room = line.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+  if (room <= 0) return; // hidden
+  const fits = (steps: number[]) => {
+    line.dataset.fit = steps.join(' ');
+    const widths = [...line.children].map(side => side.getBoundingClientRect().width).filter(Boolean);
+    return widths.reduce((sum, width) => sum + width, 0) + 6 * (widths.length - 1) <= room;
+  };
+  const upTo = (from: number, to: number) => Array.from({ length: Math.max(0, to - from + 1) }, (_, at) => from + at);
+  let last = 0;
+  while (last < FIT_STEPS && !fits(upTo(1, last))) last++;
+  if (last <= 3 || last > 5) return; // past 5 the cost and the account give way too: they come before the token figures
+  // A long text gave way (a limit's, say): the room it left goes back to the token figures.
+  for (let tokens = 0; tokens <= 3; tokens++) if (fits([...upTo(1, tokens), ...upTo(4, last)])) return;
+}
+
+// The account list, for telling two accounts with the same name before the @ apart. Asked once and again when the accounts change.
+let accountsAsked: Promise<AgentAccounts> | null = null;
+if (typeof window !== 'undefined') window.addEventListener?.('ade-accounts-changed', () => { accountsAsked = null; });
+function useAccountList(agent: 'claude' | 'codex', wanted: boolean) {
+  const [list, setList] = useState<AgentAccount[] | null>(null);
+  useEffect(() => {
+    if (!wanted) return;
+    let live = true;
+    const load = () => { (accountsAsked ??= api<AgentAccounts>('agent-accounts/status')).then(status => { if (live) setList(status.agents[agent]?.accounts ?? []); }, () => { accountsAsked = null; }); };
+    load(); window.addEventListener('ade-accounts-changed', load);
+    return () => { live = false; window.removeEventListener('ade-accounts-changed', load); };
+  }, [agent, wanted]);
+  return list;
+}
+
 // One box of the status line. Hover or focus lights it and opens a tooltip in the top layer (the line clips its own overflow) that says what the value means.
 function StatBox({ cls, icon, text, tip, color, align }: { cls: string; icon: string; text: string; tip?: string; color?: string; align: 'left' | 'right' }) {
-  const pop = useRef<HTMLSpanElement>(null), popId = useId(), chunks = tip?.split('\n') ?? [], title = chunks[0] ?? '', rest = chunks.slice(1).filter(line => line.length > 0), rows = rest.filter(line => line.includes('\t')).map(line => line.split('\t')), lines = rest.filter(line => !line.includes('\t'));
+  const pop = useRef<HTMLSpanElement>(null), popId = useId(), mobile = useMobile(), { title, rows, lines } = tipParts(tip);
   const open = () => { const el = pop.current; if (!el || el.matches(':popover-open')) return; el.showPopover(); placeAbove({ newState: 'open', currentTarget: el }, align, 6); };
   const close = () => { try { pop.current?.hidePopover(); } catch { /* already closed */ } };
   return <>
     <span className={`stat chat-stat ${cls}`} tabIndex={tip ? 0 : undefined} aria-describedby={tip ? popId : undefined} style={color ? { color } as CSSProperties : undefined} onMouseEnter={tip ? open : undefined} onMouseLeave={tip ? close : undefined} onFocus={tip ? open : undefined} onBlur={tip ? close : undefined}>
       <span className="icon material-symbols-outlined" style={{ fontSize: 15 }} aria-hidden="true">{icon}</span>
-      {text}
+      {mobile ? <span className="stat-text">{text}</span> : text}
     </span>
     {tip && <span ref={pop} id={popId} popover="manual" role="tooltip" className={rows.length ? 'chat-stat-tip chat-stat-tip-table' : lines.length === 1 ? 'chat-stat-tip chat-stat-tip-inline' : 'chat-stat-tip'}>
-      {rows.length ? <><strong>{title}</strong><table><thead><tr>{rows[0].map((cell, at) => <th key={at}>{cell}</th>)}</tr></thead><tbody>{rows.slice(1).map((cells, at) => <tr key={at} className={cells[0] === '합계' ? 'total' : undefined}>{cells.map((cell, col) => col === 0 ? <th key={col} scope="row">{cell}</th> : <td key={col}>{cell}</td>)}</tr>)}</tbody></table></> : lines.length === 1 ? <><strong>{title}</strong><span className="chat-stat-tip-sep" aria-hidden="true" /><span>{lines[0]}</span></> : <><strong>{title}</strong>{lines.map((line, at) => line === '---' ? <hr key={at} /> : <span key={at}>{line}</span>)}</>}
+      {rows.length ? <><strong>{title}</strong><TipTable rows={rows} /></> : lines.length === 1 ? <><strong>{title}</strong><span className="chat-stat-tip-sep" aria-hidden="true" /><span>{lines[0]}</span></> : <><strong>{title}</strong>{lines.map((line, at) => line === '---' ? <hr key={at} /> : <span key={at}>{line}</span>)}</>}
     </span>}
   </>;
 }
@@ -186,6 +246,7 @@ function UsageButton({ state, share, align, settings, onSettings, onAccountsSett
   const key = state.apiKey === true, agent: AccountTool = state.agent === 'codex' ? state.agent : 'claude', locked = state.status !== 'idle', spent = state.apiCostUsd ?? 0;
   const live = state.liveCostUsd ?? 0;
   const rotate = state.rotation, current = state.account ?? null, split = costSplit(state.tokens, state.costUsd, state.model);
+  const mobile = useMobile(), known = useAccountList(agent, mobile && Boolean(current?.label.includes('@')));
   const here = current && accountKey({ id: current.id, agent }), choose = (account: ToolAccount) => { if (!locked && accountKey(account) !== here) { onAccount(account.id, account.agent); pop.current?.hidePopover(); } };
   // The list is read as the menu opens, and again when something in the settings changes while it is open.
   useEffect(() => {
@@ -210,7 +271,7 @@ function UsageButton({ state, share, align, settings, onSettings, onAccountsSett
   return <>
     <button type="button" className={`stat chat-stat chat-stat-share usage-basis ${key ? 'api' : 'plan'}${current?.kind === 'missing' || current?.signedOut ? ' missing' : ''}`} aria-haspopup="dialog" aria-expanded={open} aria-controls={popId} popoverTarget={popId} title={current ? `${current.label}${current.hint ? ` (${current.hint})` : ''}` : undefined}>
       <span className="icon material-symbols-outlined" style={{ fontSize: 15 }} aria-hidden="true">{icon}</span>
-      {current && <span className="usage-account">{current.label}</span>}
+      {current && <span className="usage-account">{mobile ? shortAccountName(current, known) : current.label}</span>}
       {/* A key account's name already says it bills the API: only the money follows it. */}
       {/* With an account named, the words "Plan Usage" say nothing more: the chip shows the measured share once there is one, else only the account. */}
       <SwapText name={key ? 'API Usage' : share || (current ? '' : 'Plan Usage')}>{key ? <>{!current && 'API Usage '}<b className="usage-money">{displayCost(spent, live)}</b></> : share || (current ? null : 'Plan Usage')}</SwapText>
@@ -243,10 +304,13 @@ function UsageButton({ state, share, align, settings, onSettings, onAccountsSett
 }
 
 function ChatItem({ id, view, align, state, share, settings, onSettings, onAccountsSettings, onAccount, onRotate, onSettingsChange }: { id: string; view: NonNullable<ReturnType<typeof chatItemView>>; align: 'left' | 'right'; state: ChatState; share?: string | null; settings: Settings; onSettings?(): void; onAccountsSettings?(): void; onAccount?: AccountPick; onRotate?: RotationSetter; onSettingsChange?(patch: Partial<Settings>): void }) {
-  const apiUsage = id === 'share' && state.apiKey;
+  const apiUsage = id === 'share' && state.apiKey, mobile = useMobile();
+  if (mobile && id === 'tokens') return <TokenButton state={state} align={align} />;
+  // The line may show only this item's icon on a phone: its tooltip then says the value too.
+  const [head, ...more] = (view.tip ?? chatStatusLabels[id]).split('\n'), tip = mobile && !view.tip?.includes(view.text) ? [head, view.text, ...more].join('\n') : view.tip;
   return <>
     {id === 'share' && onAccount ? <UsageButton state={state} share={share} align={align} settings={settings} onSettings={onSettings} onAccountsSettings={onAccountsSettings} onAccount={onAccount} onRotate={onRotate} onSettingsChange={onSettingsChange} />
-      : <StatBox cls={`chat-stat-${id}`} icon={apiUsage ? 'key' : view.icon} text={apiUsage ? `${view.text} ${displayCost(state.apiCostUsd ?? 0, state.liveCostUsd)}` : view.text} tip={view.tip} color={view.color} align={align} />}
+      : <StatBox cls={`chat-stat-${id}`} icon={apiUsage ? 'key' : view.icon} text={apiUsage ? `${view.text} ${displayCost(state.apiCostUsd ?? 0, state.liveCostUsd)}` : view.text} tip={tip} color={view.color} align={align} />}
     {view.extra && <StatBox cls={`chat-stat-${id}-extra`} icon={view.extra.icon} text={view.extra.text} tip={view.extra.tip} color={view.color} align={align} />}
   </>;
 }
@@ -265,7 +329,21 @@ export function ChatStatusLine({ settings, context, only, onSettings, onAccounts
   const nodes = (ids: string[], align: 'left' | 'right') => ids.filter(id => shown.has(id)).flatMap(id => { const view = chatItemView(id, context); if (view && id === 'cost' && orch?.cost) return [{ id, node: orch.cost(context.state) }]; return view ? [{ id, node: <ChatItem id={id} view={view} align={align} state={context.state} share={context.share} settings={settings} onSettings={onSettings} onAccountsSettings={onAccountsSettings} onAccount={onAccount} onRotate={onRotate} onSettingsChange={onSettingsChange} /> }] : []; });
   const render = (list: { id: string; node: ReactNode }[]) => list.map((item, index) => <Fragment key={item.id}>{index > 0 && separator && <span className="chat-sep" aria-hidden="true">{separator}</span>}{item.node}</Fragment>);
   // This chat's own limit: always reachable here (a quiet icon until one is set), and shown whenever one is set, whatever the status line settings say.
-  return <footer className="statusbar chat-statusbar" aria-label="채팅 상태 표시줄">
+  const mobile = useMobile(), line = useRef<HTMLElement>(null), fitted = useRef('');
+  useLayoutEffect(() => {
+    const el = line.current; if (!el) return;
+    if (!mobile) { delete el.dataset.fit; fitted.current = ''; return; }
+    // Only what is drawn on the line and its width matter: a render that changed neither measures nothing.
+    const key = [...el.querySelectorAll('.stat, .chat-sep')].map(item => `${item.className}${item.textContent}`).join('|') + el.clientWidth;
+    if (key !== fitted.current) { fitted.current = key; fitStatus(el); }
+  });
+  useEffect(() => {
+    const el = line.current; if (!el || !mobile) return;
+    const watch = new ResizeObserver(() => fitStatus(el)); watch.observe(el);
+    let live = true; void document.fonts?.ready.then(() => { if (live) fitStatus(el); });
+    return () => { live = false; watch.disconnect(); };
+  }, [mobile]);
+  return <footer ref={line} className="statusbar chat-statusbar" aria-label="채팅 상태 표시줄">
     <div className="status-left">{orch?.lead}{render(nodes(layout.left, 'left'))}{!only && onLimit && <LimitButton state={context.state} setLimit={onLimit} align="left" costShown={shown.has('cost') && chatItemView('cost', context) !== null} />}</div>
     <div className="status-right">{render(nodes(layout.right, 'right'))}</div>
   </footer>;

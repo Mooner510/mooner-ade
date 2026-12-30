@@ -2921,7 +2921,7 @@ async function route(action, input, project, plugin = null) {
     case 'chat/shell-skip': return { ok: project.chats.get(input.id)?.skipShell(input.runId, input.on === true) === true };
     case 'chat/shell-stop': return { stopped: project.chats.get(input.id)?.stopShell(input.runId) === true };
     case 'chat/btw-cancel': return { cancelled: project.chats.get(input.id)?.cancelBtw(input.btwId) === true };
-    case 'chat/cancel-steer': return { cancelled: await project.chats.get(input.id)?.cancelSteer() === true };
+    case 'chat/cancel-steer': return { cancelled: await project.chats.get(input.id)?.cancelSteer(typeof input.uuid === 'string' ? input.uuid : undefined) === true };
     case 'chat/interrupt': await Promise.all([project.chats.get(input.id)?.interrupt({ sendSteers: input.sendSteers === true }), roleWork.stopped(project.id, input.id)]); return {};
     case 'chat/stop-task': await project.chats.get(input.id)?.stopTask(String(input.toolUseId ?? '')); return {};
     case 'chat/approve': {
