@@ -1121,9 +1121,17 @@ export const Workspace = memo(forwardRef<WorkspaceHandle, WorkspaceProps>(functi
     try { await terminalToChatNow(id); } finally { switching.current.delete(id); }
   }
   async function terminalToChatNow(id: string) {
-    const chosen = agentOf(id), stop = chosen !== 'claude';
-    if (!(await ask.confirm(stop ? '진행 중인 작업과 터미널의 미전송 입력을 중단하고 같은 대화를 Chat으로 이어갈까요?' : '터미널의 미전송 입력은 사라집니다. 같은 대화를 Chat으로 이어갈까요?'))) return;
-    const leaf = chatLeaf(), { cwd, agent } = await call<{ cwd: string; agent: Agent }>('terminal/to-chat', { id, newId: leaf.id, stop }), tree = treeOf(id);
+    if (!(await ask.confirm('터미널의 미전송 입력은 사라집니다. 같은 대화를 Chat으로 이어갈까요?'))) return;
+    const leaf = chatLeaf();
+    const convert = (stop: boolean) => call<{ cwd: string; agent: Agent }>('terminal/to-chat', { id, newId: leaf.id, stop, tryIdle: !stop });
+    let target: { cwd: string; agent: Agent };
+    try { target = await convert(false); }
+    catch (error) {
+      if (!(error instanceof ApiError) || error.code !== 'CHAT_SWITCH_CONFIRM_STOP') throw error;
+      if (!(await ask.confirm('Codex 작업이 진행 중일 수 있습니다. 중단하고 같은 대화를 Chat으로 이어갈까요?'))) return;
+      target = await convert(true);
+    }
+    const { cwd, agent } = target, tree = treeOf(id);
     if (tree) commitFor(id, mapLeaf(tree, id, () => ({ ...leaf, cwd, agent })));
     refs.pending.current.delete(id); bus.current.buffers.delete(id); bus.current.listeners.delete(id); bus.current.sizes.delete(id); bus.current.sizeListeners.delete(id);
     clearAttention(id); setWorking(previous => { const next = new Set(previous); next.delete(id); return next; });
@@ -1194,12 +1202,13 @@ export const Workspace = memo(forwardRef<WorkspaceHandle, WorkspaceProps>(functi
     if (opened) { selectTab(opened.id); setFocusLeaf(id); return; }
     await takeOver(from, { id, kind: 'chat', agent });
   }
-  // A conversation made with the plain CLI becomes a new chat tab. Claude reads its transcript.
+  // A conversation made in a CLI becomes a chat tab.
   async function importCliChat(sessionId: string, from?: string, agent: Agent = 'claude') {
     if (!from && refs.paneTabs.current.length >= 16) throw new Error('프로젝트당 최대 16개 탭을 열 수 있습니다.');
     const leaf = chatLeaf(undefined, agent);
-    await call('chat/import-cli', { sessionId, newId: leaf.id });
-    await takeOver(from, leaf);
+    const { id, cwd } = await call<{ id?: string; cwd?: string }>('chat/import-cli', { sessionId, newId: leaf.id, agent, from });
+    if (id && id !== leaf.id) { await resumeChat(id, agent, from); return; }
+    await takeOver(from, cwd ? { ...leaf, cwd } : leaf);
   }
   async function launch(command: string, where: 'tab' | 'split') {
     if (where === 'tab') await newTab(command);

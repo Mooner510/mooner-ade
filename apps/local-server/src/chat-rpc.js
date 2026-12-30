@@ -39,7 +39,7 @@ export function chatCapabilities(agent) {
   return { images: true, steer: true, cancelSteer: agent === 'claude', branch: !acp, rewind: !acp, worktree: true, addDirs: !acp,
     terminal: true, terminalToChat: true, cost: agent === 'claude', tokens: true, context: true,
     permissionModes: acp ? ['default', 'ask', 'plan'] : ['default', 'acceptEdits', 'plan', 'auto', 'bypassPermissions'],
-    planFlow: agent !== 'codex',
+    planFlow: true,
     sandboxes: agent === 'codex' ? SANDBOXES : [], runEverything: acp, efforts: agent === 'claude' ? ['low', 'medium', 'high', 'xhigh', 'max'] : [], catalog: [], configOptions: [],
     limitations: { branch: '완료된 응답의 분기 기록을 저장한 뒤 사용할 수 있습니다.', rewind: '완료된 응답의 복원 기록을 저장한 뒤 사용할 수 있습니다.',
       cancelSteer: 'CLI가 받은 지시는 개별 취소할 수 없습니다.',
@@ -143,7 +143,8 @@ export function createChatProtocol(agent, { write, emit, fail, trusted = () => [
   // The chat already holds that history, so while the load is pending those updates are dropped: taken as live output they would stream the old text onto the last reply again.
   let loadingSession = false;
   const REPLAYED_UPDATES = new Set(['user_message_chunk', 'agent_message_chunk', 'agent_thought_chunk', 'tool_call', 'tool_call_update', 'plan', 'subagent_spawned', 'subagent_state_update']);
-  let acpPlan = null;
+  let acpPlan = null, codexPlan = null;
+  const codexAgents = new Map();
   const pending = new Map(), approvals = new Map(), chunks = new Map(), skills = new Map();
   const send = value => write(JSON.stringify({ jsonrpc: '2.0', ...value }) + '\n');
   // ACP agents report a missing session as -32602 "Invalid params"; the useful text is data.message ("Session … not found").
@@ -159,12 +160,12 @@ export function createChatProtocol(agent, { write, emit, fail, trusted = () => [
     void send({ id, method, params }).catch(error => { clearTimeout(timer); pending.delete(id); reject(error); });
   });
   const publishCapabilities = () => emit({ kind: 'capabilities', capabilities });
-  const result = (status = 'success', text = '') => {
+  const result = (status = 'success', text = '', plan) => {
     if (disposed) return;
     acpPlan = null;
     for (const id of approvals.keys()) emit({ kind: 'approval', phase: 'cancel', requestId: id });
     approvals.clear(); turnId = null;
-    emit({ kind: 'result', status, text, costUsd: null, durationMs: Date.now() - startedAt });
+    emit({ kind: 'result', status, text, costUsd: null, durationMs: Date.now() - startedAt, ...(plan && { codexPlan: plan }) });
   };
   const message = (id, blocks, extra = {}) => emit({ kind: 'message', id, blocks, ...extra });
   const approval = (raw, tool, input, extra = {}) => {
@@ -206,23 +207,57 @@ export function createChatProtocol(agent, { write, emit, fail, trusted = () => [
   }
   // An item is stored once, when it completes. A started tool is shown live (it may wait for an approval meanwhile); started text and reasoning
   // arrive as deltas. Storing both phases wrote every item twice.
-  function codexItem(item, completed, atTurn) {
+  function codexAgentActivity(thread, { status, report, path, prompt, model, effort } = {}) {
+    if (typeof thread !== 'string' || !thread || thread === sessionId) return;
+    let entry = codexAgents.get(thread);
+    const toolUseId = `codex-agent:${thread}`;
+    if (!entry || (prompt && !entry.prompt)) {
+      entry = { ...entry, toolUseId, prompt: prompt ?? entry?.prompt };
+      codexAgents.set(thread, entry);
+      message(toolUseId, [{ type: 'tool_use', id: toolUseId, name: 'Agent', input: { description: path || 'Codex 서브에이전트', prompt, model, effort, run_in_background: true } }]);
+    }
+    if (!status || status === entry.status) return;
+    const running = ['running', 'pendingInit'].includes(status), wasRunning = ['running', 'pendingInit'].includes(entry.status);
+    entry.status = status;
+    if (running) {
+      if (!wasRunning) emit({ kind: 'task', phase: 'start', toolUseId, taskId: thread, background: true });
+      return;
+    }
+    emit({ kind: 'task', phase: 'end', toolUseId, taskId: thread, status: status === 'completed' ? 'completed' : status === 'errored' ? 'failed' : 'stopped', report: typeof report === 'string' ? report : '' });
+  }
+  function codexItem(item, completed, atTurn, parentToolUseId) {
+    const parent = parentToolUseId ? { parentToolUseId } : {};
+    const show = (id, blocks, extra) => message(id, blocks, { ...extra, ...parent });
     const extra = completed && item.type === 'agentMessage' ? { uuid: item.id, turnId: atTurn } : {};
     if (item.type === 'agentMessage' || item.type === 'plan') {
       // Async questions arrive as assistant messages, and their answers go through normal chat input.
       const questions = item.type === 'agentMessage' && item.delivery === 'async' && Array.isArray(item.questions) ? item.questions : null;
-      if (completed) message(item.id, [{ type: 'text', text: item.text ?? '', ...(questions?.length && { questions }) }], extra);
+      if (completed) show(item.id, [{ type: 'text', text: item.text ?? '', ...(questions?.length && !parentToolUseId && { questions }) }], extra);
+      if (completed && !parentToolUseId && item.type === 'plan' && codexPlan && atTurn === turnId && typeof item.text === 'string' && item.text.trim()) codexPlan = item.text.trim();
     }
-    else if (item.type === 'reasoning') { if (completed) message(item.id, [{ type: 'thinking', text: [...(item.summary ?? []), ...(item.content ?? [])].join('\n') }]); }
-    else if (item.type === 'contextCompaction') { if (completed) emit({ kind: 'compact', trigger: compacting ? 'manual' : 'auto', preTokens: finiteCount(item.preTokens), postTokens: finiteCount(item.postTokens) }); }
+    else if (item.type === 'reasoning') { if (completed) show(item.id, [{ type: 'thinking', text: [...(item.summary ?? []), ...(item.content ?? [])].join('\n') }]); }
+    else if (item.type === 'subAgentActivity') {
+      if (completed) codexAgentActivity(item.agentThreadId, { status: { started: 'running', completed: 'completed', interrupted: 'interrupted' }[item.kind], path: item.agentPath, model: item.model, effort: item.reasoningEffort });
+    } else if (!parentToolUseId && item.type === 'collabAgentToolCall') {
+      if (completed) for (const thread of new Set([...(item.receiverThreadIds ?? []), ...Object.keys(item.agentsStates ?? {})])) {
+        const known = item.agentsStates?.[thread];
+        if (item.tool === 'spawnAgent' || codexAgents.has(thread)) codexAgentActivity(thread, { status: known?.status ?? (item.tool === 'spawnAgent' ? item.status === 'failed' ? 'errored' : 'pendingInit' : undefined), report: known?.message,
+          ...(item.tool === 'spawnAgent' && { prompt: item.prompt, model: item.model, effort: item.reasoningEffort }) });
+      }
+      if (completed && (item.tool !== 'spawnAgent' || !item.receiverThreadIds?.length)) {
+        const input = item.prompt ? { description: item.prompt } : {};
+        show(item.id, [{ type: 'tool_use', id: item.id, name: item.tool, input }]);
+        emit({ kind: 'tool_result', toolUseId: item.id, isError: item.status === 'failed', content: Object.values(item.agentsStates ?? {}).map(state => state.message || state.status).join('\n') || '완료' });
+      }
+    } else if (item.type === 'contextCompaction') { if (completed && !parentToolUseId) emit({ kind: 'compact', trigger: compacting ? 'manual' : 'auto', preTokens: finiteCount(item.preTokens), postTokens: finiteCount(item.postTokens) }); }
     else if (item.type === 'userMessage') {
-      if (completed) emit({ kind: 'codex_user_echo', clientId: item.clientId,
+      if (completed && !parentToolUseId) emit({ kind: 'codex_user_echo', clientId: item.clientId,
         text: (item.content ?? []).filter(part => part.type === 'text').map(part => part.text).join('\n'),
         images: (item.content ?? []).filter(part => /image/i.test(part.type)).length });
     } else if (item.type === 'imageGeneration') {
       const input = typeof item.revisedPrompt === 'string' && item.revisedPrompt ? { prompt: item.revisedPrompt } : {};
-      if (!completed) { emit({ kind: 'delta', phase: 'tool', messageId: item.id, index: 0, id: item.id, name: 'imageGeneration', input }); return; }
-      message(item.id, [{ type: 'tool_use', id: item.id, name: 'imageGeneration', input }]);
+      if (!completed) { emit({ kind: 'delta', phase: 'tool', messageId: item.id, index: 0, id: item.id, name: 'imageGeneration', input, ...parent }); return; }
+      show(item.id, [{ type: 'tool_use', id: item.id, name: 'imageGeneration', input }]);
       const failed = item.status === 'failed' || item.status === 'declined' || Boolean(item.failure);
       const content = failed ? (item.failure?.type === 'usageLimitExceeded' ? '이미지 생성 한도를 넘었습니다.' : '이미지를 만들지 못했습니다.')
         : keepGeneratedImage(item, mediaDir) ?? (item.result || item.savedPath || '완료');
@@ -233,8 +268,8 @@ export function createChatProtocol(agent, { write, emit, fail, trusted = () => [
       const name = item.type === 'commandExecution' ? 'Bash' : item.type === 'fileChange' ? 'Patch' : handed ? `mcp__${ROLES_SERVER}__${item.tool}` : item.tool ?? item.type;
       const input = item.type === 'commandExecution' ? { command: item.command, cwd: item.cwd } : item.type === 'fileChange' ? { changes: item.changes }
         : item.arguments ?? { query: item.query, path: item.path, description: item.prompt ?? item.review };
-      if (!completed) { emit({ kind: 'delta', phase: 'tool', messageId: item.id, index: 0, id: item.id, name, input }); return; }
-      message(item.id, [{ type: 'tool_use', id: item.id, name, input }]);
+      if (!completed) { emit({ kind: 'delta', phase: 'tool', messageId: item.id, index: 0, id: item.id, name, input, ...parent }); return; }
+      show(item.id, [{ type: 'tool_use', id: item.id, name, input }]);
       if (completed) emit({ kind: 'tool_result', toolUseId: item.id, isError: item.status === 'failed' || item.status === 'declined' || (item.exitCode != null && item.exitCode !== 0),
         content: answer ?? item.aggregatedOutput ?? (typeof item.result === 'string' ? item.result : JSON.stringify(item.result ?? item.error ?? item.changes ?? item.results ?? '완료')) });
     }
@@ -272,7 +307,17 @@ export function createChatProtocol(agent, { write, emit, fail, trusted = () => [
   const codexWindows = {}; // the plan windows as last reported: a refused turn names no window of its own
   function notification(method, params) {
     if (agent === 'codex') {
-      if (params.threadId && params.threadId !== sessionId) return;
+      if (params.threadId && params.threadId !== sessionId) {
+        const worker = codexAgents.get(params.threadId);
+        if (!worker) return;
+        if (method === 'item/completed') codexItem(params.item, true, params.turnId, worker.toolUseId);
+        if (method === 'turn/started') { worker.turnId = params.turn.id; codexAgentActivity(params.threadId, { status: 'running' }); }
+        if (method === 'turn/completed') {
+          worker.turnId = null;
+          codexAgentActivity(params.threadId, { status: params.turn.status === 'failed' ? 'errored' : params.turn.status, report: params.turn.error?.message });
+        }
+        return;
+      }
       if (method === 'thread/name/updated') { const event = agentTitle(params.threadName ?? params.thread_name ?? params.name); if (event) emit(event); return; }
       if (method === 'account/rateLimits/updated') {
         for (const key of ['primary', 'secondary']) if (params.rateLimits?.[key]) codexWindows[key] = params.rateLimits[key];
@@ -282,6 +327,21 @@ export function createChatProtocol(agent, { write, emit, fail, trusted = () => [
       else if (method === 'turn/plan/updated') emit({ kind: 'todos', list: params.plan });
       else if (method === 'turn/started') { turnId = params.turn.id; startedAt = Date.now(); }
       else if (method === 'model/rerouted') emit({ kind: 'settings', model: params.toModel, from: params.fromModel, reason: params.reason, by: 'agent' });
+      else if (method === 'item/autoApprovalReview/completed' && params.review?.status === 'denied' && typeof params.reviewId === 'string') {
+        const action = params.action ?? {};
+        const input = {};
+        let tool = '도구 실행';
+        switch (action.type) {
+          case 'command': tool = 'Bash'; input.command = action.command; break;
+          case 'execve': tool = 'Bash'; input.command = action.program; break;
+          case 'writeStdin': tool = '터미널 입력'; break;
+          case 'applyPatch': tool = 'Patch'; input.changes = Array.isArray(action.files) ? action.files.map(path => ({ path })) : []; break;
+          case 'networkAccess': tool = '네트워크 접근'; input.description = action.target; break;
+          case 'mcpToolCall': tool = `mcp__${action.server}__${action.toolName}`; break;
+          case 'requestPermissions': tool = '권한 요청'; input.description = action.reason; break;
+        }
+        emit({ kind: 'auto_denied', toolUseId: params.targetItemId ?? params.reviewId, tool, input, reason: params.review.rationale ?? '' });
+      }
       else if (method === 'item/started' || method === 'item/completed') codexItem(params.item, method === 'item/completed', params.turnId);
       else if (method === 'item/agentMessage/delta' || method === 'item/reasoning/summaryTextDelta' || method === 'item/reasoning/textDelta' || method === 'item/plan/delta') {
         const key = params.itemId, phase = method.includes('reasoning') ? 'thinking' : 'text';
@@ -295,7 +355,9 @@ export function createChatProtocol(agent, { write, emit, fail, trusted = () => [
       } else if (method === 'turn/completed') {
         chunks.clear(); compacting = false;
         if (params.turn.status === 'failed' && params.turn.error?.codexErrorInfo === 'usageLimitExceeded') { const limit = codexLimitEvent(codexWindows, { message: params.turn.error.message }); if (limit) emit(limit); }
-        result(params.turn.status === 'interrupted' ? 'interrupted' : params.turn.status === 'failed' ? 'failed' : 'success', params.turn.error?.message ?? ''); }
+        const plan = params.turn.id === turnId && params.turn.status === 'completed' && typeof codexPlan === 'string' ? { id: params.turn.id, text: codexPlan } : null;
+        codexPlan = null;
+        result(params.turn.status === 'interrupted' ? 'interrupted' : params.turn.status === 'failed' ? 'failed' : 'success', params.turn.error?.message ?? '', plan); }
       else if (method === 'error' && !params.willRetry) emit({ kind: 'error', message: params.error?.message ?? 'Codex 오류' });
       else if (method === 'serverRequest/resolved') { const id = String(params.requestId); approvals.delete(id); emit({ kind: 'approval', phase: 'cancel', requestId: id }); }
       return;
@@ -519,12 +581,14 @@ export function createChatProtocol(agent, { write, emit, fail, trusted = () => [
     // What a server that stops hands to the next one, which goes on with the same running agent (chat.js `detach`). Answers to our own
     // requests other than the running prompt are dropped: the next server never waits for them.
     snapshot: () => ({ nextId, sessionId, turnId, startedAt, textSerial, said, config, capabilities, compacting, runEverything, autoServers,
-      acpPlan,
+      acpPlan, codexPlan, codexAgents: [...codexAgents],
       approvals: [...approvals], chunks: [...chunks], skills: [...skills], acpChildren: [...acpChildren], acpTokens, promptId: promptId !== null && pending.has(promptId) ? promptId : null }),
     restore(saved) {
       ({ nextId, sessionId, turnId, startedAt, textSerial, said, config, capabilities, compacting, runEverything, autoServers } = saved);
       acpTokens = saved.acpTokens ?? acpTokens;
       acpPlan = saved.acpPlan ?? null;
+      codexPlan = saved.codexPlan ?? null;
+      for (const [id, worker] of saved.codexAgents ?? []) codexAgents.set(id, worker);
       for (const [map, entries] of [[approvals, saved.approvals], [chunks, saved.chunks], [skills, saved.skills], [acpChildren, saved.acpChildren]]) { map.clear(); for (const [key, value] of entries ?? []) map.set(key, value); }
       promptId = saved.promptId ?? null;
       if (promptId !== null) pending.set(promptId, { resolve: promptDone, reject: promptFailed, timer: null });
@@ -549,15 +613,19 @@ export function createChatProtocol(agent, { write, emit, fail, trusted = () => [
         const availableSkills = await request('skills/list', { cwds: [cwd], forceReload: false }).catch(() => ({ data: [] }));
         for (const group of availableSkills.data ?? []) for (const skill of group.skills ?? []) if (skill.enabled !== false) skills.set(skill.name, skill);
         const permissions = codexPermissions(meta.permissionMode, cwd, meta.addDirs, ...sandboxOf(meta));
+        const disabledMcp = new Set((Array.isArray(meta.mcpDisabled) ? meta.mcpDisabled : []).filter(name => typeof name === 'string' && /^[\w-]{1,128}$/.test(name)));
         const params = { cwd, model: meta.model ?? null, approvalPolicy: permissions.approvalPolicy, approvalsReviewer: permissions.approvalsReviewer, sandbox: permissions.sandboxMode,
-          config: { ...(config.effort && { model_reasoning_effort: config.effort }), ...(meta.compactWindow > 0 && { model_auto_compact_token_limit: meta.compactWindow }), 'sandbox_workspace_write.writable_roots': [cwd, ...meta.addDirs], 'sandbox_workspace_write.network_access': meta.network === true,
-            ...Object.fromEntries(servers.map(s => [`mcp_servers.${s.name}`, { ...(mcpHttpServer(s) ? { url: s.http.url, http_headers: mcpHttpHeaders(s) } : { command: s.command, args: s.args, ...(s.env && { env: s.env }) }), ...(s.autoApprove && { default_tools_approval_mode: 'approve' }), ...(s.toolTimeoutSec && { tool_timeout_sec: s.toolTimeoutSec }), ...(s.disabledTools?.length && { disabled_tools: s.disabledTools }) }])) } };
+          config: { ...(config.effort && { model_reasoning_effort: config.effort }), ...(meta.compactWindow > 0 && { model_auto_compact_token_limit: meta.compactWindow }), ...(meta.compactPrompt && { compact_prompt: meta.compactPrompt }), 'sandbox_workspace_write.writable_roots': [cwd, ...meta.addDirs], 'sandbox_workspace_write.network_access': meta.network === true,
+            ...Object.fromEntries(servers.map(s => [`mcp_servers.${s.name}`, { ...(mcpHttpServer(s) ? { url: s.http.url, http_headers: mcpHttpHeaders(s) } : { command: s.command, args: s.args, ...(s.env && { env: s.env }) }), ...(s.autoApprove && { default_tools_approval_mode: 'approve' }), ...(s.toolTimeoutSec && { tool_timeout_sec: s.toolTimeoutSec }), ...(s.disabledTools?.length && { disabled_tools: s.disabledTools }), ...(disabledMcp.has(s.name) && { enabled: false }) }])),
+            ...Object.fromEntries([...disabledMcp].filter(name => !servers.some(server => server.name === name)).map(name => [`mcp_servers.${name}.enabled`, false])) } };
         // A thread keeps the provider it was started with and resumes with it, so switching between the login and an API key (Settings > AI 툴) would not
         // reach an existing chat, and a chat started with the key could not resume once its provider is gone. Resume with the provider configured now.
         const provider = meta.resumeAt || meta.sessionId ? await request('config/read', { includeLayers: false }).then(result => result?.config?.model_provider || 'openai', () => null) : null;
         const response = await request(meta.resumeAt || meta.fork ? 'thread/fork' : meta.sessionId ? 'thread/resume' : 'thread/start', { // a side chat (chat-side.js) forks the whole thread: no lastTurnId
           ...params, ...(provider && { modelProvider: provider }), ...(instructions && { developerInstructions: instructions }), ...(meta.sessionId && { threadId: meta.sessionId }), ...(meta.resumeAt && { lastTurnId: meta.resumeAt }), ...(meta.sessionId && { excludeTurns: true }) });
         sessionId = response.thread.id;
+        config.codexModel = response.model ?? meta.model ?? selected?.id;
+        config.codexEffort = response.reasoningEffort;
         if (response.reasoningEffort !== undefined) emit({ kind: 'settings', effort: response.reasoningEffort });
         const resumed = agentTitle(response.thread?.name);
         if (resumed) emit(resumed);
@@ -610,6 +678,40 @@ export function createChatProtocol(agent, { write, emit, fail, trusted = () => [
     async inject(items) { if (agent === 'codex' && sessionId && items.length) await request('thread/inject_items', { threadId: sessionId, items }); },
     // The thread's own name (what `codex resume` lists). Only a live thread can take it; the chat keeps the name either way.
     async rename(name) { if (agent === 'codex' && sessionId) await request('thread/name/set', { threadId: sessionId, name }); },
+    hasCompactPrompt: () => Boolean(config?.compactPrompt),
+    async codexMcp({ action, server }) {
+      if (action === 'reconnect') {
+        await request('config/mcpServer/reload', {});
+        return { result: null };
+      }
+      if (action === 'auth') {
+        const { authorizationUrl } = await request('mcpServer/oauth/login', { name: server, threadId: sessionId }, 60_000);
+        if (typeof authorizationUrl !== 'string' || !/^https?:\/\//i.test(authorizationUrl)) throw fault('CHAT_MCP', 'MCP 로그인 주소를 확인할 수 없습니다.', 409);
+        return { result: { authUrl: authorizationUrl } };
+      }
+      const servers = [], cursors = new Set(), disabled = new Set(config.mcpDisabled ?? []);
+      let cursor;
+      do {
+        const page = await request('mcpServerStatus/list', { threadId: sessionId, detail: 'toolsAndAuthOnly', limit: 100, ...(cursor && { cursor }) });
+        for (const row of page.data ?? []) {
+          if (disabled.has(row.name)) continue;
+          const tools = Object.entries(row.tools ?? {}).map(([name, tool]) => ({ name: tool.name ?? name, description: tool.description }));
+          const runtime = { notStarted: 'inactive', starting: 'pending', connected: 'connected', authenticationRequired: 'needs-auth', failed: 'failed', cancelled: 'inactive', disabled: 'disabled' };
+          const status = runtime[row.runtimeStatus] ?? (row.authStatus === 'notLoggedIn' ? 'needs-auth' : row.toolsError ? 'failed' : row.serverInfo || tools.length ? 'connected' : 'unknown');
+          const actions = status === 'disabled' ? [] : ['reconnect', 'auth', ...(/^[\w-]{1,128}$/.test(row.name) ? ['toggle'] : []), ...(row.authStatus === 'oAuth' && !row.pluginId ? ['clearAuth'] : [])];
+          servers.push({ name: row.name, status, tools, actions });
+        }
+        cursor = page.nextCursor;
+        if (!cursor || cursors.has(cursor) || servers.length >= 500) break;
+        cursors.add(cursor);
+      } while (cursor);
+      return { servers: [...servers, ...[...disabled].map(name => ({ name, status: 'disabled', tools: [], actions: ['toggle'] }))] };
+    },
+    async stopCodexAgent(thread) {
+      const turnId = codexAgents.get(thread)?.turnId;
+      if (!turnId) throw fault('CHAT_TASK', '이 서브에이전트가 실행 중인 턴을 확인할 수 없습니다.', 409);
+      await request('turn/interrupt', { threadId: thread, turnId });
+    },
     // Codex takes the approval policy, reviewer and sandbox with every turn/start, so changing them needs no restart. A bypass switch also settles what is
     // already waiting: the running turn keeps the policy it started with (and would keep asking), so its requests are accepted here instead.
     async setPermissions({ permissionMode, sandbox, network }) {
@@ -648,7 +750,16 @@ export function createChatProtocol(agent, { write, emit, fail, trusted = () => [
         const input = [...images.map(image => ({ type: 'image', url: `data:${image.mime};base64,${image.data}` })), { type: 'text', text }];
         if (skill) input.push({ type: 'skill', name: skill.name, path: skill.path });
         if (steer) { if (!turnId) throw fault('CHAT_BUSY', '실행 중인 턴이 없습니다.', 409); await request('turn/steer', { threadId: sessionId, expectedTurnId: turnId, input, clientUserMessageId }); }
-        else { startedAt = Date.now(); const response = await request('turn/start', { threadId: sessionId, input, ...codexPermissions(config.permissionMode, config.cwd, config.addDirs, ...sandboxOf(config)), ...(config.model && { model: config.model }), ...(config.effort && { effort: config.effort }) }); turnId = response.turn.id; }
+        else {
+          startedAt = Date.now();
+          const planning = config.permissionMode === 'plan', model = config.model ?? config.codexModel;
+          const collaborationMode = model && (planning || config.codexPlanMode) ? { mode: planning ? 'plan' : 'default', settings: { model, reasoning_effort: config.effort ?? config.codexEffort ?? null, developer_instructions: null } } : null;
+          codexPlan = planning ? true : null;
+          const response = await request('turn/start', { threadId: sessionId, input, ...codexPermissions(config.permissionMode, config.cwd, config.addDirs, ...sandboxOf(config)),
+            ...(config.model && { model: config.model }), ...(config.effort && { effort: config.effort }), ...(collaborationMode && { collaborationMode }) });
+          config.codexPlanMode = planning;
+          turnId = response.turn.id;
+        }
       } else {
         if (steer) {
           // Grok Build folds a line into the running turn (`_x.ai/interject`, answered `queued`), the way Claude Code steers.

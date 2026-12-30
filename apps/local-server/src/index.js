@@ -43,7 +43,7 @@ import { watchProjectFiles } from './project-watch.js';
 import { chatMcpServers, keyedChatIds, mcpHttpHeaders, mcpHttpServer, mcpServers as agentMcpServerList, readLiveClaudeSession, readTerminalSession, seedTerminalSession, setAgentMcpServers, setChatKey, setMcpGateway, syncClaudeSession, terminalAgentCommand, terminalSessionShell } from './terminal-sessions.js';
 import { searchChats } from './chat-search.js';
 import { listCliSessions, importCliSession, defaultClaudeDir } from './cli-sessions.js';
-import { readCodexConversation } from './cli-conversations.js';
+import { codexCliConversations, readCodexConversation } from './cli-conversations.js';
 import { createAcpModelCache } from './acp-model-cache.js';
 import { pickGrokModelList, readGrokInstalledCatalog } from './grok-models.js';
 import { readSessionStats, sessionFiles, withSubagents } from './chat-stats.js';
@@ -1625,6 +1625,18 @@ function cliStamp(agent, env) {
   } catch {}
   return '';
 }
+function agentModelProbe(agent, root, refresh = false) {
+  const env = chatEnv(agent), key = JSON.stringify([agent, root, pluginEnv().CODEX_HOME ?? '', agentKeys.signature(agent), cliStamp(agent, env())]);
+  const previous = agentModelProbes.get(key);
+  if (previous && (!previous.result || (!refresh && Date.now() - previous.at <= MODEL_PROBE_TTL))) return previous;
+  const entry = { at: Date.now(), result: null, promise: probeAgentModels({ agent, cwd: root, env, executableArgs: chatArgs(agent) }) };
+  agentModelProbes.set(key, entry);
+  void entry.promise.then(result => { entry.result = result; entry.at = Date.now(); }, () => {
+    if (agentModelProbes.get(key) === entry) agentModelProbes.delete(key);
+  });
+  if (agentModelProbes.size > 32) agentModelProbes.delete(agentModelProbes.keys().next().value);
+  return entry;
+}
 const grokModels = createAcpModelCache({ file: path.join(dataRoot, 'grok-models.json') });
 await grokModels.load();
 let modelsProbe = null; // { at, root, promise } for chat/models; the default model can come from a project's own settings, so it is per project folder
@@ -2067,7 +2079,7 @@ function trimRecent(list) {
 // again, and the same session continues as a chat. A half-typed prompt in the composer is not detectable and is lost with the process.
 const SWITCH_BLOCKED = { turn: '응답 중입니다', background: '백그라운드 작업이 실행 중입니다', waiting: '승인 또는 질문을 기다리고 있습니다', scheduled: '예약된 작업이 남아 있습니다', unknown: '상태를 확인할 수 없습니다' };
 const alive = pid => { try { process.kill(pid, 0); return true; } catch { return false; } };
-async function terminalToChat(project, id, newId, workspace, stop = false) {
+async function terminalToChat(project, id, newId, workspace, stop = false, tryIdle = false) {
   const refuse = why => fault('CHAT_SWITCH_UNSAFE', `Chat으로 전환할 수 없습니다: ${why}`, 409);
   const destination = chatFolder(project.directory, newId);
   if (await fs.stat(path.join(destination, 'meta.json')).then(() => true, error => { if (error.code === 'ENOENT') return false; throw error; })) throw refuse('이미 있는 채팅입니다');
@@ -2078,12 +2090,20 @@ async function terminalToChat(project, id, newId, workspace, stop = false) {
   if (!found?.agent || !found.agentPid) throw refuse('실행 중인 에이전트를 찾지 못했습니다');
   if (found.ssh) throw refuse('SSH 터미널은 지원하지 않습니다');
   if (found.agent === 'codex') {
-    if (!stop) throw refuse('전환하면 실행 중인 작업과 미전송 입력이 종료됩니다. 중단 후 전환을 확인하세요');
+    const inputAt = terminal.inputAt;
+    const confirmation = () => fault('CHAT_SWITCH_CONFIRM_STOP', 'Codex가 유휴 상태인지 확인할 수 없습니다. 중단 후 전환을 확인하세요.', 409);
+    const idle = () => {
+      const reported = terminal.status.reported;
+      return reported?.agent === 'codex' && ['idle', 'done'].includes(reported.state);
+    };
+    if (!stop && !tryIdle) throw refuse('전환하면 실행 중인 작업과 미전송 입력이 종료됩니다. 중단 후 전환을 확인하세요');
+    if (!stop && !idle()) throw confirmation();
     const agent = found.agent, configDir = await accounts.agentFolder(agent, found.agentPid, project.root, 'CODEX_HOME');
     const sessionId = await readTerminalSession(project.directory, id, agent);
     if (!sessionId) throw refuse('이 터미널의 세션 ID를 확인할 수 없습니다');
     const options = { cwd: terminal.cwd, env: { ...pluginEnv(), CODEX_HOME: configDir } };
     const before = await readCodexConversation(options, sessionId);
+    if (!stop && (before.thread.status?.type === 'active' || before.thread.turns?.at(-1)?.status === 'inProgress')) throw confirmation();
     const cwd = await workspace.resolve(before.thread.cwd).catch(() => null);
     if (!cwd) throw refuse('에이전트가 프로젝트 밖의 폴더에서 실행 중입니다');
     // Stop only this terminal's agent subtree; another Codex and the shell stay untouched.
@@ -2091,6 +2111,7 @@ async function terminalToChat(project, id, newId, workspace, stop = false) {
     const current = currentTable && terminalProcesses(currentTable)(terminal.native.pid);
     if (current?.agentPid !== found.agentPid || current.agent !== agent || current.ssh) throw refuse('전환을 준비하는 동안 터미널의 에이전트가 바뀌었습니다');
     if (await readTerminalSession(project.directory, id, agent) !== sessionId) throw refuse('전환을 준비하는 동안 대화가 바뀌었습니다');
+    if (!stop && (!idle() || terminal.inputAt !== inputAt)) throw confirmation();
     const pids = new Set([found.agentPid]);
     for (let changed = true; changed;) { changed = false; for (const entry of currentTable) if (pids.has(entry.ppid) && !pids.has(entry.pid)) { pids.add(entry.pid); changed = true; } }
     for (const pid of [...pids].reverse()) { try { process.kill(pid, 'SIGTERM'); } catch (error) { if (error.code !== 'ESRCH') throw error; } }
@@ -2126,6 +2147,18 @@ async function terminalToChat(project, id, newId, workspace, stop = false) {
 }
 // Where this project's `claude` keeps its history: the account its .envrc or running agent names, and always the default folder.
 const cliConfigDirs = async project => [(await accounts('claude', project).catch(() => null))?.dir || defaultClaudeDir(), defaultClaudeDir()];
+async function codexHistoryOptions(project, id) {
+  const chat = project.chats.get(id), own = chat?.agent === 'codex' ? chat : null;
+  const account = own?.accountId() ?? await startAccount(project, 'codex');
+  const launch = launchOf('codex', account), env = chatEnv('codex')(account);
+  if (launch.missing) throw fault('ACCOUNT_MISSING', '이 채팅의 Codex 계정을 사용할 수 없습니다.', 409);
+  const configDir = own?.sessionRef().configDir ?? launch.folder ?? env.CODEX_HOME ?? process.env.CODEX_HOME ?? path.join(os.homedir(), '.codex');
+  return { cwd: project.runtime.workspace.root, env: { ...env, CODEX_HOME: launch.codexHome ?? configDir }, executableArgs: launch.args, configDir, account };
+}
+async function runningCodexTerminals(project) {
+  const ids = await Promise.all([...project.terminals].flatMap(([id, terminal]) => !terminal.exited && !terminal.ssh && terminal.agent === 'codex' ? [readTerminalSession(project.directory, id, 'codex').catch(() => null)] : []));
+  return new Set(ids.filter(Boolean));
+}
 async function feedbackRoute(action, input) {
   const id = () => text(input.id, '피드백 ID', 64);
   const image = () => {
@@ -2641,6 +2674,8 @@ async function route(action, input, project, plugin = null) {
       const id = text(input.id, '채팅 ID', 128);
       if (input.agent !== undefined && !['claude', 'codex', 'cursor', 'grok'].includes(input.agent)) throw fault('INVALID_INPUT', '잘못된 에이전트입니다.');
       let chat = project.chats.get(id);
+      // Start the picker probe alongside the replay. Reopening a chat with a catalog already in memory needs neither a probe nor a catalog update here.
+      const modelList = input.modelPreview === true && input.agent === 'codex' && !chat?.state().capabilities.catalog.length ? agentModelProbe('codex', workspace.root) : null;
       // Cursor is no longer supported: a chat stored with it opens to be read, but a new one cannot be made.
       if (!chat && input.agent === 'cursor' && !(await fs.stat(path.join(chatFolder(project.directory, id), 'meta.json')).then(() => true, () => false))) throw fault('INVALID_INPUT', 'Cursor는 더 이상 지원하지 않아 새 채팅을 만들 수 없습니다.');
       if (!chat) {
@@ -2687,6 +2722,10 @@ async function route(action, input, project, plugin = null) {
       void roleWork.opened(project.id, id).catch(() => {});
       if (readingSchedulerChat(project.id, id)) await chat.forceSchedulerCompact();
       if (input.agent !== undefined && chat.agent !== input.agent && !ownAgent(chat)) throw fault('INVALID_INPUT', '저장된 대화의 에이전트가 다릅니다.');
+      if (chat.agent === 'codex' && modelList?.result && !chat.state().capabilities.catalog.length) {
+        const { models, catalog } = modelList.result;
+        chat.loadCatalog(catalog, models['']);
+      }
       // `outline`: a device that saves data asks for the newest turns only (the older ones come with `chat/history` as it scrolls up).
       return { id, agent: chat.agent, user: os.userInfo().username, ...(input.outline === true && !input.since ? chat.page() : chat.replay(input.since, { slim: input.slim === true })) };
     });
@@ -2761,10 +2800,40 @@ async function route(action, input, project, plugin = null) {
       }
       return all;
     }
-    case 'chat/cli-sessions': return listCliSessions({ directory: project.directory, cwd: workspace.root, configDirs: await cliConfigDirs(project) });
+    case 'chat/cli-sessions': {
+      if (input.agent !== 'codex') return listCliSessions({ directory: project.directory, cwd: workspace.root, configDirs: await cliConfigDirs(project) });
+      const [history, kept, running] = await Promise.all([codexHistoryOptions(project, input.id), listChatSessions({ directory: project.directory, agent: 'codex' }), runningCodexTerminals(project)]);
+      const { results } = await codexCliConversations(history, { known: kept.map(chat => chat.sessionId), running, resolveCwd: cwd => workspace.resolve(cwd).catch(() => null) });
+      return results;
+    }
     // The words of the conversations themselves (chat-search.js); the window's title filter needs no call.
-    case 'chat/search': return searchChats({ directory: project.directory, agent: input.agent ?? 'claude', query: input.query, exclude: input.exclude, cwd: workspace.root, configDirs: (input.agent ?? 'claude') === 'claude' ? await cliConfigDirs(project) : [] });
-    case 'chat/import-cli': return importCliSession({ directory: project.directory, id: text(input.newId, '채팅 ID', 128), sessionId: input.sessionId, cwd: workspace.root, configDirs: await cliConfigDirs(project) });
+    case 'chat/search': {
+      const agent = input.agent ?? 'claude';
+      const stored = searchChats({ directory: project.directory, agent, query: input.query, exclude: input.exclude, cwd: workspace.root, configDirs: agent === 'claude' ? await cliConfigDirs(project) : [] });
+      const query = typeof input.query === 'string' ? input.query.trim() : '';
+      if (agent !== 'codex' || query.length < 2 || query.length > 200) return stored;
+      const native = Promise.all([codexHistoryOptions(project, input.exclude), listChatSessions({ directory: project.directory, agent }), runningCodexTerminals(project)]).then(([history, kept, running]) =>
+        codexCliConversations(history, { query, known: kept.map(chat => chat.sessionId), running, resolveCwd: cwd => workspace.resolve(cwd).catch(() => null) })).catch(() => ({ results: [], partial: true }));
+      const [ade, cli] = await Promise.all([stored, native]);
+      const results = [...ade.results, ...cli.results].sort((a, b) => b.updatedAt - a.updatedAt);
+      return { results: results.slice(0, 40), partial: ade.partial || cli.partial || results.length > 40 };
+    }
+    case 'chat/import-cli': {
+      const id = text(input.newId, '채팅 ID', 128), sessionId = input.sessionId;
+      if (input.agent !== 'codex') return importCliSession({ directory: project.directory, id, sessionId, cwd: workspace.root, configDirs: await cliConfigDirs(project) });
+      return project.chatOpen(async () => {
+        const [history, kept, running] = await Promise.all([codexHistoryOptions(project, input.from), listChatSessions({ directory: project.directory, agent: 'codex' }), runningCodexTerminals(project)]);
+        const existing = kept.find(chat => chat.sessionId === sessionId);
+        if (existing) return { id: existing.id };
+        if (running.has(sessionId)) throw fault('CHAT_SWITCH_UNSAFE', 'Codex 터미널에서 Chat 전환을 사용해 주세요.', 409);
+        const { thread, events } = await readCodexConversation(history, sessionId);
+        const cwd = typeof thread.cwd === 'string' && await workspace.resolve(thread.cwd).catch(() => null);
+        if (!cwd || thread.ephemeral || thread.parentThreadId || thread.attachedToThreadId) throw fault('NOT_FOUND', '이 프로젝트에서 이어갈 수 있는 Codex 대화를 찾지 못했습니다.', 404);
+        if (thread.status?.type === 'active' || (await runningCodexTerminals(project)).has(sessionId)) throw fault('CHAT_SWITCH_UNSAFE', 'Codex 터미널에서 Chat 전환을 사용해 주세요.', 409);
+        await seedChat({ directory: project.directory, id, events, meta: { agent: 'codex', cwd, sessionId, configDir: history.configDir, account: history.account, addDirs: [], title: thread.name || undefined } });
+        return { id, cwd };
+      });
+    }
     case 'chat/retry': {
       const chat = project.chats.get(input.id);
       if (!chat) throw fault('NOT_FOUND', '채팅을 찾을 수 없습니다.', 404);
@@ -2980,15 +3049,7 @@ async function route(action, input, project, plugin = null) {
           const listed = await grokModelsAnswer(project, input);
           if (listed) return listed;
         }
-        const key = JSON.stringify([agent, workspace.root, pluginEnv().CODEX_HOME ?? '', agentKeys.signature(agent), cliStamp(agent, chatEnv(agent)())]);
-        let cached = agentModelProbes.get(key);
-        if (!cached || input.refresh === true || Date.now() - cached.at > MODEL_PROBE_TTL) {
-          cached = { at: Date.now(), promise: probeAgentModels({ agent, cwd: workspace.root, env: chatEnv(agent), executableArgs: chatArgs(agent) }) };
-          agentModelProbes.set(key, cached);
-          cached.promise.catch(() => { if (agentModelProbes.get(key) === cached) agentModelProbes.delete(key); });
-          if (agentModelProbes.size > 32) agentModelProbes.delete(agentModelProbes.keys().next().value);
-        }
-        const result = await cached.promise;
+        const result = await agentModelProbe(agent, workspace.root, input.refresh === true).promise;
         const chat = project.chats.get(input.id); if (chat?.agent === agent) chat.loadCatalog(result.catalog, result.models[''], result.configOptions);
         return result;
       }
@@ -3015,7 +3076,7 @@ async function route(action, input, project, plugin = null) {
     }
     // The agent session ID of a terminal (Claude via its SessionStart hook, Codex via its log); null while unknown.
     case 'terminal/session': return { sessionId: (['claude', 'codex'].includes(input.agent) && await readTerminalSession(project.directory, text(input.id, '터미널 ID', 128), input.agent)) || null };
-    case 'terminal/to-chat': return project.chatOpen(() => terminalToChat(project, text(input.id, '터미널 ID', 128), text(input.newId, '채팅 ID', 128), workspace, input.stop === true));
+    case 'terminal/to-chat': return project.chatOpen(() => terminalToChat(project, text(input.id, '터미널 ID', 128), text(input.newId, '채팅 ID', 128), workspace, input.stop === true, input.tryIdle === true));
     // Chat -> terminal, step 1: end the chat's child (refused unless idle) and make its session the restore source; the caller then opens the terminal with `restoreId` and closes the chat.
     case 'chat/to-terminal': {
       const id = text(input.id, '채팅 ID', 128), chat = project.chats.get(id);
