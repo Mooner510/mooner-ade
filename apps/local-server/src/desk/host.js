@@ -12,6 +12,7 @@ import { digestChat, outcomeOf } from './digest.js';
 import { createLive } from './live.js';
 import { chooseProvider } from './provider.js';
 import { createFromV1 } from './from-v1.js';
+import { shownStatus } from '../mcp-call.js';
 
 const NOW = Number.MAX_SAFE_INTEGER; // chat.replay(since): nothing of the conversation, only what is pending
 const TRIES = { dirty: 1, conflict: 2 };
@@ -58,7 +59,7 @@ export function createDeskHost({ lent, router, now = Date.now }) {
   // How many things wait for the user's word (the number on the sidebar's row).
   function waiting() {
     let count = desk.open();
-    for (const project of visible()) for (const [chatId, chat] of project.chats) if (chat.state().status === 'attention' && mine(project, chatId, chat)) count++;
+    for (const project of visible()) for (const [chatId, chat] of project.chats) if (shownStatus(chat.state()) === 'attention' && mine(project, chatId, chat)) count++;
     return count;
   }
   function chatList() {
@@ -67,7 +68,7 @@ export function createDeskHost({ lent, router, now = Date.now }) {
       if (!mine(project, chatId, chat)) continue;
       const digest = digestOf(chat), state = chat.state();
       if (!digest.last.length) continue;
-      list.push({ projectId: project.id, root: project.root, project: names.get(project.root), chatId, agent: chat.agent, model: state.model ?? null, effort: state.effort ?? null, use: useOf(state), title: state.chatTitle || '', working: chat.working(), asking: state.status === 'attention', minutes: Math.max(0, Math.round((now() - digest.at) / 60_000)), ...digest });
+      list.push({ projectId: project.id, root: project.root, project: names.get(project.root), chatId, agent: chat.agent, model: state.model ?? null, effort: state.effort ?? null, use: useOf(state), title: state.chatTitle || '', working: chat.working(), asking: shownStatus(state) === 'attention', minutes: Math.max(0, Math.round((now() - digest.at) / 60_000)), ...digest });
     }
     return list.sort((a, b) => b.at - a.at);
   }

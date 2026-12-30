@@ -1,3 +1,4 @@
+import { MCP_TOOL_TIMEOUT_SEC } from '../apps/local-server/src/mcp-call.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
@@ -536,8 +537,9 @@ test('Codex gets the bus with its chat identity and without approval prompts', a
   const { protocol, written } = driven('codex', { 'model/list': { data: [] }, 'skills/list': { data: [] }, 'thread/start': { thread: { id: 't1' }, model: 'm' } });
   await protocol.initialize({ permissionMode: 'default', addDirs: [], sandbox: null, network: false }, 'C:\w', [BUS, PLAIN]);
   const { config } = written.find(message => message.method === 'thread/start').params;
-  assert.deepEqual(config['mcp_servers.agent_bus'], { command: BUS.command, args: BUS.args, env: BUS.env, default_tools_approval_mode: 'approve' });
-  assert.deepEqual(config['mcp_servers.plain_tools'], { command: PLAIN.command, args: PLAIN.args }, 'another plugin gets neither env nor auto-approval');
+  assert.deepEqual(config['mcp_servers.agent_bus'], { command: BUS.command, args: BUS.args, env: BUS.env, default_tools_approval_mode: 'approve', tool_timeout_sec: MCP_TOOL_TIMEOUT_SEC });
+  assert.ok(MCP_TOOL_TIMEOUT_SEC > 21_600, 'a tool may wait for a person as long as handoff_wait does');
+  assert.deepEqual(config['mcp_servers.plain_tools'], { command: PLAIN.command, args: PLAIN.args, tool_timeout_sec: MCP_TOOL_TIMEOUT_SEC }, 'another plugin gets neither env nor auto-approval');
 });
 
 test('Grok gets the bus with its chat identity, and approves only the bus tool on its own', async () => {

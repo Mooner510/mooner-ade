@@ -22,12 +22,11 @@ try {
   assert.equal(await c.ev(`return ${last}.closest('.in-process') === null`), true, 'not folded into 과정');
   await c.ev(`${last}.scrollIntoView({ block: 'center' })`); await sleep(400); await c.shot('handoff-wait');
   await stop(); await sleep(1500);
-  // 2. A wait that timed out is still a script nobody ran: the card stays and says so, with the error text.
+  // 2. A wait that ran out is no request any more: the card goes and one grey row says so.
   await fresh(); await send('handoffwaiterr');
-  await c.waitFor(`!!${last} && ${last}.textContent.includes('시간이 지났어요')`, 20000); await sleep(600);
-  assert.match(await c.ev(`return ${last}.textContent`), /기다리는 시간이 지났습니다/);
-  assert.equal(await c.ev(`return !!${last}.querySelector('.chat-spin')`), false, 'no spinner once the wait ended');
-  await c.ev(`${last}.scrollIntoView({ block: 'center' })`); await sleep(400); await c.shot('handoff-timeout');
+  await c.waitFor(`[...document.querySelectorAll('[data-tool="mcp__mooner_server__handoff_wait"] .chat-tool-state')].some(e => e.textContent.includes('만료됨'))`, 20000); await sleep(600);
+  assert.equal(await c.ev(`return document.querySelectorAll('${card}').length`), 0, 'no card is left behind');
+  await c.shot('handoff-timeout');
   // 3. A finished wait goes back to the ordinary tool row, which shows its result.
   await fresh(); await send('handoffwaitok');
   await c.waitFor(`document.querySelector('.chat-scroll').textContent.includes('끝났습니다.')`, 20000); await sleep(600);

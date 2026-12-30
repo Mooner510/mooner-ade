@@ -7,9 +7,9 @@ import path from 'node:path';
 import { cleanChatTitle } from './chat-title.js';
 import { codexLimitEvent } from './chat-resume.js';
 import { acpPromptText } from './chat-prompt.js';
-import { ROLES_SERVER } from './account-roles.js';
 import { mergeAcpCommands } from './slash-commands.js';
 import { mcpHttpHeaders, mcpHttpServer } from './terminal-sessions.js';
+import { acpMcpCall, MCP_TOOL_TIMEOUT_SEC, mcpResultText, mcpToolName } from './mcp-call.js';
 
 const mcpFilter = fileURLToPath(new URL('./mcp-filter.js', import.meta.url));
 // ACP session/new takes a whole server. A server with tools turned off is started through mcp-filter.js, which hides those names.
@@ -167,7 +167,8 @@ export function createChatProtocol(agent, { write, emit, fail, trusted = () => [
     approvals.clear(); turnId = null;
     emit({ kind: 'result', status, text, costUsd: null, durationMs: Date.now() - startedAt, ...(plan && { codexPlan: plan }) });
   };
-  const message = (id, blocks, extra = {}) => emit({ kind: 'message', id, blocks, ...extra });
+  // `role` as Claude's messages have it: whoever reads the events tells the agent's messages by it.
+  const message = (id, blocks, extra = {}) => emit({ kind: 'message', role: 'assistant', id, blocks, ...extra });
   const approval = (raw, tool, input, extra = {}) => {
     const id = String(raw.id); approvals.set(id, raw);
     emit({ kind: 'approval', phase: 'request', requestId: id, tool, input, suggestions: [], ...extra });
@@ -263,15 +264,15 @@ export function createChatProtocol(agent, { write, emit, fail, trusted = () => [
         : keepGeneratedImage(item, mediaDir) ?? (item.result || item.savedPath || '완료');
       emit({ kind: 'tool_result', toolUseId: item.id, isError: failed, content });
     } else {
-      // Work handed to a role (account-roles.js) is a card of its own: it carries the name Claude gives it, and its answer is read as text.
-      const handed = item.type === 'mcpToolCall' && item.server === ROLES_SERVER, answer = handed && Array.isArray(item.result?.content) ? item.result.content.map(part => part?.text ?? '').join('') : undefined;
-      const name = item.type === 'commandExecution' ? 'Bash' : item.type === 'fileChange' ? 'Patch' : handed ? `mcp__${ROLES_SERVER}__${item.tool}` : item.tool ?? item.type;
+      // An MCP call carries the name Claude gives it and its answer as text, so the cards and marks that go by the tool work here too (mcp-call.js).
+      const mcp = item.type === 'mcpToolCall' && Boolean(item.server);
+      const name = item.type === 'commandExecution' ? 'Bash' : item.type === 'fileChange' ? 'Patch' : mcp ? mcpToolName(item.server, item.tool) : item.tool ?? item.type;
       const input = item.type === 'commandExecution' ? { command: item.command, cwd: item.cwd } : item.type === 'fileChange' ? { changes: item.changes }
         : item.arguments ?? { query: item.query, path: item.path, description: item.prompt ?? item.review };
       if (!completed) { emit({ kind: 'delta', phase: 'tool', messageId: item.id, index: 0, id: item.id, name, input, ...parent }); return; }
       show(item.id, [{ type: 'tool_use', id: item.id, name, input }]);
-      if (completed) emit({ kind: 'tool_result', toolUseId: item.id, isError: item.status === 'failed' || item.status === 'declined' || (item.exitCode != null && item.exitCode !== 0),
-        content: answer ?? item.aggregatedOutput ?? (typeof item.result === 'string' ? item.result : JSON.stringify(item.result ?? item.error ?? item.changes ?? item.results ?? '완료')) });
+      if (completed) emit({ kind: 'tool_result', toolUseId: item.id, isError: item.status === 'failed' || item.status === 'declined' || item.result?.isError === true || (item.exitCode != null && item.exitCode !== 0),
+        content: mcp ? mcpResultText(item.result, item.error) : item.aggregatedOutput ?? (typeof item.result === 'string' ? item.result : JSON.stringify(item.result ?? item.error ?? item.changes ?? item.results ?? '완료')) });
     }
   }
   // An ACP agent streams a turn's text as one run per stretch between tools: `<turn>-text-<n>` (and `-thinking-<n>`).
@@ -297,6 +298,8 @@ export function createChatProtocol(agent, { write, emit, fail, trusted = () => [
   const acpTaskStatus = state => state === 'completed' ? 'completed' : state === 'failed' ? 'failed' : 'stopped';
   const acpSubagentDone = state => /^(completed|failed|cancelled|canceled|stopped|error)$/i.test(String(state ?? ''));
   function acpToolShape(item) {
+    const mcp = acpMcpCall(item);
+    if (mcp) return mcp;
     const raw = item.rawInput && typeof item.rawInput === 'object' ? item.rawInput : {};
     const task = raw._toolName === 'task' || /^Task:/.test(item.title ?? '');
     const name = item.kind === 'execute' ? 'Bash' : item.kind === 'edit' ? 'Patch' : task ? 'Task' : item.title ?? item.kind ?? 'Tool';
@@ -616,7 +619,7 @@ export function createChatProtocol(agent, { write, emit, fail, trusted = () => [
         const disabledMcp = new Set((Array.isArray(meta.mcpDisabled) ? meta.mcpDisabled : []).filter(name => typeof name === 'string' && /^[\w-]{1,128}$/.test(name)));
         const params = { cwd, model: meta.model ?? null, approvalPolicy: permissions.approvalPolicy, approvalsReviewer: permissions.approvalsReviewer, sandbox: permissions.sandboxMode,
           config: { ...(config.effort && { model_reasoning_effort: config.effort }), ...(meta.compactWindow > 0 && { model_auto_compact_token_limit: meta.compactWindow }), ...(meta.compactPrompt && { compact_prompt: meta.compactPrompt }), 'sandbox_workspace_write.writable_roots': [cwd, ...meta.addDirs], 'sandbox_workspace_write.network_access': meta.network === true,
-            ...Object.fromEntries(servers.map(s => [`mcp_servers.${s.name}`, { ...(mcpHttpServer(s) ? { url: s.http.url, http_headers: mcpHttpHeaders(s) } : { command: s.command, args: s.args, ...(s.env && { env: s.env }) }), ...(s.autoApprove && { default_tools_approval_mode: 'approve' }), ...(s.toolTimeoutSec && { tool_timeout_sec: s.toolTimeoutSec }), ...(s.disabledTools?.length && { disabled_tools: s.disabledTools }), ...(disabledMcp.has(s.name) && { enabled: false }) }])),
+            ...Object.fromEntries(servers.map(s => [`mcp_servers.${s.name}`, { ...(mcpHttpServer(s) ? { url: s.http.url, http_headers: mcpHttpHeaders(s) } : { command: s.command, args: s.args, ...(s.env && { env: s.env }) }), ...(s.autoApprove && { default_tools_approval_mode: 'approve' }), tool_timeout_sec: s.toolTimeoutSec ?? MCP_TOOL_TIMEOUT_SEC, ...(s.disabledTools?.length && { disabled_tools: s.disabledTools }), ...(disabledMcp.has(s.name) && { enabled: false }) }])),
             ...Object.fromEntries([...disabledMcp].filter(name => !servers.some(server => server.name === name)).map(name => [`mcp_servers.${name}.enabled`, false])) } };
         // A thread keeps the provider it was started with and resumes with it, so switching between the login and an API key (Settings > AI 툴) would not
         // reach an existing chat, and a chat started with the key could not resume once its provider is gone. Resume with the provider configured now.

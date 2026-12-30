@@ -2159,10 +2159,22 @@ test('a tool result carries how long the call took, measured from its tool use',
   for (const event of timed) assert.ok(Number.isInteger(event.ms) && event.ms >= 0, JSON.stringify(event).slice(0, 200));
 });
 
-test('Claude: a running handoff_wait marks the chat as waiting for the user until its result', async t => {
+test('a handoff_wait that runs out and is called again keeps one mark, so it alerts once', async t => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'ade-chat-handoff-again-')), flags = [];
+  const session = await openChatSession({ directory, id: 'hr', cwd: directory, agent: 'codex', executable: process.execPath, executableArgs: [fixture, 'codex'],
+    onState: state => { if (flags.at(-1) !== Boolean(state.handoff)) flags.push(Boolean(state.handoff)); } });
+  t.after(async () => { await session.close(); await rm(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); });
+  await session.send('handoffretry');
+  await until(() => flags.includes(true) && session.state().status === 'idle', 'the turn did not end', 6000);
+  assert.deepEqual(flags, [false, true, false]);
+});
+
+// Every agent, not only Claude: Codex reports a running tool as a delta alone and Grok Build wraps the call, and both chats once waited without a card or an alert.
+for (const agent of ['claude', 'codex', 'grok']) test(`${agent}: a running handoff_wait marks the chat as waiting for the user until its result`, async t => {
   const directory = await mkdtemp(path.join(os.tmpdir(), 'ade-chat-handoff-'));
-  const flags = [];
-  const session = await openChatSession({ directory, id: 'hw', cwd: directory, executable: process.execPath, executableArgs: [fileURLToPath(new URL('./fixtures/fake-claude-control.mjs', import.meta.url))],
+  const flags = [], events = [];
+  const session = await openChatSession({ directory, id: 'hw', cwd: directory, agent, executable: process.execPath, onEvent: event => events.push(event),
+    executableArgs: agent === 'claude' ? [fileURLToPath(new URL('./fixtures/fake-claude-control.mjs', import.meta.url))] : [fixture, agent],
     onState: state => { if (flags.at(-1) !== Boolean(state.handoff)) flags.push(Boolean(state.handoff)); } });
   t.after(async () => { await session.close(); await rm(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); });
   await session.send('handoffwait');
@@ -2170,6 +2182,9 @@ test('Claude: a running handoff_wait marks the chat as waiting for the user unti
   assert.equal(session.state().status, 'working');
   await until(() => session.state().status === 'idle' && !session.state().handoff, 'the result did not clear the mark', 3000);
   assert.deepEqual(flags.filter((flag, index) => index === 0 || flag !== flags[index - 1]).slice(-2), [true, false]);
+  const use = events.filter(event => event.kind === 'message').flatMap(event => event.blocks ?? []).find(block => block.type === 'tool_use');
+  assert.deepEqual([use.name, use.input], ['mcp__mooner_server__handoff_wait', { name: 'deploy' }], 'one name and one input, whoever calls');
+  assert.equal(events.find(event => event.kind === 'tool_result').content, agent === 'claude' ? 'done' : 'deploy: ok');
 });
 
 test('Claude in the pty-host: an agent left running by an older server is replaced before its next turn when its instructions or tools changed, and kept when nothing did', { timeout: 30_000 }, async t => {

@@ -2,6 +2,7 @@
 // "done" with nothing committed or pushed), what the user asked for, and what waits on the user. Pure over each chat's events and state, plus a few
 // `git` reads per chat folder. The orchestration mode (orchestration/) builds its overview, its inbox and its wake-ups on these.
 import { execFile } from 'node:child_process';
+import { shownStatus } from './mcp-call.js';
 
 // What a chat that finished is asked to do with its work (Settings > 오케스트레이션, or one orchestrator's own setting).
 export const DONE_POLICIES = ['report', 'commit', 'push', 'pr'];
@@ -165,9 +166,9 @@ export async function overview(projects, { now = Date.now(), stallMinutes = STAL
       const role = chat.role?.() ?? '', folder = state.worktreeInfo?.path || state.cwd || chat.cwd;
       const repo = chatGit(await folders.get(folder), digest, Boolean(state.worktreeInfo?.path));
       const judged = repo && !repo.own ? { ...repo, unpushed: 0 } : repo;
-      const flags = role === 'orchestrator' ? [] : judge({ status: state.status, digest, git: judged, approvals: approvals.length }, { now, stallMinutes });
+      const flags = role === 'orchestrator' ? [] : judge({ status: shownStatus(state), digest, git: judged, approvals: approvals.length }, { now, stallMinutes });
       const tab = tabOf(project, id), last = digest.requests.at(-1);
-      agents.push({ id, projectId: project.id, project: project.name, ...(tab && { tabId: tab.id, ...(tab.title && { tabTitle: tab.title }) }), agent: chat.agent, title: state.chatTitle || '', status: state.status, ...(role && { role }),
+      agents.push({ id, projectId: project.id, project: project.name, ...(tab && { tabId: tab.id, ...(tab.title && { tabTitle: tab.title }) }), agent: chat.agent, title: state.chatTitle || '', status: shownStatus(state), ...(role && { role }),
         permissionMode: state.permissionMode, startedAt: state.startedAt, lastEventAt: digest.lastEventAt, turnAt: digest.turn?.at ?? 0, flags, git: repo,
         lastRequest: last ? { at: last.at, text: clip(last.text, 240), state: last.state } : null, lastAnswer: digest.lastAnswer ? { at: digest.lastAnswer.at, text: clipEnd(plain(digest.lastAnswer.text), 400) } : null,
         ...(digest.limitStop && { limit: digest.limitStop }), ...(digest.error && { error: digest.error }) });

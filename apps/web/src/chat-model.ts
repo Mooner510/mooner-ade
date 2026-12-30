@@ -1147,7 +1147,8 @@ export const displayCost = (confirmed: number, live = 0) => `${live > 0 ? '≈' 
 // One name for what a tool is called in the UI (internal ones read as what they do).
 // The server handoff wait (mooner server): the agent has left a script for the user to run with sudo and waits for the run. That is a request to the
 // user, so it is drawn as a card of its own (HandoffWaitCard) with the line to run, never folded away under "과정" or into a bundle.
-// Claude and Codex name it `mcp__<server>__handoff_wait`; an ACP agent drops the prefix (`<server>__handoff_wait`) and wraps the arguments in `tool_input`.
+// The server gives every agent's call the name `mcp__<server>__handoff_wait` (mcp-call.js). Older records: Codex had the bare tool name, Grok Build `<server>__handoff_wait` with
+// the arguments in `tool_input`.
 // A picture a tool made is what the user asked for, so its card stays in the reply instead of folding away under "과정".
 export const isImageMaker = (name: string) => toolMediaKind(name) === 'image';
 // Work handed to an account that has a role (server account-roles.js): someone else is at work, so it is a card like a subagent's.
@@ -1160,7 +1161,46 @@ export function roleWorkSide(input: Record<string, unknown>, result: ToolResultV
   const task = typeof args.task === 'string' ? args.task.replace(/\s+/g, ' ').trim() : '', role = String(args.role ?? '').trim();
   return helpers.filter(side => (side.helper!.name === role || side.helper!.role === role) && (!result || result.lazy) && side.title !== '' && task.includes(side.title)).at(-1); // the newest one
 }
-export const isHandoffWait = (name: string) => /^(?:mcp__)?[^\s]+__handoff_wait$/.test(name);
+export const isHandoffWait = (name: string) => /^(?:[^\s]+__)?handoff_wait$/.test(name);
+// A wait that ended without the script having ended (server mcp-call.js handoffExpired).
+export const handoffExpired = (result: ToolResultValue) => !/--- 실행 출력의 끝 ---/.test(result.content) && (result.isError || /실행이 시작되지 않았습니다|안에 끝나지 않았습니다/.test(result.content));
+/** How one handoff_wait of a turn is drawn. `card`: the user must run the script (`renewing`: that wait ran out and the agent, who has done nothing else since, is likely to wait again);
+ * `row`: over, `ended` says how when the script did not end; `hidden`: a later wait for the same script took its place. */
+export type HandoffWait = { show: 'card' | 'row' | 'hidden'; name: string; last: boolean; renewing?: true; ended?: '만료됨' | '중단됨' };
+/** The waits of one turn by call id. A script has one card at most, whatever number of times the agent waited for it, and a wait that ran out is no request any more. */
+export function handoffWaits(blocks: Block[], results: Record<string, ToolResultValue>, working: boolean): Map<string, HandoffWait> {
+  const tools = blocks.filter((block): block is Extract<Block, { type: 'tool_use' }> => block.type === 'tool_use'), out = new Map<string, HandoffWait>();
+  const nameOf = (block: { input: Record<string, any> }) => { const name = handoffArgs(block.input ?? {}).name; return typeof name === 'string' ? name : ''; };
+  const latest = new Map<string, string>();
+  for (const tool of tools) if (isHandoffWait(tool.name) && nameOf(tool)) latest.set(nameOf(tool), tool.id);
+  const other = lastIndexWhere(tools, tool => !/(?:^|__)handoff_\w+$/.test(tool.name) && !isTodoTool(tool.name));
+  tools.forEach((tool, at) => {
+    if (!isHandoffWait(tool.name)) return;
+    const name = nameOf(tool), result = results[tool.id], last = latest.get(name) === tool.id, over = result ? handoffExpired(result) : !working;
+    if (!name) { out.set(tool.id, { show: tool.partial && working && !result ? 'hidden' : 'row', name, last: false }); return; } // its input is still arriving: no row that turns into a card a moment later
+    if (result && !over) out.set(tool.id, { show: 'row', name, last });
+    else if (!last) out.set(tool.id, { show: 'hidden', name, last });
+    else if (!over) out.set(tool.id, { show: 'card', name, last });
+    else if (working && result && at > other) out.set(tool.id, { show: 'card', name, last, renewing: true });
+    else out.set(tool.id, { show: 'row', name, last, ended: result ? '만료됨' : '중단됨' });
+  });
+  return out;
+}
+// The line handoff_write (or handoff_read) gave for this script: it checks the saved script's SHA-256 before it runs. The newest one counts.
+const HANDOFF_LINE = /sudo bash -c 'echo "[0-9a-f]{64}  \$0" \| sha256sum -c --quiet && exec bash "\$0" "\$@"' \/home\/ai\/handoff\/([a-z0-9][a-z0-9-]{1,48})\.sh/g;
+export function handoffVerifiedLine(view: Pick<ChatView, 'items' | 'results'>, name: unknown): string | null {
+  for (let at = view.items.length - 1; at >= 0; at--) {
+    const item = view.items[at];
+    if (item.kind !== 'assistant') continue;
+    for (const block of [...item.blocks].reverse()) {
+      if (block.type !== 'tool_use' || !/(?:^|__)handoff_(?:write|read)$/.test(block.name)) continue;
+      // A Codex chat recorded before its answers were kept as text has them as JSON.
+      const said = (view.results[block.id]?.content ?? '').replace(/\\"/g, '"');
+      for (const hit of said.matchAll(HANDOFF_LINE)) if (hit[1] === name) return hit[0];
+    }
+  }
+  return null;
+}
 // The tool's own arguments: an ACP agent puts them under `tool_input`, the others pass them as the input.
 export const handoffArgs = (input: Record<string, unknown>): Record<string, unknown> => input.tool_input && typeof input.tool_input === 'object' ? input.tool_input as Record<string, unknown> : input;
 // The line the user runs: the script lives at /home/ai/handoff/<name>.sh (names are lowercase letters, digits and "-"); anything else is not shown as a command.

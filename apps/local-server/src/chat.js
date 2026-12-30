@@ -49,8 +49,7 @@ import { createTurnSnapshots, isTurnShell, turnFileActivity } from './chat-snaps
 import { noteBusy, soloTurn } from './usage-turns.js';
 import { createChatWorktree, detectWorktree, moveClaudeSession, moveNote, readOwnWorktree, samePath, updateSidecar, worktreePortEnv, worktreeRoot, worktreeStatus, writeOwnWorktree } from './chat-worktree.js';
 import { approveSetup, readSetupConfig, SETUP_FILE, SETUP_LIMITS, setupApproval } from './worktree-setup.js';
-// The mooner server's handoff_wait tool, whatever the MCP server is named in the chat (chat-model.ts isHandoffWait).
-const HANDOFF_WAIT = /^(?:mcp__)?[^\s]+__handoff_wait$/;
+import { handoffExpired, isHandoffTool, isHandoffWait } from './mcp-call.js';
 
 const ID = /^[a-zA-Z0-9-]{1,128}$/;
 const MAX_LINE = 8 * 1024 * 1024, KEEP_EVENTS = 4000, IDLE_MS = 10 * 60_000, ACP_IDLE_MS = 30 * 60_000, STALE_TASK_MS = 2 * 60 * 60_000;
@@ -624,14 +623,28 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
     if (stale || idle) { state.liveTasks = []; foregroundTasks.clear(); taskIds.clear(); taskRuns.clear(); backgroundSnapshot.clear(); publishSoon(); }
     setStatus();
   }
-  const handoffCalls = new Set(); // handoff_wait calls still waiting (fold)
+  const handoffCalls = new Set(); // handoff_wait calls still waiting (noteHandoff)
+  let handoffHeld = false; // the last wait ran out and the agent has done nothing else yet
+  // A handoff_wait (the mooner server's tool) waits for the user to run a script with sudo: the chat works, but on the user, so the window marks it
+  // like a question (`state.handoff`). Read from the live events before they are stored: Claude and Grok Build record the call when it starts, Codex only
+  // once it is over and until then sends nothing but a delta. A replayed transcript says nothing about what waits now.
+  // An agent whose wait ran out usually waits again a few seconds later. The mark holds over that gap, so it does not blink and alert again each time:
+  // it goes when the agent turns to another tool, the script ends, or the turn does.
+  function noteHandoff(event) {
+    const called = tool => { if (isHandoffWait(tool.name)) { if (!handoffDone.has(tool.id)) { handoffCalls.add(tool.id); handoffHeld = false; } } else if (!isHandoffTool(tool.name) && !isTodoTool(tool.name)) handoffHeld = false; };
+    if (event.kind === 'delta' && event.phase === 'tool') called(event);
+    else if (event.kind === 'message' && event.role !== 'user') { for (const block of event.blocks ?? []) if (block.type === 'tool_use') called(block); } // only Claude's messages named a role in older records
+    else if (event.kind === 'tool_result') { if (handoffCalls.delete(event.toolUseId)) { handoffDone.add(event.toolUseId); handoffHeld = handoffExpired(event); } }
+    else return;
+    markHandoff();
+  }
+  const handoffDone = new Set(); // waits of this turn that have their result: a repeated record of the call does not start them again
+  function markHandoff() {
+    const waits = handoffCalls.size > 0 || handoffHeld;
+    if (Boolean(state.handoff) !== waits) { state.handoff = waits; publishSoon(); }
+  }
   // The view of the world the status line shows, derived from events so that a replayed transcript gives the same numbers.
   function fold(event, replay = false) {
-    // A handoff_wait (the mooner server's tool) waits for the user to run a script with sudo: the chat works, but on the user, so the window marks it
-    // like a question (`state.handoff`). Live only: a replayed transcript says nothing about what waits now.
-    if (!replay && event.kind === 'message' && event.role === 'assistant') for (const block of event.blocks ?? []) if (block.type === 'tool_use' && HANDOFF_WAIT.test(block.name ?? '')) handoffCalls.add(block.id);
-    if (!replay && event.kind === 'tool_result') handoffCalls.delete(event.toolUseId);
-    if (!replay && Boolean(state.handoff) !== handoffCalls.size > 0) { state.handoff = handoffCalls.size > 0; publishSoon(); }
     const reading = contextReading(event);
     if (Number.isFinite(reading)) state.contextTokens = reading;
     if (event.kind === 'session') {
@@ -671,7 +684,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
       state.turns += 1; state.durationMs += event.durationMs ?? 0; if (event.contextWindow) state.contextWindow = event.contextWindow;
       if (!claudeUsage && event.usage) state.tokens = addTokens(state.tokens, event.usage);
       resetLive();
-      handoffCalls.clear(); if (state.handoff) state.handoff = false;
+      handoffCalls.clear(); handoffDone.clear(); handoffHeld = false; if (state.handoff) state.handoff = false;
       // costUsd is the session total (sessionCost turns the CLI's per-process total into it, also for a child that started its count from 0).
       if (!replay && event.costUsd != null) { state.costUsd = event.costUsd; void saveMeta().catch(() => {}); } // saveMeta reports its own failure
       if (event.status === 'failed') state.error = event.text || '실패했습니다.'; else state.error = null;
@@ -738,6 +751,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
     // total_cost_usd is the session total; this turn's own cost is the step from the total before it (not when the old total is unknown: a session carried over from the CLI).
     const turnCost = store && event.kind === 'result' && event.costUsd != null ? event.costUsd - state.costUsd : 0;
     const stamped = store ? { ...event, ...(turnCost > 0 && { turnCostUsd: turnCost }), ...(event.kind === 'result' && { auth: state.apiKey ? 'key' : 'login', ...(accounts && { account: meta.account }) }), seq: ++seq, at: Date.now() } : event;
+    noteHandoff(stamped);
     if (store) {
       claudeUsage?.note(stamped);
       if (event.kind === 'result' || event.kind === 'side_usage') {

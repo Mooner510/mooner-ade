@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { agentsOf, planSections, autoDenial, emptyPick, isResultText, pickOption, pickOther, processGroups, toolRuns, isHandoffWait, isImageMaker, handoffArgs, handoffRunLine, questionAnswers, questionsAnswered, toolSummary, toolLabel, artifactsOf, classifyArtifactUrl, awaitingTools, approvalAgents, keepAgents, enqueueSendNow } from '../apps/web/src/chat-model.ts';
+import { agentsOf, planSections, autoDenial, emptyPick, isResultText, pickOption, pickOther, processGroups, toolRuns, isHandoffWait, isImageMaker, handoffArgs, handoffRunLine, handoffVerifiedLine, handoffWaits, questionAnswers, questionsAnswered, toolSummary, toolLabel, artifactsOf, classifyArtifactUrl, awaitingTools, approvalAgents, keepAgents, enqueueSendNow } from '../apps/web/src/chat-model.ts';
 import { contextEnds, contextWindow, contextGauge, contextPercent, contextReported, acpSettingName, effortLabel, effortLevel, emptyView, fillFormat, fromReplay, acpModelGroups, isChatSlashCommand, isAcpEffort, isAcpSwitch, modelDisplayName, modelAppearance, modelProvider, modelColor, modelQuickDefaults, modelQuickRows, modelRows, cvpActive, modelOnMenu, modelValue, parseChatSlashCommand, parseContextSetting, partialToolInput, permissionLabel, permissionModeColor, reduce, ro, settingsLine, shortModel, withSettingChange, hasStarted, turnsOf, turnAllowsMessageActions, turnDoneParts, turnTokenRows, agoText } from '../apps/web/src/chat-model.ts';
 
 const tool = id => ({ type: 'tool_use', id, name: 'Bash', input: {} }), say = text => ({ type: 'text', text });
@@ -46,6 +46,7 @@ test('a server handoff wait is a card of its own: never folded under 과정 or b
   assert.equal(isHandoffWait('mcp__mooner_server__handoff_write'), false);
   assert.equal(isHandoffWait('mooner_server__handoff_wait'), true, 'Cursor drops the mcp__ prefix');
   assert.equal(isHandoffWait('mooner_server__handoff_write'), false);
+  assert.equal(isHandoffWait('handoff_wait'), true, 'an older Codex record has the bare tool name');
   assert.deepEqual(handoffArgs({ tool_name: 'x', tool_input: { name: 'a-b' } }), { name: 'a-b' });
   assert.deepEqual(handoffArgs({ name: 'a-b' }), { name: 'a-b' });
   assert.equal(shapeOf(flow(T('t1'), { block: wait, sub: false }, '아직 실행되지 않았습니다.')), 'PRR');
@@ -53,6 +54,34 @@ test('a server handoff wait is a card of its own: never folded under 과정 or b
   assert.deepEqual(toolRuns(turn, processGroups(turn).groups).map(run => [run.start, run.end, run.tools]), [[0, 3, 3], [4, 7, 3]], 'the wait splits the bundles instead of hiding inside one');
   assert.equal(handoffRunLine('install-clone-switch'), 'sudo bash /home/ai/handoff/install-clone-switch.sh');
   for (const bad of [undefined, '', 'a', 'Bad Name', '../x', 'x;rm -rf /', 'x'.repeat(60)]) assert.equal(handoffRunLine(bad), null, `${String(bad)} is not shown as a command`);
+});
+
+test('a script has one card however often the agent waits for it, and a wait that ran out is no request any more', () => {
+  const wait = (id, name = 'deploy', extra = {}) => ({ type: 'tool_use', id, name: 'mcp__mooner_server__handoff_wait', input: { name }, ...extra }), bash = { type: 'tool_use', id: 'b', name: 'Bash', input: {} };
+  const cut = { content: 'timed out awaiting tools/call after 300s', isError: true }, none = { content: 'deploy: 600초 동안 새 실행이 시작되지 않았습니다.', isError: false };
+  const ok = { content: 'deploy: 성공\n\n--- 실행 출력의 끝 ---\n', isError: false }, bad = { content: 'deploy: 실패(2단계)\n\n--- 실행 출력의 끝 ---\n', isError: true };
+  const show = (blocks, results, working = true) => Object.fromEntries([...handoffWaits(blocks, results, working)].map(([id, item]) => [id, item.ended ?? (item.renewing ? 'renewing' : item.show)]));
+  assert.deepEqual(show([wait('1')], {}), { 1: 'card' });
+  assert.deepEqual(show([wait('1')], { 1: cut }), { 1: 'renewing' }, 'the card stays over the gap to the next wait');
+  assert.deepEqual(show([wait('1'), { ...bash, name: 'mcp__ade_todo__todo_write' }], { 1: cut }), { 1: 'renewing' });
+  assert.deepEqual(show([wait('1'), bash], { 1: cut }), { 1: '만료됨' }, 'the agent went on with something else');
+  assert.deepEqual(show([wait('1')], { 1: none }, false), { 1: '만료됨' }, 'the turn is over');
+  assert.deepEqual(show([wait('1')], {}, false), { 1: '중단됨' });
+  assert.deepEqual(show([wait('1'), wait('2'), wait('3')], { 1: cut, 2: none }), { 1: 'hidden', 2: 'hidden', 3: 'card' });
+  assert.deepEqual(show([wait('1'), wait('2'), wait('3')], { 1: cut, 2: none, 3: ok }), { 1: 'hidden', 2: 'hidden', 3: 'row' });
+  assert.deepEqual(show([wait('1')], { 1: bad }), { 1: 'row' }, 'a script that failed did run: it is no expired wait');
+  assert.deepEqual(show([wait('1'), wait('2')], { 1: bad }), { 1: 'row', 2: 'card' }, 'a real result stays');
+  assert.deepEqual(show([wait('1'), wait('2', 'other')], {}), { 1: 'card', 2: 'card' }, 'two scripts are two requests');
+  assert.deepEqual(show([wait('1', undefined, { input: {}, partial: true })], {}), { 1: 'hidden' }, 'nothing before its name has arrived');
+});
+
+test('the handoff card shows the line that checks the script, as handoff_write gave it, the newest of that script', () => {
+  const line = (name, sha) => `sudo bash -c 'echo "${sha.repeat(64)}  $0" | sha256sum -c --quiet && exec bash "$0" "$@"' /home/ai/handoff/${name}.sh`;
+  const write = id => ({ kind: 'assistant', key: id, id, sub: false, blocks: [{ type: 'tool_use', id, name: 'mcp__mooner_server__handoff_write', input: {} }] });
+  const view = { items: [write('w1'), write('w2'), write('w3')], results: { w1: { content: `저장했습니다\n  ${line('deploy', 'a')}\n`, isError: false }, w2: { content: JSON.stringify({ content: [{ type: 'text', text: line('deploy', 'b') }] }), isError: false }, w3: { content: line('other', 'c'), isError: false } } };
+  assert.equal(handoffVerifiedLine(view, 'deploy'), line('deploy', 'b'));
+  assert.equal(handoffVerifiedLine(view, 'other'), line('other', 'c'));
+  assert.equal(handoffVerifiedLine(view, 'gone'), null);
 });
 
 test('process groups: each tool stretch folds, every result stays plain in between', () => {
