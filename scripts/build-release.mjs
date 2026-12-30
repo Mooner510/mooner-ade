@@ -42,6 +42,6 @@ if (!mac) {
 }
 
 const assets = mac ? [zip] : [zip, appZip, manifest];
-const exists = spawnSync('gh', ['release', 'view', tag, '--repo', repo], { cwd: root, stdio: 'ignore', shell: !mac }).status === 0;
-if (exists) execFileSync('gh', ['release', 'upload', tag, ...assets, '--repo', repo, '--clobber'], { cwd: root, stdio: 'inherit', shell: !mac });
-else execFileSync('gh', ['release', 'create', tag, ...assets, '--repo', repo, '--title', tag, '--generate-notes', ...(version.includes('-') ? ['--prerelease'] : [])], { cwd: root, stdio: 'inherit', shell: !mac });
+const exists = spawnSync('gh', ['release', 'view', tag, '--repo', repo], { cwd: root, stdio: 'ignore' }).status === 0;
+if (exists) execFileSync('gh', ['release', 'upload', tag, ...assets, '--repo', repo, '--clobber'], { cwd: root, stdio: 'inherit' });
+else execFileSync('gh', ['release', 'create', tag, ...assets, '--repo', repo, '--title', tag, '--generate-notes', ...(version.includes('-') ? ['--prerelease'] : [])], { cwd: root, stdio: 'inherit' });
