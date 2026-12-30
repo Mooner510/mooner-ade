@@ -612,8 +612,6 @@ export function reduce(view: ChatView, event: any): ChatView {
         if (said && before?.kind === 'error' && before.message.trim() === said) return view;
         return append(view, { kind: 'error', key, message: event.text || '응답에 실패했습니다.', fresh });
       }
-      // A Codex turn that ended on a plan or a question goes on once the user decided (chat-rpc.js): to the user it is not over, so it gets no end line here.
-      if (view.approvals.some(item => item.tool === 'ExitPlanMode' || item.tool === 'AskUserQuestion')) return view;
       return commandFallback(stampDone(view, event), event, key);
     }
     case 'error': return { ...append(view, { kind: 'error', key, message: String(event.message ?? '오류'), recoverable: event.recoverable === true, fresh }), state: { ...view.state, error: String(event.message ?? '오류'), recoverable: event.recoverable === true || view.state.recoverable } };

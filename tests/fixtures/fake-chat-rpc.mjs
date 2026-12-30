@@ -7,6 +7,7 @@ import { acpMessageText } from '../../apps/local-server/src/chat-prompt.js';
 // The ACP flavour is Grok Build (the only ACP agent left); Codex is the app-server flavour.
 const grok = process.argv.includes('grok'), acp = grok, send = value => process.stdout.write(JSON.stringify(value) + '\n');
 const reply = (id, result) => send({ id, result });
+let steerLate = null;
 const notify = (method, params) => send({ method, params });
 let sessionId = randomUUID(), turnId, promptId, requestId, count = 0;
 let acpMode = 'agent', planAccepted = false;
@@ -101,7 +102,7 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
     if (process.env.FAKE_CHAT_PROMPT_LOG) fs.writeFileSync(process.env.FAKE_CHAT_PROMPT_LOG, sentText);
     const text = acp ? acpMessageText(sentText) : sentText;
     // What each Codex turn was started with, one JSON line per turn.
-    if (process.env.FAKE_TURN_LOG) fs.appendFileSync(process.env.FAKE_TURN_LOG, JSON.stringify({ text: sentText, mode: p.collaborationMode?.mode ?? null, settings: p.collaborationMode?.settings ?? null, sandbox: p.sandboxPolicy?.type }) + '\n');
+    if (process.env.FAKE_TURN_LOG) fs.appendFileSync(process.env.FAKE_TURN_LOG, JSON.stringify({ text: sentText, texts: (p.input ?? p.prompt).filter(item => item.type === 'text').map(item => item.text), mode: p.collaborationMode?.mode ?? null, settings: p.collaborationMode?.settings ?? null, sandbox: p.sandboxPolicy?.type }) + '\n');
     if (!acp) {
       if (process.env.EXPECT_AUTO_REVIEW === '1') {
         const reviewer = text === 'approval' ? 'user' : 'auto_review';
@@ -144,12 +145,14 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
       fs.writeFileSync(path.join(process.cwd(), 'built.txt'), 'done');
       planAccepted = false;
     }
-    if (!acp && text === 'async-question') {
+    if (!acp && /^async-(question|refused|unread)$/.test(text)) {
+      if (text !== 'async-question') steerLate = text.slice(6);
       const title = '어느 쪽에서 검증할까요?', options = ['실기기', '에뮬레이터'];
-      const text = [title, ...options.map(option => `- ${option}`)].join('\n');
+      const body = [title, ...options.map(option => `- ${option}`)].join('\n');
       const id = 'async-q1';
-      notify('item/agentMessage/delta', { threadId: sessionId, turnId, itemId: id, delta: text });
-      notify('item/completed', { threadId: sessionId, turnId, item: { id, type: 'agentMessage', delivery: 'async', text, questions: [{ title, options }] } });
+      // Codex writes this item itself, from the tool call: it starts and completes at once and streams nothing.
+      notify('item/started', { threadId: sessionId, turnId, item: { id, type: 'agentMessage', delivery: 'async', text: body, questions: [{ title, options }] } });
+      notify('item/completed', { threadId: sessionId, turnId, item: { id, type: 'agentMessage', delivery: 'async', text: body, questions: [{ title, options }] } });
       return;
     }
     if (acp && text === 'empty') { reply(promptId, { stopReason: 'end_turn' }); return; }
@@ -171,6 +174,14 @@ readline.createInterface({ input: process.stdin }).on('line', line => {
     setTimeout(() => { notify('item/completed', { threadId: sessionId, turnId, item: { id: 'compact', type: 'contextCompaction' } }); setTimeout(() => notify('turn/completed', { threadId: sessionId, turn: { id: turnId, status: 'completed' } }), 100); }, 100);
   } else if (raw.method === 'turn/steer') {
     if (p.threadId !== sessionId || p.expectedTurnId !== turnId) throw new Error('steer must target the running turn');
+    // The turn is just ending: the line is refused after its end was announced, or taken and never read.
+    if (steerLate) {
+      const refused = steerLate === 'refused'; steerLate = null;
+      if (!refused) reply(raw.id, { turnId });
+      notify('turn/completed', { threadId: sessionId, turn: { id: turnId, status: 'completed' } });
+      if (refused) send({ id: raw.id, error: { code: -32600, message: 'no active turn to steer' } });
+      return;
+    }
     reply(raw.id, { turnId });
     if (process.env.FAKE_TURN_LOG) fs.appendFileSync(process.env.FAKE_TURN_LOG, JSON.stringify({ steer: p.input[0].text }) + '\n');
     if (requestId) queuedSteers.push(p);

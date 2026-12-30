@@ -157,6 +157,10 @@ export function createChatProtocol(agent, { write, emit, fail, trusted = () => [
   let acpPlan = null;
   // Codex: whether the running turn was started in Plan mode, and the plan it has presented so far ({ id, text }).
   let planTurn = false, turnPlan = null;
+  // Codex ends its turn on a plan or an async question; Claude's turn waits for the user. So the end of such a turn is held back (`held`): the chat stays in the one turn
+  // until the last card is decided, and then the next Codex turn goes on inside it (goOn). `owed`: the decisions Codex has not heard yet; `lines`: what was steered in meanwhile;
+  // `telling`: decisions steered into the running turn. A turn that is just ending may refuse them, or take them and end unread: only their echo says they were heard.
+  let held = false, owed = [], lines = [], telling = null;
   const pending = new Map(), approvals = new Map(), chunks = new Map(), skills = new Map();
   const send = value => write(JSON.stringify({ jsonrpc: '2.0', ...value }) + '\n');
   // ACP agents report a missing session as -32602 "Invalid params"; the useful text is data.message ("Session … not found").
@@ -175,33 +179,65 @@ export function createChatProtocol(agent, { write, emit, fail, trusted = () => [
   const result = (status = 'success', text = '') => {
     if (disposed) return;
     acpPlan = null;
-    // A plan to approve and an async question (`ade`) are decided after the Codex turn that asked: they outlive a turn that ended well.
-    for (const [id, raw] of [...approvals]) if (!raw.ade || status !== 'success') { approvals.delete(id); emit({ kind: 'approval', phase: 'cancel', requestId: id }); }
-    turnId = null; planTurn = false; turnPlan = null;
-    emit({ kind: 'result', status, text, costUsd: null, durationMs: Date.now() - startedAt });
+    withdraw('답변하지 않고 끝난 질문입니다.');
+    for (const id of [...approvals.keys()]) { approvals.delete(id); emit({ kind: 'approval', phase: 'cancel', requestId: id }); }
+    turnId = null; planTurn = false; turnPlan = null; held = false; lines = [];
+    const durationMs = startedAt ? Date.now() - startedAt : 0; startedAt = 0;
+    emit({ kind: 'result', status, text, costUsd: null, durationMs });
   };
   const message = (id, blocks, extra = {}) => emit({ kind: 'message', id, blocks, ...extra });
   const approval = (raw, tool, input, extra = {}) => {
     const id = String(raw.id); approvals.set(id, raw);
     emit({ kind: 'approval', phase: 'request', requestId: id, tool, input, suggestions: [], ...extra });
   };
-  // The two cards ADE raises for Codex itself: no request of the app-server waits behind them, so the decision is recorded here and chat.js tells Codex in a turn.
+  // The two cards ADE raises for Codex itself: no request of the app-server waits behind them, so the decision is recorded here and Codex hears it with goOn.
+  // The event says so (`ade`): such a card can still be decided after the chat was closed and opened again (adopt).
   function raise(kind, itemId, tool, input, params, extra) {
-    approval({ id: `${kind}:${itemId}`, ade: kind, params: { ...params, itemId } }, tool, input, { toolUseId: itemId, ...extra });
+    approval({ id: `${kind}:${itemId}`, ade: kind, params: { ...params, itemId } }, tool, input, { toolUseId: itemId, ade: kind, ...extra });
   }
+  const cardsWait = () => [...approvals.values()].some(raw => raw.ade);
   const settleTool = (toolUseId, content, isError = false) => emit({ kind: 'tool_result', toolUseId, isError, content });
-  function withdraw(reason, kinds = ['plan', 'ask']) {
-    for (const [id, raw] of [...approvals]) if (kinds.includes(raw.ade)) { approvals.delete(id); emit({ kind: 'approval', phase: 'cancel', requestId: id }); settleTool(raw.params.itemId, reason, true); }
+  function withdraw(reason) {
+    for (const [id, raw] of [...approvals]) if (raw.ade) { approvals.delete(id); emit({ kind: 'approval', phase: 'cancel', requestId: id }); settleTool(raw.params.itemId, reason, true); }
   }
-  // A question of an async tool: Codex already went on (or ended its turn), so its answer goes out later (`deferred`, chat.js). A model that asks the same again gets no second card.
+  // A question of an async tool: Codex already went on (or ended its turn), so its answer goes out with goOn. A model that asks the same again gets no second card.
   function askLater(item) {
     const questions = item.questions.flatMap((q, index) => typeof q?.title === 'string' && q.title.trim() ? [{ id: `q${index}`, prompt: q.title, allowOther: true, options: (q.options ?? []).map(label => ({ id: label, label })) }] : []);
     if (!questions.length) return false;
     const input = askedInput(questions), same = JSON.stringify(input);
     if ([...approvals.values()].some(raw => raw.ade === 'ask' && raw.params.same === same)) return true;
     message(item.id, [{ type: 'tool_use', id: item.id, name: 'AskUserQuestion', input }]);
-    raise('ask', item.id, 'AskUserQuestion', input, { questions, same }, { questions, deferred: true });
+    raise('ask', item.id, 'AskUserQuestion', input, { questions, same }, { questions });
     return true;
+  }
+  async function startTurn(input) {
+    turnPlan = null; planTurn = config.permissionMode === 'plan' && !config.side;
+    // Named with every turn: a thread keeps the mode of its last one, so the turn that builds an approved plan has to leave Plan mode. The settings beat `model` and
+    // `effort` below, and null instructions are Codex's own for the mode. A chat taken over from an older server does not know its model: only then it is left out.
+    const model = config.model ?? config.threadModel, collaborationMode = model && { mode: planTurn ? 'plan' : 'default', settings: { model, reasoning_effort: config.effort ?? config.threadEffort ?? null, developer_instructions: null } };
+    if (!collaborationMode) planTurn = false;
+    const response = await request('turn/start', { threadId: sessionId, input, ...(collaborationMode && { collaborationMode }), ...codexPermissions(config.permissionMode, config.cwd, config.addDirs, ...sandboxOf(config)), ...(config.model && { model: config.model }), ...(config.effort && { effort: config.effort }) }); turnId = response.turn.id;
+  }
+  // Codex hears what the user decided: in the running turn when there is one, else in a turn that carries the held one on. Nothing goes out while a card still waits;
+  // with nothing to say (a plan refused without a word, or handed to another model) the held turn ends here. `model` and `effort`: what the user picked while the card waited.
+  async function goOn({ model, effort } = {}) {
+    if (disposed || cardsWait() || (!held && !(owed.length && turnId))) return;
+    const words = owed, steered = held ? lines : [];
+    if (held && !words.length && !steered.length) { result(); return; }
+    const told = words.map(text => ({ type: 'text', text })); owed = [];
+    if (!held) {
+      telling = [...(telling ?? []), ...words];
+      await request('turn/steer', { threadId: sessionId, expectedTurnId: turnId, input: told }).catch(() => {}); // refused: told again when the turn ends
+      return;
+    }
+    held = false; lines = [];
+    if (model && model !== (config.model ?? config.threadModel)) config.threadEffort = undefined;
+    if (model) config.model = model;
+    if (effort) config.effort = effort;
+    try {
+      await startTurn([...told, ...steered.flatMap(line => line.input)]);
+      for (const line of steered) emit({ kind: 'codex_user_echo', clientId: line.clientId, text: line.text, images: line.images });
+    } catch (error) { owed = [...words, ...owed]; result('failed', `결정한 내용을 Codex에 전하지 못했습니다. 다음 메시지와 함께 전합니다. ${error.message ?? ''}`.trim()); }
   }
   function acpModeUpdate(modeId) {
     const permissionMode = modeId === 'agent' ? 'default' : modeId;
@@ -249,12 +285,13 @@ export function createChatProtocol(agent, { write, emit, fail, trusted = () => [
     }
     else if (item.type === 'agentMessage' || item.type === 'plan') {
       const questions = item.type === 'agentMessage' && item.delivery === 'async' && Array.isArray(item.questions) ? item.questions : null;
-      if (questions && config && !config.side && (!completed || askLater(item))) return;
+      if (questions && config && (!completed || askLater(item))) return;
       if (completed) message(item.id, [{ type: 'text', text: item.text ?? '', ...(questions?.length && { questions }) }], extra);
     }
     else if (item.type === 'reasoning') { if (completed) message(item.id, [{ type: 'thinking', text: [...(item.summary ?? []), ...(item.content ?? [])].join('\n') }]); }
     else if (item.type === 'contextCompaction') { if (completed) emit({ kind: 'compact', trigger: compacting ? 'manual' : 'auto', preTokens: finiteCount(item.preTokens), postTokens: finiteCount(item.postTokens) }); }
     else if (item.type === 'userMessage') {
+      if (completed && telling) { const heard = (item.content ?? []).map(part => part.text); telling = telling.filter(words => !heard.includes(words)); if (!telling.length) telling = null; }
       if (completed) emit({ kind: 'codex_user_echo', clientId: item.clientId,
         text: (item.content ?? []).filter(part => part.type === 'text').map(part => part.text).join('\n'),
         images: (item.content ?? []).filter(part => /image/i.test(part.type)).length });
@@ -319,7 +356,7 @@ export function createChatProtocol(agent, { write, emit, fail, trusted = () => [
       }
       else if (method === 'thread/prediction/updated') { if (params.result?.type === 'completed' && typeof params.result.text === 'string') emit({ kind: 'suggestion', text: params.result.text }); }
       else if (method === 'turn/plan/updated') emit({ kind: 'todos', list: params.plan });
-      else if (method === 'turn/started') { turnId = params.turn.id; startedAt = Date.now(); }
+      else if (method === 'turn/started') { turnId = params.turn.id; startedAt ||= Date.now(); }
       else if (method === 'model/rerouted') emit({ kind: 'settings', model: params.toModel, from: params.fromModel, reason: params.reason, by: 'agent' });
       else if (method === 'item/started' || method === 'item/completed') codexItem(params.item, method === 'item/completed', params.turnId);
       else if (method === 'item/agentMessage/delta' || method === 'item/reasoning/summaryTextDelta' || method === 'item/reasoning/textDelta' || method === 'item/plan/delta') {
@@ -334,9 +371,14 @@ export function createChatProtocol(agent, { write, emit, fail, trusted = () => [
         emit({ kind: 'usage', tokens: usage(value.total), contextTokens: value.last.totalTokens, contextWindow: value.modelContextWindow });
       } else if (method === 'turn/completed') {
         chunks.clear(); compacting = false;
+        if (telling) { owed = [...telling, ...owed]; telling = null; }
         if (params.turn.status === 'failed' && params.turn.error?.codexErrorInfo === 'usageLimitExceeded') { const limit = codexLimitEvent(codexWindows, { message: params.turn.error.message }); if (limit) emit(limit); }
-        // Before the result: a chat that waits for the user is not restarted or let go when its turn ends.
-        if (turnPlan && params.turn.status === 'completed') { withdraw('A newer plan replaced this one.', ['plan']); raise('plan', turnPlan.id, 'ExitPlanMode', { plan: turnPlan.text }, { plan: turnPlan.text }); }
+        if (params.turn.status === 'completed' && (turnPlan || cardsWait() || owed.length)) {
+          const plan = turnPlan; held = true; turnId = null; planTurn = false; turnPlan = null;
+          if (plan) raise('plan', plan.id, 'ExitPlanMode', { plan: plan.text }, {});
+          else void goOn(); // an answer the ended turn no longer took
+          return;
+        }
         result(params.turn.status === 'interrupted' ? 'interrupted' : params.turn.status === 'failed' ? 'failed' : 'success', params.turn.error?.message ?? ''); }
       else if (method === 'error' && !params.willRetry) emit({ kind: 'error', message: params.error?.message ?? 'Codex 오류' });
       else if (method === 'serverRequest/resolved') { const id = String(params.requestId), raw = approvals.get(id); approvals.delete(id); if (raw?.asked) settleTool(raw.params.itemId, '답변하지 않고 끝난 질문입니다.', true); emit({ kind: 'approval', phase: 'cancel', requestId: id }); }
@@ -570,12 +612,12 @@ export function createChatProtocol(agent, { write, emit, fail, trusted = () => [
     // What a server that stops hands to the next one, which goes on with the same running agent (chat.js `detach`). Answers to our own
     // requests other than the running prompt are dropped: the next server never waits for them.
     snapshot: () => ({ nextId, sessionId, turnId, startedAt, textSerial, said, config, capabilities, compacting, runEverything, autoServers,
-      acpPlan, planTurn, turnPlan,
+      acpPlan, planTurn, turnPlan, held, owed, lines, telling,
       approvals: [...approvals], chunks: [...chunks], skills: [...skills], acpChildren: [...acpChildren], acpTokens, promptId: promptId !== null && pending.has(promptId) ? promptId : null }),
     restore(saved) {
       ({ nextId, sessionId, turnId, startedAt, textSerial, said, config, capabilities, compacting, runEverything, autoServers } = saved);
       acpTokens = saved.acpTokens ?? acpTokens;
-      acpPlan = saved.acpPlan ?? null; planTurn = saved.planTurn === true; turnPlan = saved.turnPlan ?? null;
+      acpPlan = saved.acpPlan ?? null; planTurn = saved.planTurn === true; turnPlan = saved.turnPlan ?? null; held = saved.held === true; owed = saved.owed ?? []; lines = saved.lines ?? []; telling = saved.telling ?? null;
       for (const [map, entries] of [[approvals, saved.approvals], [chunks, saved.chunks], [skills, saved.skills], [acpChildren, saved.acpChildren]]) { map.clear(); for (const [key, value] of entries ?? []) map.set(key, value); }
       promptId = saved.promptId ?? null;
       if (promptId !== null) pending.set(promptId, { resolve: promptDone, reject: promptFailed, timer: null });
@@ -700,14 +742,12 @@ export function createChatProtocol(agent, { write, emit, fail, trusted = () => [
         if (command && !skill) throw fault('CHAT_UNSUPPORTED', '이 Codex 명령은 터미널에서 사용하세요. 채팅에서는 /compact, 스킬과 ADE 명령을 지원합니다.', 409);
         const input = [...images.map(image => ({ type: 'image', url: `data:${image.mime};base64,${image.data}` })), { type: 'text', text }];
         if (skill) input.push({ type: 'skill', name: skill.name, path: skill.path });
+        if (steer && held) { lines.push({ input, text, images: images.length, clientId: clientUserMessageId }); return; } // like Claude's, it waits for the card
         if (steer) { if (!turnId) throw fault('CHAT_BUSY', '실행 중인 턴이 없습니다.', 409); await request('turn/steer', { threadId: sessionId, expectedTurnId: turnId, input, clientUserMessageId }); }
         else {
-          startedAt = Date.now(); turnPlan = null; planTurn = config.permissionMode === 'plan' && !config.side;
-          // Named with every turn: a thread keeps the mode of its last one, so the turn that builds an approved plan has to leave Plan mode. The settings beat `model` and
-          // `effort` below, and null instructions are Codex's own for the mode. A chat taken over from an older server does not know its model: only then it is left out.
-          const model = config.model ?? config.threadModel, collaborationMode = model && { mode: planTurn ? 'plan' : 'default', settings: { model, reasoning_effort: config.effort ?? config.threadEffort ?? null, developer_instructions: null } };
-          if (!collaborationMode) planTurn = false;
-          const response = await request('turn/start', { threadId: sessionId, input, ...(collaborationMode && { collaborationMode }), ...codexPermissions(config.permissionMode, config.cwd, config.addDirs, ...sandboxOf(config)), ...(config.model && { model: config.model }), ...(config.effort && { effort: config.effort }) }); turnId = response.turn.id;
+          startedAt = Date.now();
+          const left = owed; owed = []; // decided, but its turn never came (it failed to start)
+          await startTurn([...left.map(words => ({ type: 'text', text: words })), ...input]);
         }
       } else {
         if (steer) {
@@ -726,8 +766,13 @@ export function createChatProtocol(agent, { write, emit, fail, trusted = () => [
       const p = raw.params ?? {}; let response;
       if (raw.ade) {
         approvals.delete(id);
-        if (raw.ade === 'plan') settleTool(p.itemId, answer.allow ? PLAN_APPROVED : answer.handedOff === true ? PLAN_HANDED_OFF : answer.message ? planRevision(answer.message) : PLAN_REFUSED, !answer.allow);
-        else settleTool(p.itemId, answer.allow ? answeredText(p.questions, answer.answers) : ASK_SKIPPED, !answer.allow);
+        if (raw.ade === 'plan') {
+          settleTool(p.itemId, answer.allow ? PLAN_APPROVED : answer.handedOff === true ? PLAN_HANDED_OFF : answer.message ? planRevision(answer.message) : PLAN_REFUSED, !answer.allow);
+          if (answer.allow) owed.push(PLAN_BUILD); else if (answer.message && answer.handedOff !== true) owed.push(planRevision(answer.message));
+        } else {
+          settleTool(p.itemId, answer.allow ? answeredText(p.questions, answer.answers) : ASK_SKIPPED, !answer.allow);
+          owed.push(answer.allow ? `The user answered your question: ${pairsOf(p.questions, answer.answers)}. Continue from this answer.` : ASK_SKIPPED);
+        }
         return;
       }
       if (agent === 'codex') {
@@ -754,12 +799,15 @@ export function createChatProtocol(agent, { write, emit, fail, trusted = () => [
       approvals.delete(id);
       if (raw.asked) settleTool(p.itemId, answer.allow ? answeredText(raw.asked, answer.answers) : ASK_SKIPPED, !answer.allow);
     },
-    /** What the user answered to an async question, as Codex is told it. */
-    answerWords: (questions, answer) => answer.allow ? `The user answered your question: ${pairsOf(questions, answer.answers)}. Continue from this answer.` : ASK_SKIPPED,
-    /** The user wrote something else instead of deciding: the plan and the async questions of the ended turn are no longer waiting. */
-    withdraw() { withdraw('결정하지 않고 대화를 이어 갔습니다.'); },
+    /** Called once everything a decision changes (the mode after a plan) is in place: Codex goes on with it. */
+    goOn,
+    /** Cards of a chat that was closed while they waited: this process goes on from them. */
+    adopt(events) {
+      for (const event of events) approvals.set(event.requestId, { id: event.requestId, ade: event.ade, params: { itemId: event.toolUseId, questions: event.questions } });
+      held = true; startedAt = Date.now();
+    },
     async interrupt() {
-      if (agent === 'codex') { withdraw('결정하지 않고 중단했습니다.'); if (turnId) await request('turn/interrupt', { threadId: sessionId, turnId }); }
+      if (agent === 'codex') { withdraw('결정하지 않고 중단했습니다.'); if (held) result('interrupted'); else if (turnId) await request('turn/interrupt', { threadId: sessionId, turnId }); }
       else { acpPlan = null; await send({ method: 'session/cancel', params: { sessionId } }); }
     }
   };

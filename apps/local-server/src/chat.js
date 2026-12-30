@@ -22,7 +22,7 @@ import { autoDenialReason, pendingBlocked, retryText, rulesOf, sessionRules } fr
 import { recentJobNotices } from './job-notice.js';
 import { alwaysSuggestions, ARTIFACT_FLAG_SETTINGS, sessionRuleStrings, toolAllowable, toolSuggestions, ASK_SKIPPED, askUserInput, approvalLine, buildClaudeArgs, claudePeerMessage, cliPermissionMode, controlLine, EFFORTS, normalizeClaude, isPickedModel, PERMISSION_MODES, worktreeMove, planRevision, refusalWith, transcriptEvents, uiPermissionMode, userLine, validMessageUuid, wantsArtifact } from './chat-claude.js';
 import { claudeMcp, isTrusted } from './mcp-trust.js';
-import { chatAgents, chatCapabilities, createChatProtocol, isAcpAgent, isRetiredAgent, PLAN_BUILD } from './chat-rpc.js';
+import { chatAgents, chatCapabilities, createChatProtocol, isAcpAgent, isRetiredAgent } from './chat-rpc.js';
 import { accountFolders, isOwnMemoryFile, isOwnPlanFile, plansFolders, projectsFolders } from './cli-own-files.js';
 import { cleanPlanHandoff, handoffMode, handoffPrompt, isPlanRequest, planDigest, planFlowAgent, PLAN_HANDED_OFF, validPlanHandoff } from './chat-plan.js';
 import { acpSurface } from './acp-model-cache.js';
@@ -1173,7 +1173,6 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
         if (agent === 'claude') void refreshAutoCompact(state.model, { ask: true }); // the window an experiment sets only reaches the CLI with its first reply
         if (agent === 'claude') refreshCacheSoon();
         if (quiet() && restartAfterTurn) restart();
-        if (owed.length && !turnOpen && event.status === 'success') queueMicrotask(() => void tellOwed());
         // ponytail: one automatic resend, text/images of the last message only; a command that prints nothing is not resent (starts with `/`).
         // A message the CLI took in is echoed back by its uuid before the turn runs. Claude can accept a line yet drop it when its own startup turn (the notice for background
         // tasks a resumed session left behind) ends first: a result without the echo, and nothing produced, is not an answer to it. Until an echo was ever seen the empty
@@ -1410,9 +1409,6 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
   // The message of the turn in flight and whether anything came back for it. A freshly resumed Claude child first runs its own turn (e.g. the notice for background tasks the
   // old child left behind) and can end it with an empty `result` while our line is lost: that is no answer, so the message is sent once more.
   let inflight = null, eventCount = 0;
-  // What the user decided on a card that outlived its Codex turn (a plan, an async question): the thread already shows it on the card's record, so Codex is told in a turn
-  // without a message of the user's. With several such questions open it goes out once, after the last answer. What could not be sent goes ahead of the next message.
-  let owed = [];
   function start() { if (starting) return starting; if (child) return Promise.resolve(); return starting = startNow().catch(async error => { await carried?.undo().catch(() => {}); throw error; }).finally(() => { starting = carried = null; }); }
   // A chat that came from another tool (chat-cross.js): what was said there is put into this session before it runs. `undo`: it did not start after all.
   let carried = null;
@@ -1905,7 +1901,8 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
   // Likewise a worktree setup question nobody answered before the server stopped: it can no longer be answered (the chat went on without the setup).
   for (const orphan of retainedEvents().filter(event => event.kind === 'worktree' && event.phase === 'setup-ask' && !events.some(item => item.kind === 'worktree' && item.phase === 'setup-answer' && item.requestId === event.requestId))) emit({ kind: 'worktree', phase: 'setup-answer', requestId: orphan.requestId, choice: 'expired' });
   await saveMeta(); setStatus(); syncHeldPoll();
-  if (handed) await takeOver(handed);
+  let kept = false;
+  if (handed) await takeOver(handed); else keepCards();
   await refreshCache();
   // The agent a stopped server left running in the pty-host: attached again with the turn, approvals and background tasks it had.
   async function takeOver(saved) {
@@ -1917,6 +1914,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
     try { if (saved.v === 1 && procHost && typeof saved.procKey === 'string') proc = await procHost.attachProc(saved.procKey, saved.ack); } catch { /* gone meanwhile */ }
     if (proc?.missing) { proc.kill('SIGTERM'); proc = null; }
     if (!proc) {
+      if (keepCards()) return;
       if (saved.turnOpen || saved.approvals?.length) { state.error = '이전 서버에서 응답을 이어받지 못했습니다. 세션 복구를 시도하거나 다시 보내세요.'; emit({ kind: 'error', message: state.error, recoverable: canRetryTurn() }); publish(); }
       return;
     }
@@ -1934,7 +1932,6 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
     state.turnStartedAt = saved.turnStartedAt ?? null;
     restartAfterTurn = state.restartPending = saved.restartAfterTurn === true; lastCommandOutput = saved.lastCommandOutput ?? null;
     for (const event of saved.approvals ?? []) approvals.set(event.requestId, event);
-    owed = Array.isArray(saved.owed) ? saved.owed : [];
     for (const [uuid, item] of saved.steers ?? []) steers.set(uuid, item);
     for (const [toolUseId, taskId] of saved.taskIds ?? []) taskIds.set(toolUseId, taskId);
     for (const [toolUseId, runId] of saved.taskRuns ?? []) taskRuns.set(toolUseId, runId);
@@ -1947,19 +1944,28 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
     if (reopened) noteBackgroundActivity({ kind: 'message' });
     setStatus();
   }
-  // Tells Codex what is owed (above, `owed`).
-  const owedWords = () => { const text = owed.join('\n\n'); owed = []; return text; };
-  async function tellOwed() {
-    if (!owed.length || closed || [...approvals.values()].some(event => event.deferred)) return;
-    const text = owedWords(), steering = turnOpen;
-    try {
-      if (steering) await protocol.send(text, [], { steer: true });
-      else await chatApi.send(text, [], { by: 'ade', silent: true });
-    } catch (error) {
-      owed.unshift(text);
-      if (steering) { if (!turnOpen) void tellOwed(); return; } // the running turn did not take it: told when that turn ends, or now when it just has
-      emit({ kind: 'error', message: `결정한 내용을 Codex에 전하지 못했습니다. 다음 메시지와 함께 전합니다. ${error.message ?? ''}`.trim() }); publish();
+  // A Codex plan or async question the user has not decided outlives the process that asked (chat-rpc.js `ade`): a chat opened again shows its card, and the decision
+  // starts the process that goes on from it. `kept`: such cards are open and no process knows of them yet.
+  function keepCards() {
+    if (agent !== 'codex') return false;
+    const open = new Map();
+    for (const event of retainedEvents()) {
+      if (['user', 'result', 'divider'].includes(event.kind)) open.clear();
+      else if (event.kind === 'approval') { if (event.phase === 'request' && event.ade) open.set(event.requestId, event); else open.delete(event.requestId); }
     }
+    for (const [requestId, event] of open) approvals.set(requestId, event);
+    if (kept = open.size > 0) setStatus();
+    return kept;
+  }
+  async function adoptCards() {
+    turnOpen = true; turnSeq += 1; setStatus();
+    try { await start(); protocol.adopt([...approvals.values()]); kept = false; }
+    catch (error) { turnOpen = false; setStatus(); throw error; }
+  }
+  function dropKept() {
+    const cards = [...approvals.values()]; kept = false; clearApprovals();
+    for (const card of cards) emit({ kind: 'tool_result', toolUseId: card.toolUseId, isError: true, content: '결정하지 않고 넘어갔습니다.' });
+    setStatus();
   }
   // Codex can fold the note into the live turn. Grok Build cannot, so the note waits until that turn ends and goes out as the next message.
   async function deliverNote(note) {
@@ -1982,7 +1988,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
       if (!proc?.detach || !proc.pid) return this.close();
       const saved = { v: 1, procKey: proc.key, ack: proc.lastLine, turnOpen, turnStartedAt: state.turnStartedAt, reopened, turnSeq, inflight, restartAfterTurn, lastCommandOutput, launchKey,
         ...(claudeUsage && { procCost, streamIds: [...streamIds], subLive: [...subLive], turnUsage, turnDone, liveId, outputFinal, liveCost: liveCost.snapshot() }),
-        approvals: [...approvals.values()], owed, steers: [...steers], taskIds: [...taskIds], taskRuns: [...taskRuns], backgroundSnapshot: [...backgroundSnapshot],
+        approvals: [...approvals.values()], steers: [...steers], taskIds: [...taskIds], taskRuns: [...taskRuns], backgroundSnapshot: [...backgroundSnapshot],
         liveTasks: state.liveTasks, foregroundTasks: [...foregroundTasks], protocol: protocol?.snapshot() };
       proc.detach();
       closed = true; child = null; protocol = null; unsubscribeSpend?.();
@@ -2287,13 +2293,13 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
     async handoffPlan(requestId) {
       live();
       const pending = approvals.get(requestId), target = cleanPlanHandoff(meta.planHandoff);
-      if (!pending || !isPlanRequest(pending) || !child) throw fault('NOT_FOUND', '이미 처리된 승인입니다.', 404);
+      if (!pending || !isPlanRequest(pending) || (!child && !kept)) throw fault('NOT_FOUND', '이미 처리된 승인입니다.', 404);
       if (!target || !onPlanHandoff) throw fault('INVALID_INPUT', '계획서를 전달할 모델을 먼저 정하세요.');
       const plan = String(pending.input.plan).trim();
       const started = await onPlanHandoff({ text: handoffPrompt({ plan, digest: planDigest(events), from: [agent === 'claude' ? 'Claude' : agent === 'codex' ? 'Codex' : 'Grok Build', state.model].filter(Boolean).join(' ') }), target });
       await chatApi.approve(requestId, { allow: false, handedOff: true });
       emit({ kind: 'plan_flow', phase: 'handoff', tool: pending.tool, plan, target, chatId: started.id });
-      await chatApi.interrupt().catch(() => {});
+      if (agent !== 'codex') await chatApi.interrupt().catch(() => {}); // Codex's turn ended with the refusal
     },
     // `adopted`: a chat the user had in a tab, handed to an orchestrator (orchestration/runners.js adopt). The user still reads it, so its prompt keeps their blocks.
     async setRole(role, orch, { adopted = false } = {}) {
@@ -2361,7 +2367,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
     // Only text without `by` is quoted to other agents as the user's own words (recentUserInstructions).
     async send(input, images = [], options = {}) {
       if (moved) return (await moved).send(input, images, options);
-      const { steer = false, artifact = false, previews = [], clientMessageId, idle = false, prompt, by, silent = false } = options;
+      const { artifact = false, previews = [], clientMessageId, idle = false, prompt, by } = options;
       const author = by === 'plugin' || by === 'ade' ? { by } : {};
       live();
       if (retired) throw retiredFault();
@@ -2369,6 +2375,9 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
       // A bus message names this chat's secret tag for the agent only; the thread (and every device or export that reads it) shows the plain header.
       const text = meta.busTag ? prepared.replaceAll(`[ADE agent bus #${meta.busTag}]`, '[ADE agent bus]').replaceAll(`[ADE orchestration #${meta.busTag}]`, '[ADE orchestration]') : prepared;
       live();
+      // A card that waits since before the chat was opened: another agent's message or ADE's own waits for it, the user's own takes its place.
+      let { steer = false } = options;
+      if (kept && (by || text.startsWith('[ADE '))) { await adoptCards(); steer = true; } else if (kept) dropKept();
       if (steer && turnOpen && compactHolding()) {
         const uuid = randomUUID(), data = images;
         compactHeld.push({ uuid, text, images: data, previews });
@@ -2406,16 +2415,12 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
       if (!todosTouched) setTodos(undefined);
       todosTouched = false;
       if (!by) { meta.limitTries = undefined; goneOn = 0; }
-      // The user wrote on instead of deciding a plan or a question of the turn before: its card goes (a message of ADE or of another agent leaves it).
-      if (protocol && !by && !text.startsWith('/') && !text.startsWith('[ADE ')) protocol.withdraw?.();
-      const told = owed.length && !silent && !text.startsWith('/') ? `${owedWords()}\n\n` : '';
       // What the user ran with `!` since their last message goes ahead of this one (the thread still shows only what they typed).
-      const lead = await takePrimer(), sendText = takeSideLead(agentText) + takeShellContext(text) + takeWorktreeNote() + takeTagNote(agentText) + lead + told + agentText, shells = shellTaken;
+      const lead = await takePrimer(), sendText = takeSideLead(agentText) + takeShellContext(text) + takeWorktreeNote() + takeTagNote(agentText) + lead + agentText, shells = shellTaken;
       const codexCompact = agent === 'codex' && /^\/compact(?:\s|$)/.test(text);
       if (codexCompact) { compactOn = true; emit({ kind: 'delta', phase: 'compacting', active: true }); setStatus(); }
       // The message is shown right away; starting the process, a model change still in flight, or the previous turn's checkpoint must not delay it.
-      // `silent`: what it says is already in the thread (tellOwed).
-      if (!silent) emit({ kind: 'user', text, images: images.length, previews, shells, ...author });
+      emit({ kind: 'user', text, images: images.length, previews, shells, ...author });
       // Claude Code's `/compact <instructions>` steers the summary; Codex compacts without them, and say so instead of dropping the words silently.
       if (codexCompact && /^\/\w+\s+\S/.test(text.trim())) emit({ kind: 'command_output', text: 'Codex는 압축 지침을 받지 않아 지침 없이 압축합니다.', isError: false });
       inflight = { text: sendText, images, uuid: randomUUID(), acked: false, produced: false, retried: false, idle };
@@ -2431,7 +2436,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
         if (protocol) await protocol.send(sendText, images);
         else await write(userLine(sendText, images, inflight.uuid));
       }
-      catch (error) { turnOpen = false; if (codexCompact) { compactOn = false; emit({ kind: 'delta', phase: 'compacting', active: false }); } if (protocol) restart(); if (told) owed.unshift(told.trim()); setStatus(); queueMicrotask(flushCompactHeld); throw error; }
+      catch (error) { turnOpen = false; if (codexCompact) { compactOn = false; emit({ kind: 'delta', phase: 'compacting', active: false }); } if (protocol) restart(); setStatus(); queueMicrotask(flushCompactHeld); throw error; }
       setStatus();
     },
     async approve(requestId, answer) {
@@ -2439,7 +2444,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
       // The worktree setup question (askSetup): allow and always = run and remember, allow = run once, else skip.
       if (setupAsk && requestId === setupAsk.requestId) { setupAsk.answer(answer.allow !== true ? 'skip' : answer.always === true ? 'remember' : 'once'); return; }
       const pending = approvals.get(requestId);
-      if (!pending || !child) throw fault('NOT_FOUND', '이미 처리된 승인입니다.', 404);
+      if (!pending || (!child && !kept)) throw fault('NOT_FOUND', '이미 처리된 승인입니다.', 404);
       if (pending.questions && answer.allow) {
         if (!answer.answers || typeof answer.answers !== 'object' || Array.isArray(answer.answers)) throw fault('INVALID_INPUT', '질문에 답변하세요.');
         for (const question of pending.questions) {
@@ -2458,6 +2463,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
       // "Always allow" can carry a mode switch (allow all edits): an orchestrator keeps the rules and drops a switch out of its modes.
       const always = () => alwaysSuggestions(pending.tool, pending.suggestions).filter(item => item.type !== 'setMode' || meta.role !== 'orchestrator' || ORCHESTRATOR_MODES.includes(uiPermissionMode(item.mode)));
       if (agent === 'claude' && answer.allow === true) ownMode = planMode ?? toolMode ?? (answer.always === true ? uiPermissionMode(always().find(item => item.type === 'setMode')?.mode) : undefined);
+      if (kept) await adoptCards();
       if (protocol) {
         await protocol.approve(requestId, answer);
         // Codex sends the reviewer with turn/start. The pending request still receives a one-time approval.
@@ -2490,9 +2496,8 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
       setStatus();
       // Only Claude reads a reason with a refusal; for Codex and Grok Build the note leaves as the next user message.
       const note = agent !== 'claude' && answer.allow !== true && typeof answer.message === 'string' ? answer.message.trim() : '';
-      // The decision on a Codex plan or async question is told in a turn of its own; a setting that waited for the card starts the new process first.
-      const words = agent !== 'codex' ? '' : planBuilt ? PLAN_BUILD : pending.tool === 'ExitPlanMode' && note ? planRevision(note) : pending.deferred ? protocol?.answerWords(pending.questions, answer) : '';
-      if (words) { owed.push(words); if (quiet() && restartAfterTurn) restart(); void tellOwed(); }
+      // A Codex plan or async question goes on from here: its mode is in place, and a model or Effort picked while the card waited counts from this turn.
+      if (pending.ade) void protocol?.goOn({ model: meta.model, effort: meta.effort });
       else if (note) await deliverNote(note);
     },
     // Ends one background task (shell, Monitor, subagent) on its own, without interrupting the turn. toolUseId is the Agent/Bash/Monitor call that started it.
@@ -2512,6 +2517,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
       // Stopping while a worktree's setup asks or runs ends the setup (as skipped or stopped); the message then goes to the agent as it would after a failure.
       if (setupAsk) setupAsk.answer('skip');
       if (setupRun) shellRuns.get(setupRun.id)?.abort();
+      if (kept) { dropKept(); return; }
       if (!child) return;
       if (protocol) { await protocol.interrupt(); return; }
       const held = [];
@@ -2882,7 +2888,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
       if (state.sessionId && !swap) await seedChat({ directory, id: randomUUID(), events: retainedEvents(), meta: { ...snapshotMeta(), limit: undefined, limitHeld: undefined, limitWait: undefined, todos: undefined, limitTries: undefined, busTag: undefined, tagIn: undefined, tagSent: undefined, packPrompt: undefined, primerDue: undefined, role: undefined, orch: undefined, sides: undefined }, preserveCost: Boolean(claudeUsage) });
       restart();
       meta.resumeAt = undefined; meta.fork = false;
-      clearApprovals(); dropSteers(false); dropCompactHeld(false); owed = []; turnOpen = false; dropLimitWait(); setTodos(undefined); state.suggestion = ''; meta.sessionId = undefined; meta.tools = undefined; meta.carry = undefined; meta.tagSent = undefined; meta.sessionAllow = undefined; meta.allowTools = undefined; meta.costBase = 0; if (meta.limit?.stop) delete meta.limit.stop; state.sessionId = null; state.costUsd = agent === 'claude' ? 0 : null; state.contextTokens = 0; state.tokens = zero(); resetLive(); state.turns = 0; state.durationMs = 0;
+      clearApprovals(); dropSteers(false); dropCompactHeld(false); turnOpen = false; dropLimitWait(); setTodos(undefined); state.suggestion = ''; meta.sessionId = undefined; meta.tools = undefined; meta.carry = undefined; meta.tagSent = undefined; meta.sessionAllow = undefined; meta.allowTools = undefined; meta.costBase = 0; if (meta.limit?.stop) delete meta.limit.stop; state.sessionId = null; state.costUsd = agent === 'claude' ? 0 : null; state.contextTokens = 0; state.tokens = zero(); resetLive(); state.turns = 0; state.durationMs = 0;
       mirroredName = '';
       lastCliCost = 0;
       lastModelTokens = null;
