@@ -21,10 +21,10 @@ test('a hand-off target is { agent, model, effort? } or null, nothing else', () 
   assert.deepEqual([handoffMode('claude'), handoffMode('codex')], ['auto', 'auto']);
 });
 
-test('only Claude has a plan to approve; the request is recognised by tool and text', () => {
-  assert.deepEqual(['claude', 'cursor', 'codex', 'grok'].map(planFlowAgent), [true, false, false, false]);
+test('Claude and Codex have a plan to approve; the request is recognised by tool and text', () => {
+  assert.deepEqual(['claude', 'cursor', 'codex', 'grok'].map(planFlowAgent), [true, false, true, false]);
   assert.equal(chatCapabilities('claude').planFlow, true);
-  assert.equal(chatCapabilities('codex').planFlow, false);
+  assert.equal(chatCapabilities('codex').planFlow, true);
   const ask = (tool, plan) => ({ kind: 'approval', phase: 'request', requestId: 'r', tool, input: { plan } });
   assert.equal(isPlanRequest(ask('ExitPlanMode', '# x')), true);
   assert.equal(isPlanRequest(ask('계획 승인', '# x')), true);
@@ -165,13 +165,4 @@ test('자동 계획 with a target hands the plan over by itself; a failure shows
   const events = bad.replay().events;
   assert.ok(events.some(event => event.kind === 'error' && /연결할 수 없습니다/.test(event.message)));
   assert.ok(events.some(event => event.kind === 'approval' && event.phase === 'request'), 'the user decides after all');
-});
-
-test('Codex has no plan to approve, so neither setting applies', { timeout: 20_000 }, async t => {
-  const directory = await mkdtemp(path.join(os.tmpdir(), 'ade-chat-plan-codex-'));
-  const fixture = fileURLToPath(new URL('./fixtures/fake-chat-rpc.mjs', import.meta.url));
-  const session = await openChatSession({ directory, id: 'codex-plan', cwd: directory, agent: 'codex', executable: process.execPath, executableArgs: [fixture, 'codex'], env: {}, defaults: { autoPlan: true, planHandoff: { agent: 'claude', model: 'sonnet' } } });
-  t.after(async () => { await session.close(); await rm(directory, { recursive: true, force: true }); });
-  assert.deepEqual([session.state().autoPlan, session.state().planHandoff], [false, null]);
-  await assert.rejects(session.setPlanFlow({ autoPlan: true }), { code: 'CHAT_UNSUPPORTED' });
 });

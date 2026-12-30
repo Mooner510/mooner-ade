@@ -612,6 +612,8 @@ export function reduce(view: ChatView, event: any): ChatView {
         if (said && before?.kind === 'error' && before.message.trim() === said) return view;
         return append(view, { kind: 'error', key, message: event.text || '응답에 실패했습니다.', fresh });
       }
+      // A Codex turn that ended on a plan or a question goes on once the user decided (chat-rpc.js): to the user it is not over, so it gets no end line here.
+      if (view.approvals.some(item => item.tool === 'ExitPlanMode' || item.tool === 'AskUserQuestion')) return view;
       return commandFallback(stampDone(view, event), event, key);
     }
     case 'error': return { ...append(view, { kind: 'error', key, message: String(event.message ?? '오류'), recoverable: event.recoverable === true, fresh }), state: { ...view.state, error: String(event.message ?? '오류'), recoverable: event.recoverable === true || view.state.recoverable } };
@@ -1591,22 +1593,6 @@ export function askedAnswers(questions: any[], text: string): AskedAnswer[] | nu
   });
 }
 export const questionsAnswered = (questions: ChatQuestion[], answers: Record<string, string[]>) => questions.length > 0 && questions.every(question => (answers[question.id]?.length ?? 0) > 0);
-
-export function pendingAsyncQuestions(items: Item[], dismissed: ReadonlySet<string>): ChatQuestion[] {
-  const lastInput = lastIndexWhere(items, item => item.kind === 'user' || item.kind === 'divider');
-  const questions: ChatQuestion[] = [];
-  for (const item of items.slice(lastInput + 1)) {
-    if (item.kind !== 'assistant') continue;
-    for (const block of item.blocks) {
-      if (block.type !== 'text' || !block.questions) continue;
-      block.questions.forEach(({ title, options }, index) => {
-        const id = `${item.id}:${block.key ?? 'question'}:${index}`;
-        if (!dismissed.has(id)) questions.push({ id, prompt: title, allowOther: true, options: options?.map(label => ({ id: label, label })) });
-      });
-    }
-  }
-  return questions;
-}
 
 // Chat-composer shortcuts. A combo is "ctrl+alt+shift+key" (key from event.code, so Option+P on a Mac is "p", not "π"); the user's overrides live in settings.chatKeys.
 export const chatKeyDefs = [

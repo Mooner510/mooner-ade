@@ -1,14 +1,14 @@
-// What a finished plan can do on its own (Plan mode of Claude): approve itself (자동 계획), or be handed to another model or provider with a short
+// What a finished plan can do on its own (Plan mode of Claude and Codex): approve itself (자동 계획), or be handed to another model or provider with a short
 // digest of what the planning learned (계획서 전달), so the model that builds it does not read the same files again. Pure, so node tests load it.
 import { EFFORTS } from './chat-claude.js';
 
 const AGENTS = ['claude', 'codex'];
 const MODEL = /^[\w.\[\],=:-]{1,200}$/;
-/** Claude's ExitPlanMode and the ACP create_plan ('계획 승인') both end planning with a plan to approve. */
+/** Claude's ExitPlanMode (chat-rpc.js gives a Codex plan the same name) and the ACP create_plan ('계획 승인') both end planning with a plan to approve. */
 export const PLAN_TOOLS = ['ExitPlanMode', '계획 승인'];
 export const isPlanRequest = event => event?.kind === 'approval' && event.phase === 'request' && PLAN_TOOLS.includes(event.tool) && typeof event.input?.plan === 'string' && event.input.plan.trim().length > 0;
-/** Codex's Plan mode is a read-only sandbox with no plan to approve, so neither feature applies to it. */
-export const planFlowAgent = agent => agent === 'claude';
+/** Whose plan these two work on. */
+export const planFlowAgent = agent => agent === 'claude' || agent === 'codex';
 
 /** `{ agent, model, effort? }` or null (off). Anything else is refused. */
 export function validPlanHandoff(value) {

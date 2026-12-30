@@ -68,7 +68,7 @@ export function ChatWithSides(props: Props) {
   // One that asks something while its pane is closed marks the button that opens it.
   const [asking, setAsking] = useState<ReadonlySet<string>>(new Set());
   const noteAsking = useCallback((chat: string, on: boolean) => setAsking(old => old.has(chat) === on ? old : new Set(on ? [...old, chat] : [...old].filter(item => item !== chat))), []);
-  const sideCtx = useMemo<ChatCtx>(() => ({ ...ctx, recordActivity: undefined, worktreeMerge: null, onState: (chat, state) => noteAsking(chat, state.status === 'attention'), onResolved: noop, onTitle: noop, onClose: hide, toTerminal: noop, isOpen: () => false,
+  const sideCtx = useMemo<ChatCtx>(() => ({ ...ctx, recordActivity: undefined, worktreeMerge: null, onState: (chat, state) => noteAsking(chat, state.status === 'attention'), onTitle: noop, onClose: hide, toTerminal: noop, isOpen: () => false,
     branchChat: async () => {}, resumeChat: async () => {}, importCliChat: async () => {}, switchAgent: async () => false, newChat: noop }), [ctx, hide, noteAsking]);
   const focusMain = useCallback((leafId: string) => { setInSide(false); onFocus(leafId); }, [onFocus]), focusSide = useCallback(() => { setInSide(true); onFocus(id); }, [id, onFocus]);
   // A helper nobody has opened has no pane here yet: the conversation's own state says that it asks (`asks`).

@@ -1,0 +1,219 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import os from 'node:os';
+import path from 'node:path';
+import { existsSync } from 'node:fs';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { fileURLToPath } from 'node:url';
+import { openChatSession } from '../apps/local-server/src/chat.js';
+import { ASK_SKIPPED } from '../apps/local-server/src/chat-claude.js';
+import { PLAN_HANDED_OFF } from '../apps/local-server/src/chat-plan.js';
+import { createChatProtocol, PLAN_BUILD } from '../apps/local-server/src/chat-rpc.js';
+import { digestEvents } from '../apps/local-server/src/orchestrator.js';
+import { askedAnswers, fromReplay, planVerdict } from '../apps/web/src/chat-model.ts';
+
+// Codex's plans and questions work like Claude's: a card holds the chat until the user decides, the decision is kept on the card's record, and no message of the
+// user's appears for it.
+const fixture = fileURLToPath(new URL('./fixtures/fake-chat-rpc.mjs', import.meta.url));
+const until = async (predicate, message = 'chat did not settle') => { for (let i = 0; i < 500; i++) { if (predicate()) return; await new Promise(resolve => setTimeout(resolve, 10)); } assert.fail(message); };
+const settle = () => new Promise(resolve => setTimeout(resolve, 120));
+
+async function open(t, { mode = 'plan', defaults = {}, options = {}, env = {} } = {}) {
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'ade-codex-cards-')), turnLog = path.join(directory, 'turns.log'), answerLog = path.join(directory, 'answers.log');
+  const start = () => openChatSession({ directory, id: 'c', cwd: directory, agent: 'codex', executable: process.execPath, executableArgs: [fixture, 'codex'], env: { FAKE_TURN_LOG: turnLog, FAKE_ANSWER_LOG: answerLog, ...env }, defaults: { permissionMode: mode, ...defaults }, ...options });
+  const session = await start();
+  t.after(async () => { await session.close(); await rm(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }); });
+  const lines = async file => (await readFile(file, 'utf8').catch(() => '')).split('\n').filter(Boolean).map(line => JSON.parse(line));
+  return { session, directory, turns: () => lines(turnLog), answers: () => lines(answerLog), events: () => session.replay().events, card: () => session.replay().approvals[0],
+    results: () => session.replay().events.filter(event => event.kind === 'tool_result'), said: () => session.replay().events.filter(event => event.kind === 'user' || event.kind === 'steer').map(event => event.text),
+    waiting: () => until(() => session.state().status === 'attention'), idle: () => until(() => session.state().status === 'idle') };
+}
+async function planned(t, extra) { const chat = await open(t, extra); await chat.session.send('plan'); await chat.waiting(); return chat; }
+
+test('a Plan mode turn ends in the plan card; approving it leaves Plan mode and builds in the same thread, without a message of the user', { timeout: 20_000 }, async t => {
+  const chat = await planned(t), card = chat.card();
+  assert.equal(card.tool, 'ExitPlanMode');
+  assert.match(card.input.plan, /^# 계획 1/);
+  assert.equal(chat.events().at(-1).kind, 'result', 'the Codex turn itself is over');
+  assert.equal(existsSync(path.join(chat.directory, 'built.txt')), false, 'nothing is built before the approval');
+  const block = chat.events().filter(event => event.kind === 'message').flatMap(event => event.blocks);
+  assert.deepEqual(block.map(item => [item.type, item.name]), [['tool_use', 'ExitPlanMode']], 'the plan is not said a second time as text');
+  await chat.session.approve(card.requestId, { allow: true, mode: 'acceptEdits' });
+  await until(() => existsSync(path.join(chat.directory, 'built.txt')));
+  await chat.idle();
+  assert.equal(chat.session.state().permissionMode, 'acceptEdits');
+  assert.deepEqual(chat.said(), ['plan']);
+  assert.deepEqual(planVerdict(chat.results()[0].content, chat.results()[0].isError), { approved: true });
+  const turns = await chat.turns();
+  assert.deepEqual(turns.map(turn => [turn.mode, turn.sandbox]), [['plan', 'readOnly'], ['default', 'workspaceWrite']]);
+  assert.equal(turns[1].text, PLAN_BUILD);
+  const ends = fromReplay(chat.session.replay()).items.filter(item => item.kind === 'assistant').map(item => Boolean(item.done));
+  assert.deepEqual(ends, [false, true], 'one end line, under the work the plan led to');
+  assert.deepEqual(turns[0].settings, { model: 'codex-test', reasoning_effort: null, developer_instructions: null });
+});
+
+test('an approval that names no mode goes back to the one before Plan mode', { timeout: 20_000 }, async t => {
+  const chat = await open(t, { mode: 'auto' });
+  await chat.session.set({ permissionMode: 'plan' });
+  await chat.session.send('plan'); await chat.waiting();
+  await assert.rejects(chat.session.approve(chat.card().requestId, { allow: true, mode: 'plan' }), { code: 'INVALID_INPUT' });
+  await chat.session.approve(chat.card().requestId, { allow: true });
+  await until(() => existsSync(path.join(chat.directory, 'built.txt'))); await chat.idle();
+  assert.equal(chat.session.state().permissionMode, 'auto');
+});
+
+test('a revision request brings a new plan and stays in Plan mode; a plain refusal only stops', { timeout: 20_000 }, async t => {
+  const chat = await planned(t), first = chat.card().requestId;
+  await chat.session.approve(first, { allow: false, message: '테스트도 넣어 줘' });
+  await until(() => chat.card() && chat.card().requestId !== first);
+  assert.match(chat.card().input.plan, /^# 계획 2/);
+  assert.equal(chat.session.state().permissionMode, 'plan');
+  assert.deepEqual(planVerdict(chat.results()[0].content, true), { approved: false, feedback: '테스트도 넣어 줘' });
+  assert.deepEqual(chat.said(), ['plan'], 'the feedback is on the plan, not a message');
+  await chat.session.approve(chat.card().requestId, { allow: false });
+  await settle();
+  assert.equal(chat.session.state().status, 'idle');
+  assert.equal(chat.session.state().permissionMode, 'plan');
+  assert.equal((await chat.turns()).length, 2);
+});
+
+test('writing on, or stopping, takes the plan card away and keeps Plan mode', { timeout: 20_000 }, async t => {
+  const chat = await planned(t);
+  await chat.session.send('hello'); await chat.idle();
+  assert.equal(chat.session.replay().approvals.length, 0);
+  assert.equal(chat.results()[0].isError, true);
+  await chat.session.send('plan'); await chat.waiting();
+  await chat.session.interrupt();
+  assert.equal(chat.session.state().status, 'idle');
+  assert.equal(chat.session.state().permissionMode, 'plan');
+});
+
+test('a turn that failed after its plan asks for nothing', { timeout: 20_000 }, async t => {
+  const chat = await open(t);
+  await chat.session.send('plan-fail'); await chat.idle();
+  assert.equal(chat.events().some(event => event.kind === 'approval' && event.phase === 'request'), false);
+});
+
+test('자동 계획 approves a Codex plan by itself and works on in Auto', { timeout: 20_000 }, async t => {
+  const chat = await open(t, { defaults: { autoPlan: true } });
+  await chat.session.send('plan');
+  await until(() => existsSync(path.join(chat.directory, 'built.txt'))); await chat.idle();
+  assert.equal(chat.session.state().permissionMode, 'auto');
+  assert.equal(chat.events().find(event => event.kind === 'plan_flow').phase, 'auto');
+  assert.equal(chat.events().some(event => event.kind === 'approval' && event.phase === 'request'), false);
+});
+
+test('계획서 전달 sends a Codex plan to another model and builds nothing here', { timeout: 20_000 }, async t => {
+  const handed = [];
+  const chat = await planned(t, { defaults: { planHandoff: { agent: 'claude', model: 'sonnet' } }, options: { onPlanHandoff: async input => { handed.push(input); return { id: 'x', agent: 'claude' }; } } });
+  await chat.session.handoffPlan(chat.card().requestId); await settle();
+  assert.match(handed[0].text, /계획을 세운 곳: Codex/);
+  assert.equal(chat.results()[0].content, PLAN_HANDED_OFF);
+  assert.equal((await chat.turns()).length, 1);
+  assert.equal(chat.session.state().status, 'idle');
+});
+
+test('a setting changed while the plan waits is applied before the plan is built', { timeout: 20_000 }, async t => {
+  const chat = await planned(t);
+  await chat.session.set({ effort: 'high' });
+  assert.ok(chat.card(), 'the card survives the change');
+  await chat.session.approve(chat.card().requestId, { allow: true, mode: 'auto' });
+  await until(() => existsSync(path.join(chat.directory, 'built.txt'))); await chat.idle();
+  assert.equal((await chat.turns())[1].settings.reasoning_effort, 'high');
+});
+
+test('a run that ends in a plan has the plan as its answer', { timeout: 20_000 }, async t => {
+  const chat = await planned(t);
+  assert.match(digestEvents(chat.events()).lastAnswer.text, /^# 계획 1/);
+});
+
+test('a question holds the turn until it is answered, and the answer goes on in the same turn as a record, not as a message', { timeout: 20_000 }, async t => {
+  const chat = await open(t, { mode: 'default' });
+  await chat.session.send('question'); await chat.waiting(); await settle();
+  assert.equal(chat.session.state().status, 'attention', 'autoResolutionMs does not answer for the user');
+  const card = chat.card();
+  assert.equal(card.tool, 'AskUserQuestion');
+  assert.equal(card.questions[0].allowOther, true, 'an answer of their own, like Claude');
+  assert.equal(chat.events().some(event => event.kind === 'result'), false);
+  await chat.session.approve(card.requestId, { allow: true, answers: { q1: ['A'] } }); await chat.idle();
+  assert.deepEqual(await chat.answers(), [{ answers: { q1: { answers: ['A'] } } }]);
+  assert.equal((await chat.turns()).length, 1);
+  assert.deepEqual(chat.said(), ['question']);
+  const view = fromReplay(chat.session.replay()), asked = view.items.flatMap(item => item.kind === 'assistant' ? item.blocks : []).find(block => block.name === 'AskUserQuestion');
+  assert.deepEqual(askedAnswers(asked.input.questions, view.results[asked.id].content), [{ picked: [0], other: '' }]);
+});
+
+test('a skipped question tells Codex what Claude is told', { timeout: 20_000 }, async t => {
+  const chat = await open(t, { mode: 'default' });
+  await chat.session.send('question'); await chat.waiting();
+  await chat.session.approve(chat.card().requestId, { allow: false }); await chat.idle();
+  assert.deepEqual(await chat.answers(), [{ answers: { q1: { answers: [ASK_SKIPPED] } } }]);
+  assert.deepEqual([chat.results()[0].isError, chat.results()[0].content], [true, ASK_SKIPPED]);
+});
+
+test('an async question keeps the chat waiting after its turn; the answer starts the next turn without a message', { timeout: 20_000 }, async t => {
+  const chat = await open(t, { mode: 'default' });
+  await chat.session.send('async-ask'); await until(() => chat.events().some(event => event.kind === 'result')); await settle();
+  assert.equal(chat.session.state().status, 'attention');
+  assert.equal(chat.card().tool, 'AskUserQuestion');
+  await chat.session.approve(chat.card().requestId, { allow: true, answers: { q0: ['B'] } });
+  await until(() => chat.events().filter(event => event.kind === 'result').length === 2); await chat.idle();
+  assert.match((await chat.turns())[1].text, /"첫 질문\?"="B"/);
+  assert.deepEqual(chat.said(), ['async-ask']);
+});
+
+test('several async questions are told together once the last one is answered, and a repeated one is asked once', { timeout: 20_000 }, async t => {
+  const chat = await open(t, { mode: 'default' });
+  await chat.session.send('async-two'); await until(() => chat.events().some(event => event.kind === 'result'));
+  const cards = chat.session.replay().approvals;
+  assert.deepEqual(cards.map(card => card.questions[0].prompt), ['첫 질문?', '둘째 질문?']);
+  await chat.session.approve(cards[0].requestId, { allow: true, answers: { q0: ['A'] } }); await settle();
+  assert.equal((await chat.turns()).length, 1, 'the other one still waits');
+  await chat.session.approve(cards[1].requestId, { allow: true, answers: { q0: ['직접 쓴 답'] } });
+  await until(() => chat.events().filter(event => event.kind === 'result').length === 2);
+  const told = (await chat.turns())[1].text;
+  assert.match(told, /"첫 질문\?"="A"/); assert.match(told, /"둘째 질문\?"="직접 쓴 답"/);
+});
+
+test('a message written instead of the last answer carries the answers given so far', { timeout: 20_000 }, async t => {
+  const chat = await open(t, { mode: 'default' });
+  await chat.session.send('async-two'); await until(() => chat.events().some(event => event.kind === 'result'));
+  await chat.session.approve(chat.card().requestId, { allow: true, answers: { q0: ['A'] } });
+  await chat.session.send('이렇게 해 줘'); await chat.idle();
+  assert.match((await chat.turns())[1].text, /"첫 질문\?"="A"[\s\S]*이렇게 해 줘$/);
+  assert.deepEqual(chat.said(), ['async-two', '이렇게 해 줘']);
+});
+
+test('an async question asked while Codex works on is answered into the running turn, with no steering card', { timeout: 20_000 }, async t => {
+  const chat = await open(t, { mode: 'default' });
+  await chat.session.send('async-question'); await chat.waiting();
+  await chat.session.approve(chat.card().requestId, { allow: true, answers: { q0: ['에뮬레이터'] } });
+  await until(() => chat.session.state().status === 'working');
+  let turns = []; for (let i = 0; i < 100 && turns.length < 2; i++) { turns = await chat.turns(); await new Promise(resolve => setTimeout(resolve, 10)); }
+  assert.match(turns[1].steer, /"어느 쪽에서 검증할까요\?"="에뮬레이터"/);
+  assert.equal(chat.events().some(event => event.kind === 'steer'), false);
+  await chat.session.interrupt(); await chat.idle();
+});
+
+test('a waiting plan and question are carried to the next server, and a secret answer is not written down', async () => {
+  const make = () => { const events = [], sent = []; let protocol; const answers = { initialize: {}, 'model/list': { data: [] }, 'skills/list': { data: [] }, 'thread/start': { thread: { id: 't' }, model: 'm' }, 'turn/start': { turn: { id: 'u' } } };
+    protocol = createChatProtocol('codex', { emit: event => events.push(event), write: async line => { const message = JSON.parse(line); sent.push(message); if (message.method in answers) queueMicrotask(() => protocol.handle({ id: message.id, result: answers[message.method] })); } });
+    return { protocol, events, sent }; };
+  const first = make();
+  await first.protocol.initialize({ permissionMode: 'plan', addDirs: [] }, '/repo');
+  assert.equal(first.sent.find(message => message.method === 'thread/start').params.config['features.default_mode_request_user_input'], true);
+  await first.protocol.send('x', []);
+  first.protocol.handle({ method: 'item/completed', params: { threadId: 't', turnId: 'u', item: { type: 'plan', id: 'p', text: '# x' } } });
+  const mid = make(); mid.protocol.restore(JSON.parse(JSON.stringify(first.protocol.snapshot())));
+  mid.protocol.handle({ method: 'turn/completed', params: { threadId: 't', turn: { id: 'u', status: 'completed' } } });
+  const card = mid.events.find(event => event.kind === 'approval');
+  assert.deepEqual([card.tool, card.input.plan], ['ExitPlanMode', '# x']);
+  const next = make(); next.protocol.restore(JSON.parse(JSON.stringify(mid.protocol.snapshot())));
+  await next.protocol.approve(card.requestId, { allow: true });
+  assert.deepEqual(next.events, [{ kind: 'tool_result', toolUseId: 'p', isError: false, content: 'User has approved your plan. You can now start coding.' }]);
+  next.protocol.handle({ id: 7, method: 'item/tool/requestUserInput', params: { threadId: 't', turnId: 'u', itemId: 's', questions: [{ id: 'k', header: '', question: '토큰?', isOther: false, isSecret: true, options: null }] } });
+  const last = make(); last.protocol.restore(JSON.parse(JSON.stringify(next.protocol.snapshot())));
+  await last.protocol.approve('7', { allow: true, answers: { k: ['hunter2'] } });
+  assert.deepEqual(last.sent.at(-1).result, { answers: { k: { answers: ['hunter2'] } } });
+  assert.equal(JSON.stringify(last.events).includes('hunter2'), false);
+});
