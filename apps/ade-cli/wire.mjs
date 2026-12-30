@@ -8,7 +8,8 @@ export const COMMAND_LIMIT = 8 * 1024;
 export const WIRE_VERSION = 'cli-1';
 export const record = Object.freeze({
   RUN: 1, INPUT: 2, EOF: 3, RESIZE: 4, PING: 5,
-  STDOUT: 6, STDERR: 7, EXIT: 8, ERROR: 9, PONG: 10
+  STDOUT: 6, STDERR: 7, EXIT: 8, ERROR: 9, PONG: 10,
+  REQUEST: 11, RESULT: 12
 });
 
 

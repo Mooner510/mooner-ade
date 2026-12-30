@@ -41,7 +41,7 @@ async function json(res) {
   return res.status === 204 ? null : res.json();
 }
 
-function directory() {
+export function stateDirectory() {
   if (process.env.ADE_CLI_STATE_DIR) return process.env.ADE_CLI_STATE_DIR;
   if (process.platform === 'win32') return join(process.env.LOCALAPPDATA || homedir(), 'MoonerADE CLI');
   if (process.platform === 'darwin') return join(homedir(), 'Library', 'Application Support', 'MoonerADE CLI');
@@ -62,8 +62,8 @@ function tokens(body) {
   return { access: body.accessToken, refresh: body.refreshToken, expires: Date.now() + body.accessExpiresIn * 1000 };
 }
 
-function sqliteStore(role, origin) {
-  const dir = directory(), file = join(dir, role + '.sqlite');
+export function openStateDatabase(dir, name) {
+  const file = join(dir, name + '.sqlite');
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   if (process.platform !== 'win32' && (statSync(dir).mode & 0o077)) {
     throw new Error('The ADE CLI state directory must be private (mode 0700).');
@@ -71,7 +71,13 @@ function sqliteStore(role, origin) {
   closeSync(openSync(file, 'a', 0o600));
   if (process.platform !== 'win32') chmodSync(file, 0o600);
   const db = new DatabaseSync(file);
-  db.exec('PRAGMA secure_delete = ON; PRAGMA busy_timeout = 1000; CREATE TABLE IF NOT EXISTS login (origin TEXT PRIMARY KEY, session TEXT NOT NULL)');
+  db.exec('PRAGMA secure_delete = ON; PRAGMA busy_timeout = 1000');
+  return db;
+}
+
+function sqliteStore(role, origin, directory) {
+  const db = openStateDatabase(directory, role);
+  db.exec('CREATE TABLE IF NOT EXISTS login (origin TEXT PRIMARY KEY, session TEXT NOT NULL)');
   const query = db.prepare('SELECT session FROM login WHERE origin = ?');
   const write = db.prepare('INSERT OR REPLACE INTO login (origin, session) VALUES (?, ?)');
   const remove = db.prepare('DELETE FROM login WHERE origin = ?');
@@ -102,7 +108,8 @@ function sqliteStore(role, origin) {
 }
 
 export function createHubSession(role, origin = hubOrigin(), {
-  store = sqliteStore(role, origin),
+  directory = stateDirectory(),
+  store = sqliteStore(role, origin, directory),
   loginMessage = `Sign in to the Hub with ${role === 'host' ? 'ade login --host' : 'ade login'}.`
 } = {}) {
   const { read, save, clear, close, transaction } = store;
