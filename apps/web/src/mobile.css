@@ -144,7 +144,7 @@
   .git-resizer { top: 0; height: 22px; }
   .git-resizer::after { left: 50%; width: 40px; margin-left: -20px; top: 7px; height: 4px; border-radius: 2px; background: var(--border-strong); }
   .git-drawer > :not(.git-resizer):first-of-type { padding-top: 10px; }
-  /* ---- the phone's status strip (MobileStatus in Workspace.tsx): branch and each agent's highest usage, large; a tap opens the details ---- */
+  /* ---- the phone's status strip (MobileStatus in Workspace.tsx): branch and the focused agent's 5-hour, weekly and credit usage, large; a tap opens the details ---- */
   .statusbar.m-status { height: auto; min-height: 32px; gap: 8px; padding: 2px 8px calc(2px + env(safe-area-inset-bottom, 0px)); justify-content: flex-start; font-size: 13px; }
   /* While the on-screen keyboard is up the strip folds away instead of sitting above it: the slot's row shrinks 1fr to 0fr (the height follows the content, no measuring) as the strip fades and drops. */
   .m-status-slot { flex: none; display: grid; grid-template-rows: 1fr; transition: grid-template-rows .28s cubic-bezier(.4, 0, .2, 1); }
@@ -152,15 +152,18 @@
   .m-status-slot .statusbar { transition: opacity .2s ease, transform .28s cubic-bezier(.4, 0, .2, 1), visibility 0s; }
   .m-status-slot[data-hidden] { grid-template-rows: 0fr; }
   .m-status-slot[data-hidden] .statusbar { opacity: 0; transform: translateY(8px); visibility: hidden; transition: opacity .15s ease, transform .28s cubic-bezier(.4, 0, .2, 1), visibility 0s .28s; }
-  .m-branch { display: inline-flex; align-items: center; gap: 5px; min-width: 0; max-width: 45%; height: 28px; padding: 0 8px; border: 0; border-radius: 8px; background: transparent; color: var(--muted); }
+  .m-branch { flex: 0 1000 auto; display: inline-flex; align-items: center; gap: 5px; min-width: 30px; max-width: 45%; height: 28px; padding: 0 8px; border: 0; border-radius: 8px; background: transparent; color: var(--muted); }
   .m-branch > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .m-usage { margin-left: auto; display: inline-flex; align-items: center; gap: 4px; height: 28px; padding: 0 4px; border: 1px solid var(--border); border-radius: 14px; background: var(--surface); }
-  .m-usage-chip { display: inline-flex; align-items: center; gap: 4px; padding: 0 6px; color: var(--fg); font-variant-numeric: tabular-nums; }
-  .m-usage-chip > b { font-weight: 600; font-size: 13px; }
-  .m-usage-chip[style] > b { color: hsl(var(--usage-hue) 70% 60%); }
+  /* The branch gives way first; several accounts can still be wider than the strip, and then it scrolls sideways. */
+  .m-usage { margin-left: auto; flex: 0 1 auto; min-width: 0; overflow-x: auto; scrollbar-width: none; white-space: nowrap; display: inline-flex; align-items: center; gap: 4px; height: 28px; padding: 0 4px; border: 1px solid var(--border); border-radius: 14px; background: var(--surface); }
+  .m-usage-chip { flex: none; display: inline-flex; align-items: center; gap: 8px; padding: 0 6px; color: var(--fg); font-variant-numeric: tabular-nums; }
+  .m-usage-item { display: inline-flex; align-items: baseline; gap: 3px; }
+  .m-usage-item > small { color: var(--muted); font-size: 11px; }
+  .m-usage-chip b { font-weight: 600; font-size: 13px; }
+  .m-usage-item[style] > b { color: hsl(var(--usage-hue) 70% 60%); }
   .m-usage-chip[data-other] { opacity: .65; }
-  .m-usage-chip.warn > b { color: var(--warn, #e5a50a); }
-  .m-usage-chip.full > b { color: var(--danger, #f87171); }
+  .m-usage-item.warn > b { color: var(--warn, #e5a50a); }
+  .m-usage-item.full > b { color: var(--danger, #f87171); }
   dialog.m-usage-sheet { margin: auto 0 0; width: 100vw; max-width: 100vw; max-height: 85dvh; border-radius: 16px 16px 0 0; border-inline: 0; border-bottom: 0; padding: 0; display: none; flex-direction: column; }
   dialog.m-usage-sheet[open] { display: flex; }
   .m-sheet-head { display: flex; align-items: center; padding: 14px 12px 6px 18px; }

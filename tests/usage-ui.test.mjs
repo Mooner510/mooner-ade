@@ -16,8 +16,8 @@ test('Codex status bar and details show remaining credits, including credit-only
   await build({ stdin: { contents: `
     import { memo, useId } from 'react';
     import { renderToStaticMarkup } from 'react-dom/server';
-    import { accountSources, barWindows, CodexCreditRow, codexCreditsLabel, CreditRow, defaultAccountDir, defaultUsageMeters, headlinePercent, missingMeters, money, placeAbove, UsageRows, usageHueStyle, usageStatusShort } from './Usage';
-    import { usageAccountView } from './usage-account';
+    import { accountSources, barWindows, CodexCreditRow, codexCreditsLabel, CreditRow, defaultAccountDir, defaultUsageMeters, headlinePercent, missingMeters, money, placeAbove, stripWindows, UsageRows, usageHueStyle, usageStatusShort } from './Usage';
+    import { currentWindows, usageAccountView } from './usage-account';
     const Icon = () => null;
     let reading;
     const useUsage = () => ({ usage: reading, loading: false, load: async () => reading });
@@ -26,8 +26,12 @@ test('Codex status bar and details show remaining credits, including credit-only
       reading = { provider: 'codex', windows, codexCredits: credits, plan: 'pro', source: 'api', at: 0, error: null, account: {dir:'', from:'server'} };
       return renderToStaticMarkup(<UsageStat provider="codex" colors={false} projectId="test" active showSession refresh={180} accountInfo={accountInfo} />);
     };
+    export const renderStrip = (value, props = {}) => {
+      reading = value && { plan: 'pro', source: 'api', at: 0, error: null, account: {dir:'', from:'server'}, ...value };
+      return renderToStaticMarkup(<MobileUsageChip provider={value?.provider ?? 'claude'} projectId="test" active refresh={180} sessionOn colors={false} meters={defaultUsageMeters[value?.provider ?? 'claude']} {...props} />);
+    };
   `, loader: 'tsx', resolveDir: fileURLToPath(new URL('../apps/web/src', import.meta.url)) }, bundle: true, external: ['monaco-editor'], platform: 'node', format: 'cjs', jsx: 'automatic', outfile });
-  const { render } = require(outfile);
+  const { render, renderStrip } = require(outfile);
   const credits = { balance: 1234.5, unlimited: false, hasCredits: true };
   const html = render(credits);
   assert.match(html, /<small>크레딧<\/small>1,234.5/);
@@ -51,4 +55,17 @@ test('Codex status bar and details show remaining credits, including credit-only
   assert.doesNotMatch(bare, /usage-account-name/);
   assert.match(bare, /<strong>Codex 사용량<\/strong>/);
   assert.match(bare, /이 PC의 설정/);
+  // The phone's strip: every account-wide reading by name; another account, or one with nothing left on, keeps its one highest number.
+  const strip = (...args) => [...renderStrip(...args).matchAll(/m-usage-item ?(\w*)">(?:<small>([^<]*)<\/small>)?<b>([^<]*)<\/b>/g)].map(([, level, label = '', text]) => [label, text, level]);
+  const window = (key, label, percent) => ({ key, label, percent, resetsAt: null });
+  const claude = { provider: 'claude', windows: [window('session', '5시간', 23), window('weekly', '주간', 83), window('fable', 'Fable', 99)], credit: { used: 3, limit: 20, percent: 96, currency: 'USD' } };
+  assert.deepEqual(strip(claude), [['5시간', '23%', ''], ['주간', '83%', 'warn'], ['크레딧', '96%', 'full']]);
+  assert.deepEqual(strip(claude, { sessionOn: false }), [['주간', '83%', 'warn'], ['크레딧', '96%', 'full']]);
+  assert.deepEqual(strip(claude, { meters: ['weekly'] }), [['주간', '83%', 'warn']]);
+  assert.deepEqual(strip({ ...claude, credit: null }, { meters: [] }), [['', '83%', 'warn']]);
+  assert.deepEqual(strip(claude, { other: true }), [['', '96%', 'full']]);
+  assert.match(strip({ ...claude, credit: { used: 3, limit: null, percent: null, currency: 'USD' } })[2][1], /3$/);
+  assert.deepEqual(strip({ provider: 'codex', windows: [window('weekly', '주간', 17)], codexCredits: { balance: 120, unlimited: false, hasCredits: true } }), [['주간', '17%', ''], ['크레딧', '120', '']]);
+  assert.equal(renderStrip({ provider: 'claude', windows: [] }), '');
+  assert.match(renderStrip(null), /<b>…<\/b>/);
 });

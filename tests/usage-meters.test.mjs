@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { barWindows, defaultUsageMeters, headlinePercent, missingMeters, usageMetersOf } from '../apps/web/src/usage-meters.ts';
+import { barWindows, defaultUsageMeters, headlinePercent, missingMeters, stripWindows, usageMetersOf } from '../apps/web/src/usage-meters.ts';
 
 test('status-bar meters keep only the windows the user left on', () => {
   const windows = [
@@ -37,4 +37,12 @@ test('the headline number is the account-wide reading: a model-scoped Fable wind
   // Codex goes through the same helper and keep their highest window.
   assert.equal(headlinePercent([{ key: 'session', percent: 12 }, { key: 'weekly', percent: 34 }], true, [20]), 34);
   assert.equal(headlinePercent([{ key: 'daily', percent: 10 }, { key: 'weekly', percent: 5 }, { key: 'monthly', percent: 61 }], true), 61);
+});
+
+test('the phone strip lists the account-wide windows the user left on; model windows stay in the sheet', () => {
+  const windows = [{ key: 'session', percent: 23 }, { key: 'weekly', percent: 41 }, { key: 'fable', percent: 99 }], keys = (...rest) => stripWindows(windows, ...rest).map(item => item.key);
+  assert.deepEqual(keys(defaultUsageMeters.claude, true), ['session', 'weekly']);
+  assert.deepEqual(keys(defaultUsageMeters.claude, false), ['weekly']);
+  assert.deepEqual(keys(['weekly', 'fable'], true), ['weekly']);
+  assert.deepEqual(keys(['fable'], true), []);
 });

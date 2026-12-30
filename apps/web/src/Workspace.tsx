@@ -14,7 +14,7 @@ import { useConsolePlugins } from './console-events';
 import { frameKey, usePluginPanels } from './plugin-screens';
 import { PluginBadges, RemoteClipButton } from './ClipboardShare';
 import { currentWindows, usageAccountView } from './usage-account';
-import { accountSources, barWindows, CodexCreditRow, codexCreditsLabel, CreditRow, defaultAccountDir, defaultUsageMeters, headlinePercent, missingMeters, money, placeAbove, UsageRows, usageHueStyle, usageStatusShort, useUsage, type Usage, type UsageStyle } from './Usage';
+import { accountSources, barWindows, CodexCreditRow, codexCreditsLabel, CreditRow, defaultAccountDir, defaultUsageMeters, headlinePercent, missingMeters, money, placeAbove, stripWindows, UsageRows, usageHueStyle, usageStatusShort, useUsage, type Usage, type UsageStyle } from './Usage';
 import type { ChatCtx } from './ChatPane';
 import { showCombo, type ChatAccount, type ChatState } from './chat-model';
 import { Icon, IconButton, type IconName } from './Icon';
@@ -196,16 +196,27 @@ const UsageStat = memo(function UsageStat({ provider, colors, projectId, active,
     </div>
   </>;
 });
-// ---- phone status strip (mobile.css): the desktop bar's small items are hard to read on a phone, so it shows each agent's highest
-// reading large and opens a sheet with every limit, its reset time and the account. ----
+// ---- phone status strip (mobile.css): the desktop bar's small items are hard to read on a phone, so it shows the focused agent's 5-hour, weekly
+// and credit readings large and opens a sheet with every limit, its reset time and the account. ----
 type UsageProvider = Usage['provider'];
-const peakOf = (usage: Usage | null, sessionOn: boolean) => usage ? headlinePercent(usage.windows, sessionOn, [usage.credit?.percent, usage.codexCredits?.limit?.percent]) : null;
-const MobileUsageChip = memo(function MobileUsageChip({ provider, account, chatId, projectId, active, refresh, sessionOn, colors, other }: { other?: boolean; provider: UsageProvider; account?: string; chatId?: string; projectId: string; active: boolean; refresh: number; sessionOn: boolean; colors: boolean }) {
-  const { usage } = useUsage(provider, projectId, active, refresh, account, chatId), peak = peakOf(usage && { ...usage, windows: currentWindows(usage.windows) }, sessionOn);
+const stripLevel = (percent: number | null | undefined) => (percent ?? 0) >= 95 ? 'full' : (percent ?? 0) >= 80 ? 'warn' : '';
+// `other`: an account of a several-account chat that is not in use now. It keeps to its one highest reading, so the account in use has the room for all of its own.
+const MobileUsageChip = memo(function MobileUsageChip({ provider, account, chatId, projectId, active, refresh, sessionOn, colors, meters, other }: { other?: boolean; provider: UsageProvider; account?: string; chatId?: string; projectId: string; active: boolean; refresh: number; sessionOn: boolean; colors: boolean; meters: string[] }) {
+  const { usage } = useUsage(provider, projectId, active, refresh, account, chatId);
+  const windows = usage ? currentWindows(usage.windows) : [], credit = usage?.credit, codex = usage?.codexCredits;
+  const items: { key: string; label?: string; text: string; percent?: number | null }[] = other ? [] : stripWindows(windows, meters, sessionOn).map(item => ({ key: item.key, label: item.label, text: `${item.percent}%`, percent: item.percent }));
+  if (!other && meters.includes('credit')) {
+    if (credit) items.push({ key: 'credit', label: '크레딧', text: credit.percent !== null ? `${credit.percent}%` : money(credit.used, credit.currency), percent: credit.percent });
+    if (codex) items.push({ key: 'credit', label: '크레딧', text: codexCreditsLabel(codex), percent: codex.limit?.percent });
+  }
+  // Another account, or an account with none of the readings left on: its highest one, so the way into the sheet stays.
+  const peak = items.length ? null : headlinePercent(windows, sessionOn, [credit?.percent, codex?.limit?.percent]);
+  if (peak !== null) items.push({ key: 'peak', text: `${peak}%`, percent: peak });
   // Read but nothing to show (not installed, not signed in here): no chip, as on the desktop.
-  if (usage && peak === null) return null;
-  return <span data-other={other || undefined} className={`m-usage-chip ${peak !== null && peak >= 95 ? 'full' : peak !== null && peak >= 80 ? 'warn' : ''}`} style={colors && peak !== null ? usageHueStyle(peak) : undefined}>
-    <Icon name={provider} size={14} /><b>{peak === null ? '…' : `${peak}%`}</b>
+  if (usage && !items.length) return null;
+  return <span data-other={other || undefined} className="m-usage-chip">
+    <Icon name={provider} size={14} />
+    {usage ? items.map(item => <span key={item.key} className={`m-usage-item ${stripLevel(item.percent)}`} style={colors && item.percent != null ? usageHueStyle(item.percent) : undefined}>{item.label && <small>{item.label}</small>}<b>{item.text}</b></span>) : <b>…</b>}
   </span>;
 });
 function MobileUsageSection({ provider, account, chatId, projectId, sessionOn, colors, onReview }: { provider: UsageProvider; account?: string; chatId?: string; projectId: string; sessionOn: boolean; colors: boolean; onReview(): void }) {
@@ -236,8 +247,8 @@ function MobileStatus({ settings, projectId, active, connection, branch, onBranc
     <RemoteClipButton connection={connection} />
     <button className="m-branch" onClick={onBranch} aria-label={`브랜치 ${branch || '없음'}, 전환`}><Icon name="branch" size={14} /><span>{branch || '브랜치 없음'}</span></button>
     {providers.length > 0 && <button className="m-usage" aria-label="사용량 자세히 보기" onClick={() => setOpen(true)}>
-      {turn ? turn.accounts.map(account => <MobileUsageChip key={accountKey(account)} provider={account.agent ?? 'claude'} account={account.id} other={accountKey(account) !== turn.current} projectId={projectId} active={active} refresh={settings.usageRefresh} sessionOn={sessionOn(account.agent ?? 'claude')} colors={settings.usageColors} />)
-        : providers.map(provider => { const target = accountOf(provider); return <MobileUsageChip key={provider} provider={provider} account={target.account} chatId={target.chatId} projectId={projectId} active={active} refresh={settings.usageRefresh} sessionOn={sessionOn(provider)} colors={settings.usageColors} />; })}
+      {turn ? turn.accounts.map(account => <MobileUsageChip key={accountKey(account)} provider={account.agent ?? 'claude'} account={account.id} other={accountKey(account) !== turn.current} projectId={projectId} active={active} refresh={settings.usageRefresh} sessionOn={sessionOn(account.agent ?? 'claude')} colors={settings.usageColors} meters={settings.usageShown[account.agent ?? 'claude']} />)
+        : providers.map(provider => { const target = accountOf(provider); return <MobileUsageChip key={provider} provider={provider} account={target.account} chatId={target.chatId} projectId={projectId} active={active} refresh={settings.usageRefresh} sessionOn={sessionOn(provider)} colors={settings.usageColors} meters={settings.usageShown[provider]} />; })}
     </button>}
     {open && <Modal className="m-usage-sheet" labelledBy="m-usage-title" onClose={() => setOpen(false)}>
       <header className="m-sheet-head"><h2 id="m-usage-title">사용량</h2><IconButton icon="x" label="닫기" onClick={() => setOpen(false)} /></header>

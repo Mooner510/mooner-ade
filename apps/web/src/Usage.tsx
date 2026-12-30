@@ -18,7 +18,7 @@ export const accountSources = { process: '실행 중인 에이전트', direnv: '
 export const defaultAccountDir = { claude: '~/.claude', codex: '~/.codex', grok: '~/.grok' };
 export const usageStatusKeys: Record<Usage['provider'], string[]> = { claude: ['session', 'weekly'], codex: ['session', 'weekly'], grok: ['weekly', 'daily', 'monthly', 'period'] };
 export const usageStatusShort: Record<string, string> = { session: '5h', weekly: '주', fable: 'FB' };
-export { barWindows, defaultUsageMeters, headlinePercent, missingMeters, usageMeterCatalog, usageMetersOf } from './usage-meters';
+export { barWindows, defaultUsageMeters, headlinePercent, missingMeters, stripWindows, usageMeterCatalog, usageMetersOf } from './usage-meters';
 export type { UsageStyle } from './usage-meters';
 
 export const money = (amount: number, currency = 'USD') => new Intl.NumberFormat('ko-KR', { style: 'currency', currency, maximumFractionDigits: amount % 1 ? 2 : 0 }).format(amount);
