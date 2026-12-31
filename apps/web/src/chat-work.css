@@ -27,6 +27,7 @@
 .chat-work-count .icon { color: color-mix(in srgb, var(--count-tint) 80%, var(--fg)); }
 .chat-work-count em { font-style: normal; }
 .chat-work-count b { font-weight: inherit; }
+.chat-work-count .chat-spin { --spin: var(--count-tint); --spin-stroke: 1.5px; width: 10px; height: 10px; }
 .chat-work-counts { display: inline-flex; flex: none; gap: 5px; }
 .chat-work-counts .chat-work-count {
   height: 20px; padding: 0 6px; border-radius: 5px;
@@ -64,4 +65,4 @@
 .m-work-panel li button { grid-template-columns: auto auto minmax(0, max-content) minmax(0, 1fr) auto; min-height: 34px; }
 .m-work-panel .chat-agent-now { display: none; }
 .m-work-panel li small { overflow: hidden; text-overflow: ellipsis; text-align: right; }
-@media (prefers-reduced-motion: reduce) { .chat-work-progress > i { transition: none; } .m-work[data-fading] { animation: none; opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .chat-work-count .chat-spin { animation: none; } .chat-work-progress > i { transition: none; } .m-work[data-fading] { animation: none; opacity: 0; } }
