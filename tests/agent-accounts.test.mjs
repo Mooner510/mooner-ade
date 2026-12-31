@@ -6,6 +6,7 @@ import path from 'node:path';
 import { createAgentAccounts, CODEX_KEY_ENV, CODEX_PROVIDER, LEGACY_KEY } from '../apps/local-server/src/agent-accounts.js';
 import { ensureCodexHome, readCodexIdentity } from '../apps/local-server/src/codex-home.js';
 import { findLoginUrl, findToken } from '../apps/local-server/src/account-login.js';
+import { screenText } from '../apps/local-server/src/screen-text.js';
 import { openChatSession } from '../apps/local-server/src/chat.js';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
@@ -76,13 +77,15 @@ test('accounts: Claude tokens and Codex keys through -c overrides; Grok takes no
   const { dir, accounts } = await store();
   try {
     const token = await accounts.addToken('claude', { token: 'sk-ant-oat01-tokentokentokentoken', identity: { accountKey: 'claude:u1', email: 'me@example.com', plan: 'Max' } });
-    assert.deepEqual([token.kind, token.label, token.hint], ['token', 'me@example.com', 'me@example.com']);
+    assert.deepEqual([token.kind, token.label, token.hint], ['token', 'me@example.com (토큰)', 'me@example.com'], 'told apart from the login of the same person');
     const claude = accounts.launch('claude', token.id).env;
     assert.equal(claude.CLAUDE_CODE_OAUTH_TOKEN, 'sk-ant-oat01-tokentokentokentoken');
     assert.ok('ANTHROPIC_API_KEY' in claude && claude.ANTHROPIC_API_KEY === undefined);
     assert.equal(accounts.authOf('claude', token.id), 'login', 'a subscription bills the plan');
     assert.deepEqual(accounts.identity('claude', token.id).accountKey, 'claude:u1');
-    await assert.rejects(accounts.addToken('codex', { token: 'sk-ant-oat01-tokentokentokentoken' }), { code: 'INVALID_INPUT' });
+    await assert.rejects(accounts.addToken('grok', { token: 'sk-ant-oat01-tokentokentokentoken' }), { code: 'INVALID_INPUT' });
+    const access = await accounts.addToken('codex', { token: 'at-codexcodexcodexcodex' });
+    assert.deepEqual(accounts.launch('codex', access.id), { env: { OPENAI_API_KEY: undefined, CODEX_API_KEY: undefined, [CODEX_KEY_ENV]: undefined, CODEX_ACCESS_TOKEN: 'at-codexcodexcodexcodex' }, args: [] });
     const codexKey = await accounts.addKey('codex', { key: 'sk-proj-codexkey9999' });
     const codex = accounts.launch('codex', codexKey.id);
     assert.equal(codex.env[CODEX_KEY_ENV], 'sk-proj-codexkey9999');
@@ -104,10 +107,10 @@ test('accounts: a subscription account is named by its e-mail; without one the n
     assert.equal(hinted.label, 'work@example.com');
     const plain = await accounts.addToken('claude', { token: 'sk-ant-oat01-bbbbbbbbbbbbbbbbbbbb' });
     const second = await accounts.addToken('claude', { token: 'sk-ant-oat01-cccccccccccccccccccc' });
-    assert.deepEqual([plain.label, second.label], ['구독 계정 2', '구독 계정 3'], 'a second unnamed account is not called the same as the first');
+    assert.deepEqual([plain.label, second.label], ['구독 토큰', '구독 토큰 2'], 'a second unnamed account is not called the same as the first');
     // The e-mail read later replaces a default name, never one the user chose.
     const read = await accounts.update('claude', plain.id, { identity: { accountKey: 'claude:u2', email: 'late@example.com', plan: 'Pro' } });
-    assert.equal(read.label, 'late@example.com');
+    assert.equal(read.label, 'late@example.com (토큰)');
     await accounts.update('claude', second.id, { label: '내 계정' });
     const kept = await accounts.update('claude', second.id, { identity: { accountKey: 'claude:u3', email: 'other@example.com' } });
     assert.equal(kept.label, '내 계정');
@@ -268,8 +271,8 @@ test('codex home on Windows: folders are junctions, files copies (newer wins), d
 
 test('login output: the token and the sign-in address are found through colours and redraws', () => {
   const output = '\u001b[2J\u001b[32mBrowser didn\'t open? Use the url below to sign in:\u001b[0m\r\nhttps://claude.ai/oauth/authorize?code=true&client_id=x\r\n\u001b[1mYour OAuth token:\u001b[0m sk-ant-oat01-AbC_d-EfGhIjKlMnOpQrStUv\r\n';
-  assert.equal(findToken(output), 'sk-ant-oat01-AbC_d-EfGhIjKlMnOpQrStUv');
-  assert.equal(findLoginUrl(output), 'https://claude.ai/oauth/authorize?code=true&client_id=x');
+  assert.equal(findToken(screenText(output)), 'sk-ant-oat01-AbC_d-EfGhIjKlMnOpQrStUv');
+  assert.equal(findLoginUrl(screenText(output)), 'https://claude.ai/oauth/authorize?code=true&client_id=x');
   assert.equal(findToken('no token here'), null);
 });
 

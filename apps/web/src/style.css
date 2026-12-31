@@ -1598,6 +1598,7 @@ body:has(dialog.settings-modal.bar-live) .app > .statusbar { color: var(--fg); b
 .statusbar .usage-account-name { max-width: 110px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: 11px; }
 /* A chat that uses several accounts in turn has one chip per account (AccountUsage.tsx): the one it runs on stands out, a reading that is not current is paler. */
 .statusbar .usage[data-current] .usage-account-name { color: var(--fg); font-weight: 600; }
+.statusbar .usage-account-mark { flex: none; color: var(--muted); font-size: 11px; }
 .statusbar .usage[data-stale] .usage-window { opacity: .55; }
 .usage-detail.account-usage { width: 300px; }
 .account-usage-block { display: flex; flex-direction: column; gap: 8px; min-width: 0; padding-top: 8px; border-top: 1px solid var(--border); }

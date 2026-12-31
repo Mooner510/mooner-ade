@@ -97,7 +97,7 @@ export type ChatState = {
 /** `owed`: since when an answer of its is due to the chat; `asks`: it waits for the user. */
 export type ChatSide = { id: string; title: string; agent?: ChatAgent; helper?: { role: string; name: string }; owed?: number; asks?: boolean };
 /** `agent`: the tool it belongs to, where accounts of several tools stand together. */
-export type ChatAccount = { id: string; agent?: 'claude' | 'codex'; kind: 'key' | 'token' | 'claude-login' | 'codex-login' | 'grok-login' | 'env' | 'missing'; label: string; hint: string; org?: string; signedOut?: boolean };
+export type ChatAccount = { id: string; agent?: 'claude' | 'codex'; kind: 'key' | 'token' | 'claude-login' | 'codex-login' | 'grok-login' | 'env' | 'missing'; label: string; hint: string; org?: string; signedOut?: boolean; expiresAt?: number };
 type BlockBase = { key?: string; partial?: boolean };
 export type AsyncQuestion = { title: string; options?: string[] | null };
 // A device that saves data (server lazy-output.js) gets a tool's input cut to its summary (`lazyInput: true`) or, in a finished turn, none of it
@@ -944,7 +944,7 @@ export function duration(ms: number): string {
 export const briefDuration = (ms: number) => ms < 1000 ? `${Math.max(0, Math.round(ms))}ms` : duration(ms);
 // `seven_day_overage_included` is the CLI's own Fable window (its label table reads "Fable limit"), not the account's weekly one (`seven_day`).
 const limitNames: Record<string, string> = { five_hour: '5시간', seven_day: '주간', seven_day_opus: '주간 Opus', seven_day_sonnet: '주간 Sonnet', seven_day_overage_included: 'Fable', overage: '추가 사용량' };
-// moving: the work goes on with another account in a moment (after its background tasks). all: every account the chat may use is used up; resetsAt is the first to have room again.
+// limit 'token': no limit, the account's long-lived token has ended. moving: the work goes on with another account in a moment (after its background tasks). all: every account the chat may use is used up; resetsAt is the first to have room again.
 export type LimitWait = { limit: string | null; resetsAt: number; on: boolean; moving?: boolean; all?: boolean };
 export const limitName = (limit?: string | null) => `${limitNames[limit ?? ''] ?? '사용'} 한도`;
 export const dayClock = (at: Date) => `${at.toDateString() === new Date().toDateString() ? '' : `${at.getMonth() + 1}/${at.getDate()} `}${at.toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit', hour12: false })}`;

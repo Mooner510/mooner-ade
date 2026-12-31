@@ -39,15 +39,15 @@ test('a helper takes over where and how the chat works, not what it knows', () =
 
 // ── with real chats ── the main one runs on Claude, its helpers on whom the roles name; both CLIs are stood in for.
 const script = fileURLToPath(new URL('./fixtures/fake-two-tools.mjs', import.meta.url)), PEOPLE = { a: ['claude', '클로드'], g: ['codex', '지피티'], b: ['claude', '클로드 둘'] };
-async function rig(t, { roles = [drawing], artifact = '', full = {}, mainAgent = 'claude', waitMs = 6000, lingerMs = 150, signedOut = [] } = {}) {
+async function rig(t, { roles = [drawing], artifact = '', full = {}, mainAgent = 'claude', waitMs = 6000, lingerMs = 150, signedOut = [], tokens = [] } = {}) {
   const chats = new Map(), events = new Map(), env = { full: [] }; let work;
   const root = await temp(t, async () => { work?.close(); await Promise.all([...chats.values()].map(chat => chat.close())); }), directory = path.join(root, 'data'), cwd = path.join(root, 'work'), logFile = path.join(root, 'log.jsonl'); await mkdir(directory); await mkdir(cwd); await writeFile(logFile, '');
-  const find = (agent, id) => PEOPLE[id]?.[0] === agent ? { id, label: PEOPLE[id][1], kind: agent === 'codex' ? 'codex-login' : 'claude-login', ...(signedOut.includes(id) && { signedOut: true }) } : undefined;
+  const find = (agent, id) => PEOPLE[id]?.[0] === agent ? { id, label: PEOPLE[id][1], kind: tokens.includes(id) ? 'token' : agent === 'codex' ? 'codex-login' : 'claude-login', ...(signedOut.includes(id) && { signedOut: true }) } : undefined;
   const open = async (id, agent) => {
     const list = events.get(id) ?? events.set(id, []).get(id);
     const chat = await openChatSession({ directory, id, projectId: 'p', cwd, agent, defaults: { account: agent === 'codex' ? 'g' : 'a' }, executable: process.execPath, executableArgs: [script, agent], readUsage: async () => ({ windows: [] }), onEvent: event => list.push(event), onState: state => work.onState('p', id, state), roles: context => work.server(context, {}),
       accounts: { get: account => find(agent, account), legacyId: () => 'a', authOf: () => 'login', keyId: () => null, identity: () => null, prepare: async account => agent === 'codex' ? { codexHome: path.join(root, account) } : {} },
-      env: account => ({ FAKE_ACCOUNT: account ?? '', FAKE_LOG: logFile, FAKE_HOLD: path.join(root, 'go'), FAKE_FULL: env.full.join(), FAKE_BROKEN: (env.broken ?? []).join(), CLAUDE_CONFIG_DIR: path.join(root, 'claude'), CODEX_HOME: path.join(root, 'codex') }) });
+      env: account => ({ FAKE_ACCOUNT: account ?? '', FAKE_LOG: logFile, FAKE_HOLD: path.join(root, 'go'), FAKE_FULL: env.full.join(), FAKE_BROKEN: (env.broken ?? []).join(), FAKE_ENDED: (env.ended ?? []).join(), CLAUDE_CONFIG_DIR: path.join(root, 'claude'), CODEX_HOME: path.join(root, 'codex') }) });
     chats.set(id, chat); return chat;
   };
   work = createAccountRoles({ roles: () => roles, artifactAccount: () => artifact, find, room: async (agent, id) => full[id] ?? null, waitMs, settleMs: 40, retryMs: 60, lingerMs,
@@ -81,6 +81,13 @@ test('a caller that is not the chat gets nothing, and what cannot be handed over
   assert.equal((await r.call('role_wait', {})).failed, true); assert.deepEqual(r.sides(), [], 'nothing was started');
   r.env.broken = ['g']; const broken = await r.call('role_work', { role: '이미지·리소스', task: 'x' }); assert.equal(broken.failed, true); assert.match(broken.text, /시작하지 못했습니다/); assert.deepEqual(r.sides(), []);
   const out = await rig(t, { signedOut: ['g'] }); assert.match((await out.call('role_work', { role: '이미지·리소스', task: 'x' })).text, /로그아웃/);
+});
+
+test('a role on a token account: works on it, and a token that ended is said to need a new one, not a sign-in', { timeout: 60_000 }, async t => {
+  const r = await rig(t, { tokens: ['g'] }), ask = () => r.call('role_work', { role: '이미지·리소스', task: 'x' }); assert.match((await ask()).text, /codex heard/);
+  r.env.ended = ['g']; const ended = await ask(); assert.equal(ended.failed, true); assert.match(ended.text, /맡은 계정의 토큰이 만료되었거나 취소되어/); assert.doesNotMatch(ended.text, /다시 로그인/);
+  // Once the app knows (account-rotation.js), nothing is started on it any more.
+  const sides = r.sides().length; r.full.g = { kind: 'token', label: '토큰' }; const known = await ask(); assert.equal(known.failed, true); assert.match(known.text, /'이미지·리소스' 역할의 계정.*토큰이 만료되었거나 취소되었습니다/); assert.equal(r.sides().length, sides);
 });
 
 test('what takes longer comes in as a message, and can be waited for', { timeout: 60_000 }, async t => {

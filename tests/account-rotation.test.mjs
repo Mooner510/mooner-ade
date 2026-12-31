@@ -44,6 +44,20 @@ test('what keeps an account from being used', () => {
   const refusals = [{ label: '주간 한도', window: 'weekly', family: null, until: now + 5 * HOUR, at: now - 1000 }];
   assert.equal(accountBlock({ item: { id: 'a' }, reading: null, refusals, now }).resetsAt, now + 5 * HOUR);
   assert.equal(accountBlock({ item: { id: 'a' }, reading: null, refusals, now: now + 6 * HOUR }), null);
+  const ended = { kind: 'token', label: '토큰 만료', resetsAt: null, rule: true };
+  assert.deepEqual([{ ends: now }, { ends: now + 1 }, { reading: { windows: [], denied: true } }].map(more => accountBlock({ item: { id: 'a' }, reading: null, now, ...more })), [ended, null, ended], 'a token that has ended, or that the provider refuses');
+});
+
+test('an ended token is passed over until it has a new one, or a reading says it works', async () => {
+  let clock = 1_000_000_000_000;
+  const kinds = { a: { kind: 'token' }, b: { kind: 'token', expiresAt: clock + HOUR }, c: {} }, { rotation, use } = rig({ on: true, accounts: [{ id: 'a' }, { id: 'b' }, { id: 'c' }] }, { now: () => clock, kinds });
+  use.a = 'broken'; assert.equal(await rotation.next('a'), null);
+  rotation.refuseToken('a'); const step = await rotation.next('a'); assert.deepEqual([step.to, step.block.kind], ['b', 'token']);
+  rotation.forget('claude', 'a'); assert.equal(await rotation.next('a'), null, 'it goes on with its new token');
+  rotation.refuseToken('a'); clock += HOUR; assert.equal((await rotation.next('a'))?.to ?? null, null, 'looked at again after a while');
+  rotation.refuseToken('a'); assert.equal((await rotation.next('a')).to, 'c', 'the second one has ended meanwhile'); assert.equal((await rotation.room('claude', 'b')).kind, 'token');
+  use.c = { session: 100 }; const none = await rotation.next('a'); assert.deepEqual([none.to, none.resetsAt > clock], [null, true], 'only the third one is worth waiting for');
+  use.a = { session: 5 }; clock += 1000; assert.equal(await rotation.next('a'), null, 'a reading taken since shows that it works');
 });
 
 // A rotation over stand-in accounts: `use` holds the percent of each one's windows.
@@ -96,6 +110,20 @@ test('a limit of one model leaves the account to the others, and a window given 
   assert.equal(await rotation.next('b'), null, 'the provider started the week over');
 });
 
+test('a sign-in and a token of one subscription have one limit between them, and each its own end', async () => {
+  const clock = 1_000_000_000_000, mine = { accountKey: 'claude:me/org' };
+  const kinds = { login: { identity: mine }, token: { kind: 'token', identity: mine }, maybe: { kind: 'token', identity: { ...mine, shared: true } }, other: { identity: { accountKey: 'claude:you/org' } } };
+  const accounts = ids => ({ on: true, accounts: ids.map(id => ({ id })) });
+  const { rotation } = rig(accounts(['login', 'token', 'other']), { now: () => clock, kinds });
+  rotation.refuse('login', { limit: 'five_hour', resetsAt: clock + HOUR });
+  assert.equal((await rotation.next('login')).to, 'other', 'the token of the same subscription is as used up as the sign-in');
+  assert.equal((await rotation.room('claude', 'token')).label, '5시간 한도'); assert.equal(await rotation.room('claude', 'other'), null);
+  const ended = rig(accounts(['token', 'login']), { now: () => clock, kinds }).rotation;
+  ended.refuseToken('token'); assert.equal((await ended.next('token')).to, 'login', 'an ended token says nothing about the sign-in');
+  const unsure = rig(accounts(['login', 'maybe']), { now: () => clock, kinds }).rotation;
+  unsure.refuse('login', { limit: 'five_hour', resetsAt: clock + HOUR }); assert.equal((await unsure.next('login')).to, 'maybe', 'a token that may be somebody else\'s is tried');
+});
+
 test('an account that cannot be read, or not in time, is tried', async () => {
   const { rotation, use } = rig({ on: true, accounts: [{ id: 'a', session: 50 }, { id: 'b' }] });
   use.a = { session: 60 }; use.b = 'broken'; assert.equal((await rotation.next('a')).to, 'b');
@@ -104,12 +132,12 @@ test('an account that cannot be read, or not in time, is tried', async () => {
 
 // ── in a chat ──
 const script = fileURLToPath(new URL('./fixtures/fake-claude-plan-limit.mjs', import.meta.url));
-async function open(t, { settings = { on: true, accounts: [{ id: 'a' }, { id: 'b' }] }, full = [], env = {}, ...extra } = {}) {
+async function open(t, { settings = { on: true, accounts: [{ id: 'a' }, { id: 'b' }] }, full = [], ended = [], env = {}, ...extra } = {}) {
   const directory = await mkdtemp(path.join(os.tmpdir(), 'ade-rotation-')), refusing = new Set(full), runs = [], events = [];
   const { rotation, use, reads } = rig(settings);
-  const known = id => ['a', 'b', 'c'].includes(id) ? { id, label: `계정 ${id.toUpperCase()}`, kind: 'claude-login' } : undefined;
+  const known = id => ['a', 'b', 'c'].includes(id) ? { id, label: `계정 ${id.toUpperCase()}`, kind: ended.includes(id) ? 'token' : 'claude-login' } : undefined;
   const accounts = { get: known, legacyId: () => 'a', authOf: () => 'login', keyId: () => null, identity: () => null, prepare: async id => { runs.push(id); return {}; } };
-  const options = { directory, id: 'rotate', cwd: directory, accounts, rotation, env: id => ({ ...env, FAKE_ALWAYS_LIMIT: refusing.has(id) ? '1' : '' }), executable: process.execPath, executableArgs: [script], onEvent: event => events.push(event),
+  const options = { directory, id: 'rotate', cwd: directory, accounts, rotation, env: id => ({ ...env, FAKE_ALWAYS_LIMIT: refusing.has(id) ? '1' : '', FAKE_TOKEN_ENDED: ended.includes(id) ? '1' : '' }), executable: process.execPath, executableArgs: [script], onEvent: event => events.push(event),
     limitPollMs: 40, defaults: { account: 'a' }, readUsage: async () => ({ windows: [] }), ...extra };
   let session = await openChatSession(options);
   t.after(async () => { await session.close(); await rm(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); });
@@ -125,6 +153,20 @@ test('off: a refused turn stays where it was, whatever accounts there are', asyn
   await chat.session.send('work'); await done(chat, 1); await wait(120);
   assert.deepEqual(chat.results(), [['a', 'failed']]); assert.equal(chat.state.account.id, 'a'); assert.ok(chat.state.limitWait); assert.deepEqual(named(chat.state.rotation), { chat: null, on: false, accounts: ['a', 'b'] });
   assert.deepEqual(chat.reads, [], 'nothing is even read');
+});
+
+test('a turn whose token was refused goes on with the next account; with none to go on with the chat says what to do', async t => {
+  const chat = await open(t, { ended: ['a'] });
+  await chat.session.send('work'); await done(chat, 2);
+  assert.deepEqual(chat.results(), [['a', 'failed'], ['b', 'success']]); assert.deepEqual(chat.said(), ['work', ROTATE_TEXT]); assert.equal(chat.state.limitWait, null);
+  assert.deepEqual(chat.notes(), ["'계정 A' 계정의 토큰이 만료되었거나 취소되어 '계정 B' 계정으로 바꿨습니다. 새 토큰은 설정 › AI 툴에서 넣을 수 있습니다."]);
+  const told = side => side.events.filter(event => event.subtype === 'account_token').map(event => event.text);
+  const alone = await open(t, { settings: { on: false, accounts: [] }, ended: ['a'] });
+  await alone.session.send('work'); await done(alone, 1); assert.equal(alone.state.limitWait, null);
+  assert.deepEqual(told(alone), ["'계정 A' 계정의 토큰이 만료되었거나 취소되어 답하지 못했습니다. 설정 › AI 툴에서 새 토큰으로 바꾸거나 다른 계정을 고르세요."]);
+  const both = await open(t, { ended: ['a', 'b'] });
+  await both.session.send('work'); await until(() => told(both).length > 0 && both.state.status === 'idle'); await wait(150);
+  assert.deepEqual(both.results(), [['a', 'failed'], ['b', 'failed']], 'each one is tried once'); assert.equal(told(both).length, 1); assert.equal(both.state.limitWait, null, 'there is no time to wait for');
 });
 
 test('a turn the plan limit cut off goes on with the next account, in the same conversation', async t => {

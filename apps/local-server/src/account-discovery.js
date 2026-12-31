@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { keyHash, validKey } from './agent-accounts.js';
+import { keyHash, validKey, validToken } from './agent-accounts.js';
 import { readCodexIdentity } from './codex-home.js';
 import { claudeAccountKey } from './usage-accounts.js';
 import { readClaudeLogin } from './usage.js';
@@ -10,7 +10,7 @@ import { readClaudeLogin } from './usage.js';
 // The logins and keys already on this PC, for Settings > AI 툴 to show and register in one step. Nothing secret leaves the server:
 // each find carries an opaque `source` the server resolves again when the user picks it (agent-accounts/import).
 //   Claude: ~/.claude, other CLAUDE_CONFIG_DIRs (~/.claude-*, the folders projects' .envrc name), ANTHROPIC_API_KEY / CLAUDE_CODE_OAUTH_TOKEN.
-//   Codex:  ~/.codex and other CODEX_HOMEs (~/.codex-*, CODEX_HOME, .envrc), OPENAI_API_KEY.
+//   Codex:  ~/.codex and other CODEX_HOMEs (~/.codex-*, CODEX_HOME, .envrc), OPENAI_API_KEY / CODEX_ACCESS_TOKEN.
 const PROFILE_URL = 'https://api.anthropic.com/api/oauth/profile';
 const short = value => createHash('sha256').update(String(value)).digest('hex').slice(0, 12);
 
@@ -65,6 +65,7 @@ export async function discoverAccounts(agent, { env = process.env, home = os.hom
       push({ source: `codex-home:${short(dir)}`, kind: 'login-dir', path: dir, email: who.email, plan: who.plan, accountKey: who.accountKey, link: file, action: 'import' });
     }
     if (validKey(env.OPENAI_API_KEY)) push({ source: 'env:OPENAI_API_KEY', kind: 'env-key', path: 'OPENAI_API_KEY', hint: env.OPENAI_API_KEY.slice(-4), secretHash: keyHash(env.OPENAI_API_KEY), action: 'import' });
+    if (validToken(env.CODEX_ACCESS_TOKEN)) push({ source: 'env:CODEX_ACCESS_TOKEN', kind: 'env-token', path: 'CODEX_ACCESS_TOKEN', email: '', plan: '', accountKey: '', secretHash: keyHash(env.CODEX_ACCESS_TOKEN), action: 'import' });
   }
   return found;
 }
@@ -73,9 +74,10 @@ export async function discoverAccounts(agent, { env = process.env, home = os.hom
 export async function resolveSource(agent, source, { env = process.env, home = os.homedir(), extraDirs = [] } = {}) {
   if (typeof source !== 'string') return null;
   if (source.startsWith('env:')) {
-    const name = source.slice(4), allowed = { claude: ['ANTHROPIC_API_KEY', 'CLAUDE_CODE_OAUTH_TOKEN'], codex: ['OPENAI_API_KEY'] }[agent] ?? [];
-    if (!allowed.includes(name) || !validKey(env[name])) return null;
-    return { kind: name === 'CLAUDE_CODE_OAUTH_TOKEN' ? 'token' : 'key', secret: env[name], name };
+    const name = source.slice(4), allowed = { claude: ['ANTHROPIC_API_KEY', 'CLAUDE_CODE_OAUTH_TOKEN'], codex: ['OPENAI_API_KEY', 'CODEX_ACCESS_TOKEN'] }[agent] ?? [];
+    const token = name === 'CLAUDE_CODE_OAUTH_TOKEN' || name === 'CODEX_ACCESS_TOKEN';
+    if (!allowed.includes(name) || !(token ? validToken : validKey)(env[name])) return null;
+    return { kind: token ? 'token' : 'key', secret: env[name], name };
   }
   const kind = { claude: ['login:', '.claude', env.CLAUDE_CONFIG_DIR], codex: ['codex-home:', '.codex', env.CODEX_HOME] }[agent];
   if (kind && source.startsWith(kind[0])) {

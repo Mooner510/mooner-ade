@@ -50,6 +50,7 @@ function RotationList({ accounts, rotation, save, compact }: { accounts: ToolAcc
       </span>
       <span className="account-icon"><Icon name={row.account.agent} size={compact ? 13 : 16} /></span>
       <span className="account-text"><strong>{row.account.label}</strong>{!compact && <small>{accountDetail(row.account) || ' '}</small>}</span>
+      {compact && row.account.kind === 'token' && !row.account.label.includes('토큰') && <span className="account-badge muted">토큰</span>}
       <span className="rotation-limits">
         <label>5시간<Percent label={`${name} 5시간 한도 %`} value={row.item.session} disabled={!row.use} onCommit={session => change(row.account, { session })} />%</label>
         <label>주간<Percent label={`${name} 주간 한도 %`} value={row.item.weekly} disabled={!row.use} onCommit={weekly => change(row.account, { weekly })} />%</label>

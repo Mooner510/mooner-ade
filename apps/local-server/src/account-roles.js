@@ -152,6 +152,7 @@ export function createAccountRoles({ roles, artifactAccount = () => '', find, ro
     const ended = digest.lastResult && digest.lastResult.at >= side.owed ? digest.lastResult.status : null, limit = digest.limitStop || state.limitWait;
     const { files, rename } = await bringMedia(main, helper, side.owed).catch(() => ({ files: [], rename: value => value }));
     const failed = ended === 'success' ? '' : limit ? `맡은 계정이 사용 한도에 닿아 끝내지 못했습니다.${state.limitWait?.resetsAt ? ` ${when(state.limitWait.resetsAt)}에 초기화됩니다.` : ''}`
+      : digest.loginRequired && state.account?.kind === 'token' ? '맡은 계정의 토큰이 만료되었거나 취소되어 끝내지 못했습니다. 설정 › AI 툴에서 새 토큰으로 바꿔야 합니다.'
       : digest.loginRequired ? '맡은 계정의 로그인이 풀려 끝내지 못했습니다. 설정 › AI 툴에서 다시 로그인해야 합니다.'
       : ended === 'interrupted' ? '사용자가 이 작업을 멈췄습니다.' : `끝내지 못했습니다.${digest.error?.message ? ` ${digest.error.message}` : ''}`;
     const touched = [...digest.touched].slice(0, MAX_FILES);
@@ -216,6 +217,7 @@ export function createAccountRoles({ roles, artifactAccount = () => '', find, ro
     if (main.state().permissionMode === 'plan') return said('계획 모드에서는 일을 맡길 수 없습니다. 계획에 어느 역할에 맡길지 적으세요.', true);
     if (role.signedOut) return said(`'${role.name}' 역할의 계정(${place(role)})이 로그아웃되어 있습니다. 설정 › AI 툴에서 다시 로그인해야 합니다. 직접 할 수 있으면 직접 하고, 사용자에게 알리세요.`, true);
     const full = await room(role.agent, role.account, role.model ?? null).catch(() => null);
+    if (full?.kind === 'token') return said(`'${role.name}' 역할의 계정(${place(role)})의 토큰이 만료되었거나 취소되었습니다. 설정 › AI 툴에서 새 토큰으로 바꿔야 합니다. 직접 할 수 있으면 직접 하고, 사용자에게 알리세요.`, true);
     if (full) return said(`'${role.name}' 역할의 계정(${place(role)})이 ${full.label}에 닿았습니다.${full.resetsAt ? ` ${when(full.resetsAt)}에 초기화됩니다.` : ''} 직접 할 수 있으면 직접 하고, 사용자에게 알리세요.`, true);
     let side = null, helper = null;
     const wanted = typeof args.helper === 'string' ? args.helper.trim() : '';

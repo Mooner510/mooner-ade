@@ -104,6 +104,19 @@ API 키는 설정 › AI 툴 › Claude Code·Codex 탭에서 한 곳에만 등�
 | Claude Code | `ANTHROPIC_API_KEY`. `claude -p`에서는 claude.ai 로그인보다 우선합니다 |
 | Codex | `app-server`가 `CODEX_API_KEY`·`OPENAI_API_KEY`를 읽지 않고 `codex login --with-api-key`는 사용자의 ChatGPT 로그인(`auth.json`)을 덮어쓰므로, `-c`로 `ade-openai-key` provider(`env_key = ADE_CODEX_OPENAI_API_KEY`, Responses API)를 정의해 그 채팅에만 씁니다. 스레드는 시작한 provider를 기억하므로, 이어 갈 때(`thread/resume`·`thread/fork`)는 `config/read`로 지금 설정된 provider를 읽어 `modelProvider`로 넘깁니다. 그래서 기존 채팅도 방식을 바꾸면 다음 시작부터 바뀐 계정으로 이어집니다 |
 
+### 토큰 계정 (Claude 1년 토큰, Codex 액세스 토큰)
+
+로그인 대신 오래 유지되는 토큰으로도 계정을 추가합니다(설정 › AI 툴 › Claude Code의 **1년 토큰 추가**, Codex의 **액세스 토큰 추가**. 화면은 `AccountToken.tsx`, 서버는 `account-token.js`).
+
+- **로그인과 따로입니다.** 같은 구독의 로그인과 토큰은 서로 다른 계정으로 등록되고, 설정과 계정 메뉴에서 **로그인**, **토큰** 묶음으로 나뉘어 보입니다. 이름 뒤의 "(토큰)"과 만료일로도 구별됩니다. 하나를 지우거나 만료되어도 다른 하나는 그대로입니다.
+- **Claude**: `claude setup-token`이 만드는 토큰이고 1년 동안 씁니다. **브라우저에서 발급**을 누르면 ADE가 빈 폴더에서 이 명령을 실행하고, 브라우저에서 승인하면 저절로 등록됩니다(`account-login.js`). 지금 로그인은 바뀌지 않습니다. 다른 곳에서 발급한 토큰은 붙여 넣습니다.
+- **Codex**: ChatGPT Business·Enterprise 워크스페이스에서만 발급됩니다(chatgpt.com/admin/access-tokens). 유효 기간은 발급할 때 정하며, 발급 화면에서 만든 값을 붙여 넣습니다.
+- **만료**: 만료 30일 전부터 목록에 "곧 만료"와 **토큰 바꾸기**가 보입니다. 새 토큰은 같은 줄에 들어가므로 그 계정을 쓰던 채팅이 그대로 이어집니다. 다른 사람의 토큰은 거절합니다. 만료되었거나 취소된 토큰으로 메시지를 보내면 채팅이 그 사실과 할 일을 알립니다.
+- **할 수 없는 것**: 토큰은 채팅에만 쓰입니다. 터미널은 로그인한 계정을 쓰고, Claude 토큰으로는 claude.ai 커넥터와 Remote Control을 쓸 수 없습니다.
+- **누구의 토큰인지**: 토큰이 알려 주는 만큼만 표시합니다. Claude 토큰은 대개 프로필을 읽을 수 없어, 1토큰짜리 요청의 응답 헤더에 있는 조직으로 등록된 로그인과 맞춰 봅니다. 알 수 없으면 이름을 정하게 합니다.
+- **여러 계정**: 돌려쓰기와 역할에 로그인과 똑같이 넣을 수 있습니다. 같은 구독의 로그인과 토큰은 한도도 하나라, 한쪽이 한도에 닿으면 다른 쪽도 건너뜁니다. 토큰이 만료되면 다음 계정이 이어 갑니다.
+- **보관**: 값은 앱의 키체인으로 암호화해 `<데이터 폴더>/agent-accounts.json`에 두고 화면으로 돌려주지 않습니다. CLI에는 채팅 프로세스의 환경 변수(`CLAUDE_CODE_OAUTH_TOKEN`, `CODEX_ACCESS_TOKEN`)로만 넘깁니다.
+
 ---
 
 ## 4. 메시지 입력
@@ -398,7 +411,7 @@ API 키는 설정 › AI 툴 › Claude Code·Codex 탭에서 한 곳에만 등�
 
 ### 여러 계정: 돌려쓰기, 역할, 아티팩트 모으기 (Claude와 Codex, 선택)
 - 설정 › AI 툴 › 여러 계정과 채팅의 계정 메뉴에서 정합니다. 세 가지는 서로 따로이고 모두 기본으로 꺼져 있습니다.
-- **돌려쓰기**(`accountRotation`): 계정이 한도에 닿으면 같은 대화를 목록의 다음 계정에서 이어 갑니다. Claude와 Codex 계정을 한 목록에 두고 쓸 계정, 순서, 계정마다 5시간·주간 한도(%)를 정합니다. 켜고 끄기는 채팅마다 따로 할 수도 있습니다(`chat/rotation`, `meta.rotation`). 구독 계정만 돌려쓰고 API 키는 쓰지 않습니다. 어느 계정에 자리가 있는지는 `account-rotation.js`가, 옮기는 일은 `chat.js`(`takeRoom`·`goOn`)가 맡습니다.
+- **돌려쓰기**(`accountRotation`): 계정이 한도에 닿으면 같은 대화를 목록의 다음 계정에서 이어 갑니다. Claude와 Codex 계정을 한 목록에 두고 쓸 계정, 순서, 계정마다 5시간·주간 한도(%)를 정합니다. 켜고 끄기는 채팅마다 따로 할 수도 있습니다(`chat/rotation`, `meta.rotation`). 구독 계정(로그인과 토큰)만 돌려쓰고 API 키는 쓰지 않습니다. 어느 계정에 자리가 있는지는 `account-rotation.js`가, 옮기는 일은 `chat.js`(`takeRoom`·`goOn`)가 맡습니다.
   - 계정을 바꾸면 대화 전체가 새 계정의 프롬프트 캐시에 한 번 다시 쓰입니다. 그래서 한도에 닿을 때만 바꾸고, 앞 순서 계정으로는 자리가 나고 캐시도 만료됐을 때만 돌아옵니다. 사용자가 직접 고른 계정은 한도에 닿을 때까지 씁니다.
   - 제공자가 턴을 거절하면 다음 계정에서 이어서 진행하라는 메시지를 ADE 이름으로 보냅니다. 백그라운드 작업이 있으면 끝난 뒤에 바꾸고, 그동안 보낸 메시지는 기다렸다가 나갑니다. 바꾼 사실은 대화에 한 줄로 남습니다.
   - 모든 계정이 찼으면 멈추고 가장 먼저 풀리는 시각을 카드에 보여 줍니다. 그때 저절로 이어 가는지는 위의 **초기화되면 이어서 하기**를 따릅니다.
@@ -794,6 +807,7 @@ API 키는 설정 › AI 툴 › Claude Code·Codex 탭에서 한 곳에만 등�
 | 사이드 채팅(창과 탭, 시작점과 규칙, 읽기 전용 판정) | `apps/web/src/SideChat.tsx`, `apps/local-server/src/chat-side.js`, `side-guard.js` (연결은 `chat.js`의 `meta.side`·`meta.sides`) |
 | 채팅 키(카드·대화 이동·찾기·복사)와 안내 | `apps/web/src/ChatKeys.tsx`, `chat-keys.ts`(판정), `ChatFind.tsx`·`chat-find.ts`(찾기), `chat-slash.ts`(슬래시 순서), `chat-hints.ts`(팁·안내문·시작 화면 문구), `chat-key-guide.ts`(키 목록), `chat-keys.css` |
 | 채팅별 제한(상태줄 버튼과 설정 패널) | `apps/web/src/LimitButton.tsx`, 서버 `chat.js`의 `setLimit`, 규칙 `chat-limit.js` |
+| 토큰 계정(추가 화면, 누구의 토큰인지, 브라우저 발급) | `apps/web/src/AccountToken.tsx`, `account-token.css`, `apps/local-server/src/account-token.js`, `account-login.js`(CLI 화면 읽기는 `screen-text.js`), 보관은 `agent-accounts.js` |
 | 여러 계정(설정과 계정 메뉴, 계정별 사용량, 옮기는 판단, 아티팩트 계정) | `apps/web/src/AccountRotation.tsx`, `AccountUsage.tsx`, `account-rotation.ts`, `apps/local-server/src/account-rotation.js`, `artifact-account.js` (옮기는 일은 `chat.js`의 `takeRoom`·`goOn`, 다른 툴로 옮길 때는 `chat-cross.js`) |
 | 역할(설정, 맡기기와 결과, 채팅의 카드) | `apps/web/src/AccountRoles.tsx`, `role-result.ts`, `ChatPane.tsx`의 `RoleWorkCard`, `apps/local-server/src/account-roles.js` |
 | 세션 통계 모달 | `apps/web/src/ChatStats.tsx` |

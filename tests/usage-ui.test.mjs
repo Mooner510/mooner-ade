@@ -17,7 +17,7 @@ test('Codex status bar and details show remaining credits, including credit-only
     import { memo, useId } from 'react';
     import { renderToStaticMarkup } from 'react-dom/server';
     import { accountSources, barWindows, CodexCreditRow, codexCreditsLabel, CreditRow, defaultAccountDir, defaultUsageMeters, headlinePercent, missingMeters, money, placeAbove, stripWindows, UsageRows, usageHueStyle, usageStatusShort } from './Usage';
-    import { currentWindows, usageAccountView } from './usage-account';
+    import { accountNameParts, currentWindows, usageAccountView } from './usage-account';
     const Icon = () => null;
     let reading;
     const useUsage = () => ({ usage: reading, loading: false, load: async () => reading });
@@ -51,6 +51,7 @@ test('Codex status bar and details show remaining credits, including credit-only
   assert.match(named, /<strong>회사<\/strong>/);
   assert.match(named, /회사, ChatGPT/);
   assert.match(named, /me@corp\.com/);
+  assert.match(render(credits, windows, { id: 'long', kind: 'token', label: 'me@corp.com (토큰)' }), /usage-account-name">me@corp\.com<\/small><small class="usage-account-mark">토큰</, 'a token is told apart where the name is cut off');
   const bare = render(credits, windows);
   assert.doesNotMatch(bare, /usage-account-name/);
   assert.match(bare, /<strong>Codex 사용량<\/strong>/);

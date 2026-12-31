@@ -146,6 +146,12 @@ export function keepGeneratedImage(item, mediaDir) {
   } catch { return null; }
 }
 
+// Codex names a refused sign-in outright, or passes on the HTTP status of the request that failed for it.
+const codexAuthFailed = turn => {
+  const info = turn.status === 'failed' ? turn.error?.codexErrorInfo : null;
+  return info === 'unauthorized' || (info && typeof info === 'object' && Object.values(info).some(value => value?.httpStatusCode === 401));
+};
+
 export function createChatProtocol(agent, { write, emit, fail, trusted = () => [], acpInstructions, mediaDir } = {}) {
   let acpTokens = { input: 0, output: 0, cacheRead: 0, cacheCreate: 0 };
   // Grok Build names each model's context window in session/new (`_meta.totalContextTokens`); the model in use decides the ring's size.
@@ -183,7 +189,7 @@ export function createChatProtocol(agent, { write, emit, fail, trusted = () => [
     void send({ id, method, params }).catch(error => { clearTimeout(timer); pending.delete(id); reject(error); });
   });
   const publishCapabilities = () => emit({ kind: 'capabilities', capabilities });
-  const result = (status = 'success', text = '') => {
+  const result = (status = 'success', text = '', extra = {}) => {
     if (disposed) return;
     acpPlan = null;
     withdraw('답변하지 않고 끝난 질문입니다.');
@@ -194,7 +200,7 @@ export function createChatProtocol(agent, { write, emit, fail, trusted = () => [
     }
     turnId = null; planTurn = false; turnPlan = null; held = false; lines = [];
     const durationMs = startedAt ? Date.now() - startedAt : 0; startedAt = 0;
-    emit({ kind: 'result', status, text, costUsd: null, durationMs });
+    emit({ kind: 'result', status, text, costUsd: null, durationMs, ...extra });
   };
   // `role` as Claude's messages have it: whoever reads the events tells the agent's messages by it.
   const message = (id, blocks, extra = {}) => emit({ kind: 'message', role: 'assistant', id, blocks, ...extra });
@@ -463,7 +469,7 @@ export function createChatProtocol(agent, { write, emit, fail, trusted = () => [
           else void goOn(); // an answer the ended turn no longer took
           return;
         }
-        result(params.turn.status === 'interrupted' ? 'interrupted' : params.turn.status === 'failed' ? 'failed' : 'success', params.turn.error?.message ?? ''); }
+        result(params.turn.status === 'interrupted' ? 'interrupted' : params.turn.status === 'failed' ? 'failed' : 'success', params.turn.error?.message ?? '', codexAuthFailed(params.turn) ? { authFailed: true } : {}); }
       else if (method === 'error' && !params.willRetry) emit({ kind: 'error', message: params.error?.message ?? 'Codex 오류' });
       else if (method === 'serverRequest/resolved') requestResolved(params);
       return;
