@@ -107,7 +107,7 @@ export function withUtf8Ctype(env, platform = process.platform) {
 
 // `procHost` (the pty-host's piped processes, pty-client.js) runs the agent outside this server: `detach()` then leaves it running for the
 // next server, which takes it over from `live.json` exactly where this one stopped reading. Without it the agent is a child of this server.
-export async function openChatSession({ directory, id, projectId, cwd, agent = 'claude', env = {}, spawnProcess = spawnAgent, procHost = null, keyAvailable = () => true, spend = null, executable = agent === 'grok' ? 'grok' : agent, executableArgs = [], onEvent, onState, prepare, recover, defaults, onModePicked, account, quietMs = BACKGROUND_QUIET_MS, accountWaitMs = ACCOUNT_WAIT_MS, accountPollMs = ACCOUNT_POLL_MS, shell = null, shellEnv = null, shellTimeoutMs = SHELL_TIMEOUT_MS, acpModels = null, trusted = () => [], readUsage = null, rotation = null, cross = null, artifactAway = () => false, roles = () => null, onChildEnd = () => {}, limitPollMs = POLL_MS, idleCompact = () => null, cliValues = null, startMode = null, tagInMessage = () => false, primer = null, modelSwap = null, idleLead = IDLE_LEAD, idleMs = null, chatText = createChatTextStore(directory), onLedger = null, onWindows = null, onTurnUsage = null, accounts = null, guard = null, onPlanHandoff = null, launchStamp = null, suggestions = () => false, limitResume = () => false, resumeCheckMs = RESUME_CHECK_MS }) {
+export async function openChatSession({ directory, id, projectId, cwd, agent = 'claude', env = {}, spawnProcess = spawnAgent, procHost = null, keyAvailable = () => true, spend = null, executable = agent === 'grok' ? 'grok' : agent, executableArgs = [], onEvent, onState, prepare, recover, defaults, onModePicked, account, quietMs = BACKGROUND_QUIET_MS, accountWaitMs = ACCOUNT_WAIT_MS, accountPollMs = ACCOUNT_POLL_MS, shell = null, shellEnv = null, shellTimeoutMs = SHELL_TIMEOUT_MS, acpModels = null, trusted = () => [], readUsage = null, rotation = null, cross = null, artifactAway = () => false, roles = () => null, onChildEnd = () => {}, limitPollMs = POLL_MS, idleCompact = () => null, cliValues = null, settingsDir = null, startMode = null, tagInMessage = () => false, primer = null, modelSwap = null, idleLead = IDLE_LEAD, idleMs = null, chatText = createChatTextStore(directory), onLedger = null, onWindows = null, onTurnUsage = null, accounts = null, guard = null, onPlanHandoff = null, launchStamp = null, suggestions = () => false, limitResume = () => false, resumeCheckMs = RESUME_CHECK_MS }) {
   // Cursor is no longer supported: a chat stored with it opens to be read (its log replays), but it never starts a process and a new one cannot be made.
   const retired = isRetiredAgent(agent);
   if (!chatAgents.includes(agent) && !retired) throw fault('INVALID_INPUT', '지원하지 않는 에이전트입니다.');
@@ -429,7 +429,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
   // The files can change while the chat waits for its first message (Settings, the CLI): what is shown from them follows.
   const fromFile = {};
   async function showDefaults() {
-    const own = meta.model, found = agent === 'claude' ? await readClaudeDefaults(configDirOf(), cwd, process.env, concreteModel, own) : cliValues?.();
+    const own = meta.model, found = agent === 'claude' ? await readClaudeDefaults(configDirOf(), cwd, process.env, concreteModel, own, settingsDir?.()) : cliValues?.();
     if (closed || !found || meta.model !== own) return; // another model was picked meanwhile: that pick reads for itself
     let changed = false;
     const show = (name, unset) => {
@@ -1562,7 +1562,8 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
     if (closed) throw fault('NOT_FOUND', '닫힌 채팅입니다.', 404);
     // Without a pick the CLI would follow ~/.claude/settings.json at every (re)start, so a change made in another project (or a terminal `/model`) would silently
     // switch this conversation on its next resume. The model and Effort it is running with are pinned to the chat instead.
-    if (agent === 'claude' || (agent === 'codex' && meta.sessionId)) { let pinned = false; if (!meta.model && state.model) { meta.model = state.model; pinned = true; } if (meta.effort === undefined && state.effort && state.capabilities.efforts.includes(state.effort)) { meta.effort = state.effort; pinned = true; } if (pinned) await saveMeta(); }
+    // A new Codex chat reads the same config.toml as Settings, except on an account signed in in another folder: that one is told what Settings say.
+    if (agent === 'claude' || (agent === 'codex' && (meta.sessionId || (inPlace && settingsDir && !samePath(codexDirOf(), settingsDir()))))) { let pinned = false; if (!meta.model && state.model) { meta.model = state.model; pinned = true; } if (meta.effort === undefined && state.effort && state.capabilities.efforts.includes(state.effort)) { meta.effort = state.effort; pinned = true; } if (pinned) await saveMeta(); }
     if (meta.carry && agent === 'claude') await carryToClaude();
     const extra = agent === 'claude' && prepare ? await prepare(root, launchContext()) : {};
     launchKey = await launchKeyOf(extra);
@@ -2729,6 +2730,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
         if ([model, effort, worktree, addDirs, permissionMode, configOption, sandbox, network, runEverything].some(value => value !== undefined)) throw fault('INVALID_INPUT', '계정은 다른 설정과 함께 바꿀 수 없습니다.');
         if (configuring || !quiet()) throw fault('CHAT_BUSY', '응답과 백그라운드 작업이 끝난 뒤 계정을 바꿀 수 있습니다.', 409);
         moveAccount(account); meta.accountPick = true;
+        if (!meta.sessionId) await showDefaults(); // nothing said yet: it starts on what a new chat of this account starts on
         await saveMeta(); publish(); void flushHeld(); return;
       }
       if (auth !== undefined) {
@@ -3091,7 +3093,9 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
     }
   };
   syncResume();
-  void showDefaults();
+  // Before anybody sees the chat: the answer that opens it already says what it starts on, and a message sent at once runs on that. Without it the model was
+  // empty at first, and the button showed the account's own default (Fable) until the files were read.
+  await showDefaults().catch(() => {});
   void refreshWorktree(); // what the thread shows from the start: the worktree the chat is in or keeps
   return chatApi;
 }
@@ -3270,17 +3274,19 @@ const claudeListPrices = (env, settingsEnv) => {
 // { '': default model, opus, sonnet, haiku }, one way for everything and no helper child for the aliases: an ANTHROPIC_DEFAULT_*_MODEL override wins,
 // then the catalog entry for the provider in use. The default is the `model` setting (alias or id); only when none is set does `init()` (one CLI start,
 // the same answer the command menu uses) name the account's default. An alias nothing resolves is left out; the picker then shows its plain name.
-export async function resolveModels({ env = {}, cwd = os.tmpdir(), home = os.homedir(), init, tokenOrg = null } = {}) {
-  const merged = { ...process.env, ...(typeof env === 'function' ? env() : env) };
-  const [targets, layers] = await Promise.all([claudeCatalogScope(merged, home, tokenOrg).then(scope => readAliasTargets(home, scope)), readClaudeSettingsLayers(merged.CLAUDE_CONFIG_DIR || path.join(home, '.claude'), cwd)]);
+// `settingsDir`: the folder of ADE's Settings, whose default goes for an account with a folder of its own too (claude-defaults.js).
+export async function resolveModels({ env = {}, cwd = os.tmpdir(), home = os.homedir(), init, tokenOrg = null, settingsDir = null } = {}) {
+  const merged = { ...process.env, ...(typeof env === 'function' ? env() : env) }, configDir = merged.CLAUDE_CONFIG_DIR || path.join(home, '.claude');
+  const [targets, layers, defaults] = await Promise.all([claudeCatalogScope(merged, home, tokenOrg).then(scope => readAliasTargets(home, scope)), readClaudeSettingsLayers(configDir, cwd), readClaudeDefaults(configDir, cwd, merged, undefined, null, settingsDir)]);
   const get = key => merged[key] ?? layers.env[key];
   const provider = claudeProvider(get);
   const target = alias => (provider && targets[alias]?.perProvider[provider]) || targets[alias]?.default;
   const models = {};
   for (const alias of ['opus', 'sonnet', 'haiku']) { const id = get(`ANTHROPIC_DEFAULT_${alias.toUpperCase()}_MODEL`) ?? target(alias); if (id) models[alias] = id; }
-  const wanted = get('ANTHROPIC_MODEL') ?? layers.settings.model;
-  const known = typeof wanted === 'string' ? models[wanted] ?? target(wanted) ?? (/^claude-[\w.-]+$/.test(wanted) ? wanted : null) : null;
-  const model = known ?? (await init?.())?.model;
+  const wanted = get('ANTHROPIC_MODEL') ?? defaults.model;
+  const [, name, million = ''] = /^(.+?)(\[1m\])?$/i.exec(typeof wanted === 'string' ? wanted : '') ?? [];
+  const known = name ? models[name] ?? target(name) ?? (/^claude-[\w.-]+$/.test(name) ? name : null) : null;
+  const model = known ? known + million : (await init?.())?.model;
   if (model) models[''] = model;
   return models;
 }
