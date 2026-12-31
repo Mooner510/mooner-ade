@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createClaudeUpdater, createCliUpdater, fetchLatestVersion, isNewer, parseVersion } from '../apps/local-server/src/claude-update.js';
+import { createClaudeUpdater, createCliUpdater, fetchLatestVersion, isNewer, npmPrefixOf, parseVersion, permissionMessage } from '../apps/local-server/src/claude-update.js';
 
 test('versions parse out of the CLI banner and compare numerically', () => {
   assert.deepEqual(parseVersion('2.1.326 (Claude Code)\n'), [2, 1, 326]);
@@ -112,4 +112,42 @@ test('two update requests at once run one update', async () => {
   const { updater, calls } = harness({ versions: ['2.1.326', '2.1.330'] });
   await Promise.all([updater.update(), updater.update()]);
   assert.equal(calls.filter(call => call === 'update').length, 1);
+});
+
+test('the npm prefix is the one of the CLI that runs, not of the first npm on PATH', () => {
+  const links = {
+    '/opt/homebrew/bin/codex': '/opt/homebrew/lib/node_modules/@openai/codex/bin/codex.js',
+    '/n/bin/codex': '/n/lib/node_modules/@openai/codex/bin/codex.js',
+    '/home/.local/bin/codex': '/home/.codex/packages/standalone/current/bin/codex',
+    '/home/.bun/bin/codex': '/home/.bun/install/global/node_modules/@openai/codex/bin/codex.js',
+    '/vp/bin/codex': '/vp/packages/@openai/codex/lib/node_modules/@openai/codex/bin/codex.js',
+  };
+  const realpath = file => { if (!links[file]) throw new Error('ENOENT'); return links[file]; };
+  const prefix = (PATH, platform = 'darwin') => npmPrefixOf('codex', '@openai/codex', { env: { PATH }, platform, realpath });
+  assert.equal(prefix('/usr/bin:/usr/local/bin:/opt/homebrew/bin:/n/bin'), '/opt/homebrew');
+  assert.equal(prefix('/usr/local/bin:/n/bin'), '/n');
+  for (const dir of ['/home/.local/bin', '/home/.bun/bin', '/vp/bin']) assert.equal(prefix(`${dir}:/n/bin`), null, dir);
+  assert.equal(prefix('/usr/local/bin'), null);
+  assert.equal(prefix('/n/bin', 'win32'), null);
+});
+
+test('an npm install is updated in its own prefix, and a refused folder says what to run', async () => {
+  const run = async prefix => {
+    const envs = [];
+    const exec = async (file, args, { env }) => {
+      if (args[0] === '--version') return { exitCode: 0, stdout: '0.160.0', stderr: '' };
+      envs.push(env);
+      return { exitCode: 1, stdout: '', stderr: "npm error code: 'EACCES',\nnpm error path: '/usr/local/lib/node_modules/@openai'\nnpm error }" };
+    };
+    const result = await createCliUpdater({ agent: 'codex', exec, fetchLatest: async () => '0.169.0', npmPrefix: () => prefix }).update();
+    return { result, env: envs[0] };
+  };
+  const own = await run('/n');
+  assert.equal(own.env.npm_config_prefix, '/n');
+  assert.ok(own.env.PATH.startsWith('/n/bin:'));
+  if (process.platform !== 'win32') assert.match(own.result.message, /^설치 폴더\(\/n\/lib\/node_modules\)에 .*sudo npm install -g --prefix '\/n' @openai\/codex@latest/);
+  const other = await run(null);
+  assert.equal(other.env, undefined);
+  if (process.platform !== 'win32') assert.match(other.result.message, /^설치 폴더\(\/usr\/local\/lib\/node_modules\/@openai\)에 쓸 권한이 없습니다\. 처음 설치한/);
+  assert.equal(permissionMessage('network down', { npm: 'x', prefix: null, platform: 'darwin' }), null);
 });
