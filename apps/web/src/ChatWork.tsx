@@ -24,14 +24,13 @@ function Count({ icon, label, count, summary }: { icon: 'bot' | 'terminal'; labe
 function Line({ line, open }: { line: WorkLine; open: boolean }) {
   const summary = line.head === null;
   const steps = line.steps?.phase === line.tone ? line.steps : null;
-  const stepNumber = !steps || steps.phase === 'paused' ? null : steps.at < 0 ? steps.total : steps.at + 1;
   const counts = <>
     <Count icon="bot" label="에이전트" count={line.agents} summary={summary} />
     <Count icon="terminal" label="터미널" count={line.jobs} summary={summary} />
   </>;
   return <><Mark tone={line.tone} />
     {summary ? <span className="chat-work-counts">{counts}</span> : <strong className={steps ? 'chat-work-step-label' : undefined}>
-      {steps && stepNumber !== null ? <>{stepNumber}<span> / {steps.total} 단계</span></> : line.head}
+      {steps && (steps.phase === 'running' || steps.phase === 'waiting') ? <>{steps.value}<span> / {steps.total} 단계</span></> : line.head}
     </strong>}
     <span className="chat-work-text" title={steps ? line.text : undefined}>{line.text}</span>
     {!summary && counts}
@@ -41,10 +40,14 @@ function Line({ line, open }: { line: WorkLine; open: boolean }) {
 
 function StepProgress({ steps }: { steps: WorkLine['steps'] }) {
   if (!steps) return <i className="chat-work-progress" aria-hidden="true" />;
-  const description = `전체 ${steps.total}단계 중 ${steps.done}단계 완료`;
-  return <div className="chat-work-progress" data-phase={steps.phase} role="progressbar" aria-label="완료한 단계"
-    aria-valuemin={0} aria-valuemax={steps.total} aria-valuenow={steps.done} aria-valuetext={description} title={description}>
-    <i style={{ width: `${steps.done / steps.total * 100}%` }} />
+  const segments = steps.total + 1;
+  const filled = steps.phase === 'done' ? segments : steps.value;
+  const description = steps.phase === 'running' || steps.phase === 'waiting'
+    ? `전체 ${steps.total}단계 중 ${steps.value}번째 단계`
+    : `전체 ${steps.total}단계 중 ${steps.value}단계 완료`;
+  return <div className="chat-work-progress" data-phase={steps.phase} role="progressbar" aria-label="단계 진행도"
+    aria-valuemin={0} aria-valuemax={segments} aria-valuenow={filled} aria-valuetext={description} title={description}>
+    {Array.from({ length: segments }, (_, index) => <i key={index} data-filled={index < filled || undefined} />)}
   </div>;
 }
 

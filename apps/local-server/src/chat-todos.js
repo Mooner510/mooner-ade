@@ -49,6 +49,7 @@ export const TODO_TOOL = {
 const INSTRUCTIONS = `todo_write shows the user your progress in the chat; without it a long piece of work looks like nothing but tool names going by.
 - When a request takes three or more steps (such as look, change, test, write up), or names several things to do, call todo_write with the steps BEFORE the first of them. Skip it for a question, a lookup or a single small change.
 - Call it again whenever a step starts or ends, in the same message as the next tool call so it costs no extra round. Before your final answer, send it once more with every finished step completed; drop a step that is no longer needed.
+- If you must end the turn with a blocker or while waiting for the user, mark the unfinished steps pending. Mark the last step completed explicitly when you finish it.
 - Do not repeat the list in your reply. Only the main conversation uses it, never a subagent.`;
 export const TODO_PROMPT = `# Showing your progress\n${INSTRUCTIONS}`;
 export const todoMcpDefinition = {

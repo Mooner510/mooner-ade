@@ -505,7 +505,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
   let moved = null, crossFailed = false;
   state.suggestion = ''; // the next message the agent proposes (the composer shows it, Tab takes it); live only
   meta.todos = cleanTodos(meta.todos) ?? undefined;
-  let todosTouched = true; // whether the request in hand said anything about the list; a chat just opened has not had its chance yet
+  let todosTouched = true, todosAfter = null; // the event sequence before this turn's latest list update
   let groupView = null;
   const hasWindowRule = () => Boolean(meta.limit?.share || meta.limit?.usage);
   const tokensShown = () => {
@@ -525,7 +525,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
     const liveCostUsd = liveCost?.estimate() ?? 0, costSessions = claudeUsage?.costSessions(costUsd), roleAccounts = roles(serverContext())?.accounts;
     return { ...state, ...(meta.role === 'orchestrator' && { capabilities: { ...state.capabilities, permissionModes: state.capabilities.permissionModes.filter(mode => ORCHESTRATOR_MODES.includes(mode)) } }), tokens, costUsd, ...(groupView && meta.role === 'orchestrator' && { group: groupView }), ...(liveCost && { liveCostUsd }), ...(costSessions && { costSessions }), apiCostUsd: state.apiKey ? keyTotal() : state.apiCostUsd, pending: approvals.size, recoverable: canRetryTurn(), mcpServers,
       ...(sidesAsking.size && { sides: meta.sides.map(side => sidesAsking.has(side.id) ? { ...side, asks: true } : side) }),
-      limitWait: meta.limitWait ?? null, todos: meta.todos ?? null,
+      limitWait: meta.limitWait ?? null, todos: meta.todos ?? null, todosActive: todosAfter !== null,
       limit: meta.limit ? limitView(meta.limit, { ...limitNow, ...(typeof limitedCost === 'number' && { cost: limitedCost }) }) : null, limitOptions: limitOptions({ agent, cost: state.capabilities.cost, apiKey: state.apiKey }),
       ...(mayRotate() && { rotation: { chat: typeof meta.rotation === 'boolean' ? meta.rotation : null, on: rotationOn(), accounts: rotation.accounts().map(({ agent: tool, id }) => ({ agent: tool, ...nameAccount(rotation.find(id, tool)) })) } }),
       ...(ROTATION_AGENTS.includes(agent) && { roleAccounts: roleAccounts?.map(({ agent: tool, role, found }) => ({ agent: tool, role, ...nameAccount(found) })) ?? [] }),
@@ -603,7 +603,8 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
     const asks = approvals.size > 0 || Boolean(setupAsk);
     state.status = closed ? 'closed' : asks || sidesAsking.size ? 'attention' : turnOpen ? 'working' : 'idle';
     state.turnStartedAt = !closed && (asks || turnOpen) ? state.turnStartedAt ?? Date.now() : null;
-    if (turnOpen) state.suggestion = ''; else if (todosDone(meta.todos)) setTodos(undefined);
+    if (turnOpen) state.suggestion = '';
+    else if (!approvals.size && !state.liveTasks.length) todosAfter = null;
     state.pending = approvals.size; syncLimitPoll(); publish(); roomWork();
     noteBusy(agent, `${projectId}:${id}`, turnOpen && !closed);
     // An idle Claude or Codex child holds a few hundred MB; the conversation resumes from its session id, so it can go.
@@ -910,15 +911,37 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
     return rpc;
   }
   // The steps of the work in hand (chat-todos.js): the last list the main conversation gave. It outlives a restart and an interrupted turn, so the user sees where
-  // the work stopped. It goes when everything on it is done and the turn is over, at /clear and a rewind, and when a whole request passed without a word about it.
+  // the work stopped. An old list rests until this turn updates it. Completed lists stay visible until the next request.
   function noteTodos(list) {
     const next = cleanTodos(list);
     if (!next) return;
-    todosTouched = true; setTodos(next.length ? next : undefined);
+    todosTouched = true; todosAfter = seq;
+    setTodos(next.length ? next : undefined); publishSoon();
   }
   function setTodos(next) {
+    if (!next) todosAfter = null;
     if (JSON.stringify(next) === JSON.stringify(meta.todos)) return;
     meta.todos = next; void saveMeta().catch(reportStorage); publishSoon();
+  }
+  function finishTodos(event) {
+    if (event.status !== 'success' || meta.limit?.stop) { todosAfter = null; return; }
+    if (todosAfter === null || turnOpen || approvals.size || state.liveTasks.length) return;
+    const after = todosAfter;
+    todosAfter = null;
+    const list = meta.todos;
+    // A clean final reply can leave its last in-progress step unmarked. A pending step still needs work.
+    if (!list || list.at(-1)?.state !== 'doing' || !list.slice(0, -1).every(item => item.state === 'done')) return;
+    let answered = Boolean(event.text?.trim());
+    for (let i = events.length - 1; i >= 0 && events[i].seq > after; i--) {
+      const item = events[i];
+      if (item.kind === 'error' || item.isError || (item.kind === 'task' && item.phase === 'end' && ['failed', 'stopped'].includes(item.status))
+          || (item.kind === 'approval' && (item.phase === 'cancel' || item.allow === false))) return;
+      if (item.kind !== 'message' || item.parentToolUseId || item.role !== 'assistant') continue;
+      const text = item.blocks?.filter(block => block.type === 'text') ?? [];
+      if (text.some(block => block.questions?.length)) return;
+      answered ||= text.some(block => block.text.trim());
+    }
+    if (answered) setTodos(list.map(item => item.state === 'doing' ? { ...item, state: 'done' } : item));
   }
   function noteSuggestion(text) {
     if (closed || turnOpen || typeof text !== 'string') return;
@@ -1207,7 +1230,9 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
         // The turn's cost is known now (Claude reports it only here): a cost limit reached by it stops the chat before the turn counts as over.
         if (meta.limit && !meta.limit.stop && !limitBypass) { const hit = limitStep(limitCost(), null); if (hit) stopByLimit(hit, { interrupt: false }); }
         for (const stream of streamIds.keys()) if (!stream || !subLive.has(streamIds.get(stream))) streamIds.delete(stream);
-        toolInputSize.clear(); resetLive(); turnOpen = steers.size > 0; state.turnStartedAt = null; noteLimitWait(event); setStatus(); limitAfterResult();
+        toolInputSize.clear(); resetLive(); turnOpen = steers.size > 0; state.turnStartedAt = null; noteLimitWait(event);
+        finishTodos(event);
+        setStatus(); limitAfterResult();
         if (compactHeld.length) queueMicrotask(flushCompactHeld);
         if (followText && !turnOpen) {
           const saying = followText;
@@ -1625,6 +1650,8 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
     if (held) throw limitFault(held);
     if (turnOpen || closed) throw fault('CHAT_BUSY', '응답이 끝난 뒤 다시 시도하세요.', 409);
     state.error = null; turnOpen = true; reopened = false; turnSeq += 1; sawHeaders = false; dropLimitWait();
+    todosAfter = null;
+    if (todosDone(meta.todos)) setTodos(undefined);
     const compact = agent === 'claude' && isClaudeCompact(last.text) ? { text: last.text, uuid: randomUUID(), acked: false } : null;
     if (compact) inflight = compact;
     try {
@@ -1980,6 +2007,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
       liveId = saved.liveId ?? null; outputFinal = saved.outputFinal === true;
     }
     turnOpen = saved.turnOpen === true; reopened = saved.reopened === true; turnSeq = saved.turnSeq ?? 0; inflight = saved.inflight ?? null;
+    todosAfter = saved.todosAfter ?? null; todosTouched = saved.todosTouched ?? todosTouched;
     state.turnStartedAt = saved.turnStartedAt ?? null;
     restartAfterTurn = state.restartPending = saved.restartAfterTurn === true; lastCommandOutput = saved.lastCommandOutput ?? null;
     for (const event of saved.approvals ?? []) approvals.set(event.requestId, event);
@@ -2040,7 +2068,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
       const saved = { v: 1, procKey: proc.key, ack: proc.lastLine, turnOpen, turnStartedAt: state.turnStartedAt, reopened, turnSeq, inflight, restartAfterTurn, lastCommandOutput, launchKey,
         ...(claudeUsage && { procCost, streamIds: [...streamIds], subLive: [...subLive], turnUsage, turnDone, liveId, outputFinal, liveCost: liveCost.snapshot() }),
         approvals: [...approvals.values()], steers: [...steers], taskIds: [...taskIds], taskRuns: [...taskRuns], backgroundSnapshot: [...backgroundSnapshot],
-        liveTasks: state.liveTasks, foregroundTasks: [...foregroundTasks], protocol: protocol?.snapshot() };
+        liveTasks: state.liveTasks, foregroundTasks: [...foregroundTasks], protocol: protocol?.snapshot(), todosAfter, todosTouched };
       proc.detach();
       closed = true; child = null; protocol = null; unsubscribeSpend?.();
       clearTimeout(idleTimer); clearTimeout(activityTimer); clearTimeout(publishTimer); clearTimeout(cacheLater); clearInterval(limitTimer); clearInterval(heldTimer); clearInterval(resumeTimer); stopIdleCompact();
@@ -2527,7 +2555,8 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
       const compactPrompt = compactInstructions ? `Summarize the conversation for the next agent. Preserve the current task, progress, decisions, constraints, relevant files and remaining work. Follow these additional instructions from the user:\n\n${compactInstructions}` : undefined;
       if (codexReviewIds && !retryProtocol) retryProtocol = await approveCodexRetry(codexReviewIds);
       state.error = null; turnOpen = true; reopened = false; turnSeq += 1; sawHeaders = false; stopIdleCompact(); dropLimitWait();
-      if (!todosTouched) setTodos(undefined);
+      todosAfter = null;
+      if (!todosTouched || todosDone(meta.todos)) setTodos(undefined);
       todosTouched = false;
       if (!by) { meta.limitTries = undefined; goneOn = 0; }
       // What the user ran with `!` since their last message goes ahead of this one (the thread still shows only what they typed).
