@@ -42,14 +42,13 @@ function Line({ line, open }: { line: WorkLine; open: boolean }) {
 
 function StepProgress({ steps }: { steps: WorkLine['steps'] }) {
   if (!steps) return <i className="chat-work-progress" aria-hidden="true" />;
-  const segments = steps.total + 1;
-  const filled = steps.phase === 'done' ? segments : steps.value;
+  const current = steps.phase === 'running' ? steps.at : -1;
   const description = steps.phase === 'running' || steps.phase === 'waiting'
-    ? `전체 ${steps.total}단계 중 ${steps.value}번째 단계`
+    ? `전체 ${steps.total}단계 중 ${steps.value}번째 단계${steps.phase === 'running' ? ' 진행 중' : ''}`
     : `전체 ${steps.total}단계 중 ${steps.value}단계 완료`;
   return <div className="chat-work-progress" data-phase={steps.phase} role="progressbar" aria-label="단계 진행도"
-    aria-valuemin={0} aria-valuemax={segments} aria-valuenow={filled} aria-valuetext={description} title={description}>
-    {Array.from({ length: segments }, (_, index) => <i key={index} data-filled={index < filled || undefined} />)}
+    aria-valuemin={0} aria-valuemax={steps.total} aria-valuenow={steps.value} aria-valuetext={description} title={description}>
+    {Array.from({ length: steps.total }, (_, index) => <i key={index} data-filled={index < steps.value || undefined} data-current={index === current || undefined} />)}
   </div>;
 }
 
