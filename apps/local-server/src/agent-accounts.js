@@ -6,12 +6,15 @@ import { keepCorrupt } from './keep-corrupt.js';
 import { personKeyOf } from './usage-accounts.js';
 import { codexHomeUsable, WINDOWS_LINK_UNSUPPORTED } from './codex-home.js';
 
-// The Claude, Codex and Grok Build accounts a chat can run on: subscription logins, API keys and Claude subscription tokens (`claude setup-token`).
+// The Claude, Codex and Grok Build accounts a chat can run on: subscription logins, long-lived tokens of a subscription (Claude: `claude setup-token`, a year;
+// Codex: an access token of a Business or Enterprise workspace) and API keys.
 // A login is one account however it was made. Signed in from Settings it is kept in a folder of ADE's (claude-home.js, codex-home.js); signed in with the CLI
 // itself it stays in the CLI's folder, and that folder is where the account is stored (`inPlace`, kept in step by login-folders.js).
 // Every chat keeps the id of its account in its meta (chat.js) and only ever runs on that one. `defaultId` is read once, when a chat is made:
 // changing it, adding or renaming an account never touches a chat that already exists. It is also who the CLI in a terminal is signed in as: choosing an account
 // moves its login into the CLI's folder, and signing in with the CLI chooses that account (login-folders.js).
+// A token is an account of its own beside the login of the same person: it renews nothing and holds no sign-in, so it is never taken for that login (sync, byKey)
+// and never put in the CLI's folder. A new token for the same subscription replaces the old one in its row (`expiresAt`: when it ends, if that is known).
 // The list (no secret) is <data>/agent-accounts.json. The secrets (keys and tokens) are sealed by the app with the OS keychain (Electron safeStorage,
 // `sealer`); a server started without the app (tests, verify sessions) keeps them in the same 0600 file instead, as agent-keys.json did.
 export const KEY_AGENTS = ['claude', 'codex', 'grok'];
@@ -28,15 +31,15 @@ const codexArgs = ['-c', `model_provider="${CODEX_PROVIDER}"`, '-c', `model_prov
 // A chat on an account runs without them; only an `env` account, which is that environment, keeps it as it is.
 export const AUTH_VARIABLES = {
   claude: ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'CLAUDE_CODE_OAUTH_TOKEN'],
-  codex: ['OPENAI_API_KEY', 'CODEX_API_KEY', CODEX_KEY_ENV],
+  codex: ['OPENAI_API_KEY', 'CODEX_API_KEY', 'CODEX_ACCESS_TOKEN', CODEX_KEY_ENV],
   grok: ['XAI_API_KEY']
 };
 // Claude's prompt-cache lifetime as this app kept it before it became Claude Code's own setting (agent-settings.js): 'auto' leaves it to the CLI (5 minutes on an API key, 1 hour on a subscription login).
 export const CACHE_TTLS = ['auto', '5m', '1h'];
-// kinds: key (API key), token (Claude subscription, setup-token), claude-login (a Claude subscription signed in in a CLAUDE_CONFIG_DIR: e-mail, plan and usage
+// kinds: key (API key), token (a long-lived token of a subscription, account-token.js), claude-login (a Claude subscription signed in in a CLAUDE_CONFIG_DIR: e-mail, plan and usage
 // are known), codex-login (a ChatGPT login in a CODEX_HOME), grok-login (whoever is signed in in the Grok Build folder), env (what the CLI is set up with
 // without a sign-in: a cloud provider, a key in the environment or in its own settings).
-const KINDS = { claude: ['key', 'token', 'claude-login', 'env'], codex: ['key', 'codex-login', 'env'], grok: ['grok-login'] };
+const KINDS = { claude: ['key', 'token', 'claude-login', 'env'], codex: ['key', 'token', 'codex-login', 'env'], grok: ['grok-login'] };
 // The kinds stored in a folder (CLAUDE_CONFIG_DIR, CODEX_HOME, GROK_HOME): one ADE made, or (`inPlace`) the one the CLI uses.
 const HOME_KINDS = ['codex-login', 'claude-login', 'grok-login', 'env'];
 const LOGIN_KIND = { claude: 'claude-login', codex: 'codex-login', grok: 'grok-login' };
@@ -47,6 +50,8 @@ export const samePath = (a, b, platform = process.platform) => platform === 'win
 
 export const maskAgentKey = key => key ? `${'•'.repeat(8)}${key.slice(-4)}` : '';
 export const validKey = key => typeof key === 'string' && key.length >= 8 && key.length <= 2048 && /^[\x21-\x7e]+$/.test(key);
+// A Codex token can be a signed one (JWT), which is longer than any key.
+export const validToken = token => typeof token === 'string' && token.length >= 20 && token.length <= 8192 && /^[\x21-\x7e]+$/.test(token);
 export const keyHash = key => createHash('sha256').update(String(key)).digest('hex').slice(0, 16);
 const text = (value, max) => typeof value === 'string' ? value.replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(0, max) : '';
 const validId = id => typeof id === 'string' && /^[a-z0-9_]{2,40}$/.test(id);
@@ -54,16 +59,31 @@ const validId = id => typeof id === 'string' && /^[a-z0-9_]{2,40}$/.test(id);
 function cleanAccount(agent, raw) {
   if (!raw || !validId(raw.id) || raw.id === CLI || !KINDS[agent].includes(raw.kind)) return null;
   // `org`: the organization a Claude login belongs to (its name; the id is part of `accountKey`). One e-mail can have several, each a login of its own.
-  const identity = raw.identity && typeof raw.identity === 'object' ? { accountKey: text(raw.identity.accountKey, 160), email: text(raw.identity.email, 160), plan: text(raw.identity.plan, 80), org: text(raw.identity.org, 80) } : null;
+  const identity = raw.identity && typeof raw.identity === 'object' ? { accountKey: text(raw.identity.accountKey, 160), email: text(raw.identity.email, 160), plan: text(raw.identity.plan, 80), org: text(raw.identity.org, 80), ...(raw.kind === 'token' && raw.identity.shared === true && { shared: true }) } : null;
   return { id: raw.id, kind: raw.kind, label: text(raw.label, 60) || '계정', hint: text(raw.hint, 80), addedAt: Number(raw.addedAt) || 0,
     ...(identity?.accountKey || identity?.email || identity?.plan || identity?.org ? { identity } : {}),
     ...(HOME_KINDS.includes(raw.kind) && typeof raw.home === 'string' && { home: raw.home }),
     ...(raw.kind === 'codex-login' && typeof raw.link === 'string' && raw.link && { link: raw.link }),
     ...(HOME_KINDS.includes(raw.kind) && raw.inPlace === true && { inPlace: true, ...(raw.viaVariable === true && { viaVariable: true }) }),
+    ...(raw.kind === 'token' && Number.isFinite(raw.expiresAt) && raw.expiresAt > 0 && { expiresAt: raw.expiresAt }),
     ...(typeof raw.ref === 'string' && raw.ref && { ref: text(raw.ref, 80) }), ...(raw.signedOut === true && { signedOut: true }) };
 }
 // What makes two sign-ins the same account: who is signed in (person and organization), or for one that does not say, what it is (`ref`).
 const keyOf = account => account.identity?.accountKey || account.ref || '';
+// Whether two tokens are of the same subscription. A token may only say its organization (`claude:<organization>` beside `claude:<person>/<organization>`): that is
+// one person's in a personal plan, and says nothing about the person in a company's (`shared`), where the e-mails have to be the same.
+const ownersOf = identity => String(identity?.accountKey ?? '').replace(/^\w+:/, '').split('/').filter(Boolean);
+const sameOwner = (a, b) => { const one = ownersOf(a), other = ownersOf(b); return one.length === other.length ? one.join() === other.join() : one.some(id => other.includes(id)); };
+const samePlan = (a, b) => Boolean(a?.accountKey && b?.accountKey) && sameOwner(a, b) && (a.email && b.email ? a.email === b.email : !a.shared && !b.shared);
+const otherPlan = (a, b) => Boolean(a?.accountKey && b?.accountKey) && (!sameOwner(a, b) || Boolean(a.email && b.email && a.email !== b.email));
+// What is known about a token's subscription, with what was found out now: a look that says less than an earlier one takes nothing away.
+const mergeIdentity = (before, next) => {
+  if (!before || !next) return next ?? before;
+  const said = Object.fromEntries(Object.entries(next).filter(([, value]) => value)), merged = { ...before, ...said };
+  if (before.accountKey && ownersOf(before).length > ownersOf(next).length) merged.accountKey = before.accountKey;
+  if (merged.email) delete merged.shared;
+  return merged;
+};
 
 // `sealer`: { seal(text) → Promise<base64>, open(base64) → Promise<text> } from the app, or null (no app: the secrets stay in the 0600 file).
 // `homeFor(agent, id)`: the folder of ADE's own an account moves to when the CLI's folder goes to another login; `plant(agent, home, keep)` puts its login there
@@ -94,8 +114,11 @@ export function createAgentAccounts({ file, legacyFile = null, sealer = null, ho
     return next;
   };
   const list = agent => agents[agent]?.accounts ?? [];
-  // An account that is a login (not a key: using one is paid, so nothing falls on a key by itself): the one new chats start on when it is one, else the first that can run.
-  const loginOf = agent => { const can = account => account.kind !== 'key' && !unusableReason(account), all = list(agent); return all.find(account => account.id === agents[agent]?.defaultId && can(account)) ?? all.find(can) ?? null; };
+  // The account that is this login. A token of the same subscription is not: it is an account of its own, and no folder holds it.
+  const loginBy = (agent, key) => key ? list(agent).find(account => account.kind !== 'token' && account.kind !== 'key' && keyOf(account) === key) ?? null : null;
+  // An account that is a login (not a key: using one is paid, so nothing falls on a key by itself): the one new chats start on when it is one, else the first that can run
+  // (a token only where there is no login: it cannot do all a login can).
+  const loginOf = agent => { const can = account => account.kind !== 'key' && !unusableReason(account), all = list(agent); return all.find(account => account.id === agents[agent]?.defaultId && can(account)) ?? all.find(account => account.kind !== 'token' && can(account)) ?? all.find(can) ?? null; };
   const real = (agent, id) => id === CLI || id === undefined || id === null ? agents[agent]?.moved?.id ?? loginOf(agent)?.id : id;
   const find = (agent, id) => list(agent).find(account => account.id === real(agent, id)) ?? null;
   const settleDefault = agent => { if (!list(agent).some(account => account.id === agents[agent].defaultId)) agents[agent].defaultId = loginOf(agent)?.id ?? null; };
@@ -108,20 +131,29 @@ export function createAgentAccounts({ file, legacyFile = null, sealer = null, ho
   };
   // Without an e-mail to name an account, a second one of the same kind is not called the same as the first.
   const numbered = (base, agent, kind) => { const count = list(agent).filter(account => account.kind === kind).length; return count ? `${base} ${count + 1}` : base; };
+  // The first name of its kind that no account has yet.
+  const unused = (base, agent, self) => { const taken = new Set(list(agent).filter(account => account !== self).map(account => account.label)); let at = 1; while (taken.has(at > 1 ? `${base} ${at}` : base)) at++; return at > 1 ? `${base} ${at}` : base; };
   // What an account is called when the user gave no name: its e-mail, and with the organization when another account has the same e-mail
   // (one person in a personal and a company plan); without an e-mail, the numbered fallback.
   const autoLabel = (agent, kind, identity, fallback) => {
     // Codex names no organization; its plan tells two workspaces of one e-mail apart (feedback #56).
     const email = text(identity?.email, 60), org = text(identity?.org || (agent === 'codex' && identity?.plan), 60);
     if (!email) return numbered(fallback, agent, kind);
-    return org && list(agent).some(account => account.identity?.email === email) ? text(`${email} (${org})`, 60) : email;
+    return org && list(agent).some(account => account.kind !== 'token' && account.identity?.email === email) ? text(`${email} (${org})`, 60) : email;
+  };
+  // Beside the login of the same e-mail the name says which one it is.
+  const tokenLabel = (agent, identity, self) => {
+    const email = text(identity?.email, 60), others = list(agent).filter(account => account !== self && account.kind === 'token');
+    if (!email) return unused(agent === 'codex' ? '액세스 토큰' : '구독 토큰', agent, self);
+    const org = others.some(account => account.identity?.email === email) ? text(identity.org || identity.plan, 60) : '', mark = org ? ` (${org.slice(0, 20)}, 토큰)` : ' (토큰)';
+    return `${email.slice(0, 60 - mark.length)}${mark}`;
   };
   const newId = prefix => `${prefix}_${randomBytes(6).toString('hex')}`;
   const requireAgent = agent => { if (!KEY_AGENTS.includes(agent)) throw fault('INVALID_INPUT', '잘못된 에이전트입니다.'); };
   const requireUnlocked = () => { if (locked) throw fault('SECRETS_LOCKED', '키체인이 잠겨 있어 계정을 바꿀 수 없습니다. 잠금을 푼 뒤 다시 시도하세요.', 409); };
   // One login is one account. Signing in again to one that was signed out brings it back (its id, name and chats stay), on the new folder.
   // (To one that is not: login-folders.js renew, before any of the add functions here is asked. `renewed` on what they return: no account was added.)
-  const returning = (agent, identity) => identity?.accountKey ? list(agent).find(account => account.signedOut && keyOf(account) === identity.accountKey) ?? null : null;
+  const returning = (agent, identity) => { const account = loginBy(agent, identity?.accountKey); return account?.signedOut ? account : null; };
   const comeBack = async (agent, account, { home, identity, inPlace = false, viaVariable = false }) => {
     delete account.signedOut; delete account.inPlace; delete account.viaVariable; delete account.link;
     Object.assign(account, { kind: account.kind === 'env' ? 'env' : LOGIN_KIND[agent], home }, inPlace && { inPlace: true }, viaVariable && { viaVariable: true });
@@ -210,7 +242,7 @@ export function createAgentAccounts({ file, legacyFile = null, sealer = null, ho
     // The folders accounts are stored in in place, and the account in one: { id, key }.
     folders: agent => list(agent).filter(account => account.inPlace && account.kind !== 'env').map(account => ({ folder: account.home, viaVariable: account.viaVariable === true })),
     inFolder(agent, folder) { const account = list(agent).find(item => item.inPlace && item.kind !== 'env' && samePath(item.home, folder)); return account ? { id: account.id, key: keyOf(account) } : null; },
-    byKey(agent, key) { const account = key ? list(agent).find(item => keyOf(item) === key) : null; return account ? publicAccount(agent, account) : null; },
+    byKey(agent, key) { const account = loginBy(agent, key); return account ? publicAccount(agent, account) : null; },
     // Brings the accounts in step with what a CLI folder holds now (login-folders.js): `login` { key, identity, keep } or null when nobody is signed in there,
     // `environment` { key, label, first } or null, what the CLI uses without a sign-in. `main`: the folder a plain CLI uses. `force`: the user asked for this login,
     // so one they had removed is added again. Resolves to whether anything changed.
@@ -228,7 +260,7 @@ export function createAgentAccounts({ file, legacyFile = null, sealer = null, ho
         if (main) entry.want = null; // signed out or in as somebody else there: that stands, until an account is chosen again
       }
       if (login && !account) {
-        account = list(agent).find(item => keyOf(item) === login.key) ?? null;
+        account = loginBy(agent, login.key);
         if (account?.signedOut) await comeBack(agent, account, { home: folder, identity: login.identity, inPlace: true, viaVariable });
         else if (!account && (force || !entry.ignored.some(item => item.key === login.key && samePath(item.home, folder)))) {
           const kind = LOGIN_KIND[agent], identity = login.identity;
@@ -309,7 +341,9 @@ export function createAgentAccounts({ file, legacyFile = null, sealer = null, ho
     keyId(agent) { const preferred = find(agent, agents[agent]?.defaultId); return preferred?.kind === 'key' ? preferred.id : list(agent).find(account => account.kind === 'key')?.id ?? null; },
     unusable(agent, id) { const account = find(agent, id); return account ? unusableReason(account) ?? null : null; },
     // The stable login a token or a ChatGPT account is (for the usage ledger), when it is known; null for keys and the environment's login (the ledger works those out).
-    identity(agent, id) { const account = find(agent, id); return account && account.kind !== 'key' && account.identity?.accountKey ? { accountKey: account.identity.accountKey, ...(personKeyOf(account.identity.accountKey) && { legacyKey: personKeyOf(account.identity.accountKey) }), label: account.label, plan: account.identity.plan || '', ...(account.identity.org && { org: account.identity.org }), stable: true, provider: agent, auth: 'login' } : null; },
+    // A token spends the plan of the login it belongs to, so the ledger names both the same way; one nobody could be asked about is counted under itself, never under
+    // whoever is signed in in the folder.
+    identity(agent, id) { const account = find(agent, id); if (account?.kind === 'token' && !account.identity?.accountKey) return { accountKey: `${agent}:${account.id}`, label: account.label, plan: '', stable: true, provider: agent, auth: 'login' }; return account && account.kind !== 'key' && account.identity?.accountKey ? { accountKey: account.identity.accountKey, ...(personKeyOf(account.identity.accountKey) && { legacyKey: personKeyOf(account.identity.accountKey) }), label: (account.kind === 'token' && loginBy(agent, account.identity.accountKey)?.label) || account.label, plan: account.identity.plan || '', ...(account.identity.org && { org: account.identity.org }), stable: true, provider: agent, auth: 'login' } : null; },
     // The secret of a token account, for reading its plan usage (usage.js); never sent to the page.
     tokenOf(agent, id) { const account = find(agent, id); return account?.kind === 'token' ? secretOf(agent, account.id) ?? null : null; },
     secretHash(agent, id) { const secret = secretOf(agent, id); return secret ? keyHash(secret) : ''; },
@@ -324,17 +358,26 @@ export function createAgentAccounts({ file, legacyFile = null, sealer = null, ho
       await save();
       return publicAccount(agent, account);
     },
-    // A Claude subscription token from `claude setup-token` (sk-ant-oat…). `identity` is what /api/oauth/profile said about it, if it answered.
-    async addToken(agent, { token, label, identity } = {}) {
+    // A long-lived token of a subscription. `identity`: whose it is, if that could be found out, and `expiresAt`: when it ends, if that is known (account-token.js).
+    // `replace`: the token account it is the new token of. Without it, one for a subscription that has a token already is that account's new token all the same:
+    // its id, name and chats stay (`renewed`).
+    async addToken(agent, { token, label, identity, expiresAt, replace } = {}) {
       requireAgent(agent); await ensureUnlocked();
-      if (agent !== 'claude') throw fault('INVALID_INPUT', '구독 토큰은 Claude만 등록할 수 있습니다.');
+      if (!KINDS[agent].includes('token')) throw fault('INVALID_INPUT', '이 에이전트는 토큰 계정을 추가할 수 없습니다.');
       const trimmed = typeof token === 'string' ? token.trim() : '';
-      if (!validKey(trimmed)) throw fault('INVALID_INPUT', '토큰 형식이 올바르지 않습니다.');
-      const existing = sameSecret(agent, trimmed);
-      if (existing) throw fault('ACCOUNT_EXISTS', `이미 등록된 계정입니다 (${existing.label}).`, 409);
-      const same = identity?.accountKey && list(agent).find(account => keyOf(account) === identity.accountKey && !account.signedOut);
-      if (same) throw fault('ACCOUNT_EXISTS', `이미 등록된 계정입니다 (${same.label}).`, 409);
-      const clean = cleanAccount(agent, { id: newId('t'), kind: 'token', label: text(label, 60) || autoLabel(agent, 'token', identity, '구독 계정'), hint: text(identity?.email, 80), addedAt: now(), identity });
+      if (!validToken(trimmed)) throw fault('INVALID_INPUT', '토큰 형식이 올바르지 않습니다.');
+      const existing = sameSecret(agent, trimmed), old = replace === undefined ? null : list(agent).find(account => account.id === replace && account.kind === 'token');
+      if (replace !== undefined && !old) throw fault('NOT_FOUND', '토큰을 바꿀 계정을 찾지 못했습니다.', 404);
+      if (existing) throw fault('ACCOUNT_EXISTS', existing === old ? '지금 쓰고 있는 토큰입니다. 새로 발급한 토큰을 넣으세요.' : `이미 등록된 토큰입니다 (${existing.label}).`, 409);
+      if (old && otherPlan(old.identity, identity)) throw fault('ACCOUNT_OTHER', `다른 계정의 토큰입니다${identity.email ? ` (${identity.email})` : ''}. 따로 추가하려면 토큰 추가를 쓰세요.`, 409);
+      const target = old ?? list(agent).find(account => account.kind === 'token' && samePlan(account.identity, identity));
+      if (target) {
+        const known = mergeIdentity(target.identity, identity), next = cleanAccount(agent, { ...target, expiresAt, identity: known, hint: known?.email || target.hint, ...(text(label, 60) && { label }) });
+        delete target.expiresAt; Object.assign(target, next); setSecret(agent, target.id, trimmed);
+        await save();
+        return { ...publicAccount(agent, target), renewed: true };
+      }
+      const clean = cleanAccount(agent, { id: newId('t'), kind: 'token', label: text(label, 60) || tokenLabel(agent, identity), hint: text(identity?.email, 80), addedAt: now(), identity, expiresAt });
       register(agent, clean); setSecret(agent, clean.id, trimmed);
       await save();
       return publicAccount(agent, clean);
@@ -345,7 +388,7 @@ export function createAgentAccounts({ file, legacyFile = null, sealer = null, ho
       if (!validId(id) || typeof home !== 'string' || !home) throw fault('INVALID_INPUT', '잘못된 Codex 계정입니다.');
       const back = returning('codex', identity);
       if (back) { await comeBack('codex', back, { home, identity }); if (link) back.link = link; await save(); return { ...publicAccount('codex', back), renewed: true }; }
-      if (identity?.accountKey && list('codex').some(account => account.identity?.accountKey === identity.accountKey)) throw fault('ACCOUNT_EXISTS', '이미 등록된 ChatGPT 계정입니다.', 409);
+      if (loginBy('codex', identity?.accountKey)) throw fault('ACCOUNT_EXISTS', '이미 등록된 ChatGPT 계정입니다.', 409);
       const clean = cleanAccount('codex', { id, kind: 'codex-login', label: text(label, 60) || autoLabel('codex', 'codex-login', identity, 'ChatGPT 계정'), hint: text(identity?.email || identity?.plan, 80), addedAt: now(), identity, home, link });
       register('codex', clean);
       await save();
@@ -357,21 +400,23 @@ export function createAgentAccounts({ file, legacyFile = null, sealer = null, ho
       if (!validId(id) || typeof home !== 'string' || !home) throw fault('INVALID_INPUT', '잘못된 Claude 계정입니다.');
       const back = returning('claude', identity);
       if (back) { await comeBack('claude', back, { home, identity }); await save(); return { ...publicAccount('claude', back), renewed: true }; }
-      if (identity?.accountKey && list('claude').some(account => account.identity?.accountKey === identity.accountKey)) throw fault('ACCOUNT_EXISTS', `이미 등록된 구독 계정입니다${identity.org ? ` (${identity.org})` : ''}. 같은 이메일이어도 조직이 다르면 따로 추가할 수 있습니다.`, 409);
+      if (loginBy('claude', identity?.accountKey)) throw fault('ACCOUNT_EXISTS', `이미 등록된 구독 계정입니다${identity.org ? ` (${identity.org})` : ''}. 같은 이메일이어도 조직이 다르면 따로 추가할 수 있습니다.`, 409);
       const clean = cleanAccount('claude', { id, kind: 'claude-login', label: text(label, 60) || autoLabel('claude', 'claude-login', identity, '구독 계정'), hint: text(identity?.email || identity?.plan, 80), addedAt: now(), identity, home });
       register('claude', clean);
       await save();
       return publicAccount('claude', clean);
     },
+    // A running chat's CLI holds the token it started with: it starts again when that one was replaced (chat.js launchKeyOf).
+    tokenStamp(agent, id) { const account = find(agent, id); return account?.kind === 'token' ? `token:${keyHash(secretOf(agent, account.id) || '')}` : ''; },
     async update(agent, id, { label, identity } = {}) {
       await ensureUnlocked();
       requireAgent(agent);
       const account = find(agent, id);
       if (!account) throw fault('NOT_FOUND', '계정을 찾지 못했습니다.', 404);
       if (label !== undefined) { const next = text(label, 60); if (!next) throw fault('INVALID_INPUT', '이름을 입력하세요.'); account.label = next; }
-      if (identity && typeof identity === 'object') { Object.assign(account, cleanAccount(agent, { ...account, identity })); if (identity.email && account.kind !== 'key') { account.hint = text(identity.email, 80); if (label === undefined && /^(구독 계정|ChatGPT 계정)( \d+)?$/.test(account.label)) {
-        const shared = identity.org && list(agent).some(other => other !== account && other.identity?.email === identity.email);
-        account.label = text(shared ? `${identity.email} (${identity.org})` : identity.email, 60);
+      if (identity && typeof identity === 'object') { Object.assign(account, cleanAccount(agent, { ...account, identity: account.kind === 'token' ? mergeIdentity(account.identity, identity) : identity })); if (identity.email && account.kind !== 'key') { account.hint = text(identity.email, 80); if (label === undefined && /^(구독 계정|구독 토큰|ChatGPT 계정)( \d+)?$/.test(account.label)) {
+        const shared = identity.org && list(agent).some(other => other !== account && other.kind !== 'token' && other.identity?.email === identity.email);
+        account.label = account.kind === 'token' ? tokenLabel(agent, identity, account) : text(shared ? `${identity.email} (${identity.org})` : identity.email, 60);
       } } }
       await save();
       return publicAccount(agent, account);
@@ -418,6 +463,8 @@ export function createAgentAccounts({ file, legacyFile = null, sealer = null, ho
       const secret = secretOf(agent, account.id);
       if (!secret) return { env: {}, args: [], missing: locked ? 'locked' : 'removed' };
       if (agent === 'claude') return { env: { ...unset, ...(account.kind === 'token' ? { CLAUDE_CODE_OAUTH_TOKEN: secret } : { ANTHROPIC_API_KEY: secret }) }, args: [] };
+      // The CLI takes this variable before the login in its folder, which stays as it is.
+      if (agent === 'codex' && account.kind === 'token') return { env: { ...unset, CODEX_ACCESS_TOKEN: secret }, args: [] };
       if (agent === 'codex') return { env: { ...unset, [CODEX_KEY_ENV]: secret }, args: codexArgs };
       return { env: { ...unset, XAI_API_KEY: secret }, args: [] };
     },

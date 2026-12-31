@@ -1,0 +1,22 @@
+/* The form that adds a long-lived token as an account, and the headings that part tokens from sign-ins (AccountToken.tsx, Settings.tsx). */
+.account-group { display: flex; align-items: baseline; gap: 6px; margin: 8px 0 0; color: var(--muted); font-size: 11px; font-weight: 600; }
+.account-group:first-child { margin-top: 2px; }
+.account-group + .account-item { border-top: 0; }
+.account-badge.warn { color: var(--warn); background: color-mix(in srgb, var(--warn) 14%, transparent); }
+.account-badge.over { color: var(--error); background: color-mix(in srgb, var(--error) 13%, transparent); }
+.account-token { display: grid; gap: 12px; margin: 10px 0; padding: 12px; border: 1px solid var(--border-strong); border-radius: 8px; background: var(--hover); }
+.account-token small { color: var(--muted); font-size: 12px; line-height: 1.45; white-space: normal; }
+.account-token small.err { color: var(--error); }
+.account-token-head { display: flex; align-items: flex-start; gap: 12px; }
+.account-token-head .account-text { gap: 3px; }
+.account-token-head .account-text > * { white-space: normal; }
+.account-token-head .set-btn { flex: none; }
+.account-token-paste { display: grid; gap: 8px; padding-top: 12px; border-top: 1px solid var(--border); }
+.account-token-paste > strong { font-size: 12px; }
+.account-token-paste label { display: grid; grid-template-columns: 92px minmax(0, 1fr); align-items: center; gap: 8px; margin: 0; color: var(--muted); font-size: 12px; }
+.account-token-paste input { width: 100%; min-width: 0; box-sizing: border-box; font-size: 13px; color: var(--fg); }
+.account-token-day { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
+.account-token-day input { width: auto; }
+.account-token-day input::-webkit-calendar-picker-indicator { opacity: .65; cursor: pointer; }
+.account-token-actions { display: flex; justify-content: flex-end; gap: 8px; }
+@media (max-width: 640px) { .account-token-head { flex-direction: column; } }

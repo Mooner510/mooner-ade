@@ -229,7 +229,7 @@ function SwapText({ name, children }: { name: string; children: ReactNode }) {
 
 // What Settings > AI 툴 holds for one agent (agent-accounts/status): logins and keys, in the order they were added; a login made with the CLI itself is one of them. No secret: a key shows its last four.
 export type AccountKind = 'key' | 'token' | 'claude-login' | 'codex-login' | 'grok-login' | 'env';
-export type AgentAccount = { id: string; kind: AccountKind; label: string; hint: string; identity?: { email?: string; plan?: string; org?: string }; locked?: boolean; unusable?: string; signedOut?: boolean; inPlace?: boolean };
+export type AgentAccount = { id: string; kind: AccountKind; label: string; hint: string; identity?: { email?: string; plan?: string; org?: string }; locked?: boolean; unusable?: string; signedOut?: boolean; inPlace?: boolean; /* a token's end (ms), when it is known */ expiresAt?: number };
 // Who the CLI in a terminal is signed in as (`id`, null: none of the list), and why that is not the chosen account while it is not.
 export type TerminalAccount = { id: string | null; note?: string; code?: string };
 export type AgentAccounts = { storage: 'keychain' | 'file'; locked: boolean; recovered?: string; cacheTtl: CacheTtl; agents: Record<'claude' | 'codex', { defaultId: string | null; accounts: AgentAccount[]; terminal?: TerminalAccount }>; use?: Record<string, Record<string, number>> };

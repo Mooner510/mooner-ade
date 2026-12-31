@@ -5,7 +5,7 @@ import { memo, useCallback, useEffect, useId, useState } from 'react';
 import { accountKey, toolName, type UsedAccount } from './account-rotation';
 import { Icon } from './Icon';
 import { barWindows, CodexCreditRow, codexCreditsLabel, CreditRow, defaultUsageMeters, headlinePercent, money, placeAbove, refreshUsageMeters, UsageRows, usageHueStyle, usageStatusShort, useUsage, type Usage, type UsageStyle } from './Usage';
-import { readingAge, currentWindows } from './usage-account';
+import { accountNameParts, readingAge, currentWindows } from './usage-account';
 import { openUsageReview } from './usage-review-open';
 
 // `showSession`: whether the Claude plan has a 5-hour window (a setting); Codex tells it itself. `current`: accountKey of the account the chat runs on.
@@ -16,14 +16,14 @@ const windowsOf = (usage: Usage | null, account: UsedAccount, showSession: boole
 const noteOf = (usage: Usage | null, account: UsedAccount) => account.signedOut ? '로그아웃된 계정입니다.' : usage?.error ? usage.error : '';
 
 export const AccountUsageChip = memo(function AccountUsageChip({ account, accounts, current, meters, style = 'bar', ...shared }: Shared & { account: UsedAccount; accounts: UsedAccount[]; current: string; meters?: Partial<Record<Usage['provider'], string[]>>; style?: UsageStyle }) {
-  const { projectId, active, refresh, colors, showSession } = shared, here = accountKey(account) === current, tool = toolOf(account);
+  const { projectId, active, refresh, colors, showSession } = shared, here = accountKey(account) === current, tool = toolOf(account), { name, mark } = accountNameParts(account);
   const { usage, loading } = useUsage(tool, projectId, active, refresh, account.id), panel = `usage-${useId()}`, [open, setOpen] = useState(false);
   const chosen = meters?.[tool] ?? defaultUsageMeters[tool], windows = barWindows(windowsOf(usage, account, showSession), chosen, true), credit = chosen.includes('credit') ? usage?.credit : null, codex = chosen.includes('credit') ? usage?.codexCredits : null;
   const age = readingAge(usage), note = noteOf(usage, account), empty = !windows.length && !credit && !codex, word = here ? '지금 쓰는 계정' : account.roles?.length ? `역할: ${account.roles.join(', ')}` : '';
   const peak = headlinePercent(windows, true, [credit?.percent, codex?.limit?.percent]) ?? 0, level = empty && usage ? 'warn' : colors ? '' : peak >= 95 ? 'full' : peak >= 80 ? 'warn' : '';
   return <>
     <button className={`stat usage ${level}`} data-usage-style={style} data-current={here || undefined} data-stale={age ? '' : undefined} popoverTarget={panel} aria-label={`${toolName[tool]} ${account.label}${word && `, ${word}`}, 계정별 사용량 보기`} title={[`${toolName[tool]}, ${account.label}${word && ` (${word})`}`, age && `${age} 전에 읽은 값`, note].filter(Boolean).join('\n')} aria-busy={loading}>
-      <Icon name={tool} size={13} /><small className="usage-account-name">{account.label}</small>
+      <Icon name={tool} size={13} /><small className="usage-account-name">{name}</small>{mark && <small className="usage-account-mark">{mark}</small>}
       {windows.map(item => <span key={item.key} className={`usage-window ${colors ? 'graded' : ''}`} style={colors ? usageHueStyle(item.percent) : undefined}><small className={item.key === 'fable' ? 'fable' : undefined}>{usageStatusShort[item.key] ?? item.label}</small>{item.percent}%<i style={{ width: `${item.percent}%` }} /></span>)}
       {codex && <span className={`usage-window ${colors && codex.limit ? 'graded' : ''}`} style={colors && codex.limit ? usageHueStyle(codex.limit.percent) : undefined}><small>크레딧</small>{codexCreditsLabel(codex)}{codex.limit && <i style={{ width: `${codex.limit.percent}%` }} />}</span>}
       {credit && <span className={`usage-window ${colors && credit.percent !== null ? 'graded' : ''}`} style={colors && credit.percent !== null ? usageHueStyle(credit.percent) : undefined}><small>크레딧</small>{credit.percent !== null ? `${credit.percent}%` : money(credit.used, credit.currency)}{credit.percent !== null && <i style={{ width: `${credit.percent}%` }} />}</span>}

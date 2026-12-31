@@ -410,6 +410,7 @@ export function createUsage({ version = '0.0.0', fetch: fetchImpl = globalThis.f
     body: JSON.stringify({ model, max_tokens: 1, messages: [{ role: 'user', content: 'hi' }] }),
     signal: AbortSignal.timeout(15_000)
   });
+  const TOKEN_DEAD = '이 계정의 토큰이 만료되었거나 취소되었습니다. 설정 → AI 툴에서 새 토큰으로 바꾸세요.';
   async function claudeTokenLimits(token) {
     let response = await tokenProbe(token, 'claude-fable-5-2').catch(() => null), windows = response ? parseClaudeRateHeaders(name => response.headers?.get?.(name) ?? null) : [];
     if (!windows.length) {
@@ -417,7 +418,7 @@ export function createUsage({ version = '0.0.0', fetch: fetchImpl = globalThis.f
       windows = parseClaudeRateHeaders(name => response.headers?.get?.(name) ?? null);
     }
     if (windows.length) return { windows, credit: null, plan: claudePlanFromHeaders(windows), tier: '', source: 'headers', at: now() };
-    if (response.status === 401 || response.status === 403) throw new UsageError('이 구독 계정의 토큰이 유효하지 않습니다. 계정을 지우고 다시 추가하세요.', response.status);
+    if (response.status === 401 || response.status === 403) throw new UsageError(TOKEN_DEAD, response.status);
     if (response.status === 429) throw new UsageError('사용량 조회 한도에 걸렸습니다. 잠시 뒤 다시 확인합니다.', 429);
     if (!response.ok) throw new UsageError(`사용량 조회 실패 (HTTP ${response.status})`, response.status);
     throw new UsageError('이 계정의 응답에 사용량 정보가 없습니다.');
@@ -443,8 +444,9 @@ export function createUsage({ version = '0.0.0', fetch: fetchImpl = globalThis.f
       const tier = org ? [plan, org.seat_tier, org.rate_limit_tier].filter(Boolean).join('|') : '';
       return { windows: claudeWindowsForPlan(withUnusedWindows(parseClaudeUsage(body), body), plan), credit: parseClaudeCredit(body), plan, tier, source: 'api', at: now(), identity: identityFromProfile('claude', profile, env?.CLAUDE_CONFIG_DIR || '') };
     },
-    async codex(env) {
-      const login = await codexLogin({ env });
+    // `override`: an access token's account. The log in the folder is then of whoever is signed in there, so it never stands in.
+    async codex(env, override) {
+      const login = override ?? await codexLogin({ env });
       try {
         if (!login) throw new UsageError('Codex ChatGPT 로그인 정보를 찾지 못했습니다.');
         const body = await getJson(fetchImpl, 'https://chatgpt.com/backend-api/wham/usage', { Authorization: `Bearer ${login.token}`, ...(login.account ? { 'ChatGPT-Account-Id': login.account } : {}), 'User-Agent': userAgent });
@@ -452,6 +454,9 @@ export function createUsage({ version = '0.0.0', fetch: fetchImpl = globalThis.f
         const plan = codexPlan(tier);
         return { windows: parseCodexUsage(body, now()), codexCredits: parseCodexCredits(body), plan, tier, source: 'api', at: now(), identity: identityFromProfile('codex', { accountId: login.account, plan }, env?.CODEX_HOME || '') };
       } catch (error) {
+        // Only a personal token (`at-…`) is itself the sign-in here. The other kind signs each request in the CLI, so a refusal says nothing about it.
+        if (override) throw error.status !== 401 && error.status !== 403 ? error : error.status === 401 && login.token.startsWith('at-') ? new UsageError(TOKEN_DEAD, 401)
+          : new UsageError('이 토큰으로는 사용량을 미리 읽을 수 없습니다. 이 계정으로 채팅하면 그때 표시됩니다.', error.status);
         const log = await codexLog({ env }).catch(() => null);
         if (!log) throw error;
         return { windows: log.windows, codexCredits: log.codexCredits ?? null, plan: '', source: 'log', at: log.at, note: error.message, identity: identityFromProfile('codex', { plan: '' }, env?.CODEX_HOME || '') };
@@ -476,6 +481,8 @@ export function createUsage({ version = '0.0.0', fetch: fetchImpl = globalThis.f
   const observed = new Map();
   return {
     // Who is signed in in the CLI's folder changed: what was read there is of the login before.
+    // An account goes on with another token.
+    forgetAccount(provider, id) { const key = usageKey(provider, id); cache.delete(key); observed.delete(key); },
     forget(provider) { if (provider === 'claude') claudeLogins.clear(); for (const key of cache.keys()) if (key.startsWith(`${provider}\0`) && !key.startsWith(`${provider}\0account:`)) cache.delete(key); },
     observe(provider, accountId, report, dir = '') {
       const next = provider === 'claude' ? { windows: parseClaudeUnifiedWindows(report) } : provider === 'codex' ? codexStreamUsage(report) : null;
@@ -492,7 +499,7 @@ export function createUsage({ version = '0.0.0', fetch: fetchImpl = globalThis.f
     // Keeps the last good reading on failure so a flaky network or a 429 does not blank the indicator.
     // Each account folder has its own reading, so projects on different logins never share one. readAt: when the reading in `value` was asked for.
     // `accountId`: a chat's own account (agent-accounts.js). `accountLogin(provider, id)` says how to read it: null for the CLI login (the project's
-    // folder, as before), { key: true } for an API key (no plan), { token } for a Claude subscription token, { home } for a Codex ChatGPT account or a Claude subscription signed in to its own folder.
+    // folder, as before), { key: true } for an API key (no plan), { token, account } for a long-lived token (`account`: the ChatGPT workspace of a Codex one), { home } for a Codex ChatGPT account or a Claude subscription signed in to its own folder.
     // `dir`: the CLI login folder of one chat. Headers are stored under that folder; without it the project's resolved folder is used, which can be a different login.
     async status(provider, { force = false, project, account: accountId, dir: pinned } = {}) {
       if (!providers.includes(provider)) throw fault('INVALID_INPUT', '알 수 없는 사용량 공급자입니다.');
@@ -524,16 +531,16 @@ export function createUsage({ version = '0.0.0', fetch: fetchImpl = globalThis.f
       if (stale && now() >= entry.retryAt && !entry.pending) {
         const started = now();
         const env = own?.home ? { [accountVariable[provider]]: own.home, ...(provider === 'claude' && { ADE_ACCOUNT_HOME: '1' }) } : dir && !own ? { [accountVariable[provider]]: dir } : {};
-        const override = own?.token ? { token: own.token, expiresAt: 0, plan: '' } : undefined;
-        entry.pending = sources[provider](env, override).then(value => { entry.value = value; entry.error = null; entry.readAt = value.source === 'log' ? value.at : started; }, error => {
-          entry.error = error.message;
+        const override = own?.token ? { token: own.token, account: own.account || '', expiresAt: 0, plan: '' } : undefined;
+        entry.pending = sources[provider](env, override).then(value => { entry.value = value; entry.error = null; entry.denied = false; entry.readAt = value.source === 'log' ? value.at : started; }, error => {
+          entry.error = error.message; entry.denied = Boolean(own?.token) && error.message === TOKEN_DEAD;
           if (error.status === 429) entry.retryAt = now() + BACKOFF;
         }).finally(() => { entry.checked = now(); entry.pending = null; });
       }
       if (liveNow) return live;
       if (entry.pending) await entry.pending;
       const base = entry.value ?? { windows: [], plan: '', source: null, at: 0 };
-      return streamReading() ?? { provider, ...base, error: entry.error, checked: entry.checked, readAt: entry.readAt, account: selected };
+      return streamReading() ?? { provider, ...base, error: entry.error, ...(entry.denied && { denied: true }), checked: entry.checked, readAt: entry.readAt, account: selected };
     }
   };
 }

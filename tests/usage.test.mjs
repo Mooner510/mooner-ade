@@ -403,11 +403,25 @@ test('a token account keeps its last reading on a 429, says nothing of the token
   assert.match(limited.error, /한도/);
   time += TTL + 11 * 60_000; answer = 'refused';
   const refused = await usage.status('claude', { account: 't_1' });
-  assert.match(refused.error, /유효하지 않습니다/);
+  assert.match(refused.error, /만료되었거나 취소되었습니다/); assert.equal(refused.denied, true, 'nothing can be sent on it');
   assert.ok(!JSON.stringify(refused).includes(secret));
   time += TTL + 1; answer = 'over';
   const over = await usage.status('claude', { account: 't_1' });
-  assert.deepEqual([over.windows[0].percent, over.error], [100, null], 'a limited account answers 429 with its headers: that is the reading');
+  assert.deepEqual([over.windows[0].percent, over.error, over.denied], [100, null, undefined], 'a limited account answers 429 with its headers: that is the reading');
+});
+
+test('a Codex access token is read for its own workspace, and only a refused personal one counts as ended', async () => {
+  const calls = [], reading = { rate_limit: { primary_window: { used_percent: 12, limit_window_seconds: 18000, reset_at: 1 } } };
+  let status = 200, token = 'at-secretsecretsecretsecret', time = 1_000_000;
+  const usage = createUsage({ now: () => time, accountLogin: () => ({ token, account: 'ws-1' }), fetch: async (url, init) => { calls.push({ url, headers: init.headers }); return { ok: status === 200, status, headers: { get: () => null }, json: async () => reading }; } });
+  const good = await usage.status('codex', { account: 't_1' });
+  assert.equal(good.windows[0].percent, 12); assert.deepEqual([calls[0].headers.Authorization, calls[0].headers['ChatGPT-Account-Id']], [`Bearer ${token}`, 'ws-1']);
+  time += TTL + 1; status = 401;
+  const ended = await usage.status('codex', { account: 't_1' });
+  assert.equal(ended.denied, true); assert.match(ended.error, /새 토큰으로/); assert.ok(!JSON.stringify(ended).includes(token));
+  usage.forgetAccount('codex', 't_1'); token = 'aaa.bbb.ccc';
+  const signed = await usage.status('codex', { account: 't_1' });
+  assert.deepEqual([signed.denied, signed.windows], [undefined, []], 'a signed token is no sign-in by itself: the refusal says nothing about it'); assert.match(signed.error, /채팅하면/);
 });
 
 test('usage bodies keep the tenth that the whole percent rounds away, and a Fable window says how much of the weekly limit it may use', () => {

@@ -13,7 +13,7 @@ import { PluginIcon, PluginPanel, pluginUpdateCount, usePluginsState } from './P
 import { useConsolePlugins } from './console-events';
 import { frameKey, usePluginPanels } from './plugin-screens';
 import { PluginBadges, RemoteClipButton } from './ClipboardShare';
-import { currentWindows, usageAccountView } from './usage-account';
+import { accountNameParts, currentWindows, usageAccountView } from './usage-account';
 import { accountSources, barWindows, CodexCreditRow, codexCreditsLabel, CreditRow, defaultAccountDir, defaultUsageMeters, headlinePercent, missingMeters, money, placeAbove, stripWindows, UsageRows, usageHueStyle, usageStatusShort, useUsage, type Usage, type UsageStyle } from './Usage';
 import type { ChatCtx } from './ChatPane';
 import { showCombo, type ChatAccount, type ChatState } from './chat-model';
@@ -172,12 +172,12 @@ const UsageStat = memo(function UsageStat({ provider, colors, projectId, active,
   const peak = headlinePercent(compact, true, [credit?.percent, codexCredits?.limit?.percent]) ?? 0;
   const from = usage.source === 'log' ? `마지막 Codex 세션 기록 기준 (${new Date(usage.at).toLocaleString()})` : usage.at ? `갱신 ${new Date(usage.at).toLocaleTimeString()}` : '';
   // The account the reading belongs to, named the way the orchestration bar names it: on the chip only a registered account, in the detail always.
-  const who = usageAccountView(accountInfo ?? (usage.account?.label ? usage.account : undefined)), basis = accountInfo ? '포커스한 채팅의 계정' : `${usage.account?.dir || defaultAccountDir[provider]}, ${accountSources[usage.account?.from] ?? '앱 환경'} 기준`;
+  const whose = accountInfo ?? (usage.account?.label ? usage.account : undefined), who = usageAccountView(whose), named = accountNameParts({ label: who.chip, kind: whose?.kind }), basis = accountInfo ? '포커스한 채팅의 계정' : `${usage.account?.dir || defaultAccountDir[provider]}, ${accountSources[usage.account?.from] ?? '앱 환경'} 기준`;
   const level = colors ? '' : peak >= 95 ? 'full' : peak >= 80 ? 'warn' : '';
   const hue = usageHueStyle;
   return <>
     <button className={`stat usage ${level} ${usage.error && !compact.length ? 'warn' : ''}`} data-usage-style={style} popoverTarget={panel} aria-label={`${usageNames[provider]} 사용량 상세 보기`} aria-busy={loading} onClick={() => void load(true)}>
-      <Icon name={provider} size={13} />{who.chip && <small className="usage-account-name">{who.chip}</small>}
+      <Icon name={provider} size={13} />{who.chip && <small className="usage-account-name">{named.name}</small>}{named.mark && <small className="usage-account-mark">{named.mark}</small>}
       {compact.map(item => <span key={item.key} className={`usage-window ${colors ? 'graded' : ''}`} style={colors ? hue(item.percent) : undefined}><small className={item.key === 'fable' ? 'fable' : undefined}>{usageStatusShort[item.key] ?? item.label}</small>{item.percent}%<i style={{ width: `${item.percent}%` }} /></span>)}
       {codexCredits && <span className={`usage-window ${colors && codexCredits.limit ? 'graded' : ''}`} style={colors && codexCredits.limit ? hue(codexCredits.limit.percent) : undefined}><small>크레딧</small>{codexCreditsLabel(codexCredits)}{codexCredits.limit && <i style={{ width: `${codexCredits.limit.percent}%` }} />}</span>}
       {credit && <span className={`usage-window ${colors && credit.percent !== null ? 'graded' : ''}`} style={colors && credit.percent !== null ? hue(credit.percent) : undefined}><small>크레딧</small>{credit.percent !== null ? `${credit.percent}%` : money(credit.used, credit.currency)}{credit.percent !== null && <i style={{ width: `${credit.percent}%` }} />}</span>}

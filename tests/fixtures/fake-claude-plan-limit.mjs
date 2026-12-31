@@ -1,5 +1,5 @@
 // Fake `claude -p` for the plan limit and the next-message guess. A line holding "limit" is refused like the CLI does it (rate_limit_event, then a failed result);
-// anything else is answered ("hang": after 2.5 s; "background": a background task goes on for 400 ms after the turn), and followed by the CLI's guess at the next message when it was started with --prompt-suggestions.
+// anything else is answered (FAKE_TOKEN_ENDED: refused as a token that ended; "hang": after 2.5 s; "background": a background task goes on for 400 ms after the turn), and followed by the CLI's guess at the next message when it was started with --prompt-suggestions.
 import readline from 'node:readline';
 const send = message => process.stdout.write(JSON.stringify(message) + '\n');
 const suggest = process.argv.includes('--prompt-suggestions');
@@ -13,6 +13,12 @@ readline.createInterface({ input: process.stdin }).on('line', async line => {
   if (said.includes('background')) {
     send({ type: 'system', subtype: 'task_started', task_id: 't1', tool_use_id: 'toolu_bg', description: 'build', task_type: 'local_bash' });
     setTimeout(() => send({ type: 'system', subtype: 'task_notification', task_id: 't1', tool_use_id: 'toolu_bg', status: 'completed', summary: 'done' }), 400);
+  }
+  if (process.env.FAKE_TOKEN_ENDED === '1') { // as the real CLI ends a turn whose token was refused
+    const text = 'Failed to authenticate. API Error: 401 OAuth access token is invalid.';
+    send({ type: 'assistant', error: 'authentication_failed', message: { id: `m${Date.now()}`, model: '<synthetic>', content: [{ type: 'text', text }] } });
+    send({ type: 'result', is_error: true, subtype: 'success', terminal_reason: 'api_error', api_error_status: 401, api_error_type: 'authentication_error', result: text, session_id: 'plan-session', total_cost_usd: 0, duration_ms: 5, num_turns: 1 });
+    return;
   }
   if (said.includes('limit') || process.env.FAKE_ALWAYS_LIMIT === '1') {
     send({ type: 'rate_limit_event', rate_limit_info: { status: 'rejected', rateLimitType: 'five_hour', resetsAt, ...(said.includes('extra') && { isUsingOverage: true }) } });

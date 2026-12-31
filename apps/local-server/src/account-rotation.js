@@ -11,7 +11,7 @@
 import { ruleLabel } from './chat-limit.js';
 
 export const ROTATION_AGENTS = ['claude', 'codex'];
-export const ROTATE_TEXT = '사용 한도에 닿아 다른 계정으로 바꿨습니다. 한도 때문에 끊긴 작업을 이어서 진행하세요.';
+export const ROTATE_TEXT = '이 채팅의 계정을 쓸 수 없게 되어 다른 계정으로 바꿨습니다. 끊긴 작업을 이어서 진행하세요.';
 // Accounts with a plan of their own. An API key has no plan to use up, and the user's environment is not ADE's to choose.
 const PLAN_KINDS = new Set(['claude-login', 'token', 'codex-login']);
 const MAX_ACCOUNTS = 32;
@@ -40,7 +40,9 @@ export const accountRotation = value => value !== undefined && validAccountRotat
 
 // What keeps an account from being used now, or null. `reading`: usage.js status (or null when it could not be read: the account then counts as free, and the
 // provider's own answer decides). `refusals`: the refusals seen on it. With several reasons the one that lasts longest counts: before it ends nothing is free.
-export function accountBlock({ item, reading, refusals = [], model, now }) {
+// `ends`: when the account's token does. One that has ended, or that the provider refuses, has no time to wait for.
+export function accountBlock({ item, reading, refusals = [], model, now, ends }) {
+  if (reading?.denied || ends <= now || refusals.some(refusal => refusal.window === 'token')) return { kind: 'token', label: '토큰 만료', resetsAt: null, rule: true };
   const family = familyOf(model), found = [];
   for (const refusal of refusals) if (refusal.until > now && (!refusal.family || refusal.family === family)) found.push({ kind: 'plan', label: refusal.label, resetsAt: refusal.until });
   for (const window of reading?.windows ?? []) {
@@ -69,12 +71,20 @@ export function createAccountRotation({ settings, account, readUsage, waitMs = 4
     const late = new Promise(resolve => { timer = setTimeout(resolve, waitMs, null); timer.unref?.(); });
     try { return await Promise.race([readUsage(item.id, item.agent ?? 'claude').catch(() => null), late]); } finally { clearTimeout(timer); }
   };
+  // A sign-in and a token of one subscription are two accounts with one plan: a limit met on one stands for the other. (`shared`: a token that may be anybody's in its organization.)
+  const planOf = (agent, id) => { const identity = account(id, agent)?.identity; return identity?.accountKey && !identity.shared ? identity.accountKey : null; };
+  const metElsewhere = (key, item) => {
+    const plan = planOf(item.agent ?? 'claude', item.id);
+    return !plan ? [] : [...refused].flatMap(([other, refusals]) => { const { agent, id } = keyAccount(other); return other === key || planOf(agent, id) !== plan ? [] : refusals.filter(refusal => refusal.window !== 'token' && refusal.window !== 'start'); });
+  };
   async function block(item, model) {
-    const key = keyOf(item), read = await reading(item), kept = (refused.get(key) ?? []).filter(refusal => refusal.until > now()
+    const key = keyOf(item), read = await reading(item), stands = refusal => (refusal.until > now()
       // The provider can give a window back early: a reading taken after the refusal that shows room again ends it.
+      && !(refusal.window === 'token' && read?.readAt > refusal.at && !read.denied && read.windows?.length)
       && !(refusal.window && read?.readAt > refusal.at + 60_000 && read.windows?.some(window => window.key === refusal.window && window.percent < 95)));
+    const kept = (refused.get(key) ?? []).filter(stands);
     if (kept.length) refused.set(key, kept); else refused.delete(key);
-    return accountBlock({ item, reading: read, refusals: kept, model: modelOf(model, item), now: now() });
+    return accountBlock({ item, reading: read, refusals: [...kept, ...metElsewhere(key, item).filter(stands)], model: modelOf(model, item), now: now(), ends: account(item.id, item.agent ?? 'claude')?.expiresAt });
   }
   const note = (key, refusal) => refused.set(key, [...(refused.get(key) ?? []).filter(item => item.until > now() && (item.window !== refusal.window || item.family !== refusal.family)), { ...refusal, at: now() }]);
   return {
@@ -88,6 +98,10 @@ export function createAccountRotation({ settings, account, readUsage, waitMs = 4
       const window = WINDOW_OF[limit] ?? null, family = window ? null : familyOf(limit) ?? (limit ? familyOf(model) : null);
       note(key, { window, family, label: WINDOW_NAMES[window] ?? (family ? `${capital(family)} 한도` : '사용 한도'), until: resetsAt });
     },
+    // A turn was refused because the account's token has ended or was taken back. Looked at again after a while: the reading then says the same, or that it works.
+    refuseToken(key) { note(key, { window: 'token', family: null, label: '토큰 만료', until: now() + SKIP_MS }); },
+    // It has a new one.
+    forget(agent, id) { refused.delete(accountKey(agent, id)); },
     // The conversation could not be taken to this account.
     skip(key) { note(key, { window: 'start', family: null, label: '시작 실패', until: now() + SKIP_MS }); },
     // Where a chat on `current` should go on: null = stay (it has room, or the user chose an account outside the list), `{ to, block }` = the first account with room,

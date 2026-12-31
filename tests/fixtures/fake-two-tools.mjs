@@ -1,6 +1,6 @@
 // Both CLIs of a chat that goes from one to the other, as far as such a chat uses them: `claude` (stream-json) and `codex` (app-server). Each keeps its conversations where the
 // real one looks for them and answers with what it knows of the conversation, so a test sees what was carried. What they were given goes to FAKE_LOG, one JSON line each.
-//   FAKE_FULL: names of accounts whose plan is used up; FAKE_BROKEN: names of accounts that do not start; FAKE_ACCOUNT: the one this process runs on
+//   FAKE_FULL: names of accounts whose plan is used up; FAKE_BROKEN: names of accounts that do not start; FAKE_ENDED: names of accounts whose token is refused (codex); FAKE_ACCOUNT: the one this process runs on
 //   words: "tool" uses a tool first; "background" (claude) leaves a task running for 400 ms; "hang" answers after 1.5 s; "hold" (codex) answers once the file FAKE_HOLD is there;
 //     "handed" (codex) shows a call of ADE's role tool first, named the way the app-server names it
 import { randomUUID } from 'node:crypto';
@@ -74,6 +74,7 @@ if (tool === 'claude') {
       const said = p.input.find(item => item.type === 'text')?.text ?? '', turnId = `turn-${++turn}`, about = { threadId: thread, turnId };
       reply(id, { turn: { id: turnId } }); notify('turn/started', { threadId: thread, turn: { id: turnId } }); log({ said });
       add({ type: 'message', role: 'user', content: [{ type: 'input_text', text: said }] });
+      if (named('FAKE_ENDED')) return notify('turn/completed', { threadId: thread, turn: { id: turnId, status: 'failed', error: { message: 'token revoked', codexErrorInfo: { responseTooManyFailedAttempts: { httpStatusCode: 401 } } } } });
       if (named('FAKE_FULL')) {
         notify('account/rateLimits/updated', { rateLimits: { limitId: 'codex', primary: { usedPercent: 100, windowDurationMins: 300, resetsAt } } });
         return notify('turn/completed', { threadId: thread, turn: { id: turnId, status: 'failed', error: { message: 'usage limit', codexErrorInfo: 'usageLimitExceeded' } } });

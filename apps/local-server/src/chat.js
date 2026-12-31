@@ -248,7 +248,7 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
   }
   if (accounts) meta.auth = accounts.authOf(meta.account);
   // What the screen shows for the account (its name, kind, e-mail or the key's last four); a removed account says so and is never swapped silently.
-  const nameAccount = found => ({ id: found.id, kind: found.kind, label: found.label, hint: found.hint || '', ...(found.identity?.org && { org: found.identity.org }), ...(found.signedOut && { signedOut: true }) });
+  const nameAccount = found => ({ id: found.id, kind: found.kind, label: found.label, hint: found.hint || '', ...(found.identity?.org && { org: found.identity.org }), ...(found.signedOut && { signedOut: true }), ...(found.expiresAt && { expiresAt: found.expiresAt }) });
   const accountView = () => {
     if (!accounts) return null;
     const found = accounts.get(meta.account);
@@ -1824,12 +1824,23 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
   function noteLimitWait(event) {
     const hit = refused; refused = null;
     if (event.status === 'success') { dropLimitWait(); goneOn = 0; if (meta.limitTries) { meta.limitTries = undefined; void saveMeta().catch(reportStorage); } return; }
+    if (event.status === 'failed' && event.authFailed) { noteTokenEnd(); return; }
     if (meta.role || event.status !== 'failed' || hit?.turn !== turnSeq) return;
     if (mayRotate()) rotation.refuse(here(), hit, modelNow());
     meta.limitWait = { limit: hit.limit, resetsAt: hit.resetsAt, on: !meta.helper && limitResume() === true && (meta.limitTries ?? 0) < RESUME_MAX, // a helper's work is reported as cut off, and nobody waits for the rest
       ...(mayGoOn() && { moving: true }) };
     void saveMeta().catch(reportStorage); syncResume();
   }
+  // The account's token was refused (ended, or taken back): said in words that name what to do, and with several accounts the next one takes the turn over.
+  // A login the CLI signs in with is not this one's to explain: the CLI's own words say what to do about it.
+  function noteTokenEnd() {
+    const account = accounts?.get(meta.account);
+    if (account?.kind !== 'token') return;
+    rotation?.refuseToken(here());
+    if (mayGoOn()) { meta.limitWait = { limit: 'token', resetsAt: Date.now(), on: false, moving: true }; void saveMeta().catch(reportStorage); return; }
+    emit({ kind: 'agent_notice', subtype: 'account_token', text: tokenEnded(here()) });
+  }
+  const tokenEnded = key => `${accountName(key)} 계정의 토큰이 만료되었거나 취소되어 답하지 못했습니다. 설정 › AI 툴에서 새 토큰으로 바꾸거나 다른 계정을 고르세요.`;
   function dropLimitWait() {
     if (!meta.limitWait) return;
     meta.limitWait = undefined; syncResume(); void saveMeta().catch(reportStorage);
@@ -1908,7 +1919,8 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
     if (why) emit({ kind: 'agent_notice', subtype: 'account_rotate', text: why });
     await saveMeta(); publish();
   }
-  const usedUp = (from, block, to) => `${accountName(from)} 계정이 ${block.label}에 닿아 ${accountName(to)} 계정으로 바꿨습니다.`;
+  const usedUp = (from, block, to) => block.kind === 'token' ? `${accountName(from)} 계정의 토큰이 만료되었거나 취소되어 ${accountName(to)} 계정으로 바꿨습니다. 새 토큰은 설정 › AI 툴에서 넣을 수 있습니다.`
+    : `${accountName(from)} 계정이 ${block.label}에 닿아 ${accountName(to)} 계정으로 바꿨습니다.`;
   // Before a message goes out: the account it goes out on. A used-up account is left for the next one with room; an account higher in the list is taken back when that
   // costs nothing (no session yet, or its prompt cache has run out), unless the user picked this one: one of another tool only when the chat was with that tool before,
   // for which tool a chat starts with is the user's choice. Returns what the message has to wait for, or null; `moved` is set when the chat went on with another tool.
@@ -1947,6 +1959,11 @@ export async function openChatSession({ directory, id, projectId, cwd, agent = '
       if (closed || moved || here() !== from || !meta.limitWait?.moving || !quiet()) return;
       if (!step?.to) { // every account is used up: the card waits for the first one that has room again
         const { moving, ...wait } = meta.limitWait;
+        if (wait.limit === 'token') { // no time to wait for but another account's
+          emit({ kind: 'agent_notice', subtype: 'account_token', text: tokenEnded(from) });
+          wait.limit = null;
+          if (!step?.resetsAt) { dropLimitWait(); publish(); return; }
+        }
         meta.limitWait = { ...wait, ...(step?.resetsAt && { resetsAt: step.resetsAt }), ...(step && { all: true }) };
         syncResume(); await saveMeta(); publish(); return;
       }

@@ -132,6 +132,7 @@ import { appSealer } from './secret-seal.js';
 import { ensureCodexHome, readCodexIdentity } from './codex-home.js';
 import { ensureClaudeHome, removeClaudeHome, readClaudeHomeIdentity, claudeHomeFor, createClaudeHomeHolds, knownSources, restoreSession, carrySession } from './claude-home.js';
 import { createAccountLogins } from './account-login.js';
+import { CLAUDE_TOKEN_MS, identifyToken, readToken, tokenEnd } from './account-token.js';
 import { claudeProfile, discoverAccounts, resolveSource } from './account-discovery.js';
 import { createApiSpend } from './api-spend.js';
 import { createAccountResolver, createUsage, readClaudeLogin, renewClaudeLogin } from './usage.js';
@@ -398,7 +399,7 @@ const usage = createUsage({ version: appVersion, account: accounts, renewLogin: 
   if (!found) return agentKeys.unnamed(provider, id) ? null : { missing: true };
   if (found.kind === 'key' || found.kind === 'env') return { key: true };
   if (found.inPlace) return { home: found.viaVariable ? found.home : '' };
-  if (found.kind === 'token') { const token = agentKeys.tokenOf(provider, id); return token ? { token } : { missing: true }; }
+  if (found.kind === 'token') { const token = agentKeys.tokenOf(provider, id); return token ? { token, account: provider === 'codex' ? String(found.identity?.accountKey ?? '').replace(/^codex:/, '') : '' } : { missing: true }; }
   if (found.kind === 'codex-login' || found.kind === 'claude-login') return { home: found.home };
   return null;
 } });
@@ -1684,7 +1685,8 @@ const chatAccounts = agent => ({
   loginId: () => agentKeys.loginId(agent),
   unnamed: id => agentKeys.unnamed(agent, id),
   // The folder of an account kept in the CLI's own folder: a chat whose account moved to another folder starts its CLI again (chat.js launchKeyOf).
-  folderOf: id => agentKeys.launch(agent, id).folder ?? '',
+  // A token that was replaced does the same.
+  folderOf: id => agentKeys.launch(agent, id).folder ?? agentKeys.tokenStamp(agent, id),
   // The account a chat saved with the CLI's login runs on: the one signed in in the folder its history is in, else what that login became. `sure`: only when it is that very login.
   async settle(id, { configDir, sure = false } = {}) {
     if (id !== CLI_ACCOUNT) return id;
@@ -1747,11 +1749,18 @@ agentSettings.watch();
 const accountProfile = token => claudeProfile(token, { userAgent: `MoonerADE/${appVersion}` });
 const accountLogins = createAccountLogins({ terminal: new LocalTerminal({ ptyFactory }), dataRoot, baseEnv: () => pluginEnv(),
   resolve: (file, args, env) => resolveTerminalCommand(file, args, { env: { ...process.env, ...env } }),
-  fetchProfile: accountProfile,
-  onToken: async ({ token, identity, label }) => { const added = await agentKeys.addToken('claude', { token, identity, label }); accountsChanged(); return added; },
+  onToken: ({ token, hint, replace }) => addTokenAccount('claude', { token, hint, replace, expiresAt: Date.now() + CLAUDE_TOKEN_MS }),
   // To an account of the list it is a new login for that account; anybody else is a new account.
   onClaudeLogin: async ({ id, home, identity, label }) => { const added = await loginSync.renew('claude', home) ?? await agentKeys.addClaudeLogin({ id, home, identity, label }); usage.forget('claude'); accountsChanged(); return added; },
   onCodexLogin: async ({ id, home, identity }) => { const added = await loginSync.renew('codex', home) ?? await agentKeys.addCodexLogin({ id, home, identity }); usage.forget('codex'); accountsChanged(); return added; } });
+// A long-lived token as an account (account-token.js): asked whose it is first, so a refused one is never added. `hint`: the e-mail to name it by when nobody says.
+const askToken = (agent, token) => identifyToken(agent, token, { profile: accountProfile, logins: () => agentKeys.status().agents[agent].accounts, env: { ...process.env, ...pluginEnv() }, userAgent: `MoonerADE/${appVersion}` });
+async function addTokenAccount(agent, { token: pasted, label, hint, replace, expiresAt }) {
+  const token = readToken(agent, pasted), ends = tokenEnd(expiresAt), who = await askToken(agent, token);
+  const added = await agentKeys.addToken(agent, { token, label: label || (hint && !who.identity?.email && replace === undefined ? `${hint} (토큰)` : undefined), identity: who.identity, expiresAt: who.expiresAt ?? ends, replace });
+  usage.forgetAccount(agent, added.id); rotation.forget(agent, added.id); accountsChanged();
+  return { ...added, ...(!who.checked && { unchecked: true }) };
+}
 // The folders open projects' .envrc name for an agent's account (CLAUDE_CONFIG_DIR, CODEX_HOME): logins that may live outside the default folder.
 async function envrcAccountDirs(agent) {
   const dirs = new Set();
@@ -1776,6 +1785,7 @@ async function agentAccountAction(action, input = {}) {
   if (action === 'agent-accounts/status') { await agentKeys.unlock(); await loginSync.checkAll(); return { ...accountStatus(), use: accountUse() }; }
   if (action === 'agent-accounts/cache-ttl') { await setCacheTtl(input.cacheTtl); return accountStatus(); }
   if (action === 'agent-accounts/add-key') { const added = await agentKeys.addKey(agent, { key: input.key, label: input.label }); if (input.makeDefault === true) await agentKeys.setDefault(agent, added.id); accountsChanged(); return added; }
+  if (action === 'agent-accounts/add-token') { if (!['claude', 'codex'].includes(agent)) throw fault('INVALID_INPUT', '잘못된 에이전트입니다.'); return addTokenAccount(agent, { token: input.token, label: input.label, replace: input.id, expiresAt: input.expiresAt }); }
   if (action === 'agent-accounts/update') { const updated = await agentKeys.update(agent, input.id, { label: input.label }); accountsChanged(); return updated; }
   if (action === 'agent-accounts/default') { await agentKeys.setDefault(agent, input.id); await loginSync.check(agent); accountsChanged(); return accountStatus(); }
   if (action === 'agent-accounts/remove') {
@@ -1793,7 +1803,8 @@ async function agentAccountAction(action, input = {}) {
     if (!['claude', 'codex'].includes(agent)) throw fault('INVALID_INPUT', '잘못된 에이전트입니다.');
     await loginSync.check(agent);
     const listed = agentKeys.status().agents[agent].accounts;
-    const registered = { identities: new Set([...listed.map(item => item.identity?.accountKey)].filter(Boolean)), keys: new Set(listed.map(item => agentKeys.secretHash(agent, item.id)).filter(Boolean)), links: new Set(listed.map(item => item.link).filter(Boolean)) };
+    // Whose sign-ins are registered: a token of the same person is an account of its own, so it says nothing about a folder's.
+    const registered = { identities: new Set(listed.filter(item => item.kind !== 'token').map(item => item.identity?.accountKey).filter(Boolean)), keys: new Set(listed.map(item => agentKeys.secretHash(agent, item.id)).filter(Boolean)), links: new Set(listed.map(item => item.link).filter(Boolean)) };
     const found = await discoverAccounts(agent, { env: { ...process.env, ...pluginEnv() }, registered, extraDirs: await envrcAccountDirs(agent), profile: accountProfile });
     // A folder that is an account's own place is that account, also while nobody can be asked whose login it is (offline).
     const places = agentKeys.folders(agent);
@@ -1804,7 +1815,7 @@ async function agentAccountAction(action, input = {}) {
     if (!found) throw fault('NOT_FOUND', '이 계정을 다시 찾지 못했습니다. 목록을 새로 고친 뒤 다시 시도하세요.', 404);
     let added;
     if (found.kind === 'key') added = await agentKeys.addKey(agent, { key: found.secret, label: input.label || `${found.name} ${found.secret.slice(-4)}` });
-    else if (found.kind === 'token') added = await agentKeys.addToken(agent, { token: found.secret, label: input.label, identity: await accountProfile(found.secret).catch(() => null) });
+    else if (found.kind === 'token') return addTokenAccount(agent, { token: found.secret, label: input.label });
     // A login in a folder of the user's own is registered where it is: nothing is copied, no second sign-in.
     else if (found.kind === 'folder') {
       added = await loginSync.folder(agent, found.dir, { force: true });
@@ -1818,13 +1829,20 @@ async function agentAccountAction(action, input = {}) {
     if (!found) throw fault('NOT_FOUND', '계정을 찾지 못했습니다.', 404);
     if (found.inPlace) { await loginSync.check(agent); accountsChanged(); return agentKeys.get(agent, input.id); }
     let identity = null;
-    if (found.kind === 'token') identity = await accountProfile(agentKeys.tokenOf(agent, input.id)).catch(() => null);
+    if (found.kind === 'token') {
+      const token = agentKeys.tokenOf(agent, input.id);
+      if (!token) throw fault('ACCOUNT_UNREADABLE', '저장된 토큰을 읽지 못했습니다. 키체인 잠금을 푼 뒤 다시 시도하세요.', 409);
+      const who = await askToken(agent, token);
+      if (!who.checked) throw fault('ACCOUNT_UNREADABLE', '지금은 토큰을 확인하지 못했습니다. 인터넷 연결을 확인한 뒤 다시 시도하세요.', 409);
+      identity = who.identity;
+      if (!identity) return found; // it works, and says nothing about whose it is
+    }
     if (found.kind === 'codex-login') { const read = await readCodexIdentity(path.join(found.home, 'auth.json')); identity = read && { accountKey: read.accountKey, email: read.email, plan: read.plan }; }
     if (found.kind === 'claude-login') { const read = await readClaudeHomeIdentity(found.home); identity = read && { accountKey: read.accountKey, email: read.email, plan: read.plan, org: read.org }; }
     if (!identity) throw fault('ACCOUNT_UNREADABLE', '계정 정보를 읽지 못했습니다.', 409);
     const updated = await agentKeys.update(agent, input.id, { identity }); accountsChanged(); return updated;
   }
-  if (action === 'agent-accounts/login-start') return accountLogins.start(agent, { hint: input.hint, method: input.method });
+  if (action === 'agent-accounts/login-start') return accountLogins.start(agent, { hint: input.hint, method: input.method, replace: input.replace });
   if (action === 'agent-accounts/login-status') return accountLogins.status(input.id);
   if (action === 'agent-accounts/login-input') return accountLogins.input(input.id, input.text);
   if (action === 'agent-accounts/login-cancel') return accountLogins.cancel(input.id);
@@ -1835,12 +1853,12 @@ async function agentAccountAction(action, input = {}) {
 // Claude's launch environment for one account: the plugin environment plus the account's own config folder (a chat sets that one itself at its start).
 const claudeEnvOf = account => { const launch = launchOf('claude', account); return { ...chatEnv('claude')(account), ...(launch.claudeHome && { CLAUDE_CONFIG_DIR: launch.claudeHome }) }; };
 let apiCatalog = null; // { key, at, promise }
-// The organization of a subscription-token account, from its stored identity (`claude:<person>/<organization>`); null for any other account or when it was never read.
+// The organization of a subscription-token account, from its stored identity (`claude:<person>/<organization>`, or `claude:<organization>` when nobody said whose it is); null for any other account or when it was never read.
 // A token has no sign-in folder, so this is the only thing that says whose `tok-*` catalog file is its own.
 function tokenOrgOf(account) {
   const found = agentKeys.get('claude', account === undefined ? agentKeys.defaultId('claude') : account);
   const key = found?.kind === 'token' ? String(found.identity?.accountKey ?? '') : '';
-  return key.includes('/') ? key.slice(key.indexOf('/') + 1) : null;
+  return key.split(/[:/]/).at(-1) || null;
 }
 const catalogScopeOf = async account => claudeCatalogScope({ ...process.env, ...claudeEnvOf(account) }, os.homedir(), tokenOrgOf(account));
 async function claudeCatalog(refresh = false, account) {

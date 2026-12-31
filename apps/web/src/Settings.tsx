@@ -6,6 +6,8 @@ import { agentNames, chatStatusLayout, defaultSettings, restoreDefaultSettings, 
 import { APP_THEMES, themeById, type ThemeId } from './themes';
 import { dialogYRange, windowBarHeight } from './window-chrome';
 import { accountDetail, accountIcon, chatItemView, chatStatusDefs, chatStatusLabels, type AgentAccount, type AgentAccounts, type CacheTtl } from './ChatStatus';
+import { accountGroups, tokenEnd } from './usage-account';
+import { TokenPanel, tokenAddWord, tokenDone, type TokenAdded } from './AccountToken';
 import { AgentDefaults, useAgentSettings, type AgentSettingsApi } from './AgentDefaults';
 import { AccountsSettings } from './AccountRotation';
 import { chatKey, chatKeyDefs, comboOf, emptyState, hideableModes, permissionLabel, showCombo, validCombo } from './chat-model';
@@ -364,12 +366,12 @@ function WakaTimeSettings({ settings, set, onChange }: { settings: Settings; set
   </>;
 }
 
-// The accounts chat mode can run this agent on: subscription logins (signed in here or with the CLI itself, it is the same) and API keys (agent-accounts.js). Settings picks which one a
+// The accounts chat mode can run this agent on: subscription logins (signed in here or with the CLI itself, it is the same), long-lived tokens (AccountToken.tsx) and API keys (agent-accounts.js). Settings picks which one a
 // new chat starts on; every chat then keeps its own and switches only from its own status bar. Secrets stay on the local server (sealed with the
 // OS keychain in the app); a key only ever comes back as its last four characters.
 type KeyAgent = 'claude' | 'codex';
 type Discovered = { source: string; kind: 'login-dir' | 'env-key' | 'env-token'; path: string; email?: string; plan?: string; org?: string; hint?: string; registered: boolean; action: 'import' | null };
-type LoginRun = { id: string; agent: KeyAgent; state: 'waiting' | 'done' | 'failed'; url: string | null; output: string; error: string | null; account: AgentAccount & { renewed?: boolean } | null };
+type LoginRun = { id: string; agent: KeyAgent; method?: 'login' | 'token'; state: 'waiting' | 'done' | 'failed'; url: string | null; output: string; error: string | null; account: TokenAdded | null };
 const keySources: Record<KeyAgent, { placeholder: string; where: string; login: string | null }> = {
   claude: { placeholder: 'sk-ant-…', where: 'console.anthropic.com의 API Keys', login: 'Claude 구독 계정' },
   codex: { placeholder: 'sk-…', where: 'platform.openai.com의 API keys', login: 'ChatGPT 계정' },
@@ -381,32 +383,40 @@ function ChatAuthSettings({ agent }: { agent: KeyAgent }) {
   const [renaming, setRenaming] = useState<{ id: string; label: string } | null>(null);
   const [found, setFound] = useState<Discovered[] | null>(null), [finding, setFinding] = useState(false);
   const [login, setLogin] = useState<LoginRun | null>(null), [code, setCode] = useState('');
+  // The token form: null closed, `replace` when it is an account's next token.
+  const [token, setToken] = useState<{ replace?: AgentAccount } | null>(null);
   const source = keySources[agent], entry = status?.agents[agent], use = status?.use?.[agent] ?? {};
   const setMessage = (text: string) => setNote(text ? { text } : null);
   const fail = (error: Error) => setNote({ text: error.message, error: true });
   const reload = () => api<AgentAccounts>('agent-accounts/status').then(setStatus, fail);
   // A remote device only reads the list (agent-accounts/status): adding, changing and finding accounts is on the PC (docs/REMOTE_UI.md), so no ask goes out for them.
   const find = () => { if (isRemote) return; setFinding(true); void api<Discovered[]>('agent-accounts/discover', { agent }).then(setFound, fail).finally(() => setFinding(false)); };
-  useEffect(() => { setFound(null); setLogin(null); setAdding(false); void reload(); find(); }, [agent]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { setFound(null); setLogin(null); setAdding(false); setToken(null); void reload(); find(); }, [agent]); // eslint-disable-line react-hooks/exhaustive-deps
   // The sign-in runs in the CLI on the server; the page follows it until the browser is done.
   useEffect(() => {
     if (!login || login.state !== 'waiting') return;
     const timer = setInterval(() => void api<LoginRun>('agent-accounts/login-status', { id: login.id }).then(next => {
       if (next.state === 'done') {
-        setLogin(null); setMessage(next.account?.renewed ? `${next.account.label} 계정에 다시 로그인했습니다.` : `${next.account?.label ?? '계정'}을(를) 추가했습니다.`); void reload(); find();
-        // A subscription token cannot read its own e-mail (no profile access): the new account asks for a name right away instead of staying "구독 계정".
-        if (next.account && !next.account.hint && !next.account.label.includes('@')) { setRenaming({ id: next.account.id, label: next.account.label }); setNote({ text: `${next.account.label}의 이메일은 읽을 수 없습니다. 다른 계정과 구별할 이름을 정해 주세요.` }); }
+        setLogin(null); if (next.method === 'token' && next.account) return tokenAdded(next.account);
+        setMessage(next.account?.renewed ? `${next.account.label} 계정에 다시 로그인했습니다.` : `${next.account?.label ?? '계정'}을(를) 추가했습니다.`); void reload(); find();
       } else setLogin(next);
     }, () => {}), 1500);
     return () => clearInterval(timer);
   }, [login?.id, login?.state]); // eslint-disable-line react-hooks/exhaustive-deps
   const act = (route: string, input: Record<string, unknown>, done: string) => api(route, { agent, ...input }).then(() => { setMessage(done); return reload(); }, fail);
   const addKey = () => void api<AgentAccount>('agent-accounts/add-key', { agent, key, label: keyLabel || undefined }).then(added => { setKey(''); setKeyLabel(''); setAdding(false); setMessage(`${added.label}을(를) 추가했습니다.`); void reload(); find(); }, fail);
+  // A token often says nothing of whose it is (no profile access): the new account asks for a name right away instead of staying "구독 토큰".
+  const tokenAdded = (added: TokenAdded) => {
+    setToken(null); setMessage(tokenDone(added)); void reload(); find();
+    if (!added.renewed && !added.hint && /^구독 토큰/.test(added.label)) { setRenaming({ id: added.id, label: added.label }); setNote({ text: `${tokenDone(added)} 누구의 토큰인지는 읽을 수 없으니 구별할 이름을 정해 주세요.` }); }
+  };
+  const makeToken = () => void api<LoginRun>('agent-accounts/login-start', { agent, method: 'token', ...(token?.replace && { replace: token.replace.id }) }).then(run => { setToken(null); setLogin(run); setCode(''); setMessage(''); }, fail);
   const startLogin = (hint?: string) => void api<LoginRun>('agent-accounts/login-start', { agent, ...(hint && { hint }) }).then(run => { setLogin(run); setCode(''); setMessage(''); if (run.url) window.open(run.url, '_blank', 'noopener'); }, fail);
   // Removing asks once in the row itself; chats on it are not moved: each asks for another account at its next message.
   const [confirming, setConfirming] = useState<string | null>(null);
   const remove = (account: AgentAccount) => { setConfirming(null); void act('agent-accounts/remove', { id: account.id, force: true }, '지웠습니다.').then(find); };
   const importFound = (item: Discovered) => void api<AgentAccount>('agent-accounts/import', { agent, source: item.source }).then(added => { setMessage(`${added.label}을(를) 추가했습니다.`); void reload(); find(); }, fail);
+  const making = login?.method === 'token', endOf = (account: AgentAccount) => { const end = account.kind === 'token' && tokenEnd(account.expiresAt)?.state; return end && end !== 'ok' ? end : null; };
   const saveName = (id: string) => { if (!renaming?.label.trim()) return; void act('agent-accounts/update', { id, label: renaming.label }, '이름을 바꿨습니다.'); setRenaming(null); };
   // Signing in with the CLI itself adds an account too: the open page follows it (the server tells every window when the list changes).
   useEffect(() => { const again = () => { void reload(); }; const names = ['ade-accounts-changed', 'ade-agent-settings-changed']; for (const name of names) window.addEventListener(name, again); return () => { for (const name of names) window.removeEventListener(name, again); }; }, []); // eslint-disable-line react-hooks/exhaustive-deps
@@ -414,7 +424,7 @@ function ChatAuthSettings({ agent }: { agent: KeyAgent }) {
   const choose = (id: string) => void api<AgentAccounts>('agent-accounts/default', { agent, id }).then(next => { setMessage(next.agents[agent as 'claude'].terminal?.id === id ? '새 채팅과 터미널이 이 계정을 씁니다.' : '새 채팅부터 이 계정으로 시작합니다.'); void reload(); }, fail);
   const terminalAt = entry?.accounts.find(account => account.id === entry.terminal?.id);
   const terminalNote = !entry?.terminal || entry.terminal.id === entry.defaultId || entry.accounts.find(account => account.id === entry.defaultId)?.kind === 'env' ? '' : entry.terminal.note ?? (terminalAt ? `터미널은 지금 ${terminalAt.label} 계정을 씁니다.` : '터미널의 CLI는 로그아웃되어 있습니다.');
-  const accountsList = entry?.accounts ?? [], editable = !isRemote || can('agent-accounts/default');
+  const groups = accountGroups(entry?.accounts ?? []), accountsList = groups.flatMap(group => group.accounts), editable = !isRemote || can('agent-accounts/default');
   return <>
     <h4 className="setting-group">계정</h4>
     <Row title="기본 계정" hint={`새 채팅과 터미널의 ${agentNames[agent]}가 이 계정을 씁니다. 터미널에서 다른 계정으로 로그인하면 여기도 그 계정으로 바뀝니다. 열려 있는 채팅은 쓰던 계정을 유지하고, 채팅마다 상태바에서 따로 바꿀 수 있습니다.`}>
@@ -427,7 +437,7 @@ function ChatAuthSettings({ agent }: { agent: KeyAgent }) {
       {!entry.terminal?.note && editable && entry.defaultId && <button type="button" className="set-btn" onClick={() => choose(entry.defaultId!)}>터미널에도 적용</button>}</p>}
     {entry && !accountsList.length && <p className="account-empty">등록된 계정이 없습니다. 여기서 추가하거나 터미널의 CLI에서 로그인하면 자동으로 추가됩니다.</p>}
     <div className="account-list" role="list" aria-label={`${agentNames[agent]} 계정`}>
-      {accountsList.map(account => <div key={account.id} role="listitem" className="account-item">
+      {groups.flatMap(group => [groups.length > 1 && <h5 key={`group-${group.id}`} className="account-group" role="presentation">{group.name}</h5>, ...group.accounts.map(account => <div key={account.id} role="listitem" className="account-item">
         <span className="icon material-symbols-outlined account-icon" aria-hidden="true">{accountIcon[account.kind] ?? 'person'}</span>
         {renaming?.id === account.id
           ? <span className="account-rename-row">
@@ -438,11 +448,14 @@ function ChatAuthSettings({ agent }: { agent: KeyAgent }) {
             </span>
           : <span className="account-text"><strong>{account.label}</strong><small>{account.locked ? '키체인 잠김' : accountDetail(account) || ' '}</small></span>}
         {account.signedOut && !isRemote && account.kind !== 'env' && source.login && <button type="button" className="set-btn" disabled={login?.state === 'waiting'} onClick={() => startLogin(account.identity?.email)}>다시 로그인</button>}
+        {endOf(account) && renaming?.id !== account.id && <span className={`account-badge ${endOf(account) === 'over' ? 'over' : 'warn'}`}>{endOf(account) === 'over' ? '만료됨' : '곧 만료'}</span>}
+        {account.kind === 'token' && endOf(account) && renaming?.id !== account.id && !isRemote && <button type="button" className="set-btn" disabled={login?.state === 'waiting'} onClick={() => { setAdding(false); setToken({ replace: account }); }}>토큰 바꾸기</button>}
         {entry?.defaultId === account.id && <span className="account-badge">기본</span>}
         {entry?.terminal?.id === account.id && entry.defaultId !== account.id && <span className="account-badge muted">터미널</span>}
         {(use[account.id] ?? 0) > 0 && <span className="account-badge muted">채팅 {use[account.id]}</span>}
         {!isRemote && <>
           {account.kind !== 'key' && !account.signedOut && <IconButton icon="refresh" label="계정 정보 다시 읽기" onClick={() => void act('agent-accounts/refresh', { id: account.id }, '계정 정보를 다시 읽었습니다.')} />}
+          {account.kind === 'token' && !endOf(account) && <IconButton icon="key" label="토큰 바꾸기" disabled={login?.state === 'waiting'} onClick={() => { setAdding(false); setToken({ replace: account }); }} />}
           <IconButton icon="edit" label="이름 바꾸기" onClick={() => setRenaming({ id: account.id, label: account.label })} />
           <IconButton icon="x" label="지우기" onClick={() => setConfirming(account.id)} />
         </>}
@@ -451,12 +464,13 @@ function ChatAuthSettings({ agent }: { agent: KeyAgent }) {
           <button type="button" className="set-btn danger" onClick={() => remove(account)}>지우기</button>
           <button type="button" className="set-btn" onClick={() => setConfirming(null)}>취소</button>
         </span>}
-      </div>)}
+      </div>)])}
     </div>
     {isRemote && <p className="setting-note">계정을 추가하거나 바꾸는 일은 PC에서 합니다. 채팅마다 쓰는 계정은 채팅 상태바에서 바꿀 수 있습니다.</p>}
     {!isRemote && <div className="account-actions">
       {source.login && <button type="button" className="set-btn" disabled={login?.state === 'waiting'} onClick={() => startLogin()}><span className="icon material-symbols-outlined" aria-hidden="true">add</span>{source.login} 추가</button>}
-      <button type="button" className="set-btn" onClick={() => setAdding(!adding)} aria-expanded={adding}><span className="icon material-symbols-outlined" aria-hidden="true">key</span>API 키 추가</button>
+      <button type="button" className="set-btn" disabled={login?.state === 'waiting'} onClick={() => { setAdding(false); setToken(token && !token.replace ? null : {}); }} aria-expanded={Boolean(token && !token.replace)}><span className="icon material-symbols-outlined" aria-hidden="true">token</span>{tokenAddWord(agent)}</button>
+      <button type="button" className="set-btn" onClick={() => { setToken(null); setAdding(!adding); }} aria-expanded={adding}><span className="icon material-symbols-outlined" aria-hidden="true">key</span>API 키 추가</button>
     </div>}
     {adding && <Row title="API 키" hint={`${source.where}에서 발급받으세요. 끝 4자리만 표시합니다.`}>
       <input value={keyLabel} placeholder="이름 (선택)" maxLength={60} aria-label="키 이름" onChange={event => setKeyLabel(event.target.value)} />
@@ -464,13 +478,14 @@ function ChatAuthSettings({ agent }: { agent: KeyAgent }) {
         onChange={event => setKey(event.target.value)} onKeyDown={event => { if (event.key === 'Enter' && key.trim()) addKey(); }} />
       <button disabled={!key.trim()} onClick={addKey}>추가</button>
     </Row>}
+    {token && !isRemote && <TokenPanel key={token.replace?.id ?? 'new'} agent={agent} replace={token.replace} busy={login?.state === 'waiting'} onMake={makeToken} onAdded={tokenAdded} onClose={() => setToken(null)} />}
     {note && <p className={`account-message${note.error ? ' error' : ''}`} role="status"><span className="icon material-symbols-outlined" aria-hidden="true">{note.error ? 'error' : 'check_circle'}</span><span>{note.text}</span></p>}
     {login && <div className="account-login" data-state={login.state} role="status">
       <div className="account-login-head">
         <span className="icon material-symbols-outlined account-login-icon" aria-hidden="true">{login.state === 'waiting' ? 'progress_activity' : 'error'}</span>
         <span className="account-text">
-          <strong>{login.state === 'waiting' ? '브라우저에서 로그인을 마치세요' : '로그인하지 못했습니다'}</strong>
-          <small>{login.state === 'waiting' ? '로그인할 계정으로 승인하면 이 목록에 자동으로 추가됩니다. 이미 있는 계정이면 그 계정의 로그인을 새로 바꿉니다.' : login.error || '다시 시도하세요.'}</small>
+          <strong>{login.state === 'waiting' ? (making ? '브라우저에서 토큰 발급을 승인하세요' : '브라우저에서 로그인을 마치세요') : making ? '토큰을 발급하지 못했습니다' : '로그인하지 못했습니다'}</strong>
+          <small>{login.state === 'waiting' ? making ? '토큰을 쓸 계정으로 승인하면 이 목록의 토큰에 자동으로 추가됩니다. 브라우저에 로그인된 계정이 다르면 먼저 그 계정으로 바꾸세요. 지금 로그인은 바뀌지 않습니다.' : '로그인할 계정으로 승인하면 이 목록에 자동으로 추가됩니다. 이미 있는 계정이면 그 계정의 로그인을 새로 바꿉니다.' : login.error || '다시 시도하세요.'}</small>
         </span>
       </div>
       {login.state === 'waiting' && <>
@@ -478,7 +493,7 @@ function ChatAuthSettings({ agent }: { agent: KeyAgent }) {
           {login.url && <button type="button" className="set-btn primary" onClick={() => window.open(login.url!, '_blank', 'noopener')}><span className="icon material-symbols-outlined" aria-hidden="true">open_in_new</span>브라우저 열기</button>}
           <input value={code} placeholder="브라우저가 보여 주는 코드 (필요할 때만)" aria-label="로그인 코드" onChange={event => setCode(event.target.value)}
             onKeyDown={event => { if (event.key === 'Enter' && code.trim()) void api<LoginRun>('agent-accounts/login-input', { id: login.id, text: code }).then(next => { setLogin(next); setCode(''); }, fail); }} />
-          <button type="button" className="set-btn" onClick={() => void api('agent-accounts/login-cancel', { id: login.id }).finally(() => setLogin(null))}>로그인 취소</button>
+          <button type="button" className="set-btn" onClick={() => void api('agent-accounts/login-cancel', { id: login.id }).finally(() => setLogin(null))}>{making ? '발급 취소' : '로그인 취소'}</button>
         </div>
         {login.error && <small className="err">{login.error}</small>}
       </>}

@@ -69,7 +69,7 @@ export function digestEvents(events) {
     if (event.kind === 'message' && event.role !== 'user' && !event.parentToolUseId) { const text = answerText(event); if (text) lastAnswer = { at: event.at ?? 0, text }; }
     else if (event.kind === 'result') {
       lastResult = { at: event.at ?? 0, status: event.status === 'success' ? 'success' : event.status || 'failed' };
-      loginRequired = lastResult.status === 'failed' && (loginRequired || loginFailure(event.text) || Boolean(turn && lastAnswer && lastAnswer.at >= turn.at && loginFailure(lastAnswer.text)));
+      loginRequired = lastResult.status === 'failed' && (loginRequired || event.authFailed === true || loginFailure(event.text) || Boolean(turn && lastAnswer && lastAnswer.at >= turn.at && loginFailure(lastAnswer.text)));
       // The account that turn ran on (result events carry it): a runner switched to another account since is no longer waiting for this one's login.
       if (loginRequired && typeof event.account === 'string') loginAccount = event.account;
       // A turn ends every request still open in it (a steer adds one to the running turn). Stopped by the user is not a failure.

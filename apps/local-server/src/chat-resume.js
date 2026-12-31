@@ -17,7 +17,7 @@ export function limitRefusal(event, now = Date.now()) {
 }
 // What a saved record may hold; anything else is dropped (`moving`, on the way to another account, too: a restart ends that). `all`: every account of the rotation is used up.
 export function cleanLimitWait(value) {
-  if (!value || typeof value !== 'object' || !Number.isFinite(value.resetsAt)) return null;
+  if (!value || typeof value !== 'object' || !Number.isFinite(value.resetsAt) || value.limit === 'token') return null; // 'token': only on its way to another account
   return { limit: typeof value.limit === 'string' ? value.limit : null, resetsAt: value.resetsAt, on: value.on === true, ...(value.all === true && { all: true }) };
 }
 // 'wait' (not yet, or the user did not ask for it), 'go', or 'late' (too long past the reset to start on its own).

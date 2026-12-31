@@ -521,6 +521,12 @@ export function normalizeClaude(raw, mainModel = null) {
           : /^aborted/.test(raw.terminal_reason ?? "")
             ? "interrupted"
             : "failed",
+        // The account's sign-in was refused (a token that has ended or was taken back).
+        ...(raw.is_error &&
+          (raw.api_error_status === 401 ||
+            raw.api_error_type === "authentication_error") && {
+            authFailed: true,
+          }),
         text: typeof raw.result === "string" ? raw.result : "",
         sessionId: raw.session_id,
         costUsd: raw.total_cost_usd ?? null,

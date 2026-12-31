@@ -150,6 +150,7 @@ export async function readEnvLogin(agent, { env = process.env, folder, viaVariab
   if (agent === 'codex') {
     const provider = /^\s*model_provider\s*=\s*["']([\w.-]{1,40})["']/m.exec((await fs.readFile(path.join(folder, 'config.toml'), 'utf8').catch(() => '')).split(/^\s*\[/m)[0])?.[1];
     if (provider && provider !== 'openai') return { key: 'env:model_provider', label: `Codex ${provider}`, first: true };
+    if (env.CODEX_ACCESS_TOKEN) return { key: 'env:CODEX_ACCESS_TOKEN', label: `환경 변수 액세스 토큰 ${tail(env.CODEX_ACCESS_TOKEN)}`, first: true };
     const auth = (await readJson(path.join(folder, 'auth.json'))).data;
     if (typeof auth?.OPENAI_API_KEY === 'string' && auth.OPENAI_API_KEY && !auth.tokens?.access_token) return { key: 'env:auth.json', label: `API 키 ${tail(auth.OPENAI_API_KEY)}`, first: false };
   }
@@ -164,7 +165,7 @@ export function createLoginSync({ accounts, busy = async () => 0, ready = () => 
   const stamps = new Map(), queues = new Map(), notes = new Map(), last = new Map();
   const filesOf = (agent, { folder, viaVariable }) => agent === 'claude' ? [stateFileOf(folder, viaVariable, home), path.join(folder, '.credentials.json'), path.join(folder, 'settings.json')]
     : agent === 'codex' ? [path.join(folder, 'auth.json'), path.join(folder, 'config.toml')] : [];
-  const stampOf = async (agent, at) => hash(JSON.stringify([await Promise.all(filesOf(agent, at).map(file => fs.stat(file).then(stat => `${stat.mtimeMs}:${stat.size}`, () => '-'))), Object.entries(env()).filter(([name]) => /^(ANTHROPIC|CLAUDE_CODE_(USE|OAUTH)|CLAUDE_CONFIG|CODEX_HOME|GROK_HOME)/.test(name))]));
+  const stampOf = async (agent, at) => hash(JSON.stringify([await Promise.all(filesOf(agent, at).map(file => fs.stat(file).then(stat => `${stat.mtimeMs}:${stat.size}`, () => '-'))), Object.entries(env()).filter(([name]) => /^(ANTHROPIC|CLAUDE_CODE_(USE|OAUTH)|CLAUDE_CONFIG|CODEX_HOME|CODEX_ACCESS|GROK_HOME)/.test(name))]));
   const read = (agent, at) => readFolderLogin(agent, { ...at, home, platform, readClaude });
 
   async function look(agent, at, { main = false, force = false } = {}) {
@@ -209,7 +210,7 @@ export function createLoginSync({ accounts, busy = async () => 0, ready = () => 
     if (account.signedOut) return not('signed-out', '이 계정이 로그아웃되어 있어 터미널에는 적용하지 못했습니다. 다시 로그인하면 적용됩니다.');
     const found = await readEnvLogin(agent, { env: env(), ...own, home });
     if (account.kind === 'env') return found?.key === account.ref ? done() : not('env', '터미널은 이 설정으로 실행되지 않습니다.');
-    if (account.kind === 'key' || account.kind === 'token') return not('key', `${account.kind === 'key' ? 'API 키는' : '구독 토큰은'} 새 채팅에만 쓰이고 터미널에는 적용되지 않습니다.`);
+    if (account.kind === 'key' || account.kind === 'token') return not('key', `${account.kind === 'key' ? 'API 키는' : '토큰은'} 새 채팅에만 쓰이고 터미널에는 적용되지 않습니다.`);
     if (account.inPlace || account.link) return not('folder', '이 계정의 로그인은 다른 CLI 폴더에 있어 새 채팅에만 쓰입니다. 터미널에도 쓰려면 여기서 이 계정을 추가로 로그인하세요.');
     if (agent === 'claude' && platform === 'darwin') return not('platform', 'macOS에서는 Claude 로그인이 키체인에 있어 터미널에 적용하지 못합니다. 터미널에서 /login으로 바꾸면 기본 계정도 따라 바뀝니다.');
     if (found?.first || (agent === 'codex' && found)) return not('env', `터미널은 ${found.label}(으)로 설정되어 있어 이 계정을 쓰지 않습니다.`);

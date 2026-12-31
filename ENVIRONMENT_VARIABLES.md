@@ -60,4 +60,5 @@ macOS의 기본 데이터 경로는 `~/Library/Application Support/mooner-ade`, 
 | `ANTHROPIC_DEFAULT_OPUS_MODEL` / `_SONNET_MODEL` / `_HAIKU_MODEL` | 없음 | `opus`·`sonnet`·`haiku` 별칭이 가리키는 모델 ID. 없으면 CLI 카탈로그를 따른다 |
 | `CLAUDE_CODE_USE_BEDROCK` / `_VERTEX` / `_FOUNDRY` | 없음 | `1`/`true`이면 별칭을 해당 공급자의 모델 ID로 푼다 |
 | `ANTHROPIC_API_KEY` / `ADE_CODEX_OPENAI_API_KEY` | 없음 | 설정 › AI 툴 › 채팅 인증에서 API 키를 고른 에이전트의 **채팅 프로세스에만** ADE가 넣는 값. 직접 설정할 필요는 없다. `ADE_CODEX_OPENAI_API_KEY`는 ADE가 `-c`로 정의한 `ade-openai-key` provider가 읽는다. [채팅 기능 정리](CHAT_MODE_FEATURES.md) §3 |
+| `CLAUDE_CODE_OAUTH_TOKEN` / `CODEX_ACCESS_TOKEN` | 없음 | 채팅이 토큰 계정을 쓸 때 그 **채팅 프로세스에만** ADE가 넣는 값. 다른 계정의 채팅에서는 지운다. 사용자의 환경에 이미 있으면 설정 › AI 툴의 찾은 계정에서 토큰 계정으로 가져올 수 있다. [채팅 기능 정리](CHAT_MODE_FEATURES.md) §3 |
 | `ADE_TURN_SNAPSHOTS` | 켜짐 | `0`이면 채팅 턴 스냅샷(턴별 변경 카드, Rewind의 파일 되돌리기)을 만들지 않는다. [채팅 기능 정리](CHAT_MODE_FEATURES.md) §15 |
