@@ -48,7 +48,7 @@ import { accountKey, usedAccounts, type UsedAccount } from './account-rotation';
 import { useBarFit } from './use-bar-fit';
 import { statusLabels } from './status-labels';
 import { aiContext, bytesToBase64, pendingReviewCount, progressNews } from './feedback-model';
-import { phoneScreenReady, can, clipboardShare, dataSaver, isRemote, readOnly, remoteClient } from './transport';
+import { phoneScreenReady, can, clipboardShare, dataSaver, isRemote, openNativeTerminal, readOnly, remoteClient } from './transport';
 import { openUsageReview } from './usage-review-open';
 import { setDrawer, useKeyboardOpen, useMobile } from './mobile';
 import { canCapture, endCapture, ensureDraft, feedbackCall, openFeedback, requestCapture, useFeedback } from './feedback-store';
@@ -436,6 +436,11 @@ export const Workspace = memo(forwardRef<WorkspaceHandle, WorkspaceProps>(functi
   const refresh = useCallback(async () => { const state = await call<Snapshot>('snapshot'); setProject(state); return state; }, [call]);
   const takeCommand = useCallback((id: string) => { const command = refs.pending.current.get(id); refs.pending.current.delete(id); return command; }, []);
   const send = useCallback((message: object) => hub.send({ ...message, projectId: refs.project.current?.id }), [hub]);
+  // A launcher command (claude, codex, grok) is typed once the shell has printed its first output. In the phone app the app types it (takeCommand).
+  const typeCommand = (id: string) => {
+    const command = openNativeTerminal ? undefined : takeCommand(id);
+    if (command !== undefined) setTimeout(() => send({ type: 'terminal/input', id, data: `${command}\r` }), 150);
+  };
   // A dialog that replaces another one cancels it: its caller (e.g. a terminal holding an Enter back) would otherwise wait forever.
   const openQuick = (request: QuickRequest) => { refs.quickRequest.current?.resolve(null); refs.quickRequest.current = request; setQuick({ key: ++refs.quickKey.current, request }); };
   const ask = useMemo<Ask>(() => ({
@@ -917,17 +922,17 @@ export const Workspace = memo(forwardRef<WorkspaceHandle, WorkspaceProps>(functi
               const data = message.append ? (previous?.data || '') + message.data : message.data;
               bus.current.buffers.set(message.id, { ...message, data: data.length > 524288 ? data.slice(-262144) : data, append: undefined });
               bus.current.listeners.get(message.id)?.(message.append ? { ...message, data: message.data } : { ...message, reset: true });
+              if (message.data && dataSaver) typeCommand(message.id); // the shell's first output came before this device watched the terminal
             } else if (!previous || message.sequence > previous.sequence) {
               // Kept for a remounted pane's replay (which takes the last 256 KB). Trimming copies it all, so it waits for twice that.
               const data = (previous?.data || '') + message.data;
               bus.current.buffers.set(message.id, { ...message, data: data.length > 524288 ? data.slice(-262144) : data, stream: previous?.stream, offset: previous?.offset === undefined ? undefined : previous.offset + message.data.length });
               bus.current.listeners.get(message.id)?.(message);
-              // A launcher command (claude, codex, grok) is typed once the shell has printed its first output.
-              const command = refs.pending.current.get(message.id);
-              if (command !== undefined) { refs.pending.current.delete(message.id); setTimeout(() => send({ type: 'terminal/input', id: message.id, data: `${command}\r` }), 150); }
+              typeCommand(message.id);
             }
           } else if (message.type === 'terminal/status') {
             const previous = bus.current.buffers.get(message.id);
+            if ('asking' in message) typeCommand(message.id); // output of a terminal this device does not watch (lazy-output.js)
             if (previous) {
               bus.current.buffers.set(message.id, { ...previous, status: message.status });
               bus.current.listeners.get(message.id)?.({ data: '', sequence: previous.sequence, status: message.status, ...('title' in message && { title: message.title }), ...('asking' in message && { asking: message.asking, lazy: true }) });

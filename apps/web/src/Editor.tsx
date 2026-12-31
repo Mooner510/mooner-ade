@@ -9,7 +9,8 @@ import type { FileBuffer } from './file-buffer';
 import { TIPS_VERSION } from './tips';
 import { wireDiffEditor, wireFileEditor, type DiffSend } from './send-to-chat-monaco';
 import { diffSides } from './diff-sides';
-import { dataSaver } from './transport';
+import { slowLine } from './remote-media';
+import { isMetered, remoteClient } from './transport';
 import type { ChatAgent } from './api';
 import type { AccountRole, AccountRotation } from './account-rotation';
 
@@ -283,8 +284,11 @@ const languageOf = (monaco: typeof Monaco, hint: string) => {
 export function syncMonacoTheme(theme: Settings['theme']) { if (monacoPromise) void monacoPromise.then(monaco => monaco.editor.setTheme(themeName(theme)), () => {}); }
 export async function colorize(code: string, hint: string): Promise<string | null> {
   if (!hint.trim() || !code || code.length > 100_000) return null;
-  // A device that saves data does not download the editor (megabytes) just to colour a chat's code; once a file was opened, it is here anyway.
-  if (dataSaver && !monacoPromise) return null;
+  // The editor is megabytes: on a metered or slow network it is not downloaded just to colour a chat's code (once a file was opened, it is here anyway),
+  // and on a phone it waits until the chat itself has come.
+  const spare = () => !monacoPromise && (isMetered() || slowLine());
+  if (spare()) return null;
+  if (remoteClient === 'phone' && !monacoPromise) { await new Promise(resolve => setTimeout(resolve, 1500)); if (spare()) return null; }
   const monaco = await loadMonaco(), id = languageOf(monaco, hint);
   if (!id) return null;
   // The token colours (.mtk*) are global CSS that follows the theme, so set it to the app's own before colouring.

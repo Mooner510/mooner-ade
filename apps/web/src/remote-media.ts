@@ -2,11 +2,11 @@
 // `chat/media`, base64, one piece at a time, and are shown from `blob:` URLs. Written for a small phone on a slow link: a few requests in flight,
 // a request that is no longer wanted stops after its piece, every piece goes straight into a Blob (the browser keeps those off the JS heap), and what is
 // kept is bounded.
-import { call, dataSaver, isLinked, linkLost, onLinked } from './transport.ts';
+import { call, isLinked, isMetered, linkLost, onLinked } from './transport.ts';
 
 const MiB = 1024 * 1024;
 export const CHUNK = MiB;
-// Pictures come as a preview of about this size; the original comes when one is opened (or asked for, with data saving).
+// Pictures come as a preview of about this size; the original comes when one is opened.
 export const FIT = 256 * 1024;
 // What the link costs is mostly its round trip (this device, the Hub, the PC and back), so several requests wait for it together. LANES pieces as
 // base64 stay near the 8 MiB send buffer of the PC's plugin; one download takes PIECES of the lanes and leaves the rest to pictures.
@@ -32,12 +32,11 @@ const line = lineMeter();
 const guess = () => /^(slow-2g|2g|3g)$/.test((navigator as { connection?: { effectiveType?: string } }).connection?.effectiveType ?? '');
 export const slowLine = () => line.rate ? line.rate < SLOW : typeof navigator !== 'undefined' && guess();
 const lanes = () => slowLine() ? SLOW_LANES : LANES;
-// How big an original may be to follow by itself when a picture is opened.
-export const autoOriginal = () => (slowLine() ? 2 : 8) * MiB;
+// How big an original may be to follow by itself when a picture is opened; a bigger one waits for "원본 보기".
+export const autoOriginal = () => (isMetered() || slowLine() ? 2 : 8) * MiB;
 const lowMemory = typeof navigator !== 'undefined' && ((navigator as { deviceMemory?: number }).deviceMemory ?? 8) <= 2;
 export const VIDEO_LIMIT = (lowMemory ? 100 : 200) * MiB;       // the PC refuses over 200 MB; a phone with 2 GB or less keeps to 100 MB
 const IMAGE_BUDGET = (lowMemory ? 20 : 40) * MiB;               // decoded-from-link pictures kept for the next time the chat scrolls back to them
-export const savesData = dataSaver;
 
 // `orch`: a picture or video kept with an orchestration report, read with `orch/media` instead (the report, not a chat's folder, holds it).
 // `file`: a file of the project (the media tab, read with `project/media`; `version` counts the changes on disk), not one a chat names.
@@ -169,7 +168,7 @@ export async function loadOriginal(ref: MediaRef, signal: AbortSignal, onProgres
 }
 
 /**
- * The first request of a picture or a video. An image asks for a preview, and data saving controls whether to fall back to the original. Answers:
+ * The first request of a picture or a video. An image asks for a preview, and one that cannot be made small comes whole unless the network is metered (then a card asks first). Answers:
  * `ready` (the file, or a smaller one: `reduced`), `oversize` (too big to send small: a card), `toolarge` (over the video limit), `info` (a big file whose pieces are asked next).
  */
 export async function loadFirst(ref: MediaRef, kind: 'image' | 'video', signal: AbortSignal, onProgress: (received: number, total: number) => void, sizeOnly = false): Promise<Result> {
@@ -184,7 +183,7 @@ export async function loadFirst(ref: MediaRef, kind: 'image' | 'video', signal: 
     throw new Stopped();
   }
   if (kind === 'video' && head.size > VIDEO_LIMIT) return { kind: 'toolarge', size: head.size };
-  if (head.oversize) return savesData ? { kind: 'oversize', size: head.size }
+  if (head.oversize) return isMetered() ? { kind: 'oversize', size: head.size }
     : { kind: 'ready', loaded: await loadOriginal(ref, signal, onProgress, head) };
   if (sizeOnly) return { kind: 'info', size: head.size };
   if (whole) return { kind: 'ready', loaded: small() };
