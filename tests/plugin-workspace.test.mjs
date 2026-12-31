@@ -212,6 +212,8 @@ test('a lazyOutput session gets a long Bash result of the agent on request (repl
   assert.deepEqual(used.blocks.find(block => block.id === 'toolu_big'), { type: 'tool_use', id: 'toolu_big', name: 'Bash', input: {}, lazyInput: 'stub' });
   const filled = (await api('phone', 'chat/blocks', { projectId, id: chat, messages: [used.id] })).value.events;
   assert.deepEqual(filled[0].blocks.find(block => block.id === 'toolu_big').input, { command: 'seq 1 500' });
+  assert.deepEqual((await api('phone', 'chat/tool-output', { projectId, id: chat, ref: 'toolu_big', max: 100 })).value, { skipped: true }, 'too big to fetch before it is opened');
+  assert.equal((await api('phone', 'chat/tool-output', { projectId, id: chat, ref: 'toolu_big', limit: 50, max: 100 })).value.content.length, 50);
   const card = (await api('phone', 'chat/tool-output', { projectId, id: chat, ref: 'toolu_big', input: true, limit: 0 })).value;
   assert.deepEqual(card, { content: '', contentSize: whole.content.length, input: { command: 'seq 1 500' } });
   // the newest turns only (`outline`), and nothing older here

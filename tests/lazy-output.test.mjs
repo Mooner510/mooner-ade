@@ -174,7 +174,7 @@ test('the plugin contract carries the new fields and actions', () => {
   assert.equal(workspace.event({ type: 'chat/state', id: 'c', state: { status: 'idle' }, patch: true }).patch, true);
   assert.deepEqual(workspace.event({ type: 'terminal/status', id: 't', status: null, title: 'x', asking: false }), { type: 'terminal/status', id: 't', status: null, title: 'x', asking: false });
   assert.equal(workspace.event({ type: 'terminal/replay', id: 't', data: '', lazy: true }).lazy, true);
-  assert.deepEqual(workspace.request('chat/tool-output', { projectId: 'p', id: 'c1', ref: 't', limit: 0, input: true, extra: 1 }), { projectId: 'p', id: 'c1', ref: 't', limit: 0, input: true });
+  assert.deepEqual(workspace.request('chat/tool-output', { projectId: 'p', id: 'c1', ref: 't', limit: 0, input: true, max: 9, extra: 1 }), { projectId: 'p', id: 'c1', ref: 't', limit: 0, input: true, max: 9 });
   assert.deepEqual(workspace.request('chat/history', { projectId: 'p', id: 'c1', before: 9 }), { projectId: 'p', id: 'c1', before: 9 });
   assert.deepEqual(workspace.request('chat/blocks', { projectId: 'p', id: 'c1', messages: ['m'] }), { projectId: 'p', id: 'c1', messages: ['m'] });
   assert.deepEqual(workspace.request('session/lazy', { on: true }), { on: true });
@@ -183,4 +183,5 @@ test('the plugin contract carries the new fields and actions', () => {
   assert.deepEqual(workspace.clientMessage({ type: 'terminal/watch', projectId: 'p', id: 't', on: true, since: { stream: 's', offset: 3, x: 1 } }), { type: 'terminal/watch', projectId: 'p', id: 't', on: true, since: { stream: 's', offset: 3 } });
   assert.deepEqual(workspace.result('chat/history', { events: [{ kind: 'user', text: 'q', seq: 1, x: 1 }], before: 1, more: true }), { events: [{ kind: 'user', text: 'q', seq: 1 }], before: 1, more: true });
   assert.deepEqual(workspace.result('chat/tool-output', { content: 'ab', contentSize: 9, input: { a: 1 }, other: 1 }), { content: 'ab', contentSize: 9, input: { a: 1 } });
+  assert.deepEqual(workspace.result('chat/tool-output', { skipped: true }), { skipped: true });
 });

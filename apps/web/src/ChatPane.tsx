@@ -70,6 +70,7 @@ import { FilePlanDialog, FileRewindRow, rewindChanges, TurnChangesCard, turnChan
 import { cached, cachedCall, can, dataSaver, isRemote, readOnly, remoteClient, remoteReadClipboard, onRemoteImage } from './transport';
 import { chatImageFile, clipImageFromApp, clipImageFromBrowser } from './clipboard-image';
 import { LAZY_HEAD, LazyMore, useLazyOutput, type LazyFetch, type LazyOutput } from './lazy-output';
+import { createLazyAhead, whenSeen, type LazyAhead } from './lazy-ahead';
 import { setupActivity, useChatWorktree, WorktreeSetupCard, type SetupChoice, type StartWorktreeMerge, type WorktreeMergeRequest } from './ChatWorktree';
 import { clearWorktreeQuestion, worktreeOf } from './chat-worktree';
 import { askedAnswers, handoffVerifiedLine, handoffWaits, type HandoffWait, isAcpAgent, isTodoTool, todoLine, workLine, compactLabel, idleCompactNote, type IdleCompactInfo } from './chat-model';
@@ -347,7 +348,7 @@ const TOOL_ICONS: Record<string, string> = { Monitor: 'monitor_heart', CronCreat
 const TITLE_ICONS: [RegExp, string][] = [[/^web ?fetch|^fetch/i, 'language'], [/^web ?search/i, 'travel_explore'], [/^(read|view|open)\b/i, 'description'], [/^(grep|search|find|glob|codebase)/i, 'search'], [/^(list|ls)\b/i, 'folder_open'], [/^(edit|write|create|update|apply|patch)/i, 'edit'], [/^(delete|remove)/i, 'delete'], [/^(todo|plan)/i, 'checklist'], [/^(run|shell|terminal|bash|exec)/i, 'terminal'], [/^image/i, 'image']];
 const toolIcon = (name: string) => TOOL_ICONS[name] ?? TITLE_ICONS.find(([re]) => re.test(name))?.[1] ?? (mcpTool(name) ? 'extension' : 'build');
 const fileListCache = new Map<string, { files: string[]; at: number }>();
-const TURN_PAGE = 30, TURN_REACH = 1200;
+const TURN_PAGE = 30, TURN_REACH = 1200, OLDER_AHEAD_MS = 1000;
 // The subagent / background-job drawer floats over the thread. The saved width is the user's choice; a narrow pane only clamps what is drawn.
 const DRAWER_DEFAULT = 420, DRAWER_MIN = 280, DRAWER_MAX = 960, DRAWER_FLOOR = 200, DRAWER_GAP = 48;
 function clampDrawerWidth(pane: number, wanted: number) {
@@ -471,6 +472,13 @@ const notebookCell = (input: Record<string, unknown>) => typeof input.new_source
   : { code: input.new_source, label: `${input.cell_type === 'markdown' ? 'markdown' : 'code'} 셀, ${input.edit_mode === 'insert' ? '추가' : '바꾸기'}`, syntax: input.cell_type === 'markdown' ? 'markdown' : 'python' };
 // Tools whose output is plain text: on a device that saves data their output comes a page at a time (LazyToolResult); any other result comes whole when opened.
 const TEXT_RESULT = new Set(['Bash', 'PowerShell', 'BashOutput', 'Read', 'Grep', 'Glob', 'LS', 'WebFetch']);
+// What opening the card still has to fetch on such a device: the call's whole input, its result, or nothing (`wanted` false).
+function lazyNeeds(block: Extract<Block, { type: 'tool_use' }>, result?: ToolResultValue) {
+  // A file write that worked says so with its ✓ and the content/diff above; the CLI's "File created successfully at: C:\… (file state is current…)" adds nothing. Failures still show.
+  const quiet = (FILE_TOOLS.has(block.name) || block.name === 'Patch') && !result?.isError;
+  const paged = Boolean(result?.lazy) && !result!.isError && TEXT_RESULT.has(block.name) && !quiet;
+  return { quiet, paged, wanted: Boolean(block.lazyInput) || Boolean(result?.lazy && !quiet), limit: !result?.lazy || quiet ? 0 : paged ? LAZY_HEAD : undefined, withInput: Boolean(block.lazyInput) };
+}
 // `ended`: a call that did not fail but asks nothing any more (a handoff_wait that ran out): a grey word instead of the error mark.
 const ToolCard = memo(function ToolCard({ block, result: given, settings, running, ended }: { block: Extract<Block, { type: 'tool_use' }>; result?: ToolResultValue; settings: Settings; running: boolean; ended?: string }) {
   const result = useMemo(() => ended && given?.isError ? { ...given, isError: false } : given, [ended, given]);
@@ -478,9 +486,12 @@ const ToolCard = memo(function ToolCard({ block, result: given, settings, runnin
   const denial = result?.isError ? autoDenial(result.content) : null, awaiting = useContext(AwaitingContext).has(block.id), deniedCalls = useContext(DeniedContext), refused = result?.isError === true && deniedCalls[block.id] === true;
   // A Monitor or background shell answers at once ("started"); its row keeps spinning until the job itself ends, and a click on the tag opens it.
   const agents = useContext(AgentsContext), job = agents.agents.get(block.id), jobRunning = job?.job && job.status === 'running';
+  // On a device that saves data, a finished card on screen is fetched before it is pressed.
+  const { ahead } = useContext(LocalCardsContext), head = useRef<HTMLButtonElement>(null), { wanted, limit, withInput } = lazyNeeds(block, result), early = wanted && Boolean(result) && !open;
+  useEffect(() => { if (early && ahead && head.current) return whenSeen(head.current, () => ahead.want(block.id, limit, withInput)); }, [early, ahead, block.id, limit, withInput]);
   const state = ended ? 'refused' : result && !jobRunning ? (denial ? 'blocked' : refused ? 'refused' : result.isError ? 'error' : 'done') : awaiting ? 'approval' : running || jobRunning ? 'running' : 'pending';
   return <div className={`chat-tool ${state}`} data-tool={block.name}>
-    <button type="button" className="chat-tool-head" aria-expanded={open} onClick={() => setOpen(value => !value)}>
+    <button type="button" ref={head} className="chat-tool-head" aria-expanded={open} onClick={() => setOpen(value => !value)}>
       <span className="icon material-symbols-outlined" style={{ fontSize: 16 }} aria-hidden="true">{toolIcon(block.name)}</span>
       <strong>{toolLabel(block.name)}</strong><span className="chat-tool-summary">{toolSummary(block.name, input, cwd)}</span>
       {job?.job && <span className="chat-tool-job" role="link" tabIndex={-1} onClick={event => { event.stopPropagation(); agents.open(block.id); }}>{jobRunning ? '백그라운드 실행 중' : '백그라운드'}</span>}
@@ -492,12 +503,8 @@ const ToolCard = memo(function ToolCard({ block, result: given, settings, runnin
 });
 // The opened card. On a device that saves data it first fetches what it did not get (the call's whole input, its result): one request when opened, none before.
 function ToolDetail({ block, result, settings, refused }: { block: Extract<Block, { type: 'tool_use' }>; result?: ToolResultValue; settings: Settings; refused: boolean }) {
-  const { fetchOutput } = useContext(LocalCardsContext);
-  // A file write that worked says so with its ✓ and the content/diff above; the CLI's "File created successfully at: C:\… (file state is current…)" adds nothing. Failures still show.
-  const quiet = (FILE_TOOLS.has(block.name) || block.name === 'Patch') && !result?.isError;
-  const paged = Boolean(result?.lazy) && !result!.isError && TEXT_RESULT.has(block.name) && !quiet;
-  const wanted = Boolean(block.lazyInput) || Boolean(result?.lazy && !quiet);
-  const out = useLazyOutput(block.id, fetchOutput, { limit: !result?.lazy || quiet ? 0 : paged ? LAZY_HEAD : undefined, withInput: Boolean(block.lazyInput), skip: !wanted });
+  const { fetchOutput, ahead } = useContext(LocalCardsContext), { quiet, paged, wanted, limit, withInput } = lazyNeeds(block, result);
+  const out = useLazyOutput(block.id, fetchOutput, { limit, withInput, skip: !wanted, ahead });
   if (wanted && !out.data) return <div className="chat-tool-body"><LazyMore rest={0} state={out.state} onMore={out.more} onRetry={out.retry} /></div>;
   const input = (out.data?.input ?? block.input ?? {}) as Record<string, any>;
   const shown = result?.lazy && !paged && !quiet && typeof out.data?.content === 'string' ? { content: out.data.content, isError: result.isError } : result;
@@ -597,7 +604,7 @@ type AgentsValue = { agents: Map<string, SubAgent>; colors: Map<string, string>;
 // Exported for the orchestration mode's cards (orchestration/Inbox.tsx): a runner's approval reads its paths against that runner's folder.
 export const CwdContext = createContext('');
 // What the /usage and /btw cards in the thread need from the pane: where to read the plan limits, how to colour them, and what closing or retrying a question does.
-type LocalCards = { projectId: string; chatId: string; account?: string; colors: boolean; showSession: boolean; closeBtw(key: string): void; retryBtw(key: string): void; answerSetup(requestId: string, choice: SetupChoice): void; mcpCall(input: Record<string, unknown>): Promise<any>; stopShell(runId: string): void; skipShell(runId: string, on: boolean): void; fetchOutput: LazyFetch; fill(messageIds: string[]): void; watchShell: ((runId: string, on: boolean) => void) | null; shellNote: { lastId: string; pending: number } };
+type LocalCards = { projectId: string; chatId: string; account?: string; colors: boolean; showSession: boolean; closeBtw(key: string): void; retryBtw(key: string): void; answerSetup(requestId: string, choice: SetupChoice): void; mcpCall(input: Record<string, unknown>): Promise<any>; stopShell(runId: string): void; skipShell(runId: string, on: boolean): void; fetchOutput: LazyFetch; ahead?: LazyAhead; fill(messageIds: string[]): void; watchShell: ((runId: string, on: boolean) => void) | null; shellNote: { lastId: string; pending: number } };
 const LocalCardsContext = createContext<LocalCards>({ projectId: '', chatId: '', colors: true, showSession: true, closeBtw() {}, retryBtw() {}, answerSetup() {}, mcpCall: async () => ({}), stopShell() {}, skipShell() {}, fetchOutput: async () => ({}), fill() {}, watchShell: null, shellNote: { lastId: '', pending: 0 } });
 // Tool calls waiting at an approval prompt (awaitingTools): their rows show "승인 대기", not a spinner.
 const AwaitingContext = createContext<ReadonlySet<string>>(new Set());
@@ -1549,6 +1556,7 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
   // stood when it shows again); its status keeps coming. `history`: where the turns fetched so far begin, and whether older ones are left.
   const attachRef = useRef<{ reopen(): void; watching: boolean } | null>(null);
   const [history, setHistory] = useState<{ before: number | null; more: boolean }>({ before: null, more: false });
+  const olderAhead = useRef<{ before: number; page: Promise<any> } | null>(null);
   useEffect(() => {
     const attached = attachRef.current;
     if (!dataSaver || !attached) return;
@@ -1596,6 +1604,7 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
       if (!alive) return; setProviderSwap(false); setOpenError(''); if (typeof replay.user === 'string') setUser(replay.user);
       attached.watching = true;
       if (dataSaver && !visibleRef.current) { attached.watching = false; void ctxRef.current.call('chat/unwatch', { id }).catch(() => {}); }
+      if (fresh) olderAhead.current = null;
       if (fresh) setHistory({ before: typeof replay.before === 'number' ? replay.before : null, more: replay.more === true });
       if (!viewRef.current.ready) apply(() => fromReplay(replay));
       else apply(view => {
@@ -2160,11 +2169,12 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
         .catch(() => part.forEach(message => filling.current.delete(message)));
     }
   }, [id]);
+  const ahead = useMemo(() => dataSaver ? createLazyAhead((ref, limit, withInput, max) => ctxRef.current.call('chat/tool-output', { id, ref, max, ...(limit !== undefined && { limit }), ...(withInput && { input: true }) })) : undefined, [id]);
   const localCards = useMemo<LocalCards>(() => ({ projectId: ctx.projectId, chatId: id, account: view.state.account?.id, colors: ctx.settings.usageColors, showSession: ctx.settings.claudeSession, closeBtw: key => btwApi.current.closeBtw(key), retryBtw: key => btwApi.current.retryBtw(key), shellNote,
     // The worktree setup question goes back like any approval (chat/approve), so a remote window can answer it too.
     answerSetup: (requestId, choice) => { void ctxRef.current.call('chat/approve', { id, requestId, allow: choice !== 'skip', always: choice === 'remember' }).catch(ctxRef.current.fail); }, mcpCall: input => ctxRef.current.call('chat/mcp', { id, ...input }), stopShell: runId => { void ctxRef.current.call('chat/shell-stop', { id, runId }).catch(() => {}); }, skipShell: (runId, on) => { void ctxRef.current.call('chat/shell-skip', { id, runId, on }).catch(() => {}); },
     fetchOutput: (ref, limit, withInput) => ctxRef.current.call('chat/tool-output', { id, ref, ...(limit !== undefined && { limit }), ...(withInput && { input: true }) }),
-    fill, watchShell }), [ctx.projectId, id, view.state.account?.id, ctx.settings.usageColors, ctx.settings.claudeSession, shellNote, watchShell, fill]);
+    ahead, fill, watchShell }), [ctx.projectId, id, view.state.account?.id, ctx.settings.usageColors, ctx.settings.claudeSession, shellNote, watchShell, fill, ahead]);
   // The model, Effort and mode pickers (menus, models window, shortcuts) and the /model, /effort, /permissions commands all end here, so each leaves the same 변경 line in the chat.
   async function chooseModel(value: string) {
     if (await setChat({ id, model: value }, false, true) === false) return false;
@@ -2502,18 +2512,33 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
   // Saving data, the turns before the first one fetched come from the PC as the reader reaches the top (a page of whole turns at a time).
   const historyRef = useRef(history); historyRef.current = history;
   const loadingOlder = useRef(false);
+  // One page is always here before the reader gets to it (olderAhead); reaching the top then only shows it.
+  const pageBefore = useCallback((before: number): Promise<any> => {
+    const held = olderAhead.current;
+    if (held?.before === before) return held.page;
+    const page = ctxRef.current.call('chat/history', { id, before });
+    olderAhead.current = { before, page };
+    page.catch(() => { if (olderAhead.current?.page === page) olderAhead.current = null; });
+    return page;
+  }, [id]);
+  useEffect(() => {
+    const { before, more } = history;
+    if (!dataSaver || !visible || !view.ready || !more || before === null) return;
+    const timer = setTimeout(() => { void pageBefore(before).catch(() => {}); }, OLDER_AHEAD_MS);
+    return () => clearTimeout(timer);
+  }, [history, visible, view.ready, pageBefore]);
   const loadOlder = useCallback(() => {
     const { before, more } = historyRef.current, element = scroller.current;
     if (!more || before === null || loadingOlder.current || !element) return;
     loadingOlder.current = true;
-    void ctxRef.current.call('chat/history', { id, before }).then(page => {
+    void pageBefore(before).then(page => {
       const added = (page.events ?? []).filter((event: any) => event.kind === 'user' || event.kind === 'peer_message' || event.kind === 'divider').length;
       pageAnchor.current = { height: element.scrollHeight, top: element.scrollTop };
       applyRef.current(view => prependPage(view, page));
       setHistory({ before: typeof page.before === 'number' ? page.before : null, more: page.more === true });
       setTurnLimit(limit => limit + Math.max(1, added));
     }).catch(() => {}).finally(() => { loadingOlder.current = false; });
-  }, [id]);
+  }, [pageBefore]);
   // Scrolling within reach of the top (onScroll) loads the next page; following the bottom (opening the chat) must not.
   const hiddenRef = useRef(0); hiddenRef.current = hiddenTurns;
   // Subagents (Claude's Agent calls). Their steps leave the thread for their own card, tracker row and drawer.

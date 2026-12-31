@@ -2739,11 +2739,13 @@ async function route(action, input, project, plugin = null) {
     case 'project/media': return remoteMedia.read(await openProjectMedia(project.runtime.workspace, text(input.path, '미디어 경로', 4096)), input);
     // The whole text of one tool result or `!` run, or its first `limit` characters: what a remote device's card asks for when it is opened (lazy-output.js).
     // `input`: the call's whole input too (a card opened on a device that got only its summary); `limit: 0` asks for the sizes alone.
+    // `max`: the card is only on screen, not opened: an answer with more text or input than this is `skipped`.
     case 'chat/tool-output': {
       const chat = project.chats.get(text(input.id, '채팅 ID', 128)), ref = text(input.ref, '도구 ID', 256);
       const found = chat?.output(ref), whole = input.input === true ? chat?.toolInput(ref) : null;
       if (!found && !whole) throw fault('NOT_FOUND', '이 출력은 더 이상 기록에 없습니다.', 404);
       const limit = Math.min(Number.isSafeInteger(input.limit) && input.limit >= 0 ? input.limit : Infinity, MAX_REPLY);
+      if (Number.isSafeInteger(input.max) && input.max >= 0 && (Object.values(found ?? {}).some(value => Math.min(value.length, limit) > input.max) || (whole && JSON.stringify(whole).length > input.max))) return { skipped: true };
       return { ...Object.fromEntries(Object.entries(found ?? {}).flatMap(([name, value]) => [[name, head(value, limit)], [`${name}Size`, value.length]])), ...(whole && { input: whole }) };
     }
     case 'chat/sessions': return listChatSessions({ directory: project.directory, agent: input.agent ?? 'claude', exclude: input.exclude });

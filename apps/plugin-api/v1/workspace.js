@@ -264,7 +264,7 @@ const resultFields = new Map(Object.entries({
   'chat/limit-resume': 'ok',
   'chat/rotation': 'chat on accounts',
   'chat/shell-watch': 'stdout stderr',
-  'chat/tool-output': 'content contentSize stdout stdoutSize stderr stderrSize input',
+  'chat/tool-output': 'content contentSize stdout stdoutSize stderr stderrSize input skipped',
   'chat/unwatch': '',
   'session/lazy': 'on',
   'chat/models': 'models catalog configOptions',
