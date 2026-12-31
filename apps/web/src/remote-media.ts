@@ -176,12 +176,18 @@ export async function loadFirst(ref: MediaRef, kind: 'image' | 'video', signal: 
   const input = sizeOnly || partials.has(mediaKey(ref)) ? { info: true }
     : kind === 'image' ? { fit: slowLine() ? SLOW_FIT : FIT } : { start: 0, length: slowLine() ? SLOW_CHUNK : CHUNK };
   const head = await ask(ref, input, signal);
-  if (signal.aborted) throw new Stopped();
+  const whole = !sizeOnly && !head.oversize && typeof head.data === 'string' && head.end === head.size;
+  const small = (): Loaded => ({ blob: pieceBlob(head.data!, head.type), size: head.size, reduced: head.reduced === true, original: head.original ?? head.size });
+  if (signal.aborted) {
+    // The reader scrolled past it while it was on its way. It has crossed the link, so it is there when they come back.
+    if (whole && kind === 'image' && !entries.has(mediaKey(ref))) keep(ref, kind, small());
+    throw new Stopped();
+  }
   if (kind === 'video' && head.size > VIDEO_LIMIT) return { kind: 'toolarge', size: head.size };
   if (head.oversize) return savesData ? { kind: 'oversize', size: head.size }
     : { kind: 'ready', loaded: await loadOriginal(ref, signal, onProgress, head) };
   if (sizeOnly) return { kind: 'info', size: head.size };
-  if (typeof head.data === 'string' && head.end === head.size) return { kind: 'ready', loaded: { blob: pieceBlob(head.data, head.type), size: head.size, reduced: head.reduced === true, original: head.original ?? head.size } };
+  if (whole) return { kind: 'ready', loaded: small() };
   return { kind: 'ready', loaded: await loadOriginal(ref, signal, onProgress, head) };
 }
 

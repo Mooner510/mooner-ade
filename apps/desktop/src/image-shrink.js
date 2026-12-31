@@ -99,3 +99,12 @@ export async function shrinkFile({ nativeImage, fsp = fsPromises, file, dev, ino
     return result && { data: result.data.toString('base64'), type: result.type };
   } finally { await handle.close(); }
 }
+
+// Answers the server's `media/shrink` (local-server remote-media.js, shrinkThroughApp). `type` of an IPC message is its kind, so the picture's own type
+// goes as `mime`, both ways: spread over the answer it would replace the kind, and the server would wait for an answer it already got.
+export function answerShrink({ nativeImage, message, send }) {
+  const { id, file, dev, ino, mime, maxBytes, maxSide, minScale } = message;
+  const answer = value => send({ type: 'media/shrink-result', id, ...value });
+  return shrinkFile({ nativeImage, file, dev, ino, type: mime, maxBytes, maxSide, minScale })
+    .then(result => answer(result ? { ok: true, mime: result.type, data: result.data } : { ok: false }), () => answer({ ok: false }));
+}

@@ -32,7 +32,8 @@ export function RemoteChatMedia({ media, projectId, chatId, orch, file }: { medi
   useEffect(() => {
     const element = figure.current;
     if (!element || typeof IntersectionObserver !== 'function') { setNear(true); return; }
-    const observer = new IntersectionObserver(entries => setNear(entries[entries.length - 1].isIntersecting), { rootMargin: savesData ? '300px 0px' : '1200px 0px' });
+    // The margin widens the root only. The chat scrolls in a box of its own, so that box is the root: with the window as root a picture would wait until it is on the screen.
+    const observer = new IntersectionObserver(entries => setNear(entries[entries.length - 1].isIntersecting), { root: element.closest('.chat-scroll, .chat-agent-drawer-body'), rootMargin: savesData ? '300px 0px' : '1200px 0px' });
     observer.observe(element);
     return () => observer.disconnect();
   }, []);
@@ -61,9 +62,12 @@ export function RemoteChatMedia({ media, projectId, chatId, orch, file }: { medi
 
   // Load when near and nothing is there yet; leaving the screen stops a download (what arrived is kept for the next time).
   useEffect(() => {
-    if (near && view.s === 'idle' && !running.current) void start();
+    if (near && view.s === 'idle' && !running.current) {
+      const held = peek(ref); // a preview that came after the reader scrolled past it
+      if (held) setView(readyOf(held.loaded, held.url)); else void start();
+    }
     if (!near && running.current && view.s !== 'ready') { running.current.abort(); running.current = null; setProgress(null); }
-  }, [near, view.s, start]);
+  }, [near, view.s, start, ref]);
   useEffect(() => () => running.current?.abort(), []);
   const linked = useSyncExternalStore(onLinked, isLinked);
   const failedByLink = view.s === 'error' && view.link === true;

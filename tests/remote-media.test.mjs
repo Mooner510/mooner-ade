@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 import { promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { CHUNK, createRemoteMedia, FIT_MAX, VIDEO_MAX } from '../apps/local-server/src/remote-media.js';
-import { imageDimensions, isAnimated, shrinkFile, shrinkImage } from '../apps/desktop/src/image-shrink.js';
+import { CHUNK, createRemoteMedia, FIT_MAX, shrinkThroughApp, VIDEO_MAX } from '../apps/local-server/src/remote-media.js';
+import { answerShrink, imageDimensions, isAnimated, shrinkFile, shrinkImage } from '../apps/desktop/src/image-shrink.js';
 
 const MiB = 1024 * 1024;
 async function sample(size, name = 'a.png') {
@@ -195,5 +195,37 @@ test('a tiny preview for a slow line may be smaller; when even that does not fit
   assert.equal((await run(request => request.maxBytes > 100_000)).size, 256 * 1024);
   assert.deepEqual(asked.map(item => item[0]), [96 * 1024, 256 * 1024]);
   assert.equal((await run(() => false)).size, bytes.length);
+  await fs.rm(dir, { recursive: true });
+});
+
+// The two ends together, over messages that are copied the way IPC copies them: the app's answer once named the picture's type as its own kind, and
+// the server waited out its whole limit for every picture that had to be made smaller.
+function linkedToApp(options = {}) {
+  const kinds = [];
+  const app = shrinkThroughApp({ ...options, send: message => {
+    kinds.push(message.type);
+    void answerShrink({ nativeImage: fakeNative(), message: structuredClone(message), send: value => { kinds.push(value.type); if (value.type === 'media/shrink-result') app.answer(structuredClone(value)); } });
+  } });
+  return { app, kinds };
+}
+
+test('the app answers a shrink over IPC with its own kind and the type of the picture, at once', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'ade-rm-')), file = path.join(dir, 'big.png');
+  await fs.writeFile(file, png(4000, 3000, Buffer.alloc(2 * MiB)));
+  const { app, kinds } = linkedToApp({ timeoutMs: 5000 }), from = Date.now();
+  const reply = await createRemoteMedia({ shrink: app.shrink }).read(await open(file, 'image/png'), { fit: MiB });
+  assert.deepEqual(kinds, ['media/shrink', 'media/shrink-result']);
+  assert.equal(reply.reduced, true); assert.equal(reply.type, 'image/jpeg'); assert.ok(reply.size <= MiB);
+  assert.ok(Date.now() - from < 2000, 'nothing waited for the limit');
+  await fs.rm(dir, { recursive: true });
+});
+
+test('a picture the app cannot make smaller, or never answers for, or cannot be sent, ends as "cannot"', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'ade-rm-')), file = path.join(dir, 'a.gif');
+  await fs.writeFile(file, Buffer.alloc(1000));
+  const request = { file, type: 'image/gif', maxBytes: 100, maxSide: 100 };
+  assert.equal(await linkedToApp().app.shrink(request), null);
+  assert.equal(await shrinkThroughApp({ send() {}, timeoutMs: 20 }).shrink(request), null);
+  assert.equal(await shrinkThroughApp({ send: (_message, failed) => failed() }).shrink(request), null);
   await fs.rm(dir, { recursive: true });
 });
