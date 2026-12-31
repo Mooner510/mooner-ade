@@ -15,11 +15,28 @@
 [data-tone="paused"] .chat-work-step-label { background: var(--hover); }
 [data-tone="paused"] .chat-work-step-label, [data-tone="paused"] .chat-work-step-label + .chat-work-text { color: var(--muted); }
 [data-tone="done"] .chat-work-step-label { color: var(--add); background: color-mix(in srgb, var(--add) 15%, transparent); }
-.chat-work-progress { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 2px; height: 2px; }
-.chat-work > .chat-work-progress { height: 3px; margin: 0 10px 5px; }
-.chat-work-progress:empty, .chat-work-progress > i { background: var(--border); }
-.chat-work-progress > i { border-radius: 2px; transition: background-color .3s ease; }
-.chat-work-progress > i[data-filled] { background: var(--agent); }
+.chat-work-progress {
+  display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 2px; height: 3px;
+}
+.chat-work > .chat-work-progress { height: 4px; margin: 0 10px 5px; }
+.chat-work-progress:empty { height: 2px; background: var(--border); }
+.chat-work-progress > i {
+  border-radius: 3px; background: var(--border); transition: background-color .3s ease;
+}
+.chat-work-progress > i[data-filled] { background-color: var(--agent); }
+.chat-work-progress[data-phase="running"] > i[data-filled]:not([data-current]) {
+  background-color: color-mix(in srgb, var(--agent) 40%, var(--border));
+}
+.chat-work-progress > i[data-current] {
+  background-image: linear-gradient(90deg, transparent 15%, color-mix(in srgb, var(--agent) 45%, white) 50%, transparent 85%);
+  background-repeat: no-repeat; background-size: 50% 100%;
+  animation: chat-work-step-sweep 1.6s ease-in-out infinite;
+}
+@keyframes chat-work-step-sweep {
+  from { background-position: -100% 0; }
+  75%, to { background-position: 200% 0; }
+}
+:root[data-blurred] .chat-work-progress > i[data-current] { animation-play-state: paused; }
 .chat-work-progress[data-phase="paused"] > i[data-filled] { background: var(--muted); }
 .chat-work-progress[data-phase="done"] > i[data-filled] { background: var(--add); }
 .chat-work-count { --count-tint: var(--agent); display: inline-flex; align-items: center; flex: none; gap: 4px; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
@@ -65,4 +82,9 @@
 .m-work-panel li button { grid-template-columns: auto auto minmax(0, max-content) minmax(0, 1fr) auto; min-height: 34px; }
 .m-work-panel .chat-agent-now { display: none; }
 .m-work-panel li small { overflow: hidden; text-overflow: ellipsis; text-align: right; }
-@media (prefers-reduced-motion: reduce) { .chat-work-count .chat-spin { animation: none; } .chat-work-progress > i { transition: none; } .m-work[data-fading] { animation: none; opacity: 0; } }
+@media (prefers-reduced-motion: reduce) {
+  .chat-work-count .chat-spin { animation: none; }
+  .chat-work-progress > i { transition: none; }
+  .chat-work-progress > i[data-current] { animation: none; background-image: none; }
+  .m-work[data-fading] { animation: none; opacity: 0; }
+}
