@@ -1,5 +1,5 @@
-// Probe: bytes the phone receives through the rig's relay with data saving off and on. Needs `t-phone-e2e.mjs up/link/apk/login/pair` first.
-//   node scripts/verify/t-phone-measure.mjs [--seed n] [--modes off,on] [--idle s]
+// Probe: bytes the phone receives through the rig's relay. Needs `t-phone-e2e.mjs up/link/apk/login/pair` first.
+//   node scripts/verify/t-phone-measure.mjs [--seed n] [--idle s]
 import { log, needRig, sleep } from './phone-rig.mjs';
 import { adbTool } from './phone-adb.mjs';
 import { open as openPc } from './phone-steps.mjs';
@@ -56,21 +56,17 @@ try {
 
   phone = await openPc();
   await ensureChat(phone);
-  for (const mode of opt('--modes', 'off,on').split(',')) {
-    await phone.ev(`localStorage.setItem('ade-data-saver', ${JSON.stringify(mode === 'on' ? '1' : '0')})`);
-    await measure(`[${mode}] 채팅 열기(새로 고침)`, async () => {
-      await phone.ev('location.reload()').catch(() => {});
-      phone.close(); await sleep(1500); phone = await openPc();
-      await phone.ev(TAP); await ensureChat(phone); await shows(phone, '정리 '); await sleep(5000);
-    });
-    log(`  데이터 절약: ${await phone.ev(`return localStorage.getItem('ade-data-saver')`)}`);
-    await measure(`[${mode}] 가만히 ${opt('--idle', 60)}초`, () => sleep(Number(opt('--idle', 60)) * 1000));
-    const tag = `${mode}${Date.now() % 1000}`;
-    await measure(`[${mode}] 보는 채팅에 무거운 턴 2개`, async () => {
-      await turn(`${tag}a`); await turn(`${tag}b`);
-      await shows(phone, `정리 ${tag}b`); await sleep(3000);
-    });
-  }
+  await measure('채팅 열기(새로 고침)', async () => {
+    await phone.ev('location.reload()').catch(() => {});
+    phone.close(); await sleep(1500); phone = await openPc();
+    await phone.ev(TAP); await ensureChat(phone); await shows(phone, '정리 '); await sleep(5000);
+  });
+  await measure(`가만히 ${opt('--idle', 60)}초`, () => sleep(Number(opt('--idle', 60)) * 1000));
+  const tag = `m${Date.now() % 1000}`;
+  await measure('보는 채팅에 무거운 턴 2개', async () => {
+    await turn(`${tag}a`); await turn(`${tag}b`);
+    await shows(phone, `정리 ${tag}b`); await sleep(3000);
+  });
   phone.close();
 } finally { await desktop.quit(); }
 console.table(results.map(r => ({ 단계: r.label, '받음 KB': kb(r.down), '보냄 KB': kb(r.up) })));

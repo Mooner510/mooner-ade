@@ -43,15 +43,15 @@ export const can = (action: string) => !hello || allowedApi.has(action);
 export const canSend = (type: string) => !hello || allowedMessages.has(type);
 // A phone paired for viewing: it sees everything live but changes nothing.
 export const readOnly = Boolean(hello && hello.scope !== 'control');
-// Data saving (docs/REMOTE_UI.md, "데이터 절약"): the device gets only what is on its screen and fetches the rest when it is opened. A choice of
-// this device (the PC does not keep a remote device's settings): on unless turned off on a phone, off unless turned on in a remote PC window.
-// An older PC (no `session/lazy`) sends everything whole.
-const DATA_SAVER = 'ade-data-saver';
-const savedDataSaver = () => { try { return localStorage.getItem(DATA_SAVER); } catch { return null; } };
-export const dataSaverChoice = (): boolean => { const saved = savedDataSaver(); return saved === null ? remoteClient === 'phone' : saved === '1'; };
-export const dataSaver = isRemote && can('session/lazy') && dataSaverChoice();
-// A new choice takes a reload: the PC filters the whole session by it, and what this page holds was fetched the other way.
-export function setDataSaver(on: boolean) { try { localStorage.setItem(DATA_SAVER, on ? '1' : '0'); } catch { /* private mode: nothing to keep */ } location.reload(); }
+// Data saving (docs/REMOTE_UI.md, "데이터 절약"): a remote device always gets only what is on its screen and fetches the rest when it is opened.
+// An older PC or plugin (no `session/lazy`) sends everything whole.
+export const dataSaver = isRemote && can('session/lazy');
+// Whether this device pays for what it downloads: mobile data, or a Wi-Fi marked as metered. Only pictures, videos and code colours go by it. The phone app says it in
+// its launch URL and again whenever the network changes (`{k:'network', metered}`); an app too old to say so counts as metered, a window on a PC never is.
+let meteredNow = remoteClient === 'phone' && new URLSearchParams(location.hash.slice(1)).get('metered') !== '0';
+const meteredWatchers = new Set<() => void>();
+export const isMetered = () => meteredNow;
+export const onMetered = (watcher: () => void) => { meteredWatchers.add(watcher); return () => { meteredWatchers.delete(watcher); }; };
 // The stylesheet hides what such a phone could only be refused (mobile.css, [data-remote]).
 if (hello && typeof document !== 'undefined') { document.documentElement.dataset.remote = hello.scope; if (remoteClient) document.documentElement.dataset.remoteClient = remoteClient; }
 
@@ -110,6 +110,8 @@ if (native && hello) native.addEventListener('message', event => {
     }
     listeners?.state(Boolean(message.open));
     if (linked !== Boolean(message.open)) { linked = Boolean(message.open); for (const watcher of [...linkWatchers]) watcher(); }
+  } else if (message.k === 'network' && typeof message.metered === 'boolean') {
+    if (meteredNow !== message.metered) { meteredNow = message.metered; for (const watcher of [...meteredWatchers]) watcher(); }
   } else if (message.k === 'clip' && typeof message.id === 'string') {
     const waiter = clipWaiters.get(message.id);
     if (!waiter) return;

@@ -4,12 +4,12 @@ import { Icon, IconButton } from './Icon';
 import { ImageThumbnail } from './ImageGallery';
 import { useMediaMenu } from './media-menu';
 import { RemoteVideo } from './RemoteVideo';
-import { isLinked, linkLost, onLinked, remoteVideoStream } from './transport';
-import { autoOriginal, hold, keep, loadFirst, loadOriginal, markOriginal, peek, savesData, sizeLabel, Stopped, videoStreamUrl, wantsOriginal, type Loaded, type MediaRef, type OrchMedia } from './remote-media';
+import { isLinked, isMetered, linkLost, onLinked, onMetered, remoteVideoStream } from './transport';
+import { autoOriginal, hold, keep, loadFirst, loadOriginal, markOriginal, peek, sizeLabel, Stopped, videoStreamUrl, wantsOriginal, type Loaded, type MediaRef, type OrchMedia } from './remote-media';
 
 // A chat's picture or video on a remote device (docs/REMOTE_UI.md, "미디어 미리보기"). The data and the limits are in remote-media.ts; this is what is shown.
-// A nearby picture gets a preview; opened big, its original follows by itself (with data saving, or when it is large, on "원본 보기"). Data saving shows a card for videos
-// and images that cannot be reduced. Desktop clients can play video by range.
+// A nearby picture gets a preview; opened big, its original follows by itself (a large one on "원본 보기", autoOriginal). On a metered network (mobile data) a video and a
+// picture that cannot be reduced start as a card. Desktop clients can play video by range.
 type View =
   | { s: 'idle' }
   | { s: 'ready'; url: string; blob: Blob; reduced: boolean; original: number }
@@ -28,21 +28,24 @@ export function RemoteChatMedia({ media, projectId, chatId, orch, file }: { medi
   const figure = useRef<HTMLElement>(null), running = useRef<AbortController | null>(null), menu = useMediaMenu();
   const streamFailed = useRef(false);
 
-  // Near the screen: only then does anything go over the link. Far enough ahead that a scroll meets loaded pictures; less so when data is saved.
+  const metered = useSyncExternalStore(onMetered, isMetered);
+  // Near the screen: only then does anything go over the link. Far enough ahead that a scroll meets loaded pictures; less so on a metered network.
   useEffect(() => {
     const element = figure.current;
     if (!element || typeof IntersectionObserver !== 'function') { setNear(true); return; }
     // The margin widens the root only. The chat scrolls in a box of its own, so that box is the root: with the window as root a picture would wait until it is on the screen.
-    const observer = new IntersectionObserver(entries => setNear(entries[entries.length - 1].isIntersecting), { root: element.closest('.chat-scroll, .chat-agent-drawer-body'), rootMargin: savesData ? '300px 0px' : '1200px 0px' });
+    const observer = new IntersectionObserver(entries => setNear(entries[entries.length - 1].isIntersecting), { root: element.closest('.chat-scroll, .chat-agent-drawer-body'), rootMargin: metered ? '300px 0px' : '1200px 0px' });
     observer.observe(element);
     return () => observer.disconnect();
-  }, []);
+  }, [metered]);
+  // Off the metered network, what waited for a tap comes by itself.
+  useEffect(() => { if (!metered) setView(held => held.s === 'card' ? { s: 'idle' } : held); }, [metered]);
 
   const finish = useCallback((loaded: Loaded) => { setView(readyOf(loaded, keep(ref, type, loaded))); }, [ref, type]);
-  // `original`: the whole file (the user asked, or asked before). `manual`: a tap, which also loads a video that data saving holds back.
+  // `original`: the whole file (the user asked, or asked before). `manual`: a tap, which also loads a video that a metered network holds back.
   const start = useCallback(async ({ original = false, manual = false }: { original?: boolean; manual?: boolean } = {}) => {
     running.current?.abort();
-    if (type === 'video' && remoteVideoStream && !streamFailed.current && (manual || !savesData)) {
+    if (type === 'video' && remoteVideoStream && !streamFailed.current && (manual || !isMetered())) {
       setView({ s: 'stream', url: videoStreamUrl(ref) });
       return;
     }
@@ -51,7 +54,7 @@ export function RemoteChatMedia({ media, projectId, chatId, orch, file }: { medi
     setProgress({ received: 0, total: 0 });
     try {
       if (original || (type === 'image' && wantsOriginal(ref))) { finish(await loadOriginal(ref, controller.signal, report)); markOriginal(ref); return; }
-      const first = await loadFirst(ref, type, controller.signal, report, type === 'video' && savesData && !manual && !streamFailed.current);
+      const first = await loadFirst(ref, type, controller.signal, report, type === 'video' && isMetered() && !manual && !streamFailed.current);
       if (first.kind === 'ready') finish(first.loaded);
       else if (first.kind === 'toolarge') setView({ s: 'toolarge', size: first.size });
       else setView({ s: 'card', size: first.size });
@@ -88,8 +91,8 @@ export function RemoteChatMedia({ media, projectId, chatId, orch, file }: { medi
     const original = view.reduced && <button type="button" className="image-modal-original" disabled={busy} onClick={() => void start({ original: true })}>
       {busy && !linked ? '다시 연결하는 중' : busy ? `원본 받는 중${percent === null ? '' : ` ${percent}%`}` : `원본 보기 ${sizeLabel(view.original)}`}
     </button>;
-    const onView = view.reduced && !savesData && !busy && view.original <= autoOriginal() ? () => void start({ original: true }) : undefined;
-    const noted = view.reduced && (savesData || view.original > 1024 * 1024);
+    const onView = view.reduced && !busy && view.original <= autoOriginal() ? () => void start({ original: true }) : undefined;
+    const noted = view.reduced && view.original > 1024 * 1024;
     body = <>
       <ImageThumbnail photo={{ src: view.url, alt: label, name: media.src, blob: view.blob, original, onView }} aria-label={`${label} 크게 보기`} onContextMenu={menu.open(view.url, 'image', media.src, view.blob)}>
         <img src={view.url} alt={label} decoding="async" referrerPolicy="no-referrer" onError={() => setView({ s: 'error' })} />

@@ -216,12 +216,14 @@ function TerminalPane({ id, send, followUpInput, confirmSend, bus, visible: show
     const held = bus.buffers.get(id);
     callbacks.current.send({ type: 'terminal/watch', id, on: true, ...(held?.data && held.stream && typeof held.offset === 'number' && { since: { stream: held.stream, offset: held.offset } }) });
   };
+  // A pane with follow-ups waiting is watched while hidden too: sending one takes its real screen and output sequence (flushQueue).
+  const watched = visible || (queued.length > 0 && !openNativeTerminal);
   useEffect(() => {
     if (!dataSaver) return;
-    if (visible) watchTerminal.current(); else callbacks.current.send({ type: 'terminal/watch', id, on: false });
-  }, [visible, id]);
-  const visibleRef = useRef(visible), sshRef = useRef(isSsh), replayScroll = useRef(false), scrollAfterReplay = useRef<() => void>(() => {});
-  visibleRef.current = visible; sshRef.current = isSsh;
+    if (watched) watchTerminal.current(); else callbacks.current.send({ type: 'terminal/watch', id, on: false });
+  }, [watched, id]);
+  const visibleRef = useRef(visible), watchedRef = useRef(watched), sshRef = useRef(isSsh), replayScroll = useRef(false), scrollAfterReplay = useRef<() => void>(() => {});
+  visibleRef.current = visible; watchedRef.current = watched; sshRef.current = isSsh;
   const term = useRef<Terminal | null>(null), webglRef = useRef<WebglAddon | null>(null), centerRef = useRef<() => void>(() => {}), notifyResizeRef = useRef<() => void>(() => {}), layoutRef = useRef<() => void>(() => {});
   const callbacks = useRef({ send, followUpInput, confirmSend, onSplit, onTitle, onAgent, agentOf, onAgentEvent, onAgentResolved, onAgentWorking, chat }); callbacks.current = { send, followUpInput, confirmSend, onSplit, onTitle, onAgent, agentOf, onAgentEvent, onAgentResolved, onAgentWorking, chat };
   const settingsRef = useRef(settings); settingsRef.current = settings;
@@ -500,8 +502,8 @@ function TerminalPane({ id, send, followUpInput, confirmSend, bus, visible: show
       if (feed.lazy) {
         if (typeof feed.title === 'string') { const shown = stableTitle(feed.title); if (shown !== shownTitle) { shownTitle = shown; title = feed.title; callbacks.current.onTitle(id, shown); } }
         if (typeof feed.asking === 'boolean') remoteAsking = feed.asking;
-        // Shown but not watched (a new session after a dropped link): ask for its output again.
-        if (visibleRef.current) watchTerminal.current();
+        // Wanted but not watched (a new session after a dropped link): ask for its output again.
+        if (watchedRef.current) watchTerminal.current();
         watchAgent(true); return;
       }
       if (feed.data) remoteAsking = null;

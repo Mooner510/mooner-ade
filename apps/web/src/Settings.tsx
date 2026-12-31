@@ -174,7 +174,7 @@ const aiTabs: { id: AiTab; label: string; icon: IconName }[] = [
   { id: 'grok', label: agentNames.grok, icon: 'grok' }
 ];
 import { statusLabels } from './status-labels';
-import { can, closeRemote, dataSaverChoice, hello, isRemote, openDeviceSettings, setDataSaver } from './transport';
+import { can, closeRemote, hello, isRemote, openDeviceSettings } from './transport';
 import { saveSettingsHere } from './remote-settings';
 export { statusLabels };
 const statusHints: Record<string, string> = {
@@ -904,7 +904,7 @@ export function SettingsModal({ settings, onChange, onClose, initialSection, ini
       <div className="settings-main">
       {narrow ? <header className="settings-mobile-header">
         {(searchOpen || !home) && <button ref={backButton} type="button" className="icon-btn" aria-label={searchOpen ? '검색 닫기' : '설정 목록으로'} onClick={onBack}><Icon name="arrowLeft" /></button>}
-        <h2 id="settings-title" hidden={searchOpen}>{searchOpen ? '설정 검색' : home ? '설정' : device ? '원격 연결' : selected?.label}</h2>
+        <h2 id="settings-title" hidden={searchOpen}>{searchOpen ? '설정 검색' : home ? '설정' : device ? '사이드바 제스처' : selected?.label}</h2>
         {searchOpen ? searchInput : !device && <IconButton icon="search" label="설정 검색" tip="none" onClick={() => { if (home) homeScroll.current = body.current?.scrollTop ?? 0; setFinding(true); }} />}
         <IconButton icon="x" label="설정 닫기" onClick={onClose} />
       </header> : <header className="settings-drag" onPointerDown={dragSettings}>
@@ -922,7 +922,7 @@ export function SettingsModal({ settings, onChange, onClose, initialSection, ini
           </div>}
           {device ? <nav className="settings-category-list" aria-label="이 기기 설정">
             {openAppSettings && <SettingsCategory icon="settings" label="ADE 앱 설정" detail={openDeviceSettings ? '화면, 제스처, 알림, 계정' : 'PC 목록으로 돌아가 앱 설정 열기'} onClick={openAppSettings} />}
-            <SettingsCategory icon="wifi" label="원격 연결" detail="데이터 절약, 사이드바 제스처" onClick={event => openCategory('remote', event.currentTarget)} />
+            <SettingsCategory icon="panelLeft" label="사이드바 제스처" detail="밀어서 사이드바 열기" onClick={event => openCategory('remote', event.currentTarget)} />
           </nav> : <nav aria-label="설정 분류">
             {mobileCategories.map(group => {
               const items = group.sections.flatMap(id => listed.filter(item => item.id === id));
@@ -939,8 +939,6 @@ export function SettingsModal({ settings, onChange, onClose, initialSection, ini
           </nav>}
         </div>}
         {device && deviceDetail && <Group>
-          {can('session/lazy') && <Row title="데이터 절약" hint="보고 있는 화면만 받습니다. 도구 내용과 지난 대화는 열거나 스크롤할 때 받습니다. 바꾸면 화면을 다시 불러옵니다.">
-            <input type="checkbox" role="switch" aria-label="데이터 절약" checked={dataSaverChoice()} onChange={event => setDataSaver(event.target.checked)} /></Row>}
           {swipeSetting}
         </Group>}
         {searching && <p className="search-empty">일치하는 설정이 없습니다.</p>}
@@ -1136,11 +1134,6 @@ export function SettingsModal({ settings, onChange, onClose, initialSection, ini
             <p className="setting-note">글꼴, 너비, 도구 표시 등은 {goTo('appearance', '외관')}에서 바꿉니다.</p>
             <Row title="새 출력 따라가기" hint="맨 아래에 있을 때 새 출력을 따라 내려갑니다. 메시지를 보낼 때는 항상 맨 아래로 이동합니다.">{toggle('chatAutoScroll')}</Row>
           </Group>
-          {/* A remote device's own choice (transport.ts): the PC does not keep it, and a change reloads the page. */}
-          {!phone && isRemote && can('session/lazy') && <Group title="원격">
-            <Row title="데이터 절약" hint="보고 있는 화면만 받습니다. 도구 내용과 지난 대화는 열거나 스크롤할 때 받습니다. 바꾸면 화면을 다시 불러옵니다.">
-              <input type="checkbox" role="switch" aria-label="데이터 절약" checked={dataSaverChoice()} onChange={event => setDataSaver(event.target.checked)} /></Row>
-          </Group>}
         </SectionFrame>}
         {shown('orchestration') && <SectionFrame label="오케스트레이터" searching={searching}><OrchestratorSettings v1={(!isRemote || orchSettingsHere) && <OrchestrationSection settings={settings} onChange={onChange} />} /></SectionFrame>}
         {shown('scheduler') && <SectionFrame label="스케줄러" searching={searching}>
