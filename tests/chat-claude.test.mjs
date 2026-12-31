@@ -216,7 +216,16 @@ test('resolveModels needs no child for aliases: override, then the provider\'s c
   assert.equal((await run())[''], 'claude-fable-5-2');
   await setting('claude-opus-4-8');
   assert.equal((await run())[''], 'claude-opus-4-8');
+  await setting('opus[1m]');
+  assert.equal((await run())[''], 'claude-opus-5-5[1m]', 'the 1M variant of an alias');
+  await setting('claude-opus-4-8[1m]');
+  assert.equal((await run())[''], 'claude-opus-4-8[1m]');
   assert.equal(asked, 0, 'a model setting answers without starting the CLI');
+  const settingsDir = path.join(home, 'settings-folder');
+  await fs.mkdir(settingsDir);
+  await fs.writeFile(path.join(settingsDir, 'settings.json'), JSON.stringify({ model: 'sonnet' }));
+  assert.equal((await resolveModels({ home, cwd: settingsDir, env: { CLAUDE_CONFIG_DIR: configDir }, init, settingsDir }))[''], 'claude-sonnet-5-5', 'an account folder of its own answers with the default of ADE\'s Settings');
+  assert.equal(asked, 0);
 
   assert.equal((await run({ CLAUDE_CODE_USE_FOUNDRY: '1' })).opus, 'claude-opus-4-6', 'the provider in use picks its catalog entry');
   assert.equal((await run({ ANTHROPIC_DEFAULT_SONNET_MODEL: 'my-sonnet' })).sonnet, 'my-sonnet', 'an override wins');

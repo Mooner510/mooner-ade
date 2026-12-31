@@ -389,7 +389,8 @@ await apiSpend.load();
 const accounts = createAccountResolver();
 await loginSync.checkAll();
 // The settings ADE shares with the CLIs live in the CLIs' own files (agent-settings.js); the pages and the chats follow a change made on either side.
-const agentSettings = createAgentSettings({ file: path.join(dataRoot, 'agent-settings.json'), folderOf: agent => cliFolder(agent, { env: accountEnvironment() }).folder, homes: path.join(dataRoot, 'claude-homes'),
+const settingsFolder = agent => cliFolder(agent, { env: accountEnvironment() }).folder;
+const agentSettings = createAgentSettings({ file: path.join(dataRoot, 'agent-settings.json'), folderOf: settingsFolder, homes: path.join(dataRoot, 'claude-homes'),
   onChange: agent => { if (accountsFollowed) agentSettingsChanged(agent); } });
 await agentSettings.load();
 // Before anything else reads them: settings, orchestrations and jobs that name the CLI's login name its account.
@@ -723,7 +724,7 @@ async function rememberPick(project, chat, pick) {
 }
 async function openChat(project, id, { cwd, agent, defaults }) {
   const chat = await openChatSession({ directory: project.directory, id, projectId: project.id, cwd, agent, env: chatEnv(agent), executableArgs: chatArgs(agent), procHost: chatProcHost,
-    accounts: chatAccounts(agent), trusted: () => [...(mcpTrust[agent] ?? []), ...(agent === 'claude' ? agentSettings.values('claude').trusted : [])], idleCompact: idleCompactSetting, suggestions: () => promptSuggestions, limitResume: () => limitResume, cliValues: agent === 'codex' ? () => agentSettings.values('codex') : null, startMode: () => agentSettings.startMode(), spend: apiSpend,
+    accounts: chatAccounts(agent), trusted: () => [...(mcpTrust[agent] ?? []), ...(agent === 'claude' ? agentSettings.values('claude').trusted : [])], idleCompact: idleCompactSetting, suggestions: () => promptSuggestions, limitResume: () => limitResume, cliValues: agent === 'codex' ? () => agentSettings.values('codex') : null, settingsDir: agent === 'claude' || agent === 'codex' ? () => settingsFolder(agent) : null, startMode: () => agentSettings.startMode(), spend: apiSpend,
     // A runner's tag goes into its messages, not its instructions, unless the context rules are off (orchestration/settings.js contextMode, chat-prompt.js busPrompt).
     tagInMessage: () => orchSettings.contextMode !== 'off',
     // What else a running agent keeps from its start (chat.js launchKey): the app it was started by (the built-in plugins' tools come with it) and the
@@ -3065,7 +3066,7 @@ async function route(action, input, project, plugin = null) {
       }
       const account = project.chats.get(input.id)?.accountId?.() ?? undefined, accountKey = String(account ?? '');
       if (!modelsProbe || modelsProbe.root !== workspace.root || modelsProbe.account !== accountKey || input.refresh === true || Date.now() - modelsProbe.at > 3_600_000) {
-        const entry = { at: Date.now(), root: workspace.root, account: accountKey, promise: resolveModels({ env: () => claudeEnvOf(account), tokenOrg: tokenOrgOf(account), cwd: workspace.root, init: () => claudeInit(workspace.root, () => claudeEnvOf(account), input.refresh === true) }).catch(() => ({})) };
+        const entry = { at: Date.now(), root: workspace.root, account: accountKey, promise: resolveModels({ env: () => claudeEnvOf(account), tokenOrg: tokenOrgOf(account), cwd: workspace.root, settingsDir: settingsFolder('claude'), init: () => claudeInit(workspace.root, () => claudeEnvOf(account), input.refresh === true) }).catch(() => ({})) };
         modelsProbe = entry;
         entry.promise.then(models => { if (!Object.keys(models).length && modelsProbe === entry) modelsProbe = null; }); // a failed probe is retried next time
       }
