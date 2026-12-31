@@ -40,7 +40,7 @@ async function setup(t) {
   };
   t.after(async () => { for (const chat of chats) await chat.close(); await fs.rm(root, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 }); });
   const runs = async () => (await fs.readFile(log, 'utf8').catch(() => '')).split('\n').filter(Boolean).map(line => JSON.parse(line));
-  return { main, team, open, runs };
+  return { root, main, team, open, runs };
 }
 const starts = chat => { const { model, effort } = chat.replay().state; return { model, effort }; };
 const OPUS = { model: 'claude-opus-5-6', modelSettings: { 'claude-opus-5-6': { effortLevel: 'xhigh' } } };
@@ -59,6 +59,18 @@ test('an account signed in in another CLI folder starts on the default of Settin
   await chat.send('안녕');
   await until(async () => (await runs()).length, 'the CLI never started');
   assert.deepEqual(await runs(), [{ model: 'claude-opus-5-6', effort: 'xhigh', dir: team }]);
+});
+
+test('a chat in the home folder starts on the default of Settings, not on a model left in ~/.claude while another CLI folder is in use', async t => {
+  const { root, main, open, runs } = await setup(t), name = process.platform === 'win32' ? 'USERPROFILE' : 'HOME', was = process.env[name];
+  process.env[name] = root; t.after(() => { if (was === undefined) delete process.env[name]; else process.env[name] = was; });
+  await put(path.join(root, '.claude', 'settings.json'), { model: 'fable' });
+  await put(path.join(main, 'settings.json'), OPUS);
+  const chat = await open('home', 'main');
+  assert.deepEqual(starts(chat), { model: 'claude-opus-5-6', effort: 'xhigh' });
+  await chat.send('안녕');
+  await until(async () => (await runs()).length, 'the CLI never started');
+  assert.deepEqual(await runs(), [{ model: 'claude-opus-5-6', effort: 'xhigh', dir: main }]);
 });
 
 test('that folder answers only for what Settings leave open', async t => {

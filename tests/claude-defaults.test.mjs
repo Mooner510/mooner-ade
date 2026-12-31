@@ -30,6 +30,18 @@ test('an account folder of its own follows the folder of ADE\'s Settings; what S
   assert.deepEqual(await read(), { model: 'sonnet', effort: 'high', permissionMode: 'plan' });
 });
 
+test('in the home folder ~/.claude/settings.json is no project file: it only fills in what the CLI folder in use leaves open', async t => {
+  const home = await mkdtemp(path.join(os.tmpdir(), 'ade-defaults-')), config = path.join(home, '.claude-org'), name = process.platform === 'win32' ? 'USERPROFILE' : 'HOME', was = process.env[name];
+  process.env[name] = home; t.after(() => { if (was === undefined) delete process.env[name]; else process.env[name] = was; });
+  await mkdir(config); await mkdir(path.join(home, '.claude'));
+  await writeFile(path.join(home, '.claude', 'settings.json'), JSON.stringify({ model: 'fable', effortLevel: 'medium' }));
+  assert.deepEqual(await readClaudeDefaults(config, home, {}), { model: 'fable', effort: 'medium', permissionMode: null }, 'nothing else says a model');
+  await writeFile(path.join(config, 'settings.json'), JSON.stringify({ model: 'claude-opus-5-6', modelSettings: { 'claude-opus-5-6': { effortLevel: 'xhigh' } } }));
+  assert.deepEqual(await readClaudeDefaults(config, home, {}), { model: 'claude-opus-5-6', effort: 'xhigh', permissionMode: null });
+  await writeFile(path.join(home, '.claude', 'settings.local.json'), JSON.stringify({ model: 'sonnet' }));
+  assert.equal((await readClaudeDefaults(config, home, {})).model, 'sonnet', 'settings.local.json is always the project\'s own');
+});
+
 test('claude defaults are empty without settings or with unknown values', async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), 'ade-defaults-'));
   assert.deepEqual(await readClaudeDefaults(root, root, {}), { model: null, effort: null, permissionMode: null });
