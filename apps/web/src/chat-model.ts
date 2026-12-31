@@ -20,15 +20,16 @@ export type ChatLimit = { cost?: number; share?: { window: LimitWindow; percent:
 export type ChatTodo = { text: string; state: 'todo' | 'doing' | 'done' };
 /** The call that sets the steps (server chat-todos.js isTodoTool): the strip shows them, so the thread does not repeat each update as a card. */
 export const isTodoTool = (name: string) => /(?:^|[^A-Za-z])todo_?write$/i.test(name.trim());
-/** What the one line says. `paused`: the turn is over with steps left, and nothing runs in the background that would go on with them. */
-export function todoLine(todos: ChatTodo[] | null | undefined, status: ChatState['status'], background = 0) {
+/** Active lists show the current step. Paused lists show how much work was completed. */
+export function todoLine(todos: ChatTodo[] | null | undefined, status: ChatState['status'], background = 0, active = true) {
   if (!todos?.length) return null;
   const total = todos.length, done = todos.filter(item => item.state === 'done').length, left = total - done;
   const running = status === 'working' || status === 'attention';
-  if (!left) return running ? { phase: 'done' as const, done, total, at: -1, count: `${total}/${total}`, text: '모두 마쳤어요' } : null;
+  if (!left) return { phase: 'done' as const, value: total, total, at: -1, count: '완료', text: `${total} / ${total} 단계` };
   const doing = todos.findIndex(item => item.state === 'doing'), at = doing >= 0 ? doing : todos.findIndex(item => item.state !== 'done');
-  if (!running && !background) return { phase: 'paused' as const, done, total, at, count: '멈춤', text: `${left}개 남음` };
-  return { phase: status === 'working' ? 'running' as const : 'waiting' as const, done, total, at, count: `${Math.min(done + 1, total)}/${total}`, text: todos[at].text };
+  if (!active || (!running && !background)) return { phase: 'paused' as const, value: done, total, at, count: '멈춤', text: `${left}개 남음` };
+  const value = at + 1;
+  return { phase: status === 'working' ? 'running' as const : 'waiting' as const, value, total, at, count: `${value}/${total}`, text: todos[at].text };
 }
 export type WorkLine = { tone: 'running' | 'waiting' | 'paused' | 'done' | 'stopped' | 'approval' | 'error'; head: string | null; text: string;
   agents: number; jobs: number; // lead the summary when head is null; otherwise show what's running beside it
@@ -73,6 +74,7 @@ export type ChatState = {
   limit?: ChatLimit | null; limitOptions?: { cost: boolean; windows: LimitWindow[] }; // what this chat can be limited by: cost where dollars are reported, plan windows on a plan login
   suggestion?: string; // the next message the agent proposes, while the chat rests
   todos?: ChatTodo[] | null; // the steps of the work in hand, as the agent last gave them (server chat-todos.js)
+  todosActive?: boolean; // the current work actually updated these steps
   limitWait?: LimitWait | null; // the last turn was cut off by the provider's plan limit (server chat-resume.js)
   idleCompact?: IdleCompactInfo; // Claude: whether ADE compacts this chat before its 1h prompt cache goes cold (chat: this chat's own choice, null = the setting's value)
   apiKey?: boolean; // the CLI runs on an API key, not its login: usage is billed to the API, so there is no plan share to show

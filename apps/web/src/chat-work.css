@@ -13,11 +13,15 @@
 .chat-work-step-label > span { font-size: 11px; font-weight: 500; }
 .chat-work-step-label + .chat-work-text { color: var(--fg); font-weight: 550; }
 [data-tone="paused"] .chat-work-step-label { background: var(--hover); }
-.chat-work-progress { display: block; height: 2px; background: var(--border); overflow: hidden; }
-.chat-work > .chat-work-progress { height: 3px; margin: 0 10px 5px; border-radius: 2px; }
-.chat-work-progress > i { display: block; height: 100%; border-radius: inherit; background: var(--agent); transition: width .3s ease; }
-.chat-work-progress[data-phase="paused"] > i { background: var(--muted); }
-.chat-work-progress[data-phase="done"] > i { background: var(--add); }
+[data-tone="paused"] .chat-work-step-label, [data-tone="paused"] .chat-work-step-label + .chat-work-text { color: var(--muted); }
+[data-tone="done"] .chat-work-step-label { color: var(--add); background: color-mix(in srgb, var(--add) 15%, transparent); }
+.chat-work-progress { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 2px; height: 2px; }
+.chat-work > .chat-work-progress { height: 3px; margin: 0 10px 5px; }
+.chat-work-progress:empty, .chat-work-progress > i { background: var(--border); }
+.chat-work-progress > i { border-radius: 2px; transition: background-color .3s ease; }
+.chat-work-progress > i[data-filled] { background: var(--agent); }
+.chat-work-progress[data-phase="paused"] > i[data-filled] { background: var(--muted); }
+.chat-work-progress[data-phase="done"] > i[data-filled] { background: var(--add); }
 .chat-work-count { --count-tint: var(--agent); display: inline-flex; align-items: center; flex: none; gap: 4px; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
 .chat-work-count[data-kind="terminal"] { --count-tint: var(--accent); }
 .chat-work-count .icon { color: color-mix(in srgb, var(--count-tint) 80%, var(--fg)); }

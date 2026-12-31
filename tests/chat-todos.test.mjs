@@ -34,10 +34,22 @@ test('what the one line says', () => {
   assert.equal(said(list, 'attention'), 'waiting 2/3 b');
   assert.equal(said(list, 'idle'), 'paused 멈춤 2개 남음', 'nothing runs, so nothing is said to run');
   assert.equal(said(list, 'idle', 1), 'waiting 2/3 b', 'a background job will go on with it');
+  assert.equal(said(list, 'working', 1, false), 'paused 멈춤 2개 남음', 'a new request does not restart an old list');
   assert.equal(said(cleanTodos([item('a', 'completed'), item('b', 'pending')]), 'working'), 'running 2/2 b', 'between two steps the next one is named');
-  assert.equal(said(cleanTodos([item('a', 'completed')]), 'working'), 'done 1/1 모두 마쳤어요');
-  assert.equal(said(cleanTodos([item('a', 'completed')]), 'idle'), null);
+  assert.equal(said(cleanTodos([item('a', 'completed')]), 'working'), 'done 완료 1 / 1 단계');
+  assert.equal(said(cleanTodos([item('a', 'completed')]), 'idle'), 'done 완료 1 / 1 단계');
   assert.equal(said(null, 'working'), null);
+});
+
+test('progress follows the displayed step and keeps completed progress when paused', () => {
+  const listAt = index => cleanTodos(Array.from({ length: 6 }, (_, i) => item(String(i + 1), i < index ? 'completed' : i === index ? 'in_progress' : 'pending')));
+  for (const index of [0, 3, 5]) {
+    const line = todoLine(listAt(index), 'working');
+    assert.equal(line.count, `${index + 1}/6`);
+    assert.equal(line.value, index + 1);
+  }
+  assert.equal(todoLine(listAt(5), 'idle').value, 5);
+  assert.equal(todoLine(listAt(6), 'idle').value, 6);
 });
 
 test('steps, subagents and jobs share one line, and what needs a look comes first', () => {
@@ -63,7 +75,7 @@ test('Codex and ACP plans arrive as the same list', () => {
 
 test('the chat keeps the list through a stop and a restart, and lets it go when it is over', async t => {
   const directory = await mkdtemp(path.join(os.tmpdir(), 'ade-chat-todos-'));
-  const events = [], options = { directory, id: 'todos', cwd: directory, env: {}, executable: process.execPath, executableArgs: [fileURLToPath(new URL('./fixtures/fake-claude-todos.mjs', import.meta.url))], onEvent: event => events.push(event) };
+  const events = [], views = [], options = { directory, id: 'todos', cwd: directory, env: {}, executable: process.execPath, executableArgs: [fileURLToPath(new URL('./fixtures/fake-claude-todos.mjs', import.meta.url))], onEvent: event => events.push(event), onState: view => views.push(view) };
   let session = await openChatSession(options);
   t.after(async () => { await session.close(); await rm(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); });
   const results = () => events.filter(event => event.kind === 'result').length;
@@ -80,7 +92,30 @@ test('the chat keeps the list through a stop and a restart, and lets it go when 
   await say([{ name: 'TodoWrite', todos: open }]);
   assert.equal(states(session.state().todos), 'a:done b:doing c:todo', "Claude's own tool counts too");
   await say([{ todos: open.map(entry => ({ ...entry, status: 'completed' })) }]);
-  assert.equal(session.state().todos, null, 'all done and the turn is over');
+  assert.equal(states(session.state().todos), 'a:done b:done c:done', 'the finished list is visible while idle');
+  await session.close(); session = await openChatSession(options);
+  assert.equal(states(session.state().todos), 'a:done b:done c:done', 'finishing is retained across restart');
+  await say('새 질문');
+  assert.equal(session.state().todos, null, 'the next request clears the finished list');
+
+  const last = [item('a', 'completed'), item('b', 'in_progress')];
+  await say([{ todos: last }]);
+  assert.equal(states(session.state().todos), 'a:done b:done', 'a clean reply can finish its last active step');
+  for (const end of [{ resultStatus: 'failed' }, { resultStatus: 'interrupted' }, { toolError: true }]) {
+    await say([{ todos: last }, end]);
+    assert.equal(states(session.state().todos), 'a:done b:doing', 'an error or interrupt preserves partial completion');
+    assert.equal(session.state().todosActive, false);
+  }
+  views.length = 0;
+  await say('상관없는 질문');
+  assert.ok(views.some(view => view.status === 'working' && states(view.todos) === 'a:done b:doing'));
+  assert.ok(views.every(view => !view.todosActive), 'an unrelated turn does not activate or complete the old list');
+  assert.equal(states(session.state().todos), 'a:done b:doing');
+  await say([{ todos: [item('a', 'completed'), item('b', 'pending')] }]);
+  assert.equal(states(session.state().todos), 'a:done b:todo', 'a pending last step stays pending after a successful reply');
+  await say([{ todos: last }]);
+  assert.equal(states(session.state().todos), 'a:done b:done', 'an explicit list update can resume the work');
+
   await say([{ todos: open }]);
   await session.reset();
   assert.equal(session.state().todos, null, '/clear');

@@ -707,7 +707,7 @@ function WorkStatus({ mobile, state, list: all, colors, opened, waiting, onOpen,
       setTimeout(() => setGone(prev => new Set(prev).add(agent.id)), TRACKER_FADE_MS);
     }
   }, [now, all, opened, fading, gone]);
-  const todos = state.todos ?? [], line = workLine(todoLine(todos, state.status, state.liveTasks?.length), list, waiting, seen);
+  const todos = state.todos ?? [], line = workLine(todoLine(todos, state.status, state.liveTasks?.length, state.todosActive), list, waiting, seen);
   if (!line) return null;
   const rows = list.length > 0 && <ul>{list.map(agent => <li key={agent.id} data-fading={fading.has(agent.id) || undefined}><button type="button" data-status={agent.status} aria-pressed={opened === agent.id} style={dotStyle(colors.get(agent.id))} onClick={() => onOpen(agent.id)}>
     <i className="chat-agent-dot" /><span className="chat-agent-kind" title={agent.type} role="img" aria-label={agent.type}><Icon name={agentKindIcon(agent)} size={14} /></span><strong>{agent.description || '서브에이전트'}</strong>
