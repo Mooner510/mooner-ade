@@ -9,8 +9,8 @@ import type { FileBuffer } from './file-buffer';
 import { TIPS_VERSION } from './tips';
 import { wireDiffEditor, wireFileEditor, type DiffSend } from './send-to-chat-monaco';
 import { diffSides } from './diff-sides';
-import { slowLine } from './remote-media';
-import { isMetered, remoteClient } from './transport';
+import { languageOf } from './code-language';
+import { isRemote, remoteClient } from './transport';
 import type { ChatAgent } from './api';
 import type { AccountRole, AccountRotation } from './account-rotation';
 
@@ -272,24 +272,18 @@ export const preloadMonaco = () => { void loadMonaco(); };
 
 // Syntax colours for a code block in the chat, from Monaco's tokenizer (already in the app for diffs). `hint` is a fence language ("ts",
 // "bash") or a file name ("src/a.ts"); anything unknown, and very long code, stays plain (null). The HTML is Monaco's own escaped markup.
-const FENCE_ALIASES: Record<string, string> = { bash: 'shell', zsh: 'shell', console: 'shell', shellscript: 'shell', pwsh: 'powershell', ps: 'powershell', jsonc: 'json', yml: 'yaml' };
-const languageOf = (monaco: typeof Monaco, hint: string) => {
-  const raw = hint.trim().toLowerCase(), name = FENCE_ALIASES[raw] ?? raw, file = name.split(/[\\/]/).pop() ?? name, dot = file.lastIndexOf('.');
-  const ext = dot > 0 ? file.slice(dot) : dot < 0 ? `.${file}` : ''; // a bare fence tag ("py", "rs") is also tried as an extension
-  return monaco.languages.getLanguages().find(lang => lang.id === name || lang.aliases?.some(alias => alias.toLowerCase() === name)
-    || (ext && lang.extensions?.includes(ext)) || lang.filenames?.some(known => known.toLowerCase() === file))?.id ?? null;
-};
 // 테마를 바꿀 때 이미 그려 둔 코드 블록(.mtk* 색은 전역 CSS)도 새 테마 색으로 따라오게 한다. 그동안은 편집기를 열거나 새 블록을 칠할 때까지 옛 테마 색이 남아 밝은 테마에서 글자가 안 보였다.
 // Monaco를 아직 안 불렀으면(코드 블록도 편집기도 없음) 할 일이 없다.
 export function syncMonacoTheme(theme: Settings['theme']) { if (monacoPromise) void monacoPromise.then(monaco => monaco.editor.setTheme(themeName(theme)), () => {}); }
+let chatFirst: Promise<unknown> | null = null;
 export async function colorize(code: string, hint: string): Promise<string | null> {
   if (!hint.trim() || !code || code.length > 100_000) return null;
-  // The editor is megabytes: on a metered or slow network it is not downloaded just to colour a chat's code (once a file was opened, it is here anyway),
-  // and on a phone it waits until the chat itself has come.
-  const spare = () => !monacoPromise && (isMetered() || slowLine());
-  if (spare()) return null;
-  if (remoteClient === 'phone' && !monacoPromise) { await new Promise(resolve => setTimeout(resolve, 1500)); if (spare()) return null; }
-  const monaco = await loadMonaco(), id = languageOf(monaco, hint);
+  // A remote device colours without the editor, which is megabytes (code-colors.ts); a phone lets the chat itself come first.
+  if (isRemote) {
+    if (remoteClient === 'phone') await (chatFirst ??= new Promise(resolve => setTimeout(resolve, 1000)));
+    return (await import('./code-colors')).colorizeCode(code, hint);
+  }
+  const monaco = await loadMonaco(), id = languageOf(monaco.languages.getLanguages(), hint);
   if (!id) return null;
   // The token colours (.mtk*) are global CSS that follows the theme, so set it to the app's own before colouring.
   monaco.editor.setTheme(themeName(themeById(document.documentElement.dataset.theme).id));
@@ -341,7 +335,7 @@ export function FileEditor({ buffer, settings, visible, focused, watch }: {
     void loadMonaco().then(monaco => {
       if (disposed || !host.current) return;
       const now = latest.current;
-      const model = monaco.editor.createModel(now.state.draft ?? '', languageOf(monaco, buffer.path) ?? 'plaintext');
+      const model = monaco.editor.createModel(now.state.draft ?? '', languageOf(monaco.languages.getLanguages(), buffer.path) ?? 'plaintext');
       monaco.editor.setTheme(themeName(now.settings.theme));
       const editor = monaco.editor.create(host.current, {
         // fixedOverflowWidgets: hover / suggest widgets may leave a short editor's box instead of being cut off by it.

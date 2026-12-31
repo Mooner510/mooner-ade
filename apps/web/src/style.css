@@ -2558,6 +2558,7 @@ dialog.image-modal .chat-image-limit { width: max-content; max-width: calc(100% 
 .md-code header > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } /* the label is a language, but a file name or command can land here too */
 .md-code header button { flex: none; display: inline-flex; align-items: center; gap: 4px; color: var(--muted); padding: 1px 6px; border-radius: 4px; }
 .md-code header button:hover { background: var(--hover); color: var(--fg); }
+.code-token { color: var(--dark, inherit); } :root[data-scheme=light] .code-token { color: var(--light, inherit); } /* code-colors.ts */
 .md-code pre { margin: 0; padding: 8px 10px; overflow-x: auto; }
 .md-mermaid { width: fit-content; min-width: min(68px, 100%); max-width: 100%; margin-inline: auto; overflow: clip; border: 1px solid var(--border); border-radius: 8px; background: var(--raised); }
 .md-mermaid-tools { display: flex; align-items: center; gap: 2px; }

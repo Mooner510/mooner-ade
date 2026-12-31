@@ -1,4 +1,4 @@
-import { Fragment, memo, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { Fragment, memo, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { colorize } from './Editor';
 import { FileIcon } from './FileIcon';
 import { fileHref, fileRef, type FileRef } from './file-ref';
@@ -18,7 +18,6 @@ import { ChatMedia } from './ChatMedia';
 import { ImageGallery } from './ImageGallery';
 import { COMPARE_LANG, MEDIA_LANG, markdownMedia, parseChatCompare, parseChatMedia } from './chat-media';
 import { ChatCompare } from './ChatCompare';
-import { isMetered, onMetered } from './transport';
 import { ExternalLink } from './ExternalLink';
 
 // A small Markdown renderer for chat replies. It builds React elements (no HTML strings except Monaco's escaped syntax colouring), so model output cannot inject markup,
@@ -109,14 +108,13 @@ export function inline(source: string, tableCell = false, assistantReply = false
 // Syntax colours arrive a moment after the text (Monaco loads lazily, and a streaming block is coloured once it pauses). Until then the
 // part already coloured stays coloured and only the newer tail is plain, so a growing block never flickers back to monochrome.
 function useColored(code: string, hint?: string) {
-  const metered = useSyncExternalStore(onMetered, isMetered, isMetered); // off a metered network the colours may load after all (colorize)
   const [done, setDone] = useState<{ code: string; html: string } | null>(null);
   useEffect(() => {
     if (!hint) return;
     let live = true;
     const timer = setTimeout(() => { void colorize(code, hint).then(html => { if (live && html) setDone({ code, html: html.replace(/(<br\/>)+$/, '') }); }, () => {}); }, 120);
     return () => { live = false; clearTimeout(timer); };
-  }, [code, hint, metered]);
+  }, [code, hint]);
   return done && code.startsWith(done.code) ? done : null;
 }
 // lang is the header label; syntax (default: lang) picks the colours, so a header like "src/a.ts · 새 파일 · 7줄" can still colour as TypeScript.

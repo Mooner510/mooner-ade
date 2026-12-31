@@ -49,7 +49,7 @@
     "chat/reset": "id force",
     "chat/retry": "id",
     "chat/shell-watch": "id runId on",
-    "chat/tool-output": "id ref limit input encoding",
+    "chat/tool-output": "id ref limit input max encoding",
     "chat/unwatch": "id",
     "chat/rewind": "id uuid files",
     "chat/search": "agent query exclude",

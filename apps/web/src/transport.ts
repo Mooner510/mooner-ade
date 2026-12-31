@@ -46,7 +46,7 @@ export const readOnly = Boolean(hello && hello.scope !== 'control');
 // Data saving (docs/REMOTE_UI.md, "데이터 절약"): a remote device always gets only what is on its screen and fetches the rest when it is opened.
 // An older PC or plugin (no `session/lazy`) sends everything whole.
 export const dataSaver = isRemote && can('session/lazy');
-// Whether this device pays for what it downloads: mobile data, or a Wi-Fi marked as metered. Only pictures, videos and code colours go by it. The phone app says it in
+// Whether this device pays for what it downloads: mobile data, or a Wi-Fi marked as metered. Only pictures and videos go by it. The phone app says it in
 // its launch URL and again whenever the network changes (`{k:'network', metered}`); an app too old to say so counts as metered, a window on a PC never is.
 let meteredNow = remoteClient === 'phone' && new URLSearchParams(location.hash.slice(1)).get('metered') !== '0';
 const meteredWatchers = new Set<() => void>();
