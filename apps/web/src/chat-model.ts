@@ -33,11 +33,14 @@ export function todoLine(todos: ChatTodo[] | null | undefined, status: ChatState
 }
 export type WorkLine = { tone: 'running' | 'waiting' | 'paused' | 'done' | 'stopped' | 'approval' | 'error'; head: string | null; text: string;
   agents: number; jobs: number; // lead the summary when head is null; otherwise show what's running beside it
+  runningAgents: number; runningJobs: number;
   steps: ReturnType<typeof todoLine> };
 /** The one line over the composer (ChatWork.tsx). What needs a look comes first: a subagent waiting for an approval, then one that failed and was not looked at yet
  * (`seen`); otherwise the step in hand; with no steps, the subagents and jobs themselves. Null: nothing to say. */
 export function workLine(steps: ReturnType<typeof todoLine>, agents: { id: string; status: string; description: string; job?: true }[], waiting: ReadonlySet<string>, seen: ReadonlySet<string>): WorkLine | null {
-  const live = agents.filter(item => item.status === 'running'), jobs = live.filter(item => item.job).length, counts = { agents: live.length - jobs, jobs, steps };
+  const live = agents.filter(item => item.status === 'running'), jobs = live.filter(item => item.job).length;
+  const running = live.filter(item => !waiting.has(item.id)), runningJobs = running.filter(item => item.job).length;
+  const counts = { agents: live.length - jobs, jobs, runningAgents: running.length - runningJobs, runningJobs, steps };
   const named = (list: typeof agents) => `${list[0].description || '서브에이전트'}${list.length > 1 ? ` 외 ${list.length - 1}개` : ''}`;
   const asking = live.filter(item => waiting.has(item.id)), failed = agents.filter(item => item.status === 'error' && !seen.has(item.id));
   if (asking.length) return { tone: 'approval', head: '승인 대기', text: named(asking), ...counts };
@@ -46,7 +49,7 @@ export function workLine(steps: ReturnType<typeof todoLine>, agents: { id: strin
   if (!agents.length) return null;
   if (live.length) return { tone: 'running', head: null, text: live.length === 1 ? named(live) : '실행 중', ...counts };
   const finishedJobs = agents.filter(item => item.job).length;
-  const summary = { head: null, agents: agents.length - finishedJobs, jobs: finishedJobs, steps };
+  const summary = { ...counts, head: null, agents: agents.length - finishedJobs, jobs: finishedJobs };
   const count = (status: string) => agents.filter(item => item.status === status).length, done = count('done');
   if (done === agents.length) return { tone: 'done', text: '모두 완료', ...summary };
   return { tone: count('error') ? 'error' : 'stopped', text: [done && `완료 ${done}`, count('error') && `오류 ${count('error')}`, count('stopped') && `중단 ${count('stopped')}`].filter(Boolean).join(', '), ...summary };

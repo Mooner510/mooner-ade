@@ -13,11 +13,13 @@ const STATE_LABEL = { todo: '할 일', doing: '진행 중', done: '완료' } as 
 const MARKS = { approval: 'alert', error: 'x', waiting: 'clock', paused: 'stop', stopped: 'stop', done: 'check' } as const;
 
 const Mark = ({ tone }: { tone: WorkLine['tone'] }) => tone === 'running' ? <i className="chat-spin" aria-hidden="true" /> : <span className="chat-work-mark"><Icon name={MARKS[tone]} size={13} /></span>;
-function Count({ icon, label, count, summary }: { icon: 'bot' | 'terminal'; label: string; count: number; summary: boolean }) {
+function Count({ icon, label, count, running, summary }: { icon: 'bot' | 'terminal'; label: string; count: number; running: number; summary: boolean }) {
   if (count === 0) return null;
-  const name = `${label} ${count}개${summary ? '' : ' 실행 중'}`;
+  const activity = running === count ? ' 실행 중' : running > 0 ? ` 중 ${running}개 실행 중` : '';
+  const name = `${label} ${count}개${activity}`;
   return <span className="chat-work-count" data-kind={icon} role="img" aria-label={name} title={name}>
     <Icon name={icon} size={summary ? 14 : 13} /><em>{label}</em><b>{count}</b>
+    {running > 0 && <i className="chat-spin" aria-hidden="true" />}
   </span>;
 }
 
@@ -25,10 +27,10 @@ function Line({ line, open }: { line: WorkLine; open: boolean }) {
   const summary = line.head === null;
   const steps = line.steps?.phase === line.tone ? line.steps : null;
   const counts = <>
-    <Count icon="bot" label="에이전트" count={line.agents} summary={summary} />
-    <Count icon="terminal" label="터미널" count={line.jobs} summary={summary} />
+    <Count icon="bot" label="에이전트" count={line.agents} running={line.runningAgents} summary={summary} />
+    <Count icon="terminal" label="터미널" count={line.jobs} running={line.runningJobs} summary={summary} />
   </>;
-  return <><Mark tone={line.tone} />
+  return <>{(!summary || line.tone !== 'running') && <Mark tone={line.tone} />}
     {summary ? <span className="chat-work-counts">{counts}</span> : <strong className={steps ? 'chat-work-step-label' : undefined}>
       {steps && (steps.phase === 'running' || steps.phase === 'waiting') ? <>{steps.value}<span> / {steps.total} 단계</span></> : line.head}
     </strong>}

@@ -65,6 +65,15 @@ test('steps, subagents and jobs share one line, and what needs a look comes firs
   assert.equal(said(null, [agent('1', 'done'), agent('2', 'done', job)]), 'done null / 모두 완료 / 1 1');
   assert.equal(said(null, [agent('1', 'done'), agent('2', 'stopped')]), 'stopped null / 완료 1, 중단 1 / 2 0');
   assert.equal(said(null, []), null);
+  const background = [agent('a', 'running'), agent('b', 'running'), agent('t', 'running', job)];
+  const runningCounts = (agents, asking = []) => {
+    const line = workLine(steps, agents, new Set(asking), new Set());
+    return [line.runningAgents, line.runningJobs];
+  };
+  assert.deepEqual(runningCounts(background), [2, 1]);
+  assert.deepEqual(runningCounts(background, ['a', 'b']), [0, 1], 'waiting agents leave the terminal spinner running');
+  assert.deepEqual(runningCounts(background, ['t']), [2, 0], 'a waiting terminal leaves the agent spinner running');
+  assert.deepEqual(runningCounts([agent('a', 'done'), agent('t', 'error', job)]), [0, 0]);
 });
 
 test('Codex and ACP plans arrive as the same list', () => {
