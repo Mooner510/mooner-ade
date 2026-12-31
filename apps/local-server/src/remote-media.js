@@ -19,6 +19,29 @@ export const PREVIEW_MAX = 512 * 1024, TINY_MAX = 128 * 1024, PREVIEW = 256 * 10
 const MAX_SIDE = { tiny: 1440, preview: 2048, small: 2560, large: 3840 };
 const PREVIEW_SCALE = 0.75;         // a preview keeps at least this much of its side: below it the text of a screenshot is hard to read
 
+// How long the app may take for one picture. A picture costs up to three tries (tiny, preview, 1 MiB), which must end before the device's own limit of a minute.
+const SHRINK_MS = 10_000;
+
+// The `shrink` of createRemoteMedia in the app: `media/shrink` goes to it over IPC and `answer` takes its `media/shrink-result` (desktop image-shrink.js, answerShrink).
+// `send(message, failed)`: `failed` is called when it could not be sent. No answer in time is "cannot": the picture then goes as it is.
+export function shrinkThroughApp({ send, timeoutMs = SHRINK_MS }) {
+  const waiting = new Map();
+  let ids = 0;
+  return {
+    shrink({ type, ...rest }) {
+      const id = ++ids;
+      return new Promise(resolve => {
+        const settle = value => { clearTimeout(timer); waiting.delete(id); resolve(value); };
+        const timer = setTimeout(settle, timeoutMs, null);
+        timer.unref?.();
+        waiting.set(id, settle);
+        send({ type: 'media/shrink', id, mime: type, ...rest }, () => settle(null)); // `type` of an IPC message is its kind: the picture's own is `mime`, both ways
+      });
+    },
+    answer: message => waiting.get(message.id)?.(message.ok && typeof message.data === 'string' ? { data: Buffer.from(message.data, 'base64'), type: message.mime } : null)
+  };
+}
+
 const whole = value => Number.isSafeInteger(value) && value >= 0;
 
 // `shrink({ file, dev, ino, type, maxBytes, maxSide })` -> { data: Buffer, type } | null, or no `shrink` where the app cannot (the server alone).

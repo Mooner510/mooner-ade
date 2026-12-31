@@ -11,7 +11,7 @@ import { PTY_PROTOCOL } from '../../local-server/src/pty-protocol.js';
 import { NO_ATTACH_CONSOLE, shouldLeaveConsole, startOffConsole } from './console-detach.js';
 import { setupHaptic } from './haptic.js';
 import { setupDragOut } from './drag-out.js';
-import { shrinkFile } from './image-shrink.js';
+import { answerShrink } from './image-shrink.js';
 import { watchRtxHdr } from './nvidia-rtx-hdr.js';
 import { setupPlugins } from './plugins.js';
 import { registerRemoteScheme, setupRemote } from './remote.js';
@@ -241,9 +241,7 @@ function startServer() {
       }
       // A remote device that saves data gets a smaller picture: the server has no image codec, the app (nativeImage) does (docs/REMOTE_UI.md).
       else if (message?.type === 'media/shrink' && Number.isSafeInteger(message.id)) {
-        const answer = value => { if (child.connected) child.send({ type: 'media/shrink-result', id: message.id, ...value }); };
-        shrinkFile({ nativeImage, file: message.file, dev: message.dev, ino: message.ino, type: message.mime, maxBytes: message.maxBytes, maxSide: message.maxSide, minScale: message.minScale })
-          .then(result => answer(result ? { ok: true, ...result } : { ok: false }), () => answer({ ok: false }));
+        void answerShrink({ nativeImage, message, send: value => { if (child.connected) child.send(value); } });
       }
       // The agent accounts' keys and tokens (local-server agent-accounts.js): the server keeps only what this seals with the OS keychain.
       else if ((message?.type === 'secrets/seal' || message?.type === 'secrets/open') && Number.isSafeInteger(message.id) && typeof message.value === 'string') {

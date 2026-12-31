@@ -142,3 +142,15 @@ test('kept files: a used one is never dropped, the budget drops the oldest unuse
 test('sizeLabel is short', () => {
   assert.equal(sizeLabel(512), '1KB'); assert.equal(sizeLabel(300 * 1024), '300KB'); assert.equal(sizeLabel(1.5 * MiB), '1.5MB'); assert.equal(sizeLabel(38 * MiB), '38MB');
 });
+
+test('a preview that arrives after the reader scrolled past it is kept, so coming back asks for nothing', async () => {
+  reset();
+  const { dir, file, bytes } = await fixture(5000, 'past.png');
+  serve(file, 'image/png');
+  const controller = new AbortController();
+  gate = async () => { controller.abort(); };
+  await assert.rejects(loadFirst(ref('past.png'), 'image', controller.signal, () => {}), Stopped);
+  assert.deepEqual(await bytesOf(peek(ref('past.png')).loaded.blob), bytes);
+  assert.equal(requests.length, 1);
+  await fs.rm(dir, { recursive: true });
+});

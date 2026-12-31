@@ -58,7 +58,7 @@ import { PAGE_FRAME_CSP, PAGE_FRAME_HTML } from './plugin-page-frame.js';
 import { createPluginUi } from './plugin-ui.js';
 import { createPanelState } from './plugin-panel-state.js';
 import { createReadWatch, NotedMap, readChats, readProjects, READS } from './plugin-read.js';
-import { createRemoteMedia } from './remote-media.js';
+import { createRemoteMedia, shrinkThroughApp } from './remote-media.js';
 import { createRemoteUi, listFolders, gzipReply, cachedReply, CACHED_ACTIONS } from './remote-ui.js';
 import { createLazyOutput, filledMessage, head, MAX_REPLY } from './lazy-output.js';
 import { terminalAsks, terminalTitle } from './terminal-question.js';
@@ -238,19 +238,8 @@ const feedbackAvailability = () => pluginFeedback.ok ? { ok: true, mode: 'accoun
   : { ok: false, reason: pluginFeedback.reason || '원격 접속 플러그인을 설치하고 로그인하면 피드백을 제출할 수 있습니다.' };
 const feedbackRequests = new Map(); // id -> resolve, answers to `feedback/submit` sent to the app
 // Making a picture small needs an image codec, which only the app has (nativeImage): ask it over IPC. Without the app (the server alone) there is none.
-const shrinkRequests = new Map();
-let shrinkRequestId = 0;
-const remoteMedia = createRemoteMedia({ shrink: request => {
-  if (!process.connected) return Promise.resolve(null);
-  const id = ++shrinkRequestId;
-  return new Promise(resolve => {
-    const timer = setTimeout(() => { shrinkRequests.delete(id); resolve(null); }, 20_000);
-    timer.unref();
-    shrinkRequests.set(id, value => { clearTimeout(timer); resolve(value?.ok && typeof value.data === 'string' ? { data: Buffer.from(value.data, 'base64'), type: value.type } : null); });
-    const { type: mime, ...rest } = request; // `type` of an IPC message is its kind: the picture's own is sent as `mime`
-    process.send({ type: 'media/shrink', id, mime, ...rest }, error => { if (error) { shrinkRequests.get(id)?.(null); shrinkRequests.delete(id); } });
-  });
-} });
+const appShrink = shrinkThroughApp({ send: (message, failed) => process.connected ? process.send(message, error => { if (error) failed(); }) : failed() });
+const remoteMedia = createRemoteMedia({ shrink: appShrink.shrink });
 let feedbackRequestId = 0;
 // Asks the signed-in plugin (through the app) how far some of this account's feedback has come; the answer is `feedback/status-result`.
 function statusThroughApp(keys, have) {
@@ -3954,7 +3943,7 @@ function fromApp(message) {
     feedbackQueue.kick(); feedbackProgress?.kick();
   }
   else if (message?.type === 'feedback/result' || message?.type === 'feedback/status-result') feedbackRequests.get(message.id)?.(message), feedbackRequests.delete(message.id);
-  else if (message?.type === 'media/shrink-result') shrinkRequests.get(message.id)?.(message), shrinkRequests.delete(message.id);
+  else if (message?.type === 'media/shrink-result') appShrink.answer(message);
   // A plugin host (in the main process) relays its workspace sessions to this process this way.
   else if (message?.type === 'plugin/workspace') pluginWorkspace(message);
   // A plugin's notice for the phone too (API v6 `notify { push: true }`): the remote-access plugin pushes it as it does the scheduler's notices.
