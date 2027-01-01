@@ -57,6 +57,7 @@ import { STAGE_FRAME_CSP, STAGE_FRAME_HTML } from './orch-stage-frame.js';
 import { PAGE_FRAME_CSP, PAGE_FRAME_HTML } from './plugin-page-frame.js';
 import { createPluginUi } from './plugin-ui.js';
 import { setWaitTools, waitTools } from './wait-tools.js';
+import { DEVICE } from './device-role.js';
 import { createPanelState } from './plugin-panel-state.js';
 import { createReadWatch, NotedMap, readChats, readProjects, READS } from './plugin-read.js';
 import { createRemoteMedia, shrinkThroughApp } from './remote-media.js';
@@ -220,7 +221,7 @@ const pluginScreen = (id, panel) => panel === undefined ? pluginPages.list().som
 // beyond it (`workspace`): every scheduler request of its process or its page is checked against this (scheduler/routes.js checkGrant).
 let pluginGrants = new Map();
 // Whoever draws the app's own screens: this PC's windows, and a device's page through the remote-access plugin (docs/REMOTE_UI.md).
-const tellScreens = message => { for (const socket of clients) if (!socket.workspaceContract || socket.plugin === 'mooner-remote') send(socket, message); };
+const tellScreens = message => { for (const socket of clients) if (!socket.workspaceContract || socket.who === DEVICE) send(socket, message); };
 // The lists panels read (API v7 `read`), and the news that one changed, for the windows' panels of the plugins that declared it.
 const readList = async kind => kind === 'projects' ? readProjects(projects, await readJson(path.join(dataRoot, 'recent.json'), [])) : readChats(projects);
 const readWatch = createReadWatch({
@@ -330,7 +331,7 @@ const appStateFile = path.join(dataRoot, 'app-state.json');
 const emptyAppState = { version: 1, openProjects: [], activeProjectId: '', settings: null };
 
 function tellProjectLists() {
-  for (const socket of clients) if (!socket.workspaceContract || socket.plugin === 'mooner-remote') send(socket, { type: 'projects/changed' });
+  for (const socket of clients) if (!socket.workspaceContract || socket.who === DEVICE) send(socket, { type: 'projects/changed' });
 }
 
 // Apply one sidebar operation to the latest saved list. Each window keeps its own selection.
@@ -533,7 +534,7 @@ function deviceEvent(contract, value) {
 // `text`: the message's JSON, made once for all the sockets that get it as it is (a streaming chat publishes its whole state several times a second to every window).
 function deliver(socket, value, text) {
   if (socket.readyState !== 1) return;
-  const outgoing = !socket.workspaceContract ? value : socket.plugin === 'mooner-remote' ? deviceEvent(socket.workspaceContract, value) : socket.workspaceContract.event(value);
+  const outgoing = !socket.workspaceContract ? value : socket.who === DEVICE ? deviceEvent(socket.workspaceContract, value) : socket.workspaceContract.event(value);
   if (!outgoing) return;
   const body = outgoing === value && text ? text() : JSON.stringify(outgoing);
   perfCounters?.ws(value.type, body.length);
@@ -761,11 +762,11 @@ function chatEventOut(project, id, event) {
 }
 function tellAppUpdate(state) {
   const message = { type: 'app/update', state };
-  for (const socket of clients) if (!socket.workspaceContract || socket.plugin === 'mooner-remote') send(socket, message);
+  for (const socket of clients) if (!socket.workspaceContract || socket.who === DEVICE) send(socket, message);
 }
 function tellUsage(agent, account) {
   const message = { type: 'usage/changed', provider: agent, account: account || 'cli' };
-  for (const socket of clients) if (!socket.workspaceContract || socket.plugin === 'mooner-remote') send(socket, message);
+  for (const socket of clients) if (!socket.workspaceContract || socket.who === DEVICE) send(socket, message);
 }
 // What the user last picked in a project, per agent, for the next new chat (last-picks.json): `pick` entries with a null value are forgotten. An orchestrator or a
 // runner keeps what it runs on in its own chat, so it is not remembered.
@@ -905,7 +906,7 @@ const startTask = createTaskStarter({
 function tellTasks({ tasks, ...news }) {
   for (const socket of clients) {
     if (!socket.workspaceContract) send(socket, { type: 'task/changed', ...(tasks && { tasks }), ...news });
-    else if (socket.plugin === 'mooner-remote') send(socket, { type: 'task/changed', ...(tasks && { stale: true }), ...news });
+    else if (socket.who === DEVICE) send(socket, { type: 'task/changed', ...(tasks && { stale: true }), ...news });
   }
 }
 // 시작 전 대기열 (task-queue.js): a sent task waits while this many chats work across ADE, every project's, the orchestration mode's and the
@@ -957,7 +958,7 @@ const deskHost = createDeskHost({
         tellTasks({ error: { ...info, message: error.message } });
       });
     }, validImages: chatImagesOk, validPreviews: chatPreviews,
-    tell: counts => { for (const socket of clients) if (!socket.workspaceContract || socket.plugin === 'mooner-remote') send(socket, { type: 'desk/changed', ...counts }); },
+    tell: counts => { for (const socket of clients) if (!socket.workspaceContract || socket.who === DEVICE) send(socket, { type: 'desk/changed', ...counts }); },
     // What Orchestrator V1 keeps, for the switch to V2 (desk/from-v1.js). Its orchestrators' chats are closed then: their conversations stay.
     v1: () => ({ store: orchStore, runners: orchRunners, queue: orchQueue, rules: orchRules, stopOrchestrators: async () => {
       const home = [...projects.values()].find(project => project.internal);
@@ -1003,7 +1004,7 @@ async function writeSettings(change) {
 // Every window hears a changed setting; of the plugins only the remote one does (its devices show the PC's settings, and a device that saved one tells the rest).
 function tellSettings(changed) {
   if (!Object.keys(changed).length) return;
-  for (const socket of clients) if (!socket.workspaceContract || socket.plugin === 'mooner-remote') send(socket, { type: 'settings/changed', settings: changed });
+  for (const socket of clients) if (!socket.workspaceContract || socket.who === DEVICE) send(socket, { type: 'settings/changed', settings: changed });
 }
 // ---- the orchestration mode (docs/ORCHESTRATOR.md) ----
 // The orchestrators' own chats live in one internal project whose folder is ADE's (`<dataRoot>/orchestration/home`); each chat runs in its own
@@ -1019,7 +1020,7 @@ async function orchHome() {
 // window may notify about; the remote plugin also turns them into pushes for a phone that is not connected. A remote session gets it through its contract.
 function orchChanged(events = []) {
   const message = { type: 'orch/changed', ...(events.length && { events }) };
-  for (const socket of clients) if (!socket.workspaceContract || socket.plugin === 'mooner-remote') send(socket, message);
+  for (const socket of clients) if (!socket.workspaceContract || socket.who === DEVICE) send(socket, message);
 }
 // Orchestrator V1 (docs/ORCHESTRATOR.md "V1 동결"): while the built-in plugin `orchestrator` is off, the mode does nothing here. No orchestrator or runner
 // is opened again, nothing is swept, rechecked or run on a timer, `orch/state` says `off` and every other `orch/` request of a window is refused; the data
@@ -1316,7 +1317,7 @@ const schedStore = createSchedulerStore({ root: path.join(dataRoot, 'scheduler')
 // An installed plugin on API v4 hears it too, as its contract shapes it (which workflow changed, never the run's notices).
 function schedChanged(event = {}) {
   const message = { type: 'sched/changed', ...event };
-  for (const socket of clients) if (!socket.workspaceContract || socket.plugin === 'mooner-remote' || (socket.apiVersion >= 4 && socket.apiVersion < 6)) send(socket, message);
+  for (const socket of clients) if (!socket.workspaceContract || socket.who === DEVICE || (socket.apiVersion >= 4 && socket.apiVersion < 6)) send(socket, message);
   // A plugin of API v6 (its process, and its pages through the windows) hears only of what it declared.
   if (!pluginGrants.size || (!event.workflowId && !event.db)) return;
   void (async () => {
@@ -1325,7 +1326,7 @@ function schedChanged(event = {}) {
     const sees = grant => Boolean(grant) && ((workflow && grant.workflows.some(name => name === workflow.id || name === workflow.name)) || (db && grant.dbs.some(name => name === db.id || name === db.name))
       || (event.removed && event.workflowId && grant.workflows.includes(event.workflowId)));
     const value = { ...(event.workflowId && { workflowId: event.workflowId }), ...(event.db && { db: event.db }), ...(event.issueId && { issueId: event.issueId }), ...(event.removed && { removed: true }) };
-    for (const socket of clients) if (socket.workspaceContract && socket.apiVersion >= 6 && socket.plugin !== 'mooner-remote' && sees(pluginGrants.get(socket.plugin))) send(socket, message);
+    for (const socket of clients) if (socket.workspaceContract && socket.apiVersion >= 6 && socket.who !== DEVICE && sees(pluginGrants.get(socket.plugin))) send(socket, message);
     for (const id of new Set([...pluginPages.list(), ...pluginPanels.list()].map(item => item.id))) if (sees(pluginGrants.get(id))) tellScreens({ type: 'plugin/page', plugin: id, op: 'changed', value });
   })();
 }
@@ -2319,9 +2320,9 @@ async function route(action, input, project, plugin = null) {
   }
   if (action.startsWith('sched/')) return schedRoute(action, input, plugin);
   // 새 작업 보내기: the user's own requests, from a window or their device.
-  if (action.startsWith('task/') && plugin !== null && plugin !== 'mooner-remote') throw fault('NOT_FOUND', '지원하지 않는 작업입니다.', 404);
+  if (action.startsWith('task/') && plugin !== null && plugin !== DEVICE) throw fault('NOT_FOUND', '지원하지 않는 작업입니다.', 404);
   // The desk (desk/): the user's own requests, from a window or from their device through the built-in remote plugin.
-  if (action.startsWith('desk/')) { if (plugin !== null && plugin !== 'mooner-remote') throw fault('NOT_FOUND', '지원하지 않는 작업입니다.', 404); return deskHost.route(action, input); }
+  if (action.startsWith('desk/')) { if (plugin !== null && plugin !== DEVICE) throw fault('NOT_FOUND', '지원하지 않는 작업입니다.', 404); return deskHost.route(action, input); }
   // What the project's next new chat would start on, per agent, read without opening the project: the CLI's own settings for Claude and Codex, the project's
   // last pick (last-picks.json) for Grok Build. A folder that is gone is said here,
   // before anything is typed. The id comes from the open project or the recent list, never from the caller.
@@ -2359,8 +2360,8 @@ async function route(action, input, project, plugin = null) {
       return next;
     });
   }
-  if (action === 'project/clone') return snapshot(await cloneProject(input, plugin === null || plugin === 'mooner-remote'));
-  if (action === 'project/create') return snapshot(await createProject(input, plugin === null || plugin === 'mooner-remote'));
+  if (action === 'project/clone') return snapshot(await cloneProject(input, plugin === null || plugin === DEVICE));
+  if (action === 'project/create') return snapshot(await createProject(input, plugin === null || plugin === DEVICE));
   if (action === 'dialog/folder') return chooseFolder(input);
   if (action === 'perf/counters' && perfCounters) return perfCounters.snapshot({ reset: input?.reset === true });
   if (action === 'wakatime/status') return wakatime.status();
@@ -2377,7 +2378,7 @@ async function route(action, input, project, plugin = null) {
   if (action.startsWith('agent-accounts/')) return agentAccountAction(action, input);
   // The settings ADE shares with the CLIs (agent-settings.js). They decide what agents may do without asking, so only the window and the user's own device reach them, never another plugin.
   if (action.startsWith('agent-settings/')) {
-    if (plugin !== null && plugin !== 'mooner-remote') throw fault('NOT_FOUND', '지원하지 않는 작업입니다.', 404);
+    if (plugin !== null && plugin !== DEVICE) throw fault('NOT_FOUND', '지원하지 않는 작업입니다.', 404);
     if (action === 'agent-settings/status') { await agentSettings.refresh(); return agentSettings.status(); }
     if (action === 'agent-settings/set') return agentSettings.set(input.agent, input.values);
     if (action === 'agent-settings/trust') return agentSettings.trust({ server: input.server, ...(input.tool !== undefined && { tool: input.tool }) }, input.on === true);
@@ -2415,10 +2416,10 @@ async function route(action, input, project, plugin = null) {
   if (action === 'recent') return readJson(path.join(dataRoot, 'recent.json'), []);
   if (action === 'project/open') {
     const attach = input.attach === true;
-    const show = !attach && (plugin === 'mooner-remote' || (plugin === null && input.sidebar === true));
+    const show = !attach && (plugin === DEVICE || (plugin === null && input.sidebar === true));
     const opened = await openProject(input.path, { show, remember: !attach });
     // A project may gain a repository after being saved under its folder id.
-    if (attach && (plugin === null || plugin === 'mooner-remote') && input.projectId && input.projectId !== opened.id) {
+    if (attach && (plugin === null || plugin === DEVICE) && input.projectId && input.projectId !== opened.id) {
       await updateOpenProjects(list => {
         if (!list.some(entry => entry.id === input.projectId && entry.root === input.path)) return list;
         if (list.some(entry => entry.id === opened.id)) return list.filter(entry => entry.id !== input.projectId);
@@ -2428,7 +2429,7 @@ async function route(action, input, project, plugin = null) {
     return snapshot(opened);
   }
   if (action === 'project/sidebar') {
-    if (plugin !== null && plugin !== 'mooner-remote') throw fault('FORBIDDEN', '원격 접속 플러그인만 쓸 수 있는 요청입니다.', 403);
+    if (plugin !== null && plugin !== DEVICE) throw fault('FORBIDDEN', '연결된 기기에서만 쓸 수 있는 요청입니다.', 403);
     const id = text(input.projectId, '프로젝트 ID', 128);
     if (input.op === 'hide') await opening(id)(() => hideProject(id));
     else if (input.op === 'move' && typeof input.after === 'boolean') {
@@ -2459,7 +2460,7 @@ async function route(action, input, project, plugin = null) {
     if (!pluginScreen(id, input.panel)) throw fault('PLUGIN_UI_UNAVAILABLE', '이 화면을 쓸 수 있는 플러그인이 없습니다.', 404);
     const size = JSON.stringify(input.data ?? null).length;
     if (size > 256 * 1024) throw fault('PAYLOAD_TOO_LARGE', '플러그인에 보낼 메시지가 너무 큽니다.', 413);
-    toApp({ type: 'plugin/page', plugin: id, op: 'message', ...(input.panel !== undefined && { panel: input.panel, projectId: project?.id ?? '' }), ...(plugin === 'mooner-remote' && typeof input.device === 'string' && { device: input.device }), data: input.data ?? null });
+    toApp({ type: 'plugin/page', plugin: id, op: 'message', ...(input.panel !== undefined && { panel: input.panel, projectId: project?.id ?? '' }), ...(plugin === DEVICE && typeof input.device === 'string' && { device: input.device }), data: input.data ?? null });
     return {};
   }
   // The panels (API v7): the list for the launchers and open tabs, one panel's files, and what it keeps for a project. Its requests and messages are the page's above.
@@ -2481,7 +2482,7 @@ async function route(action, input, project, plugin = null) {
   }
   if (action === 'app/state') {
     if (input.state === undefined) return readJson(appStateFile, emptyAppState);
-    if (plugin === 'mooner-remote') throw fault('FORBIDDEN', '원격 기기에서는 전체 앱 상태를 저장할 수 없습니다.', 403);
+    if (plugin === DEVICE) throw fault('FORBIDDEN', '원격 기기에서는 전체 앱 상태를 저장할 수 없습니다.', 403);
     const saved = validateAppState(input.state);
     await registryWrite(async () => {
       const previous = await readJson(appStateFile, emptyAppState);
@@ -2496,7 +2497,7 @@ async function route(action, input, project, plugin = null) {
       applyAppState(state);
       if (JSON.stringify(previous.openProjects) !== JSON.stringify(state.openProjects)) tellProjectLists();
       const before = previous.settings ?? {}, byWindow = Object.fromEntries(Object.entries(state.settings ?? {}).filter(([key, value]) => JSON.stringify(value) !== JSON.stringify(before[key])));
-      if (Object.keys(byWindow).length) for (const socket of clients) if (socket.plugin === 'mooner-remote' && socket.workspaceContract) send(socket, { type: 'settings/changed', settings: byWindow });
+      if (Object.keys(byWindow).length) for (const socket of clients) if (socket.who === DEVICE && socket.workspaceContract) send(socket, { type: 'settings/changed', settings: byWindow });
     });
     return {};
   }
@@ -2507,7 +2508,7 @@ async function route(action, input, project, plugin = null) {
   if (action === 'app/settings') return { changed: await writeSettings(current => deviceSettingsPatch(current, input.settings, pluginRegistry.get(1).workspace.settingNames)) };
   if (action === 'settings/patch') return { changed: await writeSettings(current => patchSettings(current, input.settings)) };
   if (action === 'project/close') {
-    if (plugin === 'mooner-remote') throw fault('FORBIDDEN', '원격 기기에서는 사이드바에서만 프로젝트를 닫을 수 있습니다.', 403);
+    if (plugin === DEVICE) throw fault('FORBIDDEN', '원격 기기에서는 사이드바에서만 프로젝트를 닫을 수 있습니다.', 403);
     if (!project || project.internal) throw fault('NOT_FOUND', '프로젝트를 찾을 수 없습니다.', 404);
     await closeProject(project, { force: input.force === true, keepRunners: true, hide: plugin === null });
     return {};
@@ -2967,7 +2968,7 @@ async function route(action, input, project, plugin = null) {
         await main?.nameSide(input.id, input.text);
       }
       const prompt = typeof input.text === 'string' ? pluginPrompt(input.text, pluginSlash, chat.state().slashCommands) : undefined;
-      return await chat.send(input.text, images.map(({ mime, data }) => ({ mime, data })), { steer: input.steer === true, artifact: input.artifact === true, previews, clientMessageId: input.clientMessageId, ...(prompt && { prompt }), ...(plugin && plugin !== 'mooner-remote' ? { by: 'plugin' } : input.by === 'ade' && { by: 'ade' }) }) ?? {};
+      return await chat.send(input.text, images.map(({ mime, data }) => ({ mime, data })), { steer: input.steer === true, artifact: input.artifact === true, previews, clientMessageId: input.clientMessageId, ...(prompt && { prompt }), ...(plugin && plugin !== DEVICE ? { by: 'plugin' } : input.by === 'ade' && { by: 'ade' }) }) ?? {};
     }
     case 'chat/branch': {
       const chat = project.chats.get(input.id);
@@ -3627,11 +3628,12 @@ const toApp = (value, done) => { if (verifyPlugins) { verifyPlugins.fromServer(v
 const pluginTerminals = plugin => [...projects.values()].reduce((sum, project) => sum + [...project.terminals.values()].filter(terminal => terminal.openedBy === plugin && !terminal.exited).length, 0);
 // `quiet`: a session the plugin keeps for itself (no person waits on it, e.g. watching agents to notify a phone); it does not
 // count as work in progress for the update restart (busyReport).
-function openPluginSession(address, key, workspaceContract, quiet = false, lazyOutput = false) {
+// `who`: what the rest of the server sees as the one that asks (device-role.js).
+function openPluginSession(address, key, workspaceContract, { quiet = false, lazyOutput = false, who = address.plugin } = {}) {
   const { plugin, apiVersion, generation } = address;
   let pending = 0, closed = false;
   const client = {
-    plugin, apiVersion, generation, workspaceContract, quiet, lazy: null, sessionId: address.session,
+    plugin, who, apiVersion, generation, workspaceContract, quiet, lazy: null, sessionId: address.session,
     projects: new Set(),
     get readyState() { return closed ? 3 : 1; },
     // Bytes handed to the IPC channel and not yet written; a session that stops reading is closed, as a slow window is.
@@ -3670,7 +3672,7 @@ async function projectWorktree(project, requested) {
   return null;
 }
 async function pluginApi(client, action, input, { confirmed = false } = {}) {
-  const { plugin, workspaceContract } = client;
+  const { who: plugin, workspaceContract } = client;
   if (typeof action !== 'string' || !input || typeof input !== 'object' || Array.isArray(input)) throw fault('INVALID_INPUT', '잘못된 요청입니다.');
   // The built-in agent bus also reaches the chat worktree routes (app-internal, see chat-worktree-routes.js); answered in full, not in the contract's shape.
   const internal = builtinWorkspaceRequest(plugin, action, input);
@@ -3678,12 +3680,12 @@ async function pluginApi(client, action, input, { confirmed = false } = {}) {
   // The action and the version are named so the person and the agent can tell which side has to be updated (feedback #71).
   if (!request) throw fault('NOT_FOUND', `이 플러그인 API 버전(v${client.apiVersion ?? 1})에서는 지원하지 않는 작업입니다: ${action.slice(0, 60)}`, 404);
   // The scheduler is the remote plugin's on any version (its own allow-list decides what a device may do), another plugin's from API v4 on.
-  if (action.startsWith('sched/') && plugin !== 'mooner-remote' && !(client.apiVersion >= 4) && !internal) throw fault('NOT_FOUND', `이 플러그인 API 버전(v${client.apiVersion ?? 1})에서는 지원하지 않는 작업입니다: ${action.slice(0, 60)}. 스케줄러는 v4부터 써요.`, 404);
+  if (action.startsWith('sched/') && plugin !== DEVICE && !(client.apiVersion >= 4) && !internal) throw fault('NOT_FOUND', `이 플러그인 API 버전(v${client.apiVersion ?? 1})에서는 지원하지 않는 작업입니다: ${action.slice(0, 60)}. 스케줄러는 v4부터 써요.`, 404);
   // The pages and panels of plugins are the app's own screens: a person's device asks for them, never another plugin (a page may act as its plugin).
-  if (/^plugins\/(page|panel)/.test(action) && plugin !== 'mooner-remote') throw fault('FORBIDDEN', '원격 접속 플러그인만 쓸 수 있는 요청입니다.', 403);
+  if (/^plugins\/(page|panel)/.test(action) && plugin !== DEVICE) throw fault('FORBIDDEN', '연결된 기기에서만 쓸 수 있는 요청입니다.', 403);
   // The remote plugin opens what a person asks for on a phone or another PC: it has the PC's own limits (per project, in all), not a plugin's.
   const max = workspaceContract.limits.terminals;
-  if (action === 'terminal/open' && plugin !== 'mooner-remote' && pluginTerminals(plugin) >= max) throw fault('TERMINAL_LIMIT', `플러그인은 터미널을 최대 ${max}개까지 열 수 있습니다.`);
+  if (action === 'terminal/open' && plugin !== DEVICE && pluginTerminals(plugin) >= max) throw fault('TERMINAL_LIMIT', `플러그인은 터미널을 최대 ${max}개까지 열 수 있습니다.`);
   // A remote device that opened a `!` card asks for its live output (and stops asking when it closes the card): what the run has printed so far comes back, the rest as events.
   // The page turns data saving on or off for its session (always before it subscribes; lazy-output.js).
   if (action === 'session/lazy') {
@@ -3712,7 +3714,7 @@ async function pluginApi(client, action, input, { confirmed = false } = {}) {
     catch (error) { throw Object.assign(error, { message: `${error.message} 초안은 피드백 요청에 남아 있습니다.` }); }
   }
   // API v6: what the plugin declared decides. A plugin that declared only `scheduler` has sessions for the scheduler alone.
-  if (client.apiVersion >= 6 && plugin !== 'mooner-remote' && !internal) {
+  if (client.apiVersion >= 6 && plugin !== DEVICE && !internal) {
     const grants = pluginGrants.get(plugin);
     if (action.startsWith('sched/')) return workspaceContract.result(action, await schedRoute(action, request, plugin, { grants: grants ?? {}, confirmed }));
     if (!grants?.workspace) throw fault('FORBIDDEN', '플러그인이 plugin.json에 workspace를 선언하지 않았습니다.', 403);
@@ -3745,7 +3747,7 @@ async function pluginApi(client, action, input, { confirmed = false } = {}) {
   }
   // After the contract's filter (what a plugin may see), and only for the replies worth it on a phone's slow link (web/src/transport.ts asks).
   const result = workspaceContract.result(action, value);
-  if (action === 'app/state' && plugin === 'mooner-remote' && value?.settings && result) result.settings = { ...result.settings, ...ownerSettings(value.settings) };
+  if (action === 'app/state' && plugin === DEVICE && value?.settings && result) result.settings = { ...result.settings, ...ownerSettings(value.settings) };
   // Answers that rarely change: a device that holds one gets `unchanged` instead of it again (remote-ui.js cachedReply).
   if (CACHED_ACTIONS.has(action) && typeof request.cache === 'string') return cachedReply(result, request);
   return GZIP_ACTIONS.has(action) ? gzipReply(result, request) : result;
@@ -3780,10 +3782,12 @@ function pluginWorkspace(message) {
     if (client) return;
     const sessions = [...pluginSessions.values()].filter(item => item.plugin === plugin).length;
     if (sessions >= contract.limits.sessions) return toApp({ ...address, op: 'closed' });
-    openPluginSession(address, key, contract, message.quiet === true, message.lazyOutput === true);
+    // What a device is sent does not follow the API version of the plugin that carries it: the phones and PCs out there read the first one's shapes.
+    const device = message.device === true;
+    openPluginSession(address, key, device ? pluginRegistry.get(1).workspace : contract, { quiet: message.quiet === true, lazyOutput: message.lazyOutput === true, ...(device && { who: DEVICE }) });
   } else if (op === 'close') client?.close();
   else if (op === 'send' && client) {
-    if (client.apiVersion >= 6 && !pluginGrants.get(plugin)?.workspace) return send(client, { type: 'error', error: { code: 'FORBIDDEN', message: '플러그인이 plugin.json에 workspace를 선언하지 않았습니다.' } });
+    if (client.apiVersion >= 6 && client.who !== DEVICE && !pluginGrants.get(plugin)?.workspace) return send(client, { type: 'error', error: { code: 'FORBIDDEN', message: '플러그인이 plugin.json에 workspace를 선언하지 않았습니다.' } });
     const input = client.workspaceContract.clientMessage(message.message);
     if (input) void handleClientMessage(client, input);
     else send(client, { type: 'error', projectId: message.message?.projectId, error: { code: 'INVALID_INPUT', message: '지원하지 않는 메시지입니다.' } });
@@ -4064,7 +4068,7 @@ function fromApp(message) {
   // A plugin's notice for the phone too (API v6 `notify { push: true }`): the remote-access plugin pushes it as it does the scheduler's notices.
   else if (message?.type === 'plugin/push' && PLUGIN_ID.test(message.plugin ?? '')) {
     const title = String(message.title ?? '').slice(0, 120), body = String(message.body ?? '').slice(0, 200);
-    if (title || body) for (const socket of clients) if (socket.plugin === 'mooner-remote') send(socket, { type: 'sched/changed', events: [{ kind: message.level === 'attention' ? 'needs' : 'done', title, body }] });
+    if (title || body) for (const socket of clients) if (socket.who === DEVICE) send(socket, { type: 'sched/changed', events: [{ kind: message.level === 'attention' ? 'needs' : 'done', title, body }] });
   }
   // What a plugin's process sends its open pages (API v6 `{ type: 'page', data }`).
   else if (message?.type === 'plugin/page' && PLUGIN_ID.test(message.plugin ?? '')
@@ -4072,7 +4076,7 @@ function fromApp(message) {
     tellScreens({ type: 'plugin/page', plugin: message.plugin, ...(message.panel !== undefined && { panel: message.panel }), op: 'message', value: message.data ?? null });
   }
   // The plugins page of a remote device (desktop plugin-remote.js): what it shows changed, so it asks again. Never the state itself.
-  else if (message?.type === 'plugins/changed') { for (const socket of clients) if (socket.plugin === 'mooner-remote') send(socket, { type: 'plugins/changed' }); }
+  else if (message?.type === 'plugins/changed') { for (const socket of clients) if (socket.who === DEVICE) send(socket, { type: 'plugins/changed' }); }
   // The app's own update (updater.js): its progress, the countdown and the restart reach every window and remote device.
   else if (message?.type === 'app/update-state') tellAppUpdate(message.state && typeof message.state === 'object' ? message.state : null);
 }

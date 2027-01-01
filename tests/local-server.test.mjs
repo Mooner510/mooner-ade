@@ -86,7 +86,7 @@ test('WakaTime accepts explicit local and remote activity, while file reads neve
   await call('wakatime/activity', { kind: 'save', path: 'src/../a.txt' }, 400);
   await call('wakatime/activity', { kind: 'save', path: 'a.txt' });
 
-  const address = { type: 'plugin/workspace', plugin: 'mooner-remote', apiVersion: 3, generation: 'test', session: 'test' };
+  const address = { type: 'plugin/workspace', plugin: 'phone-link', device: true, apiVersion: 3, generation: 'test', session: 'test' };
   const response = new Promise(resolve => {
     const receive = message => {
       if (message.op !== 'api-result' || message.id !== 42) return;
@@ -902,7 +902,7 @@ test('remote clone, sidebar changes and recent edits reach idle windows and surv
   const local = new WebSocket(origin.replace('http', 'ws') + '/ws', { headers: { Origin: origin, Cookie: cookie } });
   t.after(() => local.close());
   await new Promise((resolve, reject) => { local.once('open', resolve); local.once('error', reject); });
-  const remote = session => ({ type: 'plugin/workspace', plugin: 'mooner-remote', apiVersion: 1, generation: 'sidebar-test', session });
+  const remote = session => ({ type: 'plugin/workspace', plugin: 'phone-link', device: true, apiVersion: 1, generation: 'sidebar-test', session });
   const writer = remote('writer'), viewer = remote('viewer');
   child.send({ ...writer, op: 'open' });
   child.send({ ...viewer, op: 'open', lazyOutput: true });

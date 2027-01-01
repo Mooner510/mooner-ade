@@ -30,7 +30,7 @@ const warmMiss = (runner, runners, now) => runner.first?.prefix && runner.first.
     && other.startedAt < runner.startedAt && Math.max(other.lastTurnAt ?? 0, other.first?.at ?? 0) >= runner.startedAt - SIGNALS.warmMs);
 // The prefix a session starts from, from the tool list its CLI reported (the `session` event) and the definitions of the runner tools ADE serves: a short hash, and whether
 // the Artifact tools were on. The MCP servers a session starts with count, ADE's own and the ones the user set up in ADE: one more of them (or new tools of one) made
-// runners of the same hash start from nothing (2026-12-11/12, scheduler and map_factory). Left out are the ones that connect late and are searched for, Claude Code's
+// runners of the same hash start from nothing (2026-12-11/12, the scheduler's and a plugin's). Left out are the ones that connect late and are searched for, Claude Code's
 // plugins and the claude.ai connectors: whether they were there did not change what a runner read from the cache.
 const LATE = /^mcp__(?:plugin_|claude_ai_)/;
 export function prefixOf(events, definitions = '') {

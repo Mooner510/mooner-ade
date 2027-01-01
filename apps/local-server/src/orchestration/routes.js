@@ -1,7 +1,7 @@
 // Frozen as Orchestrator V1 on 2026-12-21: bug fixes only, no new features (docs/plan/ORCH_REVIEW_20261221.md, docs/ORCHESTRATOR.md).
 // The orchestration mode's requests from the window (docs/ORCHESTRATOR.md): the list of orchestrators, making one, its own settings. They are the
-// user's own actions: the window's, and a remote device's (the phone and another PC's window reach the app through the built-in remote plugin,
-// `mooner-remote`, whose list lets a device paired for viewing only read). Any other plugin's workspace session is refused: an agent never makes an
+// user's own actions: the window's, and a remote device's (device-role.js: the phone and another PC's window, through a plugin
+// that lets a device paired for viewing only read). Any other plugin's workspace session is refused: an agent never makes an
 // orchestrator or widens what one may do. What an agent can do goes through the tools (tools.js) instead.
 //   host: what the local server lends this module
 //     settings()                        the app-wide defaults (settings.js orchestrationSettings)
@@ -22,6 +22,7 @@
 //   queue: the work that was put off (queue.js), as the user cancels it or runs it now
 //   limits: limits.js, for the account readings the status bar shows
 //   rules: the user's standing rules (rules.js): the list with its history, the user's own edits, taking one change back
+import { DEVICE } from '../device-role.js';
 import { awaitsReview, markSeen, unreadOf } from './seen.js';
 import path from 'node:path';
 import { fault, text } from '../files.js';
@@ -37,7 +38,6 @@ import { hourlySpend, SPEND_WEEK } from './spend.js';
 
 const object = value => value && typeof value === 'object' && !Array.isArray(value) ? value : {};
 // The built-in remote access plugin: what it sends is the user's own (index.js route).
-const REMOTE = 'mooner-remote';
 
 // What the orchestrator reads when the user hands it chats: each one with what the user asked of it and where it stands, and what to do now.
 const clipLine = (value, max) => { const flat = String(value ?? '').replace(/\s+/g, ' ').trim(); return flat.length > max ? `${flat.slice(0, max - 1)}…` : flat; };
@@ -94,7 +94,7 @@ export function createOrchRoutes({ store, host, inbox, ledger: board, runners, r
   defineTool(boardCardsTool(async id => { const entry = await store.get(id); return { board: await shownBoard(id, entry), records: await topicView().records(id), inbox: await waitingOn(id, entry) }; }));
 
   return async function orchRoute(action, input, plugin) {
-    if (plugin && plugin !== REMOTE) throw fault('FORBIDDEN', '플러그인은 이 작업을 할 수 없습니다.', 403);
+    if (plugin && plugin !== DEVICE) throw fault('FORBIDDEN', '플러그인은 이 작업을 할 수 없습니다.', 403);
     if (action === 'orch/state') return overview();
     if (action === 'orch/settings/set') { await host.setSettings(input.settings); placesMayBeFree(); return { settings: host.settings() }; }
     // A proposal for the dev folders (discover.js); nothing is saved until the window sends the confirmed list as a setting.

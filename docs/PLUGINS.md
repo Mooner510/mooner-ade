@@ -26,7 +26,7 @@ ADE 0.6.3의 플러그인 계약을 API v1로 정의합니다. `plugin.json`의 
 | v5 | 지원 | v4에 [오케스트레이션 화면](#오케스트레이션-화면-uiorchestration-api-v5)(`ui.orchestration`)을 더하고 `main`을 선택으로 바꿈(화면만 있는 플러그인). `init.features`의 `ui.orchestration`. 작업공간은 v4와 같음 ([스키마](../apps/plugin-api/v5/manifest.schema.json), [IPC](../apps/plugin-api/v5/ipc.schema.json)) |
 | v6 | 지원 | v5에 [플러그인 페이지와 스케줄러 데이터](#플러그인-페이지와-스케줄러-데이터-uipage-scheduler-api-v6)(`ui.page`, `scheduler`)를 더함. `commands`·`page` 메시지, `notify`의 `push`. `init.features`의 `ui.page`·`scheduler.data`·`palette`·`notify.push` ([스키마](../apps/plugin-api/v6/manifest.schema.json), [IPC](../apps/plugin-api/v6/ipc.schema.json)) |
 | v7 | 지원 | v6에 [플러그인 패널](#플러그인-패널-uipanels-api-v7)(`ui.panels`, `read`)을 더함. `page` 메시지의 `panel`·`projectId`, `init.features`의 `ui.panels`·`panel.read`. 작업공간은 v6과 같음 ([스키마](../apps/plugin-api/v7/manifest.schema.json), [IPC](../apps/plugin-api/v7/ipc.schema.json)) |
-| v8 | 지원 | v7에 [플러그인 카드](#플러그인-카드-uicards-api-v8)(`ui.cards`)와 [사용자를 기다리는 도구](#사용자를-기다리는-도구-mcpwaits-api-v8)(`mcp.waits`)를 더함. `init.features`의 `ui.cards`, `mcp.waits`. 작업공간은 v7과 같음 ([스키마](../apps/plugin-api/v8/manifest.schema.json), [IPC](../apps/plugin-api/v8/ipc.schema.json)) |
+| v8 | 지원 | v7에 [플러그인 카드](#플러그인-카드-uicards-api-v8)(`ui.cards`)와 [사용자를 기다리는 도구](#사용자를-기다리는-도구-mcpwaits-api-v8)(`mcp.waits`)를 더함. [앱의 일을 맡는 권한](#앱의-일을-맡는-권한-host-api-v8)(`host`)도 더함. `init.features`의 `ui.cards`, `mcp.waits`, `host`. 작업공간은 v7과 같음 ([스키마](../apps/plugin-api/v8/manifest.schema.json), [IPC](../apps/plugin-api/v8/ipc.schema.json)) |
 
 v2는 v1의 모듈을, v3는 v1·v2의 모듈을, v4는 v3의 모듈을, v5는 v4의 모듈을, v6은 v4·v5의 모듈을, v7은 v6의 모듈을, v8은 v7의 모듈을 다시 씁니다(`apps/plugin-api/v2/host.js`, `v3/host.js`, `v3/workspace.js`, `v4/host.js`, `v4/workspace.js`, `v5/host.js`, `v5/workspace.js`). 앞 버전을 종료하려면 뒤 버전이 쓰는 부분을 그 폴더로 먼저 옮깁니다.
 
@@ -696,6 +696,28 @@ xterm 터미널을 그립니다. 글꼴, 색, 커서 같은 설정은 앱의 터
 
 - `done`과 `expired`는 정규식이 아니라 그대로 찾는 글입니다. 시간이 다 된 뒤 에이전트가 다시 기다리거나 같은 서버의 다른 도구만 쓰면 표시가 이어지고, 다른 일을 시작하면 사라집니다.
 - 카드(`ui.cards`)와 따로 쓸 수 있습니다. 카드가 없으면 보통의 도구 줄이 과정에 접히지 않고 보입니다.
+
+### 앱의 일을 맡는 권한 (`host`, API v8)
+
+보통의 플러그인이 닿지 못하는 앱의 일을 맡을 때 선언합니다. **본체는 플러그인의 이름을 보지 않습니다.** 선언하고 사용자가 승인한 플러그인이면 누구든 쓸 수 있습니다.
+
+```json
+{ "apiVersion": 8, "main": "host.js", "workspace": true, "host": ["devices", "clipboard"] }
+```
+
+| 값 | 할 수 있는 일 |
+| --- | --- |
+| `devices` | 작업공간 세션이 사람의 기기(폰, 다른 PC)로 다뤄집니다. 이 창에서처럼 프로젝트, 채팅, 스케줄러, 설정, 플러그인 관리까지 씁니다. `workspace`가 있어야 합니다 |
+| `clipboard` | `clipboard`, `clipboard/send`, `clipboard/stage`로 PC의 클립보드를 주고받습니다. 연결된 기기는 설정 화면의 목록 `phones`에서 태그가 `접속 중`인 항목으로 읽습니다 |
+| `peers` | `bus/*`, `circle/*`, `sibling/*`로 내 PC끼리 에이전트 메시지와 연결을 주고받습니다. 이 PC의 등록 id는 `storage`의 `hostId`에 둡니다 |
+| `console` | `console/watch`, `console/request`로 다른 플러그인의 콘솔 탭을 기기에 전달합니다 |
+| `self-update` | 기기에서 이 플러그인을 업데이트할 수 있습니다. 새 버전이 `remote/online`을 제때 보내지 않으면 이전 버전으로 돌아갑니다 |
+
+- 승인 창에 하나씩 적힙니다. 업데이트가 새로 요청하면 다시 확인을 받고, 개발 폴더도 권한이 늘면 다시 승인받습니다.
+- 권한마다 한 번에 플러그인 하나만 가집니다. 먼저 승인한 플러그인이 쓰고 있으면 나중 것은 시작하지 않고 이유를 보여 줍니다.
+- `devices` 세션이 주고받는 형식은 플러그인의 API 버전과 상관없이 v1의 것입니다. 이미 나가 있는 폰과 PC가 그대로 읽어야 하기 때문입니다.
+- 플러그인에 넘기지 않는 것: 확인 창, 승인, 비밀 값 봉인. 넘기면 플러그인이 스스로 승인할 수 있습니다.
+- v8 이전의 원격 접속 플러그인은 선언할 수 없어 `apps/desktop/src/legacy-grants.js`가 대신 줍니다. 본체에서 외부 플러그인의 이름이 나오는 곳은 여기뿐이며 `tests/plugin-independence.test.mjs`가 지킵니다.
 
 ### 원격에서 플러그인 쓰기
 

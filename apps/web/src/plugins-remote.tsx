@@ -18,6 +18,7 @@ export const canManagePlugins = () => isRemote && can('plugins/state') && can('p
 const PIECE = 1536 * 1024, MAX_ZIP = 32 * 1024 * 1024;
 
 const subs = new Set<(state: PluginsState) => void>(), askSubs = new Set<() => void>();
+let selfId: string | null = null; // the plugin this device came through
 let parts = new Map<string, object>(), asks: Ask[] = [], reading: Promise<PluginsState> | null = null, again: Promise<PluginsState> | null = null;
 const setAsks = (next: Ask[]) => {
   if (next.length === asks.length && next.every((item, index) => item.id === asks[index].id)) return;
@@ -34,7 +35,7 @@ async function read(): Promise<PluginsState> {
     ...state, plugins: state.plugins.map(({ part: hash, ...row }) => ({ ...row, ...part(hash) }) as PluginInfo),
     ...(state.hub && { hub: { ...hub, catalog: catalogPart ? part(catalogPart) as HubState['catalog'] : null } as HubState })
   };
-  parts = used;
+  parts = used; selfId = next.plugins.find(plugin => plugin.self)?.id ?? null;
   setAsks(open);
   for (const sub of subs) sub(next);
   return next;
@@ -81,7 +82,7 @@ async function updateSelf(id: string, expected?: PluginSelection): Promise<Plugi
   }
 }
 
-export function createManagedBridge(selfId: string): PluginsBridge {
+export function createManagedBridge(): PluginsBridge {
   const atPc = () => Promise.reject(new Error('PC의 MoonerADE에서 할 수 있습니다.'));
   return {
     remote: true,

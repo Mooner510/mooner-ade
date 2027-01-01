@@ -5,18 +5,29 @@
 // - What the process asks with `confirm` after a card's message shows on the device the card was used on.
 // - `mcp.waits [{ tool, label, by?, done?, expired? }]`: this tool waits for the user. While it runs the chat is marked as waiting for them and says `label`.
 //   `by`: the argument that names what is waited for (calls for the same one are one request). `done`/`expired`: plain text in its answer that says it ended, or only ran out.
+// - `host [...]`: what the plugin does for the app beyond a plugin's own reach (HOST_GRANTS), each shown in the approval and held by one plugin at a time.
 // v8 reuses v7's host: retiring v7 means moving what v8 uses here first.
 import { fail, plainText, str, UNSAFE_TEXT } from '../metadata.js';
 import * as v7 from '../v7/host.js';
 
 export const { validView, validBadge, pluginTerminal, actionValues, consoleEvent, consoleRequest, SLASH_NAME, MAX_SLASH, MAX_PROMPT, MAX_PAGE_MESSAGE, MAX_PANELS, READS, PANEL_ID } = v7;
 
+// devices: its sessions are a person's own devices, with what the window can do. clipboard: the PC's clipboard to and from them. peers: messages between the
+// agents of the user's PCs, and what those PCs arrange between themselves. console: the console tabs of other plugins on a device.
+// self-update: a device may update this plugin, and the old version comes back when the new one does not connect.
+export const HOST_GRANTS = Object.freeze(['devices', 'clipboard', 'peers', 'console', 'self-update']);
 export const MAX_CARDS = 8;
 const ENTRY = /^(?![/\\:])(?:[\w-]+\/)+[\w.-]+\.js$/, TOOL = /^[A-Za-z][\w-]{0,63}$/;
 
 export function validManifest(value, identity) {
-  const { waits, rest: plain } = takeWaits(value), manifest = withCards(plain, identity);
+  const { host, ...own } = value ?? {}, { waits, rest: plain } = takeWaits(own), manifest = withCards(plain, identity);
   if (waits !== undefined) manifest.mcp = { ...manifest.mcp, waits: validWaits(waits) };
+  if (host !== undefined) {
+    if (!Array.isArray(host) || !host.length || new Set(host).size !== host.length || !host.every(grant => HOST_GRANTS.includes(grant))) throw fail(`host는 ${HOST_GRANTS.join(', ')} 중에서 고른 목록이어야 합니다.`);
+    if (!manifest.main) throw fail('host는 main이 있을 때만 쓸 수 있습니다.');
+    if (host.includes('devices') && !manifest.workspace) throw fail('host의 devices는 workspace가 있을 때만 쓸 수 있습니다.');
+    manifest.host = [...host];
+  }
   return manifest;
 }
 
@@ -77,5 +88,5 @@ export function onMessage(host, message, context) {
 
 export function encode(message, context = {}) {
   const out = v7.encode(message, context);
-  return out.type === 'init' ? { ...out, features: [...out.features, 'mcp.waits', 'ui.cards'] } : out;
+  return out.type === 'init' ? { ...out, features: [...out.features, 'mcp.waits', 'ui.cards', 'host'] } : out;
 }

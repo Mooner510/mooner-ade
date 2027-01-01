@@ -6,6 +6,7 @@ import path from 'node:path';
 import readline from 'node:readline';
 import { patchSettings, SETTINGS_LOCKED } from '../apps/local-server/src/ui-state.js';
 import { builtinWorkspaceRequest } from '../apps/local-server/src/chat-worktree-routes.js';
+import { DEVICE } from '../apps/local-server/src/device-role.js';
 
 const DIR = path.resolve(import.meta.dirname, '../apps/desktop/builtin-plugins/ade-control');
 
@@ -165,7 +166,7 @@ test('only the built-in ADE control plugin reaches ui/command and settings/*', (
   assert.deepEqual(builtinWorkspaceRequest('ade-control', 'ui/command', { projectId: 'p', command: 'openPath', path: 'src/a.ts', line: 3, column: 2, target: 'ed', extra: 1 }), { projectId: 'p', command: 'openPath', path: 'src/a.ts', line: 3, column: 2, target: 'ed' });
   assert.equal(builtinWorkspaceRequest('some-plugin', 'settings/patch', { settings: {} }), null);
   const activity = { projectId: 'p', kind: 'file', path: 'a.ts' };
-  assert.deepEqual(builtinWorkspaceRequest('mooner-remote', 'wakatime/activity', { ...activity, text: 'ignored' }), activity);
+  assert.deepEqual(builtinWorkspaceRequest(DEVICE, 'wakatime/activity', { ...activity, text: 'ignored' }), activity);
   assert.equal(builtinWorkspaceRequest('some-plugin', 'wakatime/activity', activity), null);
   assert.equal(builtinWorkspaceRequest('agent-bus', 'ui/command', { command: 'newTab' }), null);
 });

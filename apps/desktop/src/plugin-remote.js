@@ -6,7 +6,6 @@ import { createHash, randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 
-export const REMOTE_PLUGIN = 'mooner-remote';
 const fail = (message, code) => Object.assign(new Error(message), { code });
 const text = value => typeof value === 'string' ? value : '';
 
@@ -49,7 +48,7 @@ export function remotePluginState(state, have = []) {
   const part = value => { const hash = hashOf(value); if (!held.has(hash)) parts[hash] = value; return hash; };
   const plugins = state.plugins.map(item => {
     const light = Object.fromEntries(Object.entries(item).filter(([name]) => !HEAVY.includes(name)));
-    const self = item.id === REMOTE_PLUGIN;
+    const self = item.host?.includes('devices') === true;
     return { ...light, ...(self && { self: true, settingsOnPc: true, view: null, header: false, env: [] }), part: part(Object.fromEntries(HEAVY.filter(name => name in item).map(name => [name, item[name]]))) };
   });
   const catalog = state.hub?.catalog ?? null;
@@ -59,9 +58,10 @@ export function remotePluginState(state, have = []) {
 const WAIT_MS = 20_000, ASK_MS = 2 * 60_000, KEEP_MS = 5 * 60_000, TELL_MS = 1000, MAX_ASKS = 8, MAX_JOBS = 16;
 // How long after a device's action a plugin's own confirmation still goes to that device.
 const CONFIRM_MS = 10 * 60_000;
+// selfId(): the plugin the devices come through (`devices`), or null.
 // ops: pluginOps plus what only a device needs (addDev, installZip). ask / openExternal: the PC's own dialog and browser.
 // tell(): something a device shows changed (called at most once per TELL_MS). maxZip: the largest zip a device may send.
-export function createPluginRemote({ ops, snapshot, ask, openExternal, tell, stagingRoot, maxZip, after = () => {}, waitMs = WAIT_MS, askMs = ASK_MS }) {
+export function createPluginRemote({ ops, snapshot, ask, openExternal, tell, stagingRoot, maxZip, after = () => {}, selfId, waitMs = WAIT_MS, askMs = ASK_MS }) {
   const calls = new AsyncLocalStorage(); // { session, opened }: the step a device started
   const sessions = new Set(), asks = new Map(), jobs = new Map(), uploads = new Map();
   let toldAt = 0, tellTimer = null;
@@ -176,6 +176,6 @@ export function createPluginRemote({ ops, snapshot, ask, openExternal, tell, sta
     asking(from, at, step) { return calls.run(from && sessions.has(from.session) && Date.now() - at < CONFIRM_MS ? from : null, step); },
     // A device whose message reached a plugin outside `manage` (a plugin's own screen): what `asking` takes as `from`.
     device(session) { sessions.add(session); return { session, opened: null }; },
-    guard(id) { if (current() && id === REMOTE_PLUGIN) throw fail('원격 접속 플러그인은 PC에서만 바꿀 수 있습니다. 여기서 바꾸면 이 연결이 끊길 수 있습니다.', 'REMOTE_SELF'); }
+    guard(id) { if (current() && id !== null && id === selfId()) throw fail('원격 접속 플러그인은 PC에서만 바꿀 수 있습니다. 여기서 바꾸면 이 연결이 끊길 수 있습니다.', 'REMOTE_SELF'); }
   };
 }

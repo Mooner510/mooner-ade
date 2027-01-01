@@ -33,7 +33,7 @@ async function boot(t, data, env = {}) {
   const until = async predicate => { const end = Date.now() + 20_000; while (Date.now() < end) { const index = messages.findIndex(predicate); if (index >= 0) return messages.splice(index, 1)[0]; await new Promise(resolve => setTimeout(resolve, 25)); } throw new Error('timeout'); };
   const plugin = name => {
     const session = `s${++sessions}`;
-    const send = (op, extra = {}) => child.send({ type: 'plugin/workspace', plugin: name, apiVersion: 1, generation: 'generation-one', op, ...extra });
+    const send = (op, extra = {}) => child.send({ type: 'plugin/workspace', plugin: name, ...(name === 'phone-link' && { device: true }), apiVersion: 1, generation: 'generation-one', op, ...extra });
     send('open', { session });
     const call = async (action, input = {}) => { const id = ++ids; send('api', { session, id, action, input }); return until(message => message.type === 'plugin/workspace' && message.op === 'api-result' && message.id === id); };
     call.heard = predicate => until(message => message.type === 'plugin/workspace' && message.op === 'message' && message.plugin === name && message.session === session && predicate(JSON.parse(message.text)));
@@ -53,7 +53,7 @@ async function dataDir(t) {
 test('a remote device saves the general settings on the PC, and every window and the other devices hear it', { timeout: 120_000 }, async t => {
   const data = await dataDir(t);
   const first = await boot(t, data);
-  const device = first.plugin('mooner-remote'), other = first.plugin('mooner-remote'), stranger = first.plugin('example');
+  const device = first.plugin('phone-link'), other = first.plugin('phone-link'), stranger = first.plugin('example');
   const saved = async () => (JSON.parse(await readFile(join(data, 'app-state.json'), 'utf8')).settings ?? {});
   // The settings of the one screen, minus what only means something on the device that holds it (its zoom, its layout).
   const heard = other.heard(message => message.type === 'settings/changed');
@@ -87,7 +87,7 @@ test('a remote device reads a project\'s picture through project/media, and no o
   await (await import('node:fs/promises')).writeFile(join(project, 'notes.txt'), 'text');
   const first = await boot(t, data);
   const opened = await first.api('project/open', { path: project });
-  const device = first.plugin('mooner-remote'), stranger = first.plugin('example');
+  const device = first.plugin('phone-link'), stranger = first.plugin('example');
   const info = await device('project/media', { projectId: opened.id, path: 'a.png', info: true });
   assert.equal(info.value.type, 'image/png', JSON.stringify(info));
   assert.equal(info.value.size, png.length);
@@ -99,7 +99,7 @@ test('a remote device reads a project\'s picture through project/media, and no o
 });
 
 test('a device saves what only the user may change, reads it back, and no other plugin sees it', { timeout: 120_000 }, async t => {
-  const data = await dataDir(t), pc = await boot(t, data), device = pc.plugin('mooner-remote'), other = pc.plugin('mooner-remote'), stranger = pc.plugin('example');
+  const data = await dataDir(t), pc = await boot(t, data), device = pc.plugin('phone-link'), other = pc.plugin('phone-link'), stranger = pc.plugin('example');
   const trust = { claude: [], codex: [{ server: 'docs' }], grok: [] }, accountRotation = { on: true, accounts: [{ id: 'l_1', session: 80 }, { id: 'l_2', off: true }, { id: 'c_1', agent: 'codex' }] }, accountRoles = [{ id: 'r', name: '그림', work: '아이콘', agent: 'codex', account: 'c_1' }], heard = other.heard(message => message.type === 'settings/changed');
   assert.deepEqual((await device('app/settings', { settings: { mcpTrust: trust, claudeArgs: '--verbose', claudeSyncedPlugins: false, accountRotation, accountRoles } })).value.changed, { mcpTrust: trust, claudeArgs: '--verbose', claudeSyncedPlugins: false, accountRotation, accountRoles });
   assert.deepEqual(JSON.parse((await heard).text).settings, { mcpTrust: trust, claudeArgs: '--verbose', claudeSyncedPlugins: false, accountRotation, accountRoles });

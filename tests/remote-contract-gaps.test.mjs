@@ -6,6 +6,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { pluginApi } from '../apps/plugin-api/active.js';
 import { builtinWorkspaceRequest } from '../apps/local-server/src/chat-worktree-routes.js';
+import { DEVICE } from '../apps/local-server/src/device-role.js';
 
 const { workspace } = pluginApi.get(1);
 const chatEvent = event => workspace.event({ type: 'chat/event', id: 'c', event })?.event;
@@ -44,7 +45,7 @@ test('the orchestration context mode, the worktree guide and the usage turn pair
 });
 
 test('the scheduler\'s old result actions are gone for the remote plugin too', () => {
-  for (const action of ['sched/act', 'sched/seen', 'sched/suggest/check', 'sched/suggest/dismiss']) assert.equal(builtinWorkspaceRequest('mooner-remote', action, { id: 'c' }), null, action);
+  for (const action of ['sched/act', 'sched/seen', 'sched/suggest/check', 'sched/suggest/dismiss']) assert.equal(builtinWorkspaceRequest(DEVICE, action, { id: 'c' }), null, action);
 });
 
 test('the settings the chat and the file tree read reach a device from the PC', () => {

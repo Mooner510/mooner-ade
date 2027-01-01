@@ -35,7 +35,7 @@ async function boot(t, data, env = {}) {
   const until = async predicate => { const end = Date.now() + 20_000; while (Date.now() < end) { const index = messages.findIndex(predicate); if (index >= 0) return messages.splice(index, 1)[0]; await new Promise(resolve => setTimeout(resolve, 25)); } throw new Error('timeout'); };
   const plugin = name => {
     const session = `s${++sessions}`;
-    const send = (op, extra = {}) => child.send({ type: 'plugin/workspace', plugin: name, apiVersion: 1, generation: 'generation-one', op, ...extra });
+    const send = (op, extra = {}) => child.send({ type: 'plugin/workspace', plugin: name, ...(name === 'phone-link' && { device: true }), apiVersion: 1, generation: 'generation-one', op, ...extra });
     send('open', { session });
     const call = async (action, input = {}) => { const id = ++ids; send('api', { session, id, action, input }); return until(message => message.type === 'plugin/workspace' && message.op === 'api-result' && message.id === id); };
     call.heard = predicate => until(message => message.type === 'plugin/workspace' && message.op === 'message' && message.plugin === name && message.session === session && predicate(JSON.parse(message.text)));
@@ -93,7 +93,7 @@ test('an orchestrator is a chat of ADE\'s own project: made from the window, kep
   for (const action of ['orch/state', 'orch/create', 'orch/config/set', 'orch/delete', 'orch/settings/set']) assert.equal((await stranger(action, { id: made.id })).error.code, 'FORBIDDEN', action);
   assert.equal((await stranger('orch/tool', { id: made.id })).error.code, 'NOT_FOUND');
   for (const action of ['orch/state', 'orch/create', 'orch/delete']) assert.equal((await carrier(action, { id: made.id })).error.code, 'FORBIDDEN', `the built-in plugin only carries tool calls: ${action}`);
-  const remote = first.plugin('mooner-remote');
+  const remote = first.plugin('phone-link');
   const seen = await remote('orch/state');
   assert.ok(seen.ok, JSON.stringify(seen));
   assert.deepEqual(seen.value.orchestrators.map(item => [item.id, item.roots]), [[made.id, []]]);
@@ -270,7 +270,7 @@ test('the user\'s standing rules: the window edits them, an orchestrator reads t
   const data = await dataDir(t);
   const first = await boot(t, data);
   const made = await first.api('orch/create', { title: '규칙' }), home = (await first.api('orch/state')).homeId;
-  const carrier = first.plugin('orchestrator'), remote = first.plugin('mooner-remote'), stranger = first.plugin('example');
+  const carrier = first.plugin('orchestrator'), remote = first.plugin('phone-link'), stranger = first.plugin('example');
   const key = await keyOf(data, home, made.chatId), self = { projectId: home, chatId: made.chatId, key };
   const tool = (name, args = {}) => carrier('orch/tool', { self, name, args });
   assert.equal((await first.api('orch/rules')).rev, 0);
@@ -319,7 +319,7 @@ test('with Orchestrator V1 off the mode answers only `off`, keeps its data, and 
   const second = await boot(t, data, { ADE_ORCHESTRATOR: 'off' });
   assert.deepEqual(await second.api('orch/state'), { off: true, homeId: '', orchestrators: [], settings: (await second.api('orch/state')).settings });
   for (const action of ['orch/create', 'orch/board', 'orch/settings/set', 'orch/promote', 'orch/dev-folders']) assert.equal((await second.api(action, { id: made.id }, 409)).error.code, 'ORCH_OFF', action);
-  const remote = second.plugin('mooner-remote');
+  const remote = second.plugin('phone-link');
   assert.equal((await remote('orch/state')).value.off, true, 'the phone and other PCs read the same');
   assert.equal(await readFile(join(data, 'orchestration', 'index.json'), 'utf8'), index, 'nothing of it is changed');
 

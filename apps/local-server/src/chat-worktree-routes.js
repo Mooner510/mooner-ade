@@ -1,6 +1,7 @@
 // `chat/worktree/*`: the screen's (and the agent bus') way to a chat's git worktree. Moving a chat in and out is the chat session's own work
 // (chat.js); the git work is chat-worktree.js. Everything that changes a repository runs in the project's `mutation` queue, one at a time.
 // A commit here exists only inside the merge flow ("원본으로 합치기"): the app still has no general stage/commit UI (git/stage, git/commit 404).
+import { DEVICE } from './device-role.js';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { chatFolder } from './chat.js';
@@ -228,7 +229,7 @@ const BUILTIN = { 'ade-control': { 'chat/peers': 'scope', 'ui/command': 'command
   orchestrator: { 'orch/tools': 'self', 'orch/tool': 'self name args' },
   // `app/settings`: a device saves the general settings on the PC (index.js, ui-state.js deviceSettingsPatch). `app/state` stays read-only for it.
   // The settings shared with the CLIs, the GitHub repositories to clone and 새 작업 보내기 are the user's own screens too: the plugin lets only a device with control ask.
-  'mooner-remote': { 'agent-settings/status': '', 'agent-settings/set': 'agent values', 'agent-settings/trust': 'server tool on', 'github/accounts': '', 'github/repos': 'account force',
+  [DEVICE]: { 'agent-settings/status': '', 'agent-settings/set': 'agent values', 'agent-settings/trust': 'server tool on', 'github/accounts': '', 'github/repos': 'account force',
     'task/picks': 'root', 'task/send': 'root agent model effort text', 'task/list': '', 'task/start': 'id', 'task/cancel': 'id', 'task/edit': 'id text', 'app/settings': 'settings', 'project/media': 'path start length fit info', 'wakatime/activity': 'kind path id' } };
 // The request names a built-in may use, sorted. They are frozen by number, `hostContract` (tests/builtin-updates.test.mjs): a downloaded copy of a built-in
 // (apps/desktop/src/builtin-updates.js) is only taken when its hostContract is one this app answers, so changing this list means a new number.

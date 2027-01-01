@@ -77,9 +77,9 @@ export function clipBrief(clip: Clip): string {
 export type ClipStaged = { summary: string; sendable: boolean };
 export type ClipSync = { auto: boolean; instant: boolean; active: boolean; staged: ClipStaged | null; sent: number };
 
-// Devices the remote plugin says are connected right now. With a badge but no list yet, one target means every connected device.
-export function clipTargets(plugin: { id: string | null; badge?: { text: string } | null; view?: { lists?: { id: string; items: { id: string; label: string; tag?: { text: string } }[] }[] } | null } | null | undefined): ClipTarget[] {
-  if (!plugin || plugin.id !== 'mooner-remote') return [];
+// Devices the plugin with `clipboard` says are connected right now (docs/PLUGINS.md: its view's list `phones`). With a badge but no list yet, one target means every connected device.
+export function clipTargets(plugin: { host?: string[]; badge?: { text: string } | null; view?: { lists?: { id: string; items: { id: string; label: string; tag?: { text: string } }[] }[] } | null } | null | undefined): ClipTarget[] {
+  if (!plugin?.host?.includes('clipboard')) return [];
   const list = plugin.view?.lists?.find(item => item.id === 'phones');
   const live = (list?.items ?? []).filter(item => item.tag?.text === '접속 중');
   if (live.length) return live.map(item => ({ id: item.id, name: item.label || '기기' }));

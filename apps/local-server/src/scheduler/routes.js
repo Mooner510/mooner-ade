@@ -2,6 +2,7 @@
 // scheduler plugin (an agent's MCP tools) and, read and run only, an installed plugin (plugin API v4). Who asked decides who saved a workflow (`by`),
 // which matters for Bypass (model.js). What only a person may do (answer a question, run a draft, give an AI leave to write to Jira) refuses an
 // agent and a plugin as if it did not exist. The issue DB's own requests (`sched/db/*`, `sched/issue/*`, `sched/draft/*`) are issues.js's.
+import { DEVICE } from '../device-role.js';
 import { fault, text } from '../files.js';
 import { describeCron, localZone, nextRuns, validZone } from './cron.js';
 import { josa } from './josa.js';
@@ -10,7 +11,7 @@ import { previewArtifact, sameFile, entryPath, copyOf } from './artifacts.js';
 import { openPath } from '../ide.js';
 import { mergePatch } from './model.js';
 
-export const REMOTE = 'mooner-remote', AGENT = 'scheduler';
+export const AGENT = 'scheduler';
 // The longest one request waits for a run to end; a longer run is waited for again with sched/wait.
 export const MAX_WAIT_SEC = 600;
 const VIEWS = ['digest', 'tail', 'grep'];
@@ -28,14 +29,14 @@ const granted = (list, item) => Boolean(item) && (list ?? []).some(entry => entr
 // How far back the home looks for failed runs nobody looked at.
 export const FAILURE_WINDOW_MS = 24 * 3600_000;
 // Who asked: 'user' (the window, a remote device), 'agent' (an agent's MCP tool), 'plugin' (an installed plugin).
-export const byOf = plugin => plugin === AGENT ? 'agent' : plugin && plugin !== REMOTE ? 'plugin' : 'user';
+export const byOf = plugin => plugin === AGENT ? 'agent' : plugin && plugin !== DEVICE ? 'plugin' : 'user';
 // Refuses what only a person may do, as if it were not there.
 // A workflow as an agent's sched_list shows it: everything but its nodes and edges, with how many there are.
 export const listedWorkflow = ({ nodes, edges, ...rest }) => ({ ...rest, nodeCount: Array.isArray(nodes) ? nodes.length : 0, edgeCount: Array.isArray(edges) ? edges.length : 0 });
-export const personOnly = plugin => { if (plugin && plugin !== REMOTE) throw fault('NOT_FOUND', '지원하지 않는 작업입니다.', 404); };
+export const personOnly = plugin => { if (plugin && plugin !== DEVICE) throw fault('NOT_FOUND', '지원하지 않는 작업입니다.', 404); };
 
 export function createSchedRoutes({ store, executor, engine = null, site = null, issues = null, host = {}, now = Date.now }) {
-  const triggerOf = plugin => plugin === AGENT ? 'agent' : plugin === REMOTE ? 'remote' : plugin ? 'plugin' : 'button';
+  const triggerOf = plugin => plugin === AGENT ? 'agent' : plugin === DEVICE ? 'remote' : plugin ? 'plugin' : 'button';
   const id = (value, name = '워크플로') => text(value, `${name} ID`, 64);
   const viewOf = input => ({ view: input.view ?? 'digest', lines: input.lines, grep: typeof input.grep === 'string' ? input.grep.slice(0, 200) : '', context: input.context, chars: input.chars });
   // A kept file: of a run ({ id, runId, index }), of an issue ({ db, issue, index }; the issue's own copy of the list is the one the window drew), or one a
@@ -115,7 +116,7 @@ export function createSchedRoutes({ store, executor, engine = null, site = null,
 
   // `access` (a plugin of API v6 only): { grants: { dbs, workflows }, confirmed } from the server, never from the plugin's own input.
   return async function route(action, input = {}, plugin = null, access = null) {
-    const own = plugin && plugin !== REMOTE && plugin !== AGENT;
+    const own = plugin && plugin !== DEVICE && plugin !== AGENT;
     if (own && !PLUGIN_ACTIONS.has(action) && !(access && PLUGIN_DATA_ACTIONS.has(action))) throw fault('NOT_FOUND', '지원하지 않는 작업입니다.', 404);
     if (own && access) {
       input = await checkGrant(action, input, access.grants ?? {});
@@ -128,7 +129,7 @@ export function createSchedRoutes({ store, executor, engine = null, site = null,
       case 'sched/home': return { waiting: await executor.waiting(), asked: await issues?.asked() ?? [], mine: await issues?.mine() ?? [], failures: await failures(), userConfirmations: await issues?.recentConfirmations() ?? [] };
       // Every workflow with what runs now and how each last ended; for the window also the schedules, buttons and issue DBs.
       case 'sched/list': {
-        if (plugin && plugin !== REMOTE && plugin !== AGENT) return { workflows: await store.list(), summary: await executor.summary() };
+        if (plugin && plugin !== DEVICE && plugin !== AGENT) return { workflows: await store.list(), summary: await executor.summary() };
         // An agent gets each workflow without its nodes and edges (sched_workflow_get has them): they were 95% of the answer (26 KB for two
         // workflows on a real PC), read again on every look, while what the list is asked for is which workflows there are and how they run.
         const workflows = plugin === AGENT ? (await store.list()).map(listedWorkflow) : await store.list();

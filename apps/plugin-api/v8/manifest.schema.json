@@ -156,6 +156,21 @@
         "script"
       ]
     },
+    "host": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "description": "What the plugin does for the app beyond a plugin's own reach. Needs main; devices needs workspace. One plugin at a time holds each.",
+      "items": {
+        "enum": [
+          "devices",
+          "clipboard",
+          "peers",
+          "console",
+          "self-update"
+        ]
+      }
+    },
     "workspace": {
       "type": "boolean"
     },
