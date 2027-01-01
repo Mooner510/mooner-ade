@@ -75,7 +75,7 @@ export type TabInfo = { id: string; label: string; kind?: 'chat' | 'launcher' | 
 export type WorkspaceStatus = { id: string; name: string; loaded: boolean; attention: number; tabs: TabInfo[]; activeTab: string };
 // The shell lists every project's tabs in its sidebar, so a project exposes them here instead of drawing its own tab strip.
 // `forceAsk` is for explicit project and pane controls. Tab controls confirm by default and pass `skipConfirmation` for the modifier shortcut.
-export type WorkspaceHandle = { requestClose(forceAsk?: boolean): Promise<boolean>; pickFile(): void; selectTab(id: string): void; selectPane(tabId: string, paneId: string): void; closePane(paneId: string, forceAsk?: boolean): void; moveTab(id: string, targetId: string, after: boolean): void; mergeTabs(id: string, targetId: string): void; movePane(tabId: string, paneId: string, targetId: string | undefined, mode: 'before' | 'after' | 'merge'): void; closeTab(id: string, skipConfirmation?: boolean): void; closeTabs(ids: string[]): void; newTab(): void; renameTab(id: string): void; launcher(): void;
+export type WorkspaceHandle = { hasUnsavedFiles(): boolean; requestClose(forceAsk?: boolean): Promise<boolean>; pickFile(): void; selectTab(id: string): void; selectPane(tabId: string, paneId: string): void; closePane(paneId: string, forceAsk?: boolean): void; moveTab(id: string, targetId: string, after: boolean): void; mergeTabs(id: string, targetId: string): void; movePane(tabId: string, paneId: string, targetId: string | undefined, mode: 'before' | 'after' | 'merge'): void; closeTab(id: string, skipConfirmation?: boolean): void; closeTabs(ids: string[]): void; newTab(): void; renameTab(id: string): void; launcher(): void;
   // Selects a tab (and one of its panes) and moves the keyboard into it: the next-attention key and the palette's tab search.
   reveal(tabId: string, paneId?: string): void;
   // A plugin's notice about a chat or terminal: open it (false when this project has no such pane) / mark it as needing the person until they focus it.
@@ -738,13 +738,18 @@ export const Workspace = memo(forwardRef<WorkspaceHandle, WorkspaceProps>(functi
     openPane: id => !!tabOf(id) && focusCommandTarget(id), flagPane: noticePane,
     readPane: id => { reportSeen(id); setAttention(previous => { if (previous[id] !== 'done') return previous; const { [id]: _gone, ...rest } = previous; return rest; }); },
     selectPane: (tabId, paneId) => { selectTab(tabId); setFocusLeaf(paneId); recordFocusedFile(); }, closeTab: (id, skipConfirmation) => run(() => closePaneTab(id, skipConfirmation)), closeTabs: ids => run(() => closePaneTabs(ids)), newTab: () => run(() => newTab()), renameTab: id => run(() => renamePaneTab(id)), launcher: () => run(() => pickLauncher('tab')),
+    hasUnsavedFiles: () => [...fileBuffers.current.values()].some(buffer => buffer.dirty),
     async requestClose(forceAsk = false) {
-      const projectId = refs.project.current?.id; if (!projectId) return true; // not loaded yet: nothing runs, and this branch never draws the confirm dialog
+      const loadedId = refs.project.current?.id;
+      if (!loadedId) {
+        if (!isRemote && projectId) await api('project/sidebar', { op: 'hide', projectId });
+        return true;
+      }
       if ([...mergeJobs.current.values()].some(job => worktreeMergeRunning(job.id))) return false;
       const paneLeaves = refs.paneTabs.current.flatMap(tab => leafList(tab.pane));
       // Background subagents are asked about whatever the setting says; the terminals' own question below still follows the setting.
       const background = paneLeaves.filter(leaf => leaf.kind === 'chat' && bgChats.current.has(leaf.id)).length;
-      // The sidebar X asks once, whatever is running, and that one question covers the ones below. A phone only takes the project off its own list, so it is not asked.
+      // The local sidebar X asks once before stopping work. A remote window only changes the shared sidebar.
       if (forceAsk && !isRemote) {
         const liveCount = refs.project.current?.terminals.filter(terminal => !terminal.exited).length ?? 0;
         const chatCount = paneLeaves.filter(leaf => leaf.kind === 'chat').length;
@@ -755,19 +760,19 @@ export const Workspace = memo(forwardRef<WorkspaceHandle, WorkspaceProps>(functi
         if (!(await askClose(message))) return false;
       }
       if (!(await saveBeforeClose([...fileBuffers.current.keys()].map(path => `file:${path}`)))) return false;
-      // A phone only takes the project off its own list: the PC keeps it open, with its terminals and chats running.
+      // The shell handles the remote sidebar change. The host keeps the workspace and its processes running.
       if (isRemote) return true;
       if (background && !forceAsk && !(await askClose(`백그라운드 작업이 있는 채팅 ${background}개가 있습니다. 프로젝트를 닫으면 작업이 종료됩니다. 닫을까요?`))) return false;
       if ([...mergeJobs.current.values()].some(job => worktreeMergeRunning(job.id))) return false;
       for (const id of mergeJobs.current.keys()) keepChatAfterMerge(id);
-      try { await api('project/close', { projectId }); }
+      try { await api('project/close', { projectId: loadedId }); }
       catch (cause) {
         if (!(cause instanceof ApiError)) throw cause;
         if (cause.code === 'PROJECT_BUSY') {
           // Skipped only when the background question covered every reason: no live terminal, no chat answering right now.
           const asked = background > 0 && !working.size && !refs.project.current?.terminals.some(terminal => !terminal.exited);
           if (!asked && !forceAsk && settingsRef.current.confirmCloseProject && !(await askClose(`${cause.message} 모두 종료하고 프로젝트를 닫을까요?`))) return false;
-          await api('project/close', { projectId, force: true });
+          await api('project/close', { projectId: loadedId, force: true });
         } else if (cause.code !== 'NOT_FOUND') throw cause;
       }
       return true;
@@ -811,7 +816,7 @@ export const Workspace = memo(forwardRef<WorkspaceHandle, WorkspaceProps>(functi
 
   async function loadProject() {
     // A phone paired for viewing may not open projects; it reads the ones the PC already has open.
-    const state = readOnly && projectId ? await api<Snapshot>('snapshot', { projectId }) : await api<Snapshot>('project/open', { path: root });
+    const state = readOnly && projectId ? await api<Snapshot>('snapshot', { projectId }) : await api<Snapshot>('project/open', { path: root, attach: true, projectId });
     setRestoring(true); refs.snapshotSeen.current = false;
     seedStates(state.chats);
     refs.project.current = state; setProject(state); bus.current.buffers.clear(); setProcessAgents({}); setLaunched({}); setWorking(new Set()); setAttention({}); setSshSet(new Set()); setTitles(Object.fromEntries((state.chats ?? []).flatMap(chat => { const title = (chat.state as ChatState | undefined)?.chatTitle; return title ? [[chat.id, title.slice(0, 60)]] : []; })));

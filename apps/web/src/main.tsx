@@ -140,9 +140,10 @@ const shortName = (root: string) => basename(root.replace(/\\/g, '/'));
 // A project can have more than one listener (its workspace, and the orchestration mode reading a runner's conversation in it): the stream is
 // asked for the project once, by the first, and let go with the last.
 // `onSettings`: settings changed away from this window (an agent's ade-control, a remote device's orchestration settings), to lay over what it holds.
-function useHub(enabled: boolean, onSettings: (changed: Partial<Settings>) => void) {
+function useHub(enabled: boolean, onSettings: (changed: Partial<Settings>) => void, onProjectLists: () => void) {
   const [connection, setConnection] = useState('연결 대기');
   const settingsSink = useRef(onSettings); settingsSink.current = onSettings;
+  const projectListsSink = useRef(onProjectLists); projectListsSink.current = onProjectLists;
   const state = useRef({ events: null as Events | null, open: false, subs: new Map<string, Map<(message: any) => void, (() => TerminalCursors) | undefined>>() });
   const sendSubscription = (projectId: string) => {
     const { events, subs } = state.current;
@@ -204,6 +205,7 @@ function useHub(enabled: boolean, onSettings: (changed: Partial<Settings>) => vo
       }
       // …and changed settings (local server `settings/patch`, `orch/settings/set`): they apply at once, and the next save writes them back unchanged.
       if (message.type === 'settings/changed') { if (message.settings && typeof message.settings === 'object' && !Array.isArray(message.settings)) settingsSink.current(message.settings); return; }
+      if (message.type === 'projects/changed') { projectListsSink.current(); return; }
       // Errors that name no project are shown by every project; everything else goes to its owner.
       const told = typeof message.projectId === 'string' ? [state.current.subs.get(message.projectId)] : [...state.current.subs.values()];
       for (const handlers of told) if (handlers) for (const handler of [...handlers.keys()]) handler(message);
@@ -219,6 +221,7 @@ function useHub(enabled: boolean, onSettings: (changed: Partial<Settings>) => vo
       void startDataSaver().then(() => {
         if (stopped || opening !== generation || !state.current.events) return;
         state.current.open = true;
+        projectListsSink.current();
         for (const projectId of state.current.subs.keys()) sendSubscription(projectId);
       });
     });
@@ -280,9 +283,9 @@ function PickerCard({ ready, recent, open, errorScope, onOpen, onCreate, onClone
   const favorites = recent.filter(item => item.pinned), others = recent.filter(item => !item.pinned);
   // Already-open projects stand out; choosing one just switches to it.
   const row = (item: Recent) => { const isOpen = open.has(item.root); return <div className={`recent${item.pinned ? ' pinned' : ''}${isOpen ? ' open' : ''}`} key={item.root}>
-    <button type="button" className="recent-open" onClick={() => void onOpen(item.root)}><strong><span className="recent-name">{shortName(item.root)}</span>{isOpen && <span className="open-badge">열림</span>}</strong><small data-tip-overflow="">{item.root}</small></button>
-    <button type="button" className="recent-pin" aria-pressed={!!item.pinned} aria-label={item.pinned ? '즐겨찾기 해제' : '즐겨찾기에 추가'} title={item.pinned ? '즐겨찾기 해제' : '즐겨찾기에 추가'} onClick={() => onPin(item.root, !item.pinned)}>{item.pinned ? '★' : '☆'}</button>
-    <button type="button" className="recent-remove" aria-label={`${shortName(item.root)} 최근 프로젝트에서 삭제`} disabled={!ready} onClick={() => setRemoving(item.root)}><Icon name="x" size={14} /></button></div>; };
+    <button type="button" className="recent-open" disabled={readOnly && !isOpen} onClick={() => void onOpen(item.root)}><strong><span className="recent-name">{shortName(item.root)}</span>{isOpen && <span className="open-badge">열림</span>}</strong><small data-tip-overflow="">{item.root}</small></button>
+    {!readOnly && <><button type="button" className="recent-pin" aria-pressed={!!item.pinned} aria-label={item.pinned ? '즐겨찾기 해제' : '즐겨찾기에 추가'} title={item.pinned ? '즐겨찾기 해제' : '즐겨찾기에 추가'} onClick={() => onPin(item.root, !item.pinned)}>{item.pinned ? '★' : '☆'}</button>
+    <button type="button" className="recent-remove" aria-label={`${shortName(item.root)} 최근 프로젝트에서 삭제`} disabled={!ready} onClick={() => setRemoving(item.root)}><Icon name="x" size={14} /></button></>}</div>; };
   const submitLabel = tab === 'open' ? (busy ? '여는 중…' : '열기') : tab === 'create' ? (busy ? '만드는 중…' : '만들고 열기') : (busy ? '클론 중…' : '클론하고 열기');
   const fromList = cloneBy === 'list', source = fromList ? picked?.fullName ?? '' : url.trim();
   const createTarget = joinPath(parent.trim(), name.trim()), cloneTarget = joinPath(parent.trim(), folder.trim() || repoName(source));
@@ -432,6 +435,9 @@ function Shell() {
   useClipboardInbox();
   const [ready, setReady] = useState(false), [booted, setBooted] = useState(false), [bootError, setBootError] = useState('');
   const [entries, setEntries] = useState<Entry[]>([]), [activeRoot, setRoot] = useState('');
+  // Keep a workspace with unsaved files mounted until its project is reopened.
+  const [retained, setRetained] = useState<Entry[]>([]);
+  const projectListsRead = useRef(0);
   const [status, setStatus] = useState<Record<string, WorkspaceStatus>>({});
   const [requestedFile, setRequestedFile] = useState<{ root: string; path: string; location: FileLocation }>();
   const clearFileRequest = useCallback((request: { path: string; location: FileLocation }) => {
@@ -510,7 +516,7 @@ function Shell() {
     if (pcSettings.current) pcSettings.current = { ...pcSettings.current, ...changed };
     setSettings(previous => ({ ...previous, ...changed }));
   }, []);
-  const { hub, connection } = useHub(ready, onSettingsChanged);
+  const { hub, connection } = useHub(ready, onSettingsChanged, () => { void refreshProjectLists(); });
   // The two screens of the app (docs/ORCHESTRATOR.md). A remote device has the orchestration mode when its PC's remote plugin lets it ask for it;
   // which screen it shows is its own (orchestration/remote.ts), the orchestrators and their settings are the PC's.
   // The scheduler is the third screen (docs/SCHEDULER.md); a device that may not read it stays on the others.
@@ -570,9 +576,37 @@ function Shell() {
   const current = entries.some(entry => entry.root === activeRoot) ? activeRoot : entries[0]?.root ?? '';
   activeRootRef.current = current;
   const commit = (next: Entry[]) => { entriesRef.current = next; setEntries(next); };
+  async function refreshProjectLists() {
+    const read = ++projectListsRead.current;
+    try {
+      const [saved, latestRecent] = await Promise.all([
+        api<{ openProjects: Entry[] }>('app/state'), api<Recent[]>('recent')
+      ]);
+      if (read !== projectListsRead.current) return;
+      const next = saved.openProjects ?? [], previous = entriesRef.current;
+      setRecent(latestRecent);
+      if (next.length === previous.length && next.every((entry, index) => entry.id === previous[index].id && entry.root === previous[index].root)) return;
+      const removed = previous.filter(entry => !next.some(item => item.root === entry.root));
+      const dirty = removed.filter(entry => handles.current.get(entry.root)?.hasUnsavedFiles());
+      for (const entry of removed) triedRoots.current.add(entry.root);
+      setRetained(all => [...all.filter(entry => !next.some(item => item.root === entry.root)), ...dirty]);
+      if (dirty.length) toast('info', '다른 화면에서 닫은 프로젝트에 저장하지 않은 파일이 있습니다. 프로젝트를 다시 열면 편집을 이어갈 수 있습니다.');
+      const watching = activeRootRef.current;
+      if (watching && !next.some(entry => entry.root === watching)) {
+        const index = previous.findIndex(entry => entry.root === watching);
+        setRoot(next[Math.min(Math.max(0, index), next.length - 1)]?.root ?? '');
+      }
+      commit(next);
+    } catch { /* A connection that dropped will read the lists again on reconnect. */ }
+  }
   const moveProject = (root: string, targetRoot: string, after: boolean) => {
+    if (readOnly) return;
     const list = entriesRef.current, from = list.findIndex(entry => entry.root === root), target = list.findIndex(entry => entry.root === targetRoot);
     if (from < 0 || target < 0 || from === target) return;
+    if (can('project/sidebar')) {
+      void api('project/sidebar', { op: 'move', projectId: list[from].id, targetId: list[target].id, after }).then(refreshProjectLists).catch(report);
+      return;
+    }
     const next = [...list], [entry] = next.splice(from, 1), index = next.findIndex(item => item.root === targetRoot);
     next.splice(index + (after ? 1 : 0), 0, entry);
     commit(next);
@@ -634,7 +668,7 @@ function Shell() {
     style.setProperty('--accent-fg', (r * 299 + g * 587 + b * 114) / 1000 > 150 ? '#06141a' : '#ffffff');
   }, [settings.accentColor]);
 
-  // The open list, the active project and shared settings survive restarts.
+  // Each window keeps its selection. This save leaves the server's shared sidebar list intact.
   useEffect(() => {
     // A remote device does not rewrite the PC window's open list and look; it saves its settings on their own (`app/settings`, below).
     if (!booted || isRemote) return;
@@ -642,7 +676,7 @@ function Shell() {
       const open = entries.filter((entry, index) => entry.id && entries.findIndex(other => other.id === entry.id) === index).map(({ root, id }) => ({ root, id }));
       const activeId = entries.find(entry => entry.root === current)?.id ?? '';
       globalSettings.current = true;
-      void api('app/state', { state: { openProjects: open, activeProjectId: open.some(entry => entry.id === activeId) ? activeId : '', settings } }).catch(report);
+      void api('app/state', { preserveProjects: true, state: { openProjects: open, activeProjectId: open.some(entry => entry.id === activeId) ? activeId : '', settings } }).catch(report);
     }, 400);
     return () => clearTimeout(timer);
   }, [booted, entries, current, settings, report]);
@@ -738,17 +772,21 @@ function Shell() {
   }, [settings.orchestration.notify, settings.notifyLooking, settings.notifySound, settings.soundDone, settings.soundAttention, settings.soundVolume, orch.state, orchSelected, orchestrating, setMode, selectOrch, orchShown]);
 
   // ---- project list ----
-  const addProject = useCallback((path: string) => openEntry('project/open', { path }), []);
+  const addProject = useCallback(async (path: string) => {
+    if (readOnly) {
+      if (entriesRef.current.some(entry => entry.root === path)) { setActiveRoot(path); setPicker(false); }
+      return;
+    }
+    await openEntry('project/open', { path, sidebar: true });
+  }, [setActiveRoot]);
   const cloneProject = useCallback((url: string, parent: string, name: string, account?: string) => openEntry('project/clone', { url, parent, ...(name ? { name } : {}), ...(account ? { account } : {}) }), []);
   const createProject = useCallback((name: string, parent: string, git: boolean) => openEntry('project/create', { name, parent, git }), []);
   // A runner taken out of the orchestration mode: its project is opened like any other, and its chat (which runs on, tab or no tab) gets a tab there.
   async function openRunner(runner: { root: string; chatId: string; agent: ChatAgent; cwd: string }) {
     try {
-      const opened = await api<{ id: string; root: string }>('project/open', { path: runner.root });
-      const existing = entriesRef.current.find(entry => entry.id === opened.id || entry.root === opened.root), root = existing?.root ?? opened.root;
-      if (!existing) commit([...entriesRef.current, { root: opened.root, id: opened.id }]);
-      setActiveRoot(root); setRequestedChat({ root, id: runner.chatId, agent: runner.agent, cwd: runner.cwd }); setMode('ade');
-      void api<Recent[]>('recent').then(setRecent).catch(() => {});
+      const opened = await api<{ id: string; root: string }>('project/open', { path: runner.root, sidebar: true });
+      await refreshProjectLists();
+      setActiveRoot(opened.root); setRequestedChat({ root: opened.root, id: runner.chatId, agent: runner.agent, cwd: runner.cwd }); setMode('ade');
     } catch (cause) { report(cause); }
   }
   const openRunnerRef = useRef(openRunner); openRunnerRef.current = openRunner;
@@ -758,23 +796,20 @@ function Shell() {
   // A file a desk's request changed: its project comes up with the diff in the editor. A project that is only opening now listens a moment later.
   const onDeskDiff = useCallback(async (root: string, spec: string) => {
     try {
-      const opened = await api<{ id: string; root: string }>('project/open', { path: root }), existing = entriesRef.current.find(entry => entry.id === opened.id || entry.root === opened.root);
-      if (!existing) commit([...entriesRef.current, { root: opened.root, id: opened.id }]);
-      setActiveRoot(existing?.root ?? opened.root); setMode('ade');
+      const opened = await api<{ id: string; root: string }>('project/open', { path: root, sidebar: true });
+      await refreshProjectLists();
+      setActiveRoot(opened.root); setMode('ade');
       for (let i = 0; i < 40; i++) { await new Promise(resolve => setTimeout(resolve, 100)); if (!window.dispatchEvent(new CustomEvent(OPEN_DIFF_EVENT, { cancelable: true, detail: { projectId: opened.id, spec } }))) return; }
     } catch (cause) { report(cause); }
   }, []);
   async function openEntry(action: string, input: object, file?: { folder: string; path: string; location: FileLocation }) {
     try {
       const opened = await api<{ id: string; root: string }>(action, input);
-      // The same project can be reached through different paths (worktrees, symlinks); the id decides.
-      const existing = entriesRef.current.find(entry => entry.id === opened.id || entry.root === opened.root);
       if (file && opened.root !== file.folder) throw new Error('ADE에서 이 파일의 폴더를 별도로 열 수 없습니다.');
-      if (existing) setActiveRoot(existing.root);
-      else { commit([...entriesRef.current, { root: opened.root, id: opened.id }]); setActiveRoot(opened.root); }
-      if (file) setRequestedFile({ root: existing?.root ?? opened.root, path: file.path, location: file.location });
+      await refreshProjectLists();
+      setActiveRoot(opened.root);
+      if (file) setRequestedFile({ root: opened.root, path: file.path, location: file.location });
       setPicker(false);
-      void api<Recent[]>('recent').then(setRecent).catch(() => {});
       if (!file && 'Notification' in window && Notification.permission === 'default' && entriesRef.current.length > 1) void Notification.requestPermission();
     } catch (cause) { report(cause); }
   }
@@ -790,20 +825,28 @@ function Shell() {
       const relative = directory.slice(owner.base.length).replace(/^\//, '');
       setActiveRoot(owner.entry.root);
       setRequestedFile({ root: owner.entry.root, path: relative ? `${relative}/${path}` : path, location });
-    } else await openEntry('project/open', { path: folder }, { folder, path, location });
+    } else await openEntry('project/open', { path: folder, sidebar: true }, { folder, path, location });
   }, []);
   // A file named in the orchestration screen: the project holding it opens in ADE mode with the file in its editor.
   const openFileFromOrch = useCallback(async (folder: string, path: string, location: FileLocation) => { await openExternalFile(folder, path, location); setMode('ade'); }, [openExternalFile]);
   const closeProject = useCallback(async (root: string, forceAsk = false) => {
+    if (readOnly) return;
     const handle = handles.current.get(root); if (!handle) return;
     // Tasks waiting to start in it would have no row left to show them: closing cancels them, after asking.
     const waiting = queuedTasks().filter(task => task.root === root);
     if (waiting.length && await quick({ kind: 'pick', title: `시작하지 않은 작업 ${waiting.length}개가 있습니다. 작업을 취소하고 프로젝트를 닫을까요?`, items: [{ id: 'yes', label: '확인' }, { id: 'no', label: '취소' }] }) !== 'yes') return;
     let closed = false;
-    try { closed = await handle.requestClose(forceAsk); } catch (cause) { report(cause); }
+    try {
+      closed = await handle.requestClose(forceAsk);
+      if (closed && isRemote && can('project/sidebar')) {
+        const entry = entriesRef.current.find(item => item.root === root);
+        if (entry) await api('project/sidebar', { op: 'hide', projectId: entry.id });
+      }
+    } catch (cause) { report(cause); return; }
     if (!closed) return;
     triedRoots.current.add(root); // not opened again by the list that still holds them until the cancels land
     for (const task of waiting) void api('task/cancel', { id: task.id }).catch(() => {});
+    if (can('project/sidebar')) { void refreshProjectLists(); return; }
     const list = entriesRef.current, index = list.findIndex(entry => entry.root === root), rest = list.filter(entry => entry.root !== root);
     commit(rest); setStatus(all => { const { [root]: _gone, ...others } = all; return others; });
     // Closing a project you are not looking at leaves you where you were. Closing the one on screen moves to its neighbour.
@@ -863,9 +906,8 @@ function Shell() {
       if (!typed) return;
       text = typed;
       try {
-        const opened = await api<{ id: string; root: string }>('project/open', { path: project.root });
-        if (!entriesRef.current.some(entry => entry.id === opened.id || entry.root === opened.root)) commit([...entriesRef.current, { root: opened.root, id: opened.id }]);
-        void api<Recent[]>('recent').then(setRecent).catch(() => {});
+        const opened = await api<{ id: string; root: string }>('project/open', { path: project.root, sidebar: true });
+        void refreshProjectLists();
         const sent = await api<{ state: 'started' | 'waiting' | 'failed'; reason?: string }>('task/send', { root: opened.root, agent, ...(model && { model }), text });
         noteDispatchAgent(agent);
         // Not started: the row under the project keeps the text and the reason, to start again or cancel.
@@ -891,9 +933,8 @@ function Shell() {
     if (!booted) return;
     for (const root of orphanRoots(tasks, entriesRef.current.map(entry => entry.root), triedRoots.current)) {
       triedRoots.current.add(root);
-      void api<{ id: string; root: string }>('project/open', { path: root }).then(opened => {
-        if (!entriesRef.current.some(entry => entry.id === opened.id || entry.root === opened.root)) commit([...entriesRef.current, { root: opened.root, id: opened.id }]);
-      }, cause => report(new Error(`${basename(root)}: ${errorText(cause)}`)));
+      void api('project/open', { path: root, sidebar: true }).then(refreshProjectLists,
+        cause => report(new Error(`${basename(root)}: ${errorText(cause)}`)));
     }
   }, [tasks, booted, report]);
   // A waiting row's menu: the same choice list the palette uses, under the whole text (the row shows its first line). A failed task says why instead.
@@ -1042,7 +1083,7 @@ function Shell() {
   };
 
   const open = new Set(entries.map(entry => entry.root));
-  const picking: PickerProps = { ready, recent, open, errorScope: current || 'shell', onOpen: addProject, onCreate: createProject, onClone: cloneProject, onPin: (root, pinned) => void api<Recent[]>('recent/pin', { root, pinned }).then(setRecent).catch(report), onRemove: async root => setRecent(await api<Recent[]>('recent/remove', { root })) };
+  const picking: PickerProps = { ready, recent, open, errorScope: current || 'shell', onOpen: addProject, onCreate: createProject, onClone: cloneProject, onPin: (root, pinned) => void api('recent/pin', { root, pinned }).then(refreshProjectLists).catch(report), onRemove: async root => { await api('recent/remove', { root }); await refreshProjectLists(); } };
   // Shown on first run (and again on request) as a full-screen practice copy of the app over the real screen, which stays inert until it
   // fades away onto it; finishing or skipping saves `onboarded` with the other settings.
   // A remote window never runs the tutorial.
@@ -1128,7 +1169,7 @@ function Shell() {
     if (choice === 'yes') closeRemote?.();
   };
   const welcomeQuickDialog = welcomeQuick && createPortal(<QuickInput key={welcomeQuick.key} request={welcomeQuick.request} onClose={() => setWelcomeQuick(current => current?.key === welcomeQuick.key ? null : current)} />, document.body);
-  if (!entries.length && !(booted && (orchestrating || scheduling || atDesk))) return booted ? <><main className="welcome" inert={touring}>{(mobile || remoteClient === 'phone') && <IconButton icon="settings" label="설정" className="welcome-settings" onClick={() => setSettingsOpen('default')} />}<PickerCard {...picking} /><WelcomeFeedback settings={settings} setSettings={setSettings} open={welcomeFeedback} setOpen={setWelcomeFeedback} /><div className="welcome-links">{canRemotePc && <button type="button" className="welcome-remote" onClick={() => setRemotePcOpen(true)}><Icon name="laptop" /> 다른 PC에 접속</button>}{orchShown && <button type="button" className="welcome-remote welcome-orch" title="할 일을 말하면 AI 에이전트 여러 개가 나눠 맡아 일합니다" onClick={() => setMode('orchestration')}><Icon name="hub" /> 오케스트레이션 모드{orchNeeds > 0 && <em className="mode-count">{orchNeeds}</em>}</button>}{schedHere && <button type="button" className="welcome-remote welcome-orch" title="스크립트와 AI 채팅을 버튼이나 정해 둔 때에 실행합니다" onClick={() => setMode('scheduler')}><Icon name="clock" /> 스케줄러</button>}</div><AppUpdate compact={false} /></main><WelcomeClipBar connection={connection} onOpen={() => setSettingsOpen('plugins')} /><ErrorCorner scope="shell" />{tutorial}{animTipCard}{settingsModal}{changelogModal}{remotePcModal}{welcomeQuickDialog}{keyGuideModal}</> : <div className="shell">{bootError ? <div role="alert" className="boot-error"><b>시작하지 못했습니다</b><p>{bootError}</p><button type="button" onClick={() => location.reload()}>다시 시도</button></div> : remoteClient === 'phone' && <p role="status" className="remote-boot">PC 화면을 불러오는 중…</p>}</div>;
+  if (!entries.length && !retained.length && !(booted && (orchestrating || scheduling || atDesk))) return booted ? <><main className="welcome" inert={touring}>{(mobile || remoteClient === 'phone') && <IconButton icon="settings" label="설정" className="welcome-settings" onClick={() => setSettingsOpen('default')} />}<PickerCard {...picking} /><WelcomeFeedback settings={settings} setSettings={setSettings} open={welcomeFeedback} setOpen={setWelcomeFeedback} /><div className="welcome-links">{canRemotePc && <button type="button" className="welcome-remote" onClick={() => setRemotePcOpen(true)}><Icon name="laptop" /> 다른 PC에 접속</button>}{orchShown && <button type="button" className="welcome-remote welcome-orch" title="할 일을 말하면 AI 에이전트 여러 개가 나눠 맡아 일합니다" onClick={() => setMode('orchestration')}><Icon name="hub" /> 오케스트레이션 모드{orchNeeds > 0 && <em className="mode-count">{orchNeeds}</em>}</button>}{schedHere && <button type="button" className="welcome-remote welcome-orch" title="스크립트와 AI 채팅을 버튼이나 정해 둔 때에 실행합니다" onClick={() => setMode('scheduler')}><Icon name="clock" /> 스케줄러</button>}</div><AppUpdate compact={false} /></main><WelcomeClipBar connection={connection} onOpen={() => setSettingsOpen('plugins')} /><ErrorCorner scope="shell" />{tutorial}{animTipCard}{settingsModal}{changelogModal}{remotePcModal}{welcomeQuickDialog}{keyGuideModal}</> : <div className="shell">{bootError ? <div role="alert" className="boot-error"><b>시작하지 못했습니다</b><p>{bootError}</p><button type="button" onClick={() => location.reload()}>다시 시도</button></div> : remoteClient === 'phone' && <p role="status" className="remote-boot">PC 화면을 불러오는 중…</p>}</div>;
 
   // The sidebar rows in screen order, for the arrow keys (tree-nav.ts) and the one row that is the Tab stop.
   const treeRows: (TreeRow & { key: string })[] = entries.flatMap(entry => {
@@ -1201,7 +1242,7 @@ function Shell() {
           // The drag handle is the row itself; the drop target is the whole project block (its tab rows included), so a drop that lands a little
           // below the folder name still moves the project instead of being refused and flying back.
           const projectSource = {
-            draggable: true,
+            draggable: !readOnly,
             onPointerDownCapture: notePress,
             onDragStart: (event: React.DragEvent<HTMLElement>) => { if (dragStartsOnButton(event)) { event.preventDefault(); return; } event.dataTransfer.effectAllowed = 'move'; event.dataTransfer.setData('text/plain', `project:${entry.root}`); setProjectDrag(entry.root); },
             onDragEnd: () => { setProjectDrag(''); setProjectDrop(null); }
@@ -1369,7 +1410,7 @@ function Shell() {
         }} />}
     </nav>
     <div className="ws-stack">
-      {entries.map(entry => <Workspace key={entry.root} ref={handleRef(entry.root)}
+      {[...entries, ...retained.filter(entry => !entries.some(item => item.root === entry.root))].map(entry => <Workspace key={entry.root} ref={handleRef(entry.root)}
         root={entry.root} projectId={entry.id} active={mode === 'ade' && entry.root === current} hub={hub} connection={connection} settings={settings} setSettings={setSettings} projectCommands={projectCommands} onActivate={setActiveRoot}
         requestedFile={requestedFile?.root === entry.root ? requestedFile : undefined} onOpenExternalFile={openExternalFile}
         onFileOpened={clearFileRequest} requestedChat={requestedChat?.root === entry.root ? requestedChat : undefined} onChatOpened={clearChatRequest}

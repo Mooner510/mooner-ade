@@ -182,6 +182,22 @@ try {
       .catch(async error => { throw new Error(`${error.message}; calls ${calls.join(',')}; page: ${(await win.ev('return document.body.innerText.slice(0, 300)')).replace(/\n/g, ' | ')}`); });
     assert(calls.includes('project/open'), 'project/open never went through');
   });
+  await check('the project sidebar and an open recent picker follow the host live', async () => {
+    const name = 'sidebar-sync-check';
+    assert((await other.api('app/state')).openProjects.some(entry => entry.id === other.projectId), 'the remote open did not reach the shared sidebar');
+    await until(() => forwards.size > 0, 10000);
+    await win.ev(`document.querySelector('button[aria-label="프로젝트 열기"]').click();`);
+    await win.waitFor('Boolean(document.querySelector(".project-modal"))');
+    const created = await other.api('project/create', { name, parent: other.temp });
+    await win.waitFor(`document.querySelector(".projects")?.textContent.includes(${JSON.stringify(name)}) && [...document.querySelectorAll(".recent-open")].some(button => button.textContent.includes(${JSON.stringify(name)}))`);
+    await other.api('recent/pin', { root: created.root, pinned: true });
+    await win.waitFor(`[...document.querySelectorAll(".recent.pinned .recent-open")].some(button => button.textContent.includes(${JSON.stringify(name)}))`);
+    await win.ev('document.querySelector(".project-modal").dispatchEvent(new Event("cancel", { cancelable: true }));');
+    await win.ev(`document.querySelector('button[aria-label="${name} 프로젝트 닫기"]').click();`);
+    await until(async () => !(await other.api('app/state')).openProjects.some(entry => entry.id === created.id), 10000);
+    await win.waitFor(`!document.querySelector(".projects")?.textContent.includes(${JSON.stringify(name)})`);
+    assert((await other.api('snapshot', { projectId: created.id })).id === created.id, 'hiding the project stopped its workspace');
+  });
   await check('a terminal opened in the window runs on the other PC, and the events stream is open', async () => {
     // The workspace may still be loading its project when the button first shows: press again until the call goes out.
     // A new project shows the launcher (terminal, Claude, Codex, Grok Build); "터미널 zsh" starts a plain shell on the other PC.

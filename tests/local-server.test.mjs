@@ -5,7 +5,7 @@ import { createRequire } from 'node:module';
 import { mkdtemp, mkdir, writeFile, readFile, readdir, rm, realpath, stat, symlink, utimes } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { delimiter, join, relative } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 // The Windows terminal shell is PowerShell, which only runs a quoted path through its call operator.
 const runNode = `${process.platform === 'win32' ? '& ' : ''}"${process.execPath}"`;
@@ -885,6 +885,81 @@ test('multi-project: tagged fan-out, unsubscribe, close, app state', async t => 
   const system = await api('system/info');
   assert.ok(system.cpu >= 0 && system.cpu <= 100 && system.cores > 0);
   assert.ok(system.memory.total > 0 && system.memory.used > 0 && system.memory.used <= system.memory.total);
+});
+
+test('remote clone, sidebar changes and recent edits reach idle windows and survive a stale settings save', { timeout: 30_000 }, async t => {
+  const seed = await realpath(await mkdtemp(join(tmpdir(), 'ade-clone-seed-')));
+  t.after(() => rm(seed, { recursive: true, force: true }));
+  await git(seed, 'init', '-q', '-b', 'main');
+  await git(seed, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', 'fixture');
+  const { origin, cookie, api, child, repo, projectId } = await boot(t, {
+    GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: `url.${pathToFileURL(seed).href}.insteadOf`,
+    GIT_CONFIG_VALUE_0: 'https://github.com/fixture/sidebar.git'
+  }, { ipc: true });
+  const saved = { openProjects: [{ id: projectId, root: repo }], activeProjectId: projectId, settings: { theme: 'light' } };
+  await api('app/state', { state: saved });
+
+  const local = new WebSocket(origin.replace('http', 'ws') + '/ws', { headers: { Origin: origin, Cookie: cookie } });
+  t.after(() => local.close());
+  await new Promise((resolve, reject) => { local.once('open', resolve); local.once('error', reject); });
+  const remote = session => ({ type: 'plugin/workspace', plugin: 'mooner-remote', apiVersion: 1, generation: 'sidebar-test', session });
+  const writer = remote('writer'), viewer = remote('viewer');
+  child.send({ ...writer, op: 'open' });
+  child.send({ ...viewer, op: 'open', lazyOutput: true });
+  let nextId = 0;
+  const call = (address, action, input = {}) => new Promise(resolve => {
+    const id = ++nextId;
+    const receive = message => {
+      if (message.op !== 'api-result' || message.id !== id) return;
+      child.off('message', receive);
+      resolve(message);
+    };
+    child.on('message', receive);
+    child.send({ ...address, op: 'api', id, action, input });
+  });
+  const change = async run => {
+    const localEvent = new Promise(resolve => {
+      const receive = raw => {
+        if (JSON.parse(String(raw)).type !== 'projects/changed') return;
+        local.off('message', receive); resolve();
+      };
+      local.on('message', receive);
+    });
+    const remoteEvent = new Promise(resolve => {
+      const receive = message => {
+        if (message.session !== viewer.session || message.op !== 'message' || JSON.parse(message.text).type !== 'projects/changed') return;
+        child.off('message', receive); resolve();
+      };
+      child.on('message', receive);
+    });
+    const result = await run();
+    assert.equal(result.ok, true, JSON.stringify(result.error));
+    await Promise.all([localEvent, remoteEvent]);
+    return result.value;
+  };
+  await call(viewer, 'session/lazy', { on: true });
+  const cloned = await change(() => call(writer, 'project/clone', { url: 'fixture/sidebar', parent: repo, name: 'cloned' }));
+  const ids = async () => (await api('app/state')).openProjects.map(entry => entry.id);
+  assert.deepEqual(await ids(), [projectId, cloned.id]);
+  assert.ok((await api('recent')).some(entry => entry.id === cloned.id));
+
+  await api('app/state', { preserveProjects: true, state: saved });
+  assert.deepEqual(await ids(), [projectId, cloned.id]);
+  await change(() => call(writer, 'project/sidebar', { projectId: cloned.id, op: 'move', targetId: projectId, after: false }));
+  assert.deepEqual((await call(viewer, 'app/state')).value.openProjects.map(entry => entry.id), [cloned.id, projectId]);
+  await change(() => call(writer, 'recent/pin', { root: cloned.root, pinned: true }));
+  assert.equal((await call(viewer, 'recent')).value.find(entry => entry.id === cloned.id).pinned, true);
+  await change(() => call(writer, 'project/sidebar', { projectId: cloned.id, op: 'hide' }));
+  assert.deepEqual(await ids(), [projectId]);
+  assert.equal((await call(writer, 'snapshot', { projectId: cloned.id })).ok, true, 'hiding keeps the workspace open on the server');
+  assert.equal((await call(writer, 'project/open', { path: cloned.root, projectId: cloned.id, attach: true })).ok, true);
+  assert.deepEqual(await ids(), [projectId], 'mounting a stale sidebar must not reopen a removed project');
+  await change(() => call(writer, 'recent/remove', { root: cloned.root }));
+  assert.ok(!(await call(viewer, 'recent')).value.some(entry => entry.id === cloned.id));
+  await change(() => call(writer, 'project/open', { path: cloned.root }));
+  assert.deepEqual(await ids(), [projectId, cloned.id]);
+  assert.equal((await call(writer, 'app/state', { state: saved })).error.code, 'FORBIDDEN');
+  assert.equal((await call(writer, 'project/close', { projectId: cloned.id, force: true })).error.code, 'FORBIDDEN');
 });
 
 test('access token is per process, never stored, and can be exchanged again', async t => {

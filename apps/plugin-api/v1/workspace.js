@@ -166,6 +166,7 @@ const events = new Map(Object.entries({
   'sched/changed': 'workflowId scheduleId removed placements db issueId events',
   // A setting changed on the PC or on another device: only the settings a device may see (the server sends it to the remote plugin alone).
   'settings/changed': 'settings',
+  'projects/changed': '',
   snapshot: 'snapshot',
   terminal: 'id data sequence status',
   'terminal/agent': 'id agent ssh',
@@ -255,6 +256,7 @@ function feedbackResult(action, value) {
 const snapshotActions = new Set(['project/open', 'project/create', 'project/clone', 'snapshot']);
 const resultFields = new Map(Object.entries({
   'app/tip': 'claimed',
+  'project/sidebar': '',
   'agent/installed': 'missing',
   'agent/update-check': 'installed current latest outdated checkedAt error',
   'agent/update': 'ok before after changed message status',
