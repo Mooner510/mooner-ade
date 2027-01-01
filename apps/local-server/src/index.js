@@ -325,6 +325,46 @@ async function watchFeedback() {
 const openings = new Map();
 const opening = id => { if (!openings.has(id)) openings.set(id, serial()); return openings.get(id); };
 const registryWrite = serial();
+const appStateFile = path.join(dataRoot, 'app-state.json');
+const emptyAppState = { version: 1, openProjects: [], activeProjectId: '', settings: null };
+
+function tellProjectLists() {
+  for (const socket of clients) if (!socket.workspaceContract || socket.plugin === 'mooner-remote') send(socket, { type: 'projects/changed' });
+}
+
+// Apply one sidebar operation to the latest saved list. Each window keeps its own selection.
+function updateOpenProjects(change) {
+  return registryWrite(async () => {
+    const state = await readJson(appStateFile, emptyAppState);
+    const openProjects = change(state.openProjects);
+    if (openProjects === state.openProjects) return;
+    const activeProjectId = openProjects.some(entry => entry.id === state.activeProjectId) ? state.activeProjectId : '';
+    const next = validateAppState({ ...state, openProjects, activeProjectId });
+    if (state.openProjects.some(entry => !openProjects.some(item => item.root === entry.root))) {
+      await writeJson(path.join(dataRoot, 'app-state.prev.json'), state);
+    }
+    await writeJson(appStateFile, next);
+    if (activeProjectId !== state.activeProjectId) applyAppState(next);
+    tellProjectLists();
+  });
+}
+
+function showProject({ id, root }) {
+  return updateOpenProjects(list => {
+    const sameProject = entry => entry.id === id || entry.root === root;
+    const existing = list.find(sameProject);
+    if (!existing) {
+      if (list.length >= 64) throw fault('PROJECT_LIMIT', '사이드바에는 프로젝트를 최대 64개까지 열 수 있습니다.');
+      return [...list, { id, root }];
+    }
+    if (existing.id === id && existing.root === root && !list.some(entry => entry !== existing && sameProject(entry))) return list;
+    return list.flatMap(entry => entry === existing ? [{ id, root }] : sameProject(entry) ? [] : [entry]);
+  });
+}
+
+function hideProject(id) {
+  return updateOpenProjects(list => list.some(entry => entry.id === id) ? list.filter(entry => entry.id !== id) : list);
+}
 const tipFile = path.join(dataRoot, 'app-tips.json');
 const claimTip = createTipClaims({ read: () => readJson(tipFile, null), write: state => writeJson(tipFile, state) });
 const clients = new Set();
@@ -571,14 +611,19 @@ function repositoryRuntime(project, repo) {
 // is watched, and only its chats can be reached (see `route`).
 // `headless`: opened for a runner (orchestration/runners.js), not by a window: it is not put on the recent list and nothing is watched until a
 // window opens the same folder (`surfaceProject`), so a large folder costs nothing while only an agent works in it.
-async function openProject(requested, { internal = false, headless = false } = {}) {
+async function openProject(requested, { internal = false, headless = false, show = false, remember = true } = {}) {
   const root = await fs.realpath(text(requested, '프로젝트 경로'));
   if (!(await fs.stat(root)).isDirectory()) throw fault('INVALID_PROJECT', '폴더를 선택하세요.');
   const runtime = createLocalRuntime({ root, ptyFactory });
   const discovered = await discoverRepositories(root, runtime.processes);
   const id = !discovered.multiRepo && discovered.repositories[0] ? discovered.repositories[0].id : createHash('sha256').update(root).digest('hex');
   return opening(id)(async () => {
-    if (projects.has(id)) { const open = projects.get(id); if (!headless && !internal) await surfaceProject(open); return open; }
+    if (projects.has(id)) {
+      const open = projects.get(id);
+      if (!headless && !internal) await surfaceProject(open, remember && (show || !open.watcher));
+      if (show) await showProject(open);
+      return open;
+    }
     const directory = path.join(dataRoot, id);
     await fs.mkdir(directory, { recursive: true, mode: 0o700 });
     const lockFile = await lock(directory);
@@ -598,27 +643,34 @@ async function openProject(requested, { internal = false, headless = false } = {
       project.save = () => project.persist(() => writeJson(path.join(directory, 'state.json'), state));
       for (const repo of repositories) if (repo.worktreeEnabled) await repoWorktree(project, repo);
       await project.save();
-      if (!internal && !headless) await surfaceProject(project);
+      if (!internal && !headless) await surfaceProject(project, remember);
       // Adopt before registering: a snapshot taken in between would show live host terminals as dead and the UI would reopen/prune them.
       await adoptTerminals(project);
       projects.set(id, project);
       await adoptChats(project);
-      return project;
     } catch (error) { await fs.unlink(lockFile); throw error; }
+    const project = projects.get(id);
+    if (show) await showProject(project);
+    return project;
   });
 }
 // A window opened this project: it joins the recent list and its files and Git state are watched from now on.
-async function surfaceProject(project) {
-  if (project.internal || project.watcher) return;
+async function surfaceProject(project, recordVisit) {
+  if (project.internal || (project.watcher && !recordVisit)) return;
   delete project.headless;
-  await registryWrite(async () => {
+  if (recordVisit) await registryWrite(async () => {
     const recent = await readJson(path.join(dataRoot, 'recent.json'), []);
-    const previous = recent.find(item => item.id === project.id);
-    await writeJson(path.join(dataRoot, 'recent.json'), trimRecent([{ id: project.id, root: project.root, openedAt: Date.now(), ...(previous?.pinned ? { pinned: true } : {}) }, ...recent.filter(item => item.id !== project.id)]));
+    const sameProject = item => item.id === project.id || item.root === project.root;
+    const pinned = recent.some(item => sameProject(item) && item.pinned);
+    const opened = { id: project.id, root: project.root, openedAt: Date.now(), ...(pinned && { pinned: true }) };
+    await writeJson(path.join(dataRoot, 'recent.json'), trimRecent([opened, ...recent.filter(item => !sameProject(item))]));
     readWatch.touch('projects');
+    tellProjectLists();
   });
-  project.watcher = watchProject(project);
-  await syncGitWatch(project);
+  if (!project.watcher) {
+    project.watcher = watchProject(project);
+    await syncGitWatch(project);
+  }
 }
 function registerTerminal(project, id, native, cwd, initial = '', startedAt = Date.now()) {
   // Progress reports (OSC 9;4) name no program; they count as agent status once this terminal's agent is identified.
@@ -838,7 +890,7 @@ const chatPreviews = (previews, count) => (Array.isArray(previews) ? previews : 
 // like any project opened from a window). The windows add its tab without moving to it (`task/changed` `started`).
 const startTask = createTaskStarter({
   async open(task) {
-    const project = await openProject(task.root), id = randomUUID();
+    const project = await openProject(task.root, { show: true }), id = randomUUID();
     try { await route('chat/open', { id, agent: task.agent, ...(task.model && { model: task.model }), ...(task.effort && { effort: task.effort }) }, project); }
     catch (error) { if (error.code === 'CHAT_LIMIT') error.message = `${error.message} 채팅을 닫은 뒤 다시 보내세요.`; throw error; }
     const chat = project.chats.get(id);
@@ -899,7 +951,11 @@ const deskHost = createDeskHost({
     providers: deskProviders,
     // As the window does (ChatPane.tsx): Claude's own default is in its settings file, only Bypass is named for it.
     startMode: agent => agent !== 'claude' || defaultChatBypass ? defaultChatMode : undefined,
-    fresh: chat => chat.setInteractiveUi(interactiveUi), started: info => tellTasks({ started: info }), validImages: chatImagesOk, validPreviews: chatPreviews,
+    fresh: chat => chat.setInteractiveUi(interactiveUi), started: info => {
+      void showProject({ id: info.projectId, root: info.root }).then(() => tellTasks({ started: info })).catch(error => {
+        tellTasks({ error: { ...info, message: error.message } });
+      });
+    }, validImages: chatImagesOk, validPreviews: chatPreviews,
     tell: counts => { for (const socket of clients) if (!socket.workspaceContract || socket.plugin === 'mooner-remote') send(socket, { type: 'desk/changed', ...counts }); },
     // What Orchestrator V1 keeps, for the switch to V2 (desk/from-v1.js). Its orchestrators' chats are closed then: their conversations stay.
     v1: () => ({ store: orchStore, runners: orchRunners, queue: orchQueue, rules: orchRules, stopOrchestrators: async () => {
@@ -932,12 +988,11 @@ async function adoptChats(project) {
 // A change to the saved settings made away from the window (an agent's ade-control, a remote device's orchestration settings): it lands in
 // app-state.json and reaches the open windows at once (`settings/changed`, which the window lays over what it holds). `change(current)` -> { settings, changed }.
 async function writeSettings(change) {
-  const file = path.join(dataRoot, 'app-state.json');
   const changed = await registryWrite(async () => {
-    const state = await readJson(file, { version: 1, openProjects: [], activeProjectId: '', settings: null });
+    const state = await readJson(appStateFile, emptyAppState);
     const { settings, changed } = change(state.settings ?? {});
     const next = validateAppState({ ...state, settings });
-    await writeJson(file, next);
+    await writeJson(appStateFile, next);
     applyAppState(next);
     return changed;
   });
@@ -1432,7 +1487,7 @@ const chatBusy = chat => chat.busy();
 // Releases everything a project holds. Without `force`, live terminals make it refuse so work is not killed by accident.
 // `detach` (server shutdown) leaves pty-host terminals running for the next server instead of killing them.
 // `keepChats` (default: with `detach`) leaves hosted chat agents running too; a plain quit ends them.
-function closeProject(project, { force = false, detach = false, keepChats = detach, keepRunners = false } = {}) {
+function closeProject(project, { force = false, detach = false, keepChats = detach, keepRunners = false, hide = false } = {}) {
   return opening(project.id)(async () => {
     if (projects.get(project.id) !== project) return;
     const liveTerminals = [...project.terminals.values()].filter(terminal => !terminal.exited).length;
@@ -1449,6 +1504,7 @@ function closeProject(project, { force = false, detach = false, keepChats = deta
       project.terminals.clear();
       for (const [id, chat] of [...project.chats]) if (chat.role() !== 'runner') { project.chats.delete(id); await chat.close(); }
       await project.save();
+      if (hide) await hideProject(project.id);
       return;
     }
     projects.delete(project.id);
@@ -1462,6 +1518,7 @@ function closeProject(project, { force = false, detach = false, keepChats = deta
     project.chats.clear();
     await project.save();
     await fs.unlink(project.lockFile).catch(error => { if (error.code !== 'ENOENT') throw error; });
+    if (hide) await hideProject(project.id);
   });
 }
 // What git's own writes touch: the .git folder (index, HEAD and packed-refs are replaced by renaming a lock file), index (add, reset),
@@ -2015,7 +2072,7 @@ async function knownProjectRoots() {
   const recent = await readJson(path.join(dataRoot, 'recent.json'), []).catch(() => []);
   return [...new Set([...[...projects.values()].filter(project => !project.internal && !project.headless).map(project => project.root), ...recent.map(item => item?.root).filter(root => typeof root === 'string' && path.isAbsolute(root))])];
 }
-async function cloneProject(input) {
+async function cloneProject(input, show) {
   const repo = parseGithubRepo(input.url);
   const parent = path.resolve(text(input.parent, '저장 위치'));
   const folder = input.name ? text(input.name, '폴더 이름').trim() : repo.name;
@@ -2033,7 +2090,7 @@ async function cloneProject(input) {
       reject(fault('CLONE_FAILED', `클론하지 못했습니다. ${input.account ? `${input.account} 계정으로 접근할 수 없는 저장소이거나 로그인이 만료됐을 수 있습니다. 다른 계정을 고르거나 gh auth login 으로 다시 로그인하세요.` : '비공개 저장소라면 git 인증(gh auth login 등)을 먼저 설정하세요.'}\n${String(stderr || error.message).trim().slice(-500)}`));
     });
   });
-  const opened = await openProject(target);
+  const opened = await openProject(target, { show });
   await rememberParent(parent);
   return opened;
 }
@@ -2051,7 +2108,7 @@ async function defaultParent() {
   return { path: os.homedir() };
 }
 // A fresh project: an empty folder under `parent`, optionally made a git repository, then opened like any other.
-async function createProject(input) {
+async function createProject(input, show) {
   const parent = path.resolve(text(input.parent, '만들 위치'));
   const folder = text(input.name, '프로젝트 이름').trim();
   if (!/^[A-Za-z0-9_.-]+$/.test(folder) || folder === '.' || folder === '..') throw fault('INVALID_NAME', '프로젝트 이름에는 영문, 숫자, . _ - 만 쓸 수 있습니다.');
@@ -2073,7 +2130,7 @@ async function createProject(input) {
       throw error;
     });
   }
-  const opened = await openProject(target);
+  const opened = await openProject(target, { show });
   await rememberParent(parent);
   return opened;
 }
@@ -2289,7 +2346,7 @@ async function route(action, input, project, plugin = null) {
     return registryWrite(async () => {
       const file = path.join(dataRoot, 'recent.json'), recent = await readJson(file, []);
       const next = recent.filter(item => item.root !== root);
-      await writeJson(file, next); readWatch.touch('projects');
+      await writeJson(file, next); readWatch.touch('projects'); tellProjectLists();
       return next;
     });
   }
@@ -2297,12 +2354,12 @@ async function route(action, input, project, plugin = null) {
     return registryWrite(async () => {
       const file = path.join(dataRoot, 'recent.json'), recent = await readJson(file, []);
       const next = trimRecent(recent.map(item => item.root === input.root ? (input.pinned ? { ...item, pinned: true } : { id: item.id, root: item.root, ...(item.openedAt && { openedAt: item.openedAt }) }) : item));
-      await writeJson(file, next); readWatch.touch('projects');
+      await writeJson(file, next); readWatch.touch('projects'); tellProjectLists();
       return next;
     });
   }
-  if (action === 'project/clone') return snapshot(await cloneProject(input));
-  if (action === 'project/create') return snapshot(await createProject(input));
+  if (action === 'project/clone') return snapshot(await cloneProject(input, plugin === null || plugin === 'mooner-remote'));
+  if (action === 'project/create') return snapshot(await createProject(input, plugin === null || plugin === 'mooner-remote'));
   if (action === 'dialog/folder') return chooseFolder(input);
   if (action === 'perf/counters' && perfCounters) return perfCounters.snapshot({ reset: input?.reset === true });
   if (action === 'wakatime/status') return wakatime.status();
@@ -2355,7 +2412,36 @@ async function route(action, input, project, plugin = null) {
   if (action === 'ui/file') return remoteUi.file(input);
   if (action === 'fs/folders') return listFolders(input, (await defaultParent()).path);
   if (action === 'recent') return readJson(path.join(dataRoot, 'recent.json'), []);
-  if (action === 'project/open') return snapshot(await openProject(input.path));
+  if (action === 'project/open') {
+    const attach = input.attach === true;
+    const show = !attach && (plugin === 'mooner-remote' || (plugin === null && input.sidebar === true));
+    const opened = await openProject(input.path, { show, remember: !attach });
+    // A project may gain a repository after being saved under its folder id.
+    if (attach && (plugin === null || plugin === 'mooner-remote') && input.projectId && input.projectId !== opened.id) {
+      await updateOpenProjects(list => {
+        if (!list.some(entry => entry.id === input.projectId && entry.root === input.path)) return list;
+        if (list.some(entry => entry.id === opened.id)) return list.filter(entry => entry.id !== input.projectId);
+        return list.map(entry => entry.id === input.projectId ? { id: opened.id, root: opened.root } : entry);
+      });
+    }
+    return snapshot(opened);
+  }
+  if (action === 'project/sidebar') {
+    if (plugin !== null && plugin !== 'mooner-remote') throw fault('FORBIDDEN', '원격 접속 플러그인만 쓸 수 있는 요청입니다.', 403);
+    const id = text(input.projectId, '프로젝트 ID', 128);
+    if (input.op === 'hide') await opening(id)(() => hideProject(id));
+    else if (input.op === 'move' && typeof input.after === 'boolean') {
+      const targetId = text(input.targetId, '대상 프로젝트 ID', 128);
+      await updateOpenProjects(list => {
+        const entry = list.find(item => item.id === id);
+        if (!entry || id === targetId || !list.some(item => item.id === targetId)) return list;
+        const next = list.filter(item => item.id !== id);
+        next.splice(next.findIndex(item => item.id === targetId) + Number(input.after), 0, entry);
+        return next.every((item, index) => item === list[index]) ? list : next;
+      });
+    } else throw fault('INVALID_INPUT', '지원하지 않는 사이드바 작업입니다.');
+    return {};
+  }
   // The version this server runs and the one installed on disk: they differ after an update was applied to the files but the app was not restarted.
   if (action === 'app/version') return { running: appVersion, restart: restartVersion(appVersion, await installedVersion(appPackageFile)) };
   if (action === 'app/tip') return { claimed: await claimTip(input.id, input.version) };
@@ -2393,19 +2479,24 @@ async function route(action, input, project, plugin = null) {
     return {};
   }
   if (action === 'app/state') {
-    const file = path.join(dataRoot, 'app-state.json');
-    if (input.state === undefined) return readJson(file, { version: 1, openProjects: [], activeProjectId: '', settings: null });
-    const state = validateAppState(input.state);
+    if (input.state === undefined) return readJson(appStateFile, emptyAppState);
+    if (plugin === 'mooner-remote') throw fault('FORBIDDEN', '원격 기기에서는 전체 앱 상태를 저장할 수 없습니다.', 403);
+    const saved = validateAppState(input.state);
     await registryWrite(async () => {
-      // When projects leave the open list, the previous list is kept once in app-state.prev.json so it can be restored by hand.
-      const previous = await readJson(file, null).catch(() => null);
-      if (previous?.openProjects?.some(item => !state.openProjects.some(next => next.id === item.id))) await writeJson(`${file.slice(0, -5)}.prev.json`, previous);
-      await writeJson(file, state);
-      // The PC window saved its settings whole: a remote device that is open hears what differs from the file before (a window has what it saved itself).
-      const before = previous?.settings ?? {}, byWindow = Object.fromEntries(Object.entries(state.settings ?? {}).filter(([key, value]) => JSON.stringify(value) !== JSON.stringify(before[key])));
+      const previous = await readJson(appStateFile, emptyAppState);
+      const state = input.preserveProjects === true ? {
+        ...saved, openProjects: previous.openProjects,
+        activeProjectId: previous.openProjects.some(entry => entry.id === saved.activeProjectId) ? saved.activeProjectId : ''
+      } : saved;
+      if (previous.openProjects.some(item => !state.openProjects.some(next => next.id === item.id))) {
+        await writeJson(path.join(dataRoot, 'app-state.prev.json'), previous);
+      }
+      await writeJson(appStateFile, state);
+      applyAppState(state);
+      if (JSON.stringify(previous.openProjects) !== JSON.stringify(state.openProjects)) tellProjectLists();
+      const before = previous.settings ?? {}, byWindow = Object.fromEntries(Object.entries(state.settings ?? {}).filter(([key, value]) => JSON.stringify(value) !== JSON.stringify(before[key])));
       if (Object.keys(byWindow).length) for (const socket of clients) if (socket.plugin === 'mooner-remote' && socket.workspaceContract) send(socket, { type: 'settings/changed', settings: byWindow });
     });
-    applyAppState(state);
     return {};
   }
   // The built-in ADE control plugin (apps/desktop/builtin-plugins/ade-control) reads and changes settings for an agent. A change lands in
@@ -2415,8 +2506,9 @@ async function route(action, input, project, plugin = null) {
   if (action === 'app/settings') return { changed: await writeSettings(current => deviceSettingsPatch(current, input.settings, pluginRegistry.get(1).workspace.settingNames)) };
   if (action === 'settings/patch') return { changed: await writeSettings(current => patchSettings(current, input.settings)) };
   if (action === 'project/close') {
+    if (plugin === 'mooner-remote') throw fault('FORBIDDEN', '원격 기기에서는 사이드바에서만 프로젝트를 닫을 수 있습니다.', 403);
     if (!project || project.internal) throw fault('NOT_FOUND', '프로젝트를 찾을 수 없습니다.', 404);
-    await closeProject(project, { force: input.force === true, keepRunners: true });
+    await closeProject(project, { force: input.force === true, keepRunners: true, hide: plugin === null });
     return {};
   }
   if (action === 'agent/update-check') return cliUpdater(input.agent).check(input.force === true);
