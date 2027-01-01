@@ -1077,3 +1077,23 @@ test('a panel plugin of API v7 offers each panel with the entries to leave out, 
   manager.fromServer({ type: 'plugin/page', plugin: 'desk', op: 'message', data: 4 });
   assert.equal(child.sent.length, count, 'no such panel, and it has no page');
 });
+
+test('a chat card of API v8 is listed with the tool it is drawn for, and what its plugin asks goes to whoever used it', async t => {
+  const { dir, manager, hosts, asked, terminals } = setup(t, { answers: [0, 0, 0, 0], toServer: () => true });
+  const folder = plugin(dir, 'shell', { id: 'shell', name: '서버 셸', version: '0.1.0', apiVersion: 8, main: 'host.js', mcp: { name: 'my_shell', script: 'mcp.js', waits: [{ tool: 'handoff_wait', label: '실행을 기다리는 중', by: 'name' }] }, ui: { cards: [{ id: 'run', tool: 'handoff_wait', name: '실행', entry: 'ui/run.js' }] } });
+  fs.mkdirSync(path.join(folder, 'ui')); fs.writeFileSync(path.join(folder, 'ui/run.js'), '// card'); fs.writeFileSync(path.join(folder, 'mcp.js'), '');
+  await manager.setEnabled(true); await manager.approve('shell');
+  assert.match(asked.at(-1).detail, /도구\(handoff_wait\)를 실행하는 동안 채팅에 카드를/);
+  assert.deepEqual(terminals.at(-1).panels.map(item => [item.panel, item.tool]), [['run', 'mcp__my_shell__handoff_wait']]);
+  assert.deepEqual(terminals.at(-1).waits, [{ server: 'my_shell', tool: 'handoff_wait', label: '실행을 기다리는 중', by: 'name' }], 'the server hears which tool waits for the user');
+  assert.deepEqual(manager.snapshot().plugins[0].panels, [], 'no launcher offers it');
+  const { child } = hosts.at(-1), press = extra => manager.fromServer({ type: 'plugin/page', plugin: 'shell', panel: 'run', projectId: 'p', op: 'message', data: { op: 'run' }, ...extra });
+  child.emit('message', { type: 'ready' });
+  const before = asked.length, settle = () => new Promise(resolve => setTimeout(resolve, 20));
+  press(); child.emit('message', { type: 'confirm', id: 'c1', message: '실행할까요?', confirmLabel: '실행' }); await settle();
+  assert.equal(asked.length, before + 1, 'pressed at the PC: its own dialog');
+  press({ device: 'phone' }); child.emit('message', { type: 'confirm', id: 'c2', message: '실행할까요?', confirmLabel: '실행' }); await settle();
+  assert.equal(asked.length, before + 1, 'pressed on a device: no dialog at the PC');
+  press(); child.emit('message', { type: 'confirm', id: 'c3', message: '실행할까요?', confirmLabel: '실행' }); await settle();
+  assert.equal(asked.length, before + 1, 'one question of a plugin at a time');
+});

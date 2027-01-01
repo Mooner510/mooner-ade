@@ -1392,7 +1392,7 @@ export const Workspace = memo(forwardRef<WorkspaceHandle, WorkspaceProps>(functi
   // Status of a chat for the sidebar: working while it answers, attention while it waits for an approval, done (once) when it finishes.
   function onChatState(id: string, state: ChatState, silent = false) {
     chatStates.current.set(id, state);
-    // A chat waiting for the user to run a server script (handoff_wait) still works, but on the user: it is marked like a question.
+    // A chat waiting for the user (a plugin's tool that waits for them, API v8 `mcp.waits`) still works, but on the user: it is marked like a question.
     const status = state.status === 'working' && state.handoff ? 'attention' : state.status;
     const before = chatPrev.current.get(id), waited = handoffPrev.current.delete(id); chatPrev.current.set(id, status);
     if (status === 'attention' && state.status === 'working') handoffPrev.current.add(id);

@@ -103,7 +103,7 @@ export function readIcon(folder, manifest) {
 }
 // The files and folder the manifest names must be there (and be a file / a folder, not a link).
 export function checkPluginFiles(folder, manifest) {
-  for (const target of [manifest.main, manifest.mcp?.script, manifest.ui?.orchestration?.entry, manifest.ui?.page?.entry, ...(manifest.ui?.panels ?? []).map(panel => panel.entry), ...(manifest.slashCommands ?? []).map(command => command.prompt)].filter(Boolean)) if (!fs.lstatSync(path.join(folder, target), { throwIfNoEntry: false })?.isFile()) throw fail(`${target} 파일이 없습니다.`);
+  for (const target of [manifest.main, manifest.mcp?.script, manifest.ui?.orchestration?.entry, manifest.ui?.page?.entry, ...(manifest.ui?.panels ?? []).map(panel => panel.entry), ...(manifest.ui?.cards ?? []).map(card => card.entry), ...(manifest.slashCommands ?? []).map(command => command.prompt)].filter(Boolean)) if (!fs.lstatSync(path.join(folder, target), { throwIfNoEntry: false })?.isFile()) throw fail(`${target} 파일이 없습니다.`);
   if (manifest.terminal?.bin && !fs.lstatSync(path.join(folder, manifest.terminal.bin), { throwIfNoEntry: false })?.isDirectory()) throw fail(`${manifest.terminal.bin} 폴더가 없습니다.`);
 }
 
@@ -332,6 +332,8 @@ export function grantsFor(manifest) {
     manifest.ui?.page && `스케줄러에 화면(${manifest.ui.page.name})을 더합니다. 이 화면은 격리된 창에서 돌며 네트워크와 파일에 닿지 못하고, 아래에 선언한 스케줄러 데이터만 다룹니다.`,
     // API v7: panels in the workspace, in the same closed frame.
     manifest.ui?.panels && `작업 화면에 탭이나 분할 칸으로 여는 패널(${manifest.ui.panels.map(panel => panel.name).join(', ')})을 더합니다. 패널은 격리된 창에서 돌며 네트워크와 파일에 닿지 못합니다.`,
+    // API v8: cards in the chat for the plugin's own tools, in the same closed frame.
+    manifest.ui?.cards && `에이전트가 이 플러그인의 도구(${manifest.ui.cards.map(card => card.tool).join(', ')})를 실행하는 동안 채팅에 카드를 보여 줍니다. 카드는 격리된 창에서 돌며 그 도구의 입력만 받습니다.`,
     manifest.read && `패널이 ${[manifest.read.includes('projects') && '프로젝트 이름과 경로', manifest.read.includes('chats') && '열린 채팅의 제목과 상태'].filter(Boolean).join(', ')}를 읽습니다. 대화 내용은 읽지 않습니다.`,
     manifest.scheduler?.dbs.length && `스케줄러 DB(${manifest.scheduler.dbs.join(', ')})의 레코드를 읽고 쓰고, 그 초안과 질문을 사용자 대신 다룹니다. 초안을 보낼 때는 MoonerADE가 먼저 확인 창을 띄웁니다.`,
     manifest.scheduler?.workflows.length && `스케줄러 워크플로(${manifest.scheduler.workflows.join(', ')})를 실행하고 기록을 읽습니다.`,
@@ -895,10 +897,13 @@ export function createPluginManager({ dir, builtinDir = null, dataRoot, stagingR
       pages: list.filter(item => !item.builtin && item.manifest?.ui?.page && eligible(item))
         .map(item => ({ id: item.manifest.id, dir: item.dir, hash: item.hash, entry: item.manifest.ui.page.entry, name: item.manifest.ui.page.name })),
       // The workspace panels (API v7 `ui.panels`). `skip`: the entries of the plugin's other screens, which may share the panel's folder and must not run in it.
-      panels: list.filter(item => !item.builtin && item.manifest?.ui?.panels && eligible(item)).flatMap(item => {
-        const { orchestration, page, panels } = item.manifest.ui, entries = [orchestration?.entry, page?.entry, ...panels.map(panel => panel.entry)].filter(Boolean);
-        return panels.map(panel => ({ id: item.manifest.id, panel: panel.id, dir: item.dir, hash: item.hash, entry: panel.entry, name: panel.name, skip: entries.filter(entry => entry !== panel.entry) }));
+      // A chat card (API v8 `ui.cards`) is one of them with a `tool`: the call it is drawn for, by the name every agent's call has in the chat.
+      panels: list.filter(item => !item.builtin && (item.manifest?.ui?.panels || item.manifest?.ui?.cards) && eligible(item)).flatMap(item => {
+        const { orchestration, page, panels = [], cards = [] } = item.manifest.ui, entries = [orchestration?.entry, page?.entry, ...panels.map(panel => panel.entry), ...cards.map(card => card.entry)].filter(Boolean);
+        return [...panels, ...cards].map(screen => ({ id: item.manifest.id, panel: screen.id, ...(screen.tool && { tool: `mcp__${item.manifest.mcp.name}__${screen.tool}` }), dir: item.dir, hash: item.hash, entry: screen.entry, name: screen.name, skip: entries.filter(entry => entry !== screen.entry) }));
       }),
+      // The tools that wait for the user (API v8 `mcp.waits`): the chat marks itself while one runs (wait-tools.js).
+      waits: list.filter(item => !item.builtin && item.manifest?.mcp?.waits && eligible(item)).flatMap(item => item.manifest.mcp.waits.map(rule => ({ server: item.manifest.mcp.name, ...rule }))),
       grants: Object.fromEntries(list.filter(item => !item.builtin && item.manifest?.apiVersion >= 6 && eligible(item))
         .map(item => [item.manifest.id, { dbs: item.manifest.scheduler?.dbs ?? [], workflows: item.manifest.scheduler?.workflows ?? [], workspace: item.manifest.workspace === true, apiVersion: item.manifest.apiVersion, ...(item.manifest.read && { read: item.manifest.read }) }])) });
   }
@@ -1396,7 +1401,10 @@ export function createPluginManager({ dir, builtinDir = null, dataRoot, stagingR
     const host = hosts.get(message.plugin);
     if (!host?.child?.connected || host.status !== 'running' || message.op !== 'message') return;
     const ui = host.item.manifest.ui, panel = message.panel;
-    if (panel === undefined ? !ui?.page : !ui?.panels?.some(item => item.id === panel)) return;
+    if (panel === undefined ? !ui?.page : ![...(ui?.panels ?? []), ...(ui?.cards ?? [])].some(item => item.id === panel)) return;
+    // What the plugin asks because of it (`confirm`) is asked where the person is: this PC, or the device whose session sent it.
+    host.consoleFrom = 'pc'; host.askAt = Date.now();
+    host.askFrom = typeof message.device === 'string' ? remote.device(message.device) : null;
     sendHost(host, { type: 'page', op: 'message', ...(panel !== undefined && { panel, projectId: message.projectId ?? '' }), data: message.data ?? null });
   }
   // The server started again: every session is gone, so the hosts open what they need again.

@@ -72,7 +72,7 @@ export type ChatState = {
   turnStartedAt?: number | null;
   liveTasks?: string[]; // Claude: the Agent calls whose subagent runs in the current child process
   codexReviews?: Record<string, string>; // review details from the connected app-server, keyed by review ID
-  handoff?: boolean; // a handoff_wait call waits for the user to run a server script (local server chat.js fold)
+  handoff?: boolean; // a tool that waits for the user is running (local server chat.js noteWait)
   cwd?: string; // the folder the CLI runs in (file paths under it are shown relative)
   limit?: ChatLimit | null; limitOptions?: { cost: boolean; windows: LimitWindow[] }; // what this chat can be limited by: cost where dollars are reported, plan windows on a plan login
   suggestion?: string; // the next message the agent proposes, while the chat rests
@@ -237,7 +237,7 @@ export function processGroups(blocks: { block: Block; sub: boolean; plan?: boole
   const isStep = (entry: { block: Block; sub: boolean }) => entry.block.type !== 'text' || entry.sub; // a sub-agent's text is process by nature
   // An Agent call is a card of its own (its subagent is tracked apart), so it never folds away under "과정". In Plan mode it is part of the exploration the plan
   // is built on, so it stays inside the "계획" box: the box runs from the first plan remark through the subagents' exploration up to the approval request.
-  const plain = blocks.map((entry, at) => at >= cut || (entry.block.type === 'text' && !entry.sub && !isPlanBlock(entry) && isResultText(entry.block.text)) || (entry.block.type === 'tool_use' && ((isAgentTool(entry.block.name) && !isPlanBlock(entry)) || isMessageTool(entry.block.name, entry.block.input) || isHandoffWait(entry.block.name) || isRoleWork(entry.block.name) || isImageMaker(entry.block.name))));
+  const plain = blocks.map((entry, at) => at >= cut || (entry.block.type === 'text' && !entry.sub && !isPlanBlock(entry) && isResultText(entry.block.text)) || (entry.block.type === 'tool_use' && ((isAgentTool(entry.block.name) && !isPlanBlock(entry)) || isMessageTool(entry.block.name, entry.block.input) || standsAlone(entry.block.name) || isRoleWork(entry.block.name) || isImageMaker(entry.block.name))));
   const groups: ProcessGroup[] = [];
   for (let at = 0; at < blocks.length;) {
     if (plain[at]) { at += 1; continue; }
@@ -256,7 +256,7 @@ export function processGroups(blocks: { block: Block; sub: boolean; plan?: boole
 export type ToolRun = { start: number; end: number; tools: number };
 // A thought drawn as plain text (`plainThinking`) has content of its own, so like a text it ends the run instead of hiding inside the bundle.
 export function toolRuns(blocks: { block: Block; sub: boolean }[], groups: ProcessGroup[], min = 3, plainThinking = false): ToolRun[] {
-  const runs: ToolRun[] = [], breaks = (block: Block) => block.type === 'text' || (block.type === 'tool_use' && (isAgentTool(block.name) || isHandoffWait(block.name) || isRoleWork(block.name) || isImageMaker(block.name))) || (plainThinking && block.type === 'thinking');
+  const runs: ToolRun[] = [], breaks = (block: Block) => block.type === 'text' || (block.type === 'tool_use' && (isAgentTool(block.name) || standsAlone(block.name) || isRoleWork(block.name) || isImageMaker(block.name))) || (plainThinking && block.type === 'thinking');
   for (const group of groups) {
     for (let at = group.start; at < group.end;) {
       if (breaks(blocks[at].block)) { at += 1; continue; }
@@ -1154,10 +1154,6 @@ export const dollars = (value: number) => value === 0 ? '0.00' : value < 1 ? val
 export const displayCost = (confirmed: number, live = 0) => `${live > 0 ? '≈' : ''}$${dollars(confirmed + live)}`;
 
 // One name for what a tool is called in the UI (internal ones read as what they do).
-// The server handoff wait (mooner server): the agent has left a script for the user to run with sudo and waits for the run. That is a request to the
-// user, so it is drawn as a card of its own (HandoffWaitCard) with the line to run, never folded away under "과정" or into a bundle.
-// The server gives every agent's call the name `mcp__<server>__handoff_wait` (mcp-call.js). Older records: Codex had the bare tool name, Grok Build `<server>__handoff_wait` with
-// the arguments in `tool_input`.
 // A picture a tool made is what the user asked for, so its card stays in the reply instead of folding away under "과정".
 export const isImageMaker = (name: string) => toolMediaKind(name) === 'image';
 // Work handed to an account that has a role (server account-roles.js): someone else is at work, so it is a card like a subagent's.
@@ -1165,27 +1161,39 @@ export const roleTool = (name: string) => /^(?:mcp__)?ade_roles__(role_work|role
 export const isRoleWork = (name: string) => roleTool(name) === 'role_work';
 /** The helper a role_work call is about: the one it names, the one its result names, or, while it is on its way, the one of that role that was given this very task. */
 export function roleWorkSide(input: Record<string, unknown>, result: ToolResultValue | undefined, sides: ChatSide[]): ChatSide | undefined {
-  const args = handoffArgs(input), helpers = sides.filter(side => side.helper), named = typeof args.helper === 'string' && args.helper ? args.helper : /도우미 ID: ([\w-]+)/.exec(result?.content ?? '')?.[1];
+  const args = toolArgs(input), helpers = sides.filter(side => side.helper), named = typeof args.helper === 'string' && args.helper ? args.helper : /도우미 ID: ([\w-]+)/.exec(result?.content ?? '')?.[1];
   if (named) return helpers.find(side => side.id === named);
   const task = typeof args.task === 'string' ? args.task.replace(/\s+/g, ' ').trim() : '', role = String(args.role ?? '').trim();
   return helpers.filter(side => (side.helper!.name === role || side.helper!.role === role) && (!result || result.lazy) && side.title !== '' && task.includes(side.title)).at(-1); // the newest one
 }
-export const isHandoffWait = (name: string) => /^(?:[^\s]+__)?handoff_wait$/.test(name);
-// A wait that ended without the script having ended (server mcp-call.js handoffExpired).
-export const handoffExpired = (result: ToolResultValue) => !/--- 실행 출력의 끝 ---/.test(result.content) && (result.isError || /실행이 시작되지 않았습니다|안에 끝나지 않았습니다/.test(result.content));
-/** How one handoff_wait of a turn is drawn. `card`: the user must run the script (`renewing`: that wait ran out and the agent, who has done nothing else since, is likely to wait again);
- * `row`: over, `ended` says how when the script did not end; `hidden`: a later wait for the same script took its place. */
-export type HandoffWait = { show: 'card' | 'row' | 'hidden'; name: string; last: boolean; renewing?: true; ended?: '만료됨' | '중단됨' };
-/** The waits of one turn by call id. A script has one card at most, whatever number of times the agent waited for it, and a wait that ran out is no request any more. */
-export function handoffWaits(blocks: Block[], results: Record<string, ToolResultValue>, working: boolean): Map<string, HandoffWait> {
-  const tools = blocks.filter((block): block is Extract<Block, { type: 'tool_use' }> => block.type === 'tool_use'), out = new Map<string, HandoffWait>();
-  const nameOf = (block: { input: Record<string, any> }) => { const name = handoffArgs(block.input ?? {}).name; return typeof name === 'string' ? name : ''; };
+/** The tools a plugin draws a card for (API v8 `ui.cards`), kept by plugin-screens.ts. Such a call stands on its own like a wait for the user. */
+export const cardTools = new Set<string>();
+const standsAlone = (name: string) => Boolean(waitTool(name)) || cardTools.has(name);
+/** A tool that waits for the user, as its plugin declares it (API v8 `mcp.waits`; server wait-tools.js has the same rules). The call is a request to the user, so it is never folded away
+ * under "과정" or into a bundle. What it looks like is the plugin's own card (PluginChatCard.tsx). */
+export type WaitRule = { server: string; tool: string; label: string; by?: string; done?: string; expired: string[] };
+let waitRules: WaitRule[] = [];
+export const setWaitTools = (rules: WaitRule[]) => { waitRules = rules; };
+// Every agent's call is `mcp__<server>__<tool>`. Older records: Codex had the bare tool name, Grok Build `<server>__<tool>` with the arguments in `tool_input`.
+export const waitTool = (name: string) => waitRules.find(({ server, tool }) => name === `mcp__${server}__${tool}` || name === `${server}__${tool}` || name === tool);
+const besideWait = (name: string) => waitRules.some(({ server }) => name.startsWith(`mcp__${server}__`) || name.startsWith(`${server}__`));
+// A wait that ended without what it waited for.
+const waitExpired = (rule: WaitRule, result: ToolResultValue) => !(rule.done && result.content.includes(rule.done)) && (result.isError || rule.expired.some(part => result.content.includes(part)));
+/** How one wait for the user is drawn. `card`: it is theirs to do (`renewing`: that wait ran out and the agent, who has done nothing else since, is likely to wait again);
+ * `row`: over, `ended` says how when it was not done; `hidden`: a later wait for the same thing took its place. */
+export type UserWait = { show: 'card' | 'row' | 'hidden'; name: string; last: boolean; renewing?: true; ended?: '만료됨' | '중단됨' };
+/** The waits of one turn by call id. What is waited for has one card at most, whatever number of times the agent waited for it, and a wait that ran out is no request any more. */
+export function userWaits(blocks: Block[], results: Record<string, ToolResultValue>, working: boolean): Map<string, UserWait> {
+  const tools = blocks.filter((block): block is Extract<Block, { type: 'tool_use' }> => block.type === 'tool_use'), out = new Map<string, UserWait>();
+  const nameOf = (block: { input: Record<string, any> }, rule: WaitRule) => { if (!rule.by) return rule.tool; const name = toolArgs(block.input ?? {})[rule.by]; return typeof name === 'string' ? name : ''; };
+  const keyOf = (rule: WaitRule, name: string) => `${rule.server}/${rule.tool}/${name}`;
   const latest = new Map<string, string>();
-  for (const tool of tools) if (isHandoffWait(tool.name) && nameOf(tool)) latest.set(nameOf(tool), tool.id);
-  const other = lastIndexWhere(tools, tool => !/(?:^|__)handoff_\w+$/.test(tool.name) && !isTodoTool(tool.name));
+  for (const tool of tools) { const rule = waitTool(tool.name); if (rule && nameOf(tool, rule)) latest.set(keyOf(rule, nameOf(tool, rule)), tool.id); }
+  const other = lastIndexWhere(tools, tool => !waitTool(tool.name) && !besideWait(tool.name) && !isTodoTool(tool.name));
   tools.forEach((tool, at) => {
-    if (!isHandoffWait(tool.name)) return;
-    const name = nameOf(tool), result = results[tool.id], last = latest.get(name) === tool.id, over = result ? handoffExpired(result) : !working;
+    const rule = waitTool(tool.name);
+    if (!rule) return;
+    const name = nameOf(tool, rule), result = results[tool.id], last = latest.get(keyOf(rule, name)) === tool.id, over = result ? waitExpired(rule, result) : !working;
     if (!name) { out.set(tool.id, { show: tool.partial && working && !result ? 'hidden' : 'row', name, last: false }); return; } // its input is still arriving: no row that turns into a card a moment later
     if (result && !over) out.set(tool.id, { show: 'row', name, last });
     else if (!last) out.set(tool.id, { show: 'hidden', name, last });
@@ -1195,25 +1203,8 @@ export function handoffWaits(blocks: Block[], results: Record<string, ToolResult
   });
   return out;
 }
-// The line handoff_write (or handoff_read) gave for this script: it checks the saved script's SHA-256 before it runs. The newest one counts.
-const HANDOFF_LINE = /sudo bash -c 'echo "[0-9a-f]{64}  \$0" \| sha256sum -c --quiet && exec bash "\$0" "\$@"' \/home\/ai\/handoff\/([a-z0-9][a-z0-9-]{1,48})\.sh/g;
-export function handoffVerifiedLine(view: Pick<ChatView, 'items' | 'results'>, name: unknown): string | null {
-  for (let at = view.items.length - 1; at >= 0; at--) {
-    const item = view.items[at];
-    if (item.kind !== 'assistant') continue;
-    for (const block of [...item.blocks].reverse()) {
-      if (block.type !== 'tool_use' || !/(?:^|__)handoff_(?:write|read)$/.test(block.name)) continue;
-      // A Codex chat recorded before its answers were kept as text has them as JSON.
-      const said = (view.results[block.id]?.content ?? '').replace(/\\"/g, '"');
-      for (const hit of said.matchAll(HANDOFF_LINE)) if (hit[1] === name) return hit[0];
-    }
-  }
-  return null;
-}
 // The tool's own arguments: an ACP agent puts them under `tool_input`, the others pass them as the input.
-export const handoffArgs = (input: Record<string, unknown>): Record<string, unknown> => input.tool_input && typeof input.tool_input === 'object' ? input.tool_input as Record<string, unknown> : input;
-// The line the user runs: the script lives at /home/ai/handoff/<name>.sh (names are lowercase letters, digits and "-"); anything else is not shown as a command.
-export const handoffRunLine = (name: unknown) => typeof name === 'string' && /^[a-z0-9][a-z0-9-]{1,48}$/.test(name) ? `sudo bash /home/ai/handoff/${name}.sh` : null;
+export const toolArgs = (input: Record<string, unknown>): Record<string, unknown> => input.tool_input && typeof input.tool_input === 'object' ? input.tool_input as Record<string, unknown> : input;
 const isMessageTool = (name: string, input: any) => (name === 'SendMessage' || name === 'mcp__agent_bus__send_message') && typeof input?.message === 'string' && (typeof input.to === 'string' || Array.isArray(input.to));
 export const toolLabel = (name: string) => name === 'imageGeneration' ? '이미지 생성' : name === 'SendMessage' || name === 'mcp__agent_bus__send_message' ? '메시지 전송' : name === 'SubagentHandback' ? '보고' : roleTool(name) ? roleTool(name) === 'role_work' ? '역할에 맡기기' : '맡긴 일 기다리기' : artifactTool(name) !== name ? artifactTool(name) : mcpTool(name) ? `${mcpTool(name)!.server}: ${mcpTool(name)!.tool}` : name;
 

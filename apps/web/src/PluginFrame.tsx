@@ -1,4 +1,4 @@
-// The frame a plugin's screen runs in: its page in the scheduler (plugin API v6 `ui.page`) or a panel of the workspace (API v7 `ui.panels`), docs/PLUGINS.md. Its code runs in a sandboxed frame
+// The frame a plugin's screen runs in: its page in the scheduler (plugin API v6 `ui.page`) a panel of the workspace (API v7 `ui.panels`) or a card of the chat (API v8 `ui.cards`), docs/PLUGINS.md. Its code runs in a sandboxed frame
 // (apps/local-server/src/plugin-page-frame.js) with no network, cookies or storage; this side fetches its files (`plugins/page-files`), hands them over,
 // and is the frame's only way out: its scheduler requests (`plugins/page-api`, answered with what its plugin declared), its messages to the plugin's
 // process (`plugins/page-post`) and a request to show a DB or a workflow. A draft run is shown first in ADE's own dialog, drawn here, never in the frame.
@@ -14,7 +14,7 @@ import { askConfirm } from './scheduler/RunControl';
 import { refreshScheduler } from './scheduler/store';
 
 type Files = { id: string; entry: string; version: string; files: { path: string; type: string; text?: string; data?: string }[] };
-const BRIDGE = 1, READY_MS = 8_000, MAX_CALLS = 32, MAX_STATE = 64 * 1024, SAVE_MS = 400;
+const BRIDGE = 1, READY_MS = 8_000, MAX_CALLS = 32, MAX_STATE = 64 * 1024, SAVE_MS = 400, CARD_MIN = 44, CARD_MAX = 900;
 const LINK = /^(https?:\/\/|mailto:|msteams:)/i;
 // What a request may change: the scheduler's list is read again after it (a page that saves a record or runs a workflow shows in the sidebar too).
 const READS = new Set(['sched/list', 'sched/runs', 'sched/run-log', 'sched/instances', 'sched/wait', 'sched/db/list', 'sched/db/get', 'sched/issue/find', 'sched/issue/get', 'sched/draft/get']);
@@ -34,13 +34,15 @@ if (typeof document !== 'undefined') {
   window.addEventListener('blur', () => shield(false));
 }
 
-export const PluginFrame = memo(function PluginFrame({ screen: page, projectId, active, onOpen, onActive }: { screen: PluginPageEntry & { panel?: string }; projectId?: string; active: boolean; onOpen(kind: string, id: string): void; onActive?(): void }) {
+export const PluginFrame = memo(function PluginFrame({ screen: page, projectId, active, card, onOpen, onActive }: { card?: { input: Record<string, unknown> }; screen: PluginPageEntry & { panel?: string }; projectId?: string; active: boolean; onOpen(kind: string, id: string): void; onActive?(): void }) {
   const panel = page.panel;
   const frame = useRef<HTMLIFrameElement>(null);
   const [files, setFiles] = useState<Files | null>(null), [ready, setReady] = useState(false), [failed, setFailed] = useState('');
   // `run`: which load of the frame is talking. A frame that loaded again counts its requests from 1, so an answer to the one before must not reach it.
   const booted = useRef(false), pending = useRef(0), run = useRef(0);
-  const latest = useRef({ onOpen, onActive }); latest.current = { onOpen, onActive };
+  const latest = useRef({ onOpen, onActive, card }); latest.current = { onOpen, onActive, card };
+  // A chat card (API v8) is as tall as its content; a page or a panel fills its place.
+  const [height, setHeight] = useState(CARD_MIN);
   // What the panel keeps (`ade.setState`), written a moment after its last change.
   const kept = useRef<unknown>(null), saving = useRef(0);
   const save = useCallback(() => {
@@ -53,7 +55,7 @@ export const PluginFrame = memo(function PluginFrame({ screen: page, projectId, 
   const post = useCallback((type: string, extra: object = {}) => frame.current?.contentWindow?.postMessage({ ade: 1, page: 1, type, ...extra }, '*'), []);
   const init = useCallback((value: Files | null) => {
     if (!value || !booted.current) return;
-    post('init', { files: value.files, entry: value.entry, theme: themeNow(), fonts: fontsNow(), ...(panel !== undefined && { panel, projectId, state: kept.current }) });
+    post('init', { files: value.files, entry: value.entry, theme: themeNow(), fonts: fontsNow(), ...(panel !== undefined && { panel, projectId, state: kept.current }), ...(latest.current.card && { card: latest.current.card }) });
   }, [post, panel, projectId]);
 
   useEffect(() => {
@@ -110,6 +112,7 @@ export const PluginFrame = memo(function PluginFrame({ screen: page, projectId, 
         const mine = run.current, answer = (value: object) => { if (mine === run.current) post('result', { id: data.id, ...value }); };
         call<{ list: unknown[] }>('plugins/panel-read', { id: page.id, panel, kind: String(data.kind) }).then(value => answer({ ok: true, value: value.list }), (error: Error & { code?: string }) => answer({ ok: false, error: { code: error.code ?? 'FAILED', message: errorText(error) } }));
       } else if (data.type === 'post') void call('plugins/page-post', { id: page.id, panel, projectId, data: data.data ?? null }).catch(() => {});
+      else if (data.type === 'height' && latest.current.card && Number.isFinite(data.height)) setHeight(Math.min(CARD_MAX, Math.max(CARD_MIN, Math.ceil(data.height))));
       else if (data.type === 'state' && panel !== undefined) {
         const text = JSON.stringify(data.value ?? null);
         if (new Blob([text]).size > MAX_STATE) { console.warn(`[plugin ${page.id}] ade.setState: 64 KiB를 넘어 보관하지 않습니다.`); return; }
@@ -143,7 +146,7 @@ export const PluginFrame = memo(function PluginFrame({ screen: page, projectId, 
   // sandbox without allow-same-origin: the frame cannot reach the app's cookies, storage or DOM.
   // A new version (a saved file of a development folder, an update) gets a new frame: the one that ran the old code has booted once and
   // would not say so again, so the new files would wait for a `boot` that never comes.
-  return <div className="plugin-frame" data-ready={ready || undefined}>
+  return <div className="plugin-frame" data-ready={ready || undefined} data-card={card ? true : undefined} style={card && { height }}>
     <iframe key={page.version} ref={frame} title={page.name} sandbox="allow-scripts" src="/plugin-page-frame.html" onLoad={() => init(filesRef.current)} />
   </div>;
 });

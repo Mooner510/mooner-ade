@@ -56,6 +56,7 @@ import { UI_FRAME_CSP, UI_FRAME_HTML } from './ui-frame.js';
 import { STAGE_FRAME_CSP, STAGE_FRAME_HTML } from './orch-stage-frame.js';
 import { PAGE_FRAME_CSP, PAGE_FRAME_HTML } from './plugin-page-frame.js';
 import { createPluginUi } from './plugin-ui.js';
+import { setWaitTools, waitTools } from './wait-tools.js';
 import { createPanelState } from './plugin-panel-state.js';
 import { createReadWatch, NotedMap, readChats, readProjects, READS } from './plugin-read.js';
 import { createRemoteMedia, shrinkThroughApp } from './remote-media.js';
@@ -1638,14 +1639,14 @@ function configurePlugins(config) {
   setOrchOn(!Array.isArray(config?.builtins) || config.builtins.includes('orchestrator'));
   // The windows ask for the screens again when they change: the plugin state they hear of may come before this list.
   if (pluginUi.configure(config?.ui)) tellScreens({ type: 'plugins/ui-changed' });
-  const pagesChanged = pluginPages.configure(config?.pages), panelsChanged = pluginPanels.configure(config?.panels);
+  const pagesChanged = pluginPages.configure(config?.pages), panelsChanged = pluginPanels.configure(config?.panels), waitsChanged = setWaitTools(config?.waits);
   const names = value => Array.isArray(value) ? value.filter(item => typeof item === 'string' && item.length <= 60).slice(0, 32) : [];
   const grants = new Map(Object.entries(config?.grants && typeof config.grants === 'object' ? config.grants : {}).filter(([id, grant]) => PLUGIN_ID.test(id) && grant && typeof grant === 'object')
     .map(([id, grant]) => [id, { dbs: names(grant.dbs), workflows: names(grant.workflows), workspace: grant.workspace === true, apiVersion: Number.isSafeInteger(grant.apiVersion) ? grant.apiVersion : 6, read: READS.filter(kind => Array.isArray(grant.read) && grant.read.includes(kind)) }]));
   const grantsChanged = JSON.stringify([...grants]) !== JSON.stringify([...pluginGrants]);
   pluginGrants = grants;
   if (pagesChanged || grantsChanged) tellScreens({ type: 'plugins/pages-changed' });
-  if (panelsChanged) tellScreens({ type: 'plugins/panels-changed' });
+  if (panelsChanged || waitsChanged) tellScreens({ type: 'plugins/panels-changed' });
   pluginSlash = (Array.isArray(config?.slash) ? config.slash : []).filter(item => item && /^[a-z0-9][a-z0-9-]{1,39}$/.test(item.plugin ?? '') && SLASH_NAME.test(item.name ?? '') && typeof item.description === 'string' && typeof item.prompt === 'string' && item.prompt.length <= 16384 && (item.hint === undefined || typeof item.hint === 'string'))
     .slice(0, 64).map(({ plugin, name, description, hint, prompt }) => ({ name, description: description.slice(0, 200), ...(hint && { hint: hint.slice(0, 60) }), prompt, plugin }));
   applyMcpServers();
@@ -2458,11 +2459,11 @@ async function route(action, input, project, plugin = null) {
     if (!pluginScreen(id, input.panel)) throw fault('PLUGIN_UI_UNAVAILABLE', '이 화면을 쓸 수 있는 플러그인이 없습니다.', 404);
     const size = JSON.stringify(input.data ?? null).length;
     if (size > 256 * 1024) throw fault('PAYLOAD_TOO_LARGE', '플러그인에 보낼 메시지가 너무 큽니다.', 413);
-    toApp({ type: 'plugin/page', plugin: id, op: 'message', ...(input.panel !== undefined && { panel: input.panel, projectId: project?.id ?? '' }), data: input.data ?? null });
+    toApp({ type: 'plugin/page', plugin: id, op: 'message', ...(input.panel !== undefined && { panel: input.panel, projectId: project?.id ?? '' }), ...(plugin === 'mooner-remote' && typeof input.device === 'string' && { device: input.device }), data: input.data ?? null });
     return {};
   }
   // The panels (API v7): the list for the launchers and open tabs, one panel's files, and what it keeps for a project. Its requests and messages are the page's above.
-  if (action === 'plugins/panels') return { panels: pluginPanels.list() };
+  if (action === 'plugins/panels') return { panels: pluginPanels.list(), waits: waitTools() };
   if (action === 'plugins/panel-files') return pluginPanels.files({ id: input.id, panel: String(input.panel ?? '') });
   if (action === 'plugins/panel-read') {
     const id = String(input.id ?? ''), kind = String(input.kind ?? '');
@@ -3630,7 +3631,7 @@ function openPluginSession(address, key, workspaceContract, quiet = false, lazyO
   const { plugin, apiVersion, generation } = address;
   let pending = 0, closed = false;
   const client = {
-    plugin, apiVersion, generation, workspaceContract, quiet, lazy: null,
+    plugin, apiVersion, generation, workspaceContract, quiet, lazy: null, sessionId: address.session,
     projects: new Set(),
     get readyState() { return closed ? 3 : 1; },
     // Bytes handed to the IPC channel and not yet written; a session that stops reading is closed, as a slow window is.
@@ -3716,7 +3717,8 @@ async function pluginApi(client, action, input, { confirmed = false } = {}) {
     if (action.startsWith('sched/')) return workspaceContract.result(action, await schedRoute(action, request, plugin, { grants: grants ?? {}, confirmed }));
     if (!grants?.workspace) throw fault('FORBIDDEN', '플러그인이 plugin.json에 workspace를 선언하지 않았습니다.', 403);
   }
-  const value = await route(action, request, projects.get(request.projectId), plugin);
+  // A plugin's screen on a device: what its plugin asks to confirm next goes to that device (plugin-core.js pageMessage).
+  const value = await route(action, action === 'plugins/page-post' ? { ...request, device: client.sessionId } : request, projects.get(request.projectId), plugin);
   if (client.lazy?.enabled) {
     if ((action === 'chat/open' || action === 'chat/history') && Array.isArray(value?.events)) value.events = client.lazy.events(value.events);
     if (action === 'chat/open' && value?.id) client.lazy.opened(value.id, value.state);

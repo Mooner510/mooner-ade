@@ -2,7 +2,7 @@
 // (plugin-core.js emitTerminal `ui`: id, folder, entry, name); a window asks for one screen's files with `plugins/ui-files` and hands them to
 // a sandboxed frame (orch-stage-frame.js), which runs them with no network. The files are read here, not served by URL: a window of another
 // PC reaches them through the same request, and the frame needs no route, token or cookie of its own.
-// The scheduler pages (API v6) and the workspace panels (API v7, several per plugin: `panel` names one) are read the same way from lists of their own.
+// The scheduler pages (API v6) and the workspace panels (API v7, several per plugin: `panel` names one; a chat card of API v8 is one with a `tool`) are read the same way from lists of their own.
 // What is sent is the entry's folder (without `skip`, the entries of the plugin's other screens: every script sent runs): scripts and styles as text, pictures as data URLs, nothing that is not one of TYPES, no links.
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
@@ -12,9 +12,9 @@ const TYPES = { '.js': 'text/javascript', '.css': 'text/css', '.json': 'applicat
 const TEXT = new Set(['.js', '.css', '.json']);
 // A remote message holds at most 32 MiB and base64 adds a third: the whole screen stays well below.
 export const MAX_FILES = 400, MAX_TOTAL = 16 * 1024 * 1024;
-const ID = /^[a-z0-9][a-z0-9-]{1,39}$/, PANEL = /^[a-z][a-z0-9-]{0,31}$/;
+const ID = /^[a-z0-9][a-z0-9-]{1,39}$/, PANEL = /^[a-z][a-z0-9-]{0,31}$/, TOOL = /^mcp__[\w-]{1,110}$/;
 const keyOf = item => item?.panel === undefined ? String(item?.id) : `${item.id}/${item.panel}`;
-const shown = ({ id, panel, name, hash }) => ({ id, ...(panel !== undefined && { panel }), name, version: hash.slice(0, 12) });
+const shown = ({ id, panel, tool, name, hash }) => ({ id, ...(panel !== undefined && { panel }), ...(tool !== undefined && { tool }), name, version: hash.slice(0, 12) });
 
 export function createPluginUi({ max = 16 } = {}) {
   let screens = [];
@@ -24,8 +24,8 @@ export function createPluginUi({ max = 16 } = {}) {
     configure(list) {
       const before = JSON.stringify(screens.map(shown));
       screens = (Array.isArray(list) ? list : []).filter(item => item && ID.test(item.id ?? '') && typeof item.dir === 'string' && path.isAbsolute(item.dir)
-        && typeof item.entry === 'string' && typeof item.name === 'string' && typeof item.hash === 'string' && (item.panel === undefined || PANEL.test(item.panel))).slice(0, max)
-        .map(({ id, panel, dir, entry, name, hash, skip }) => ({ id, ...(panel !== undefined && { panel }), dir, entry, name: name.slice(0, 20), hash, skip: Array.isArray(skip) ? skip.filter(item => typeof item === 'string') : [] }));
+        && typeof item.entry === 'string' && typeof item.name === 'string' && typeof item.hash === 'string' && (item.panel === undefined || PANEL.test(item.panel)) && (item.tool === undefined || TOOL.test(item.tool))).slice(0, max)
+        .map(({ id, panel, tool, dir, entry, name, hash, skip }) => ({ id, ...(panel !== undefined && { panel }), ...(tool !== undefined && { tool }), dir, entry, name: name.slice(0, 20), hash, skip: Array.isArray(skip) ? skip.filter(item => typeof item === 'string') : [] }));
       for (const id of held.keys()) if (!screens.some(screen => keyOf(screen) === id)) held.delete(id);
       return JSON.stringify(screens.map(shown)) !== before;
     },

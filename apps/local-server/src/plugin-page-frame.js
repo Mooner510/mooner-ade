@@ -13,6 +13,7 @@
 //   ade.asset(path)           a file of the page's folder
 //   ade.read(kind)            a panel's list of 'projects' or 'chats', if its plugin declared it (`plugins/panel-read`)
 //   ade.panel, ade.projectId  a panel's id and the project whose workspace shows it (null on a page)
+//   ade.card                  on a chat card (API v8 `ui.cards`): { input }, the input of the tool call it stands for; null elsewhere. Its frame is as tall as its content.
 //   ade.state, ade.setState(value)   a panel's own JSON, given back when its frame loads again (its pane moved, the app restarted)
 // The base look is the chat's interactive UI's (ui-frame.js UI_BASE_CSS), so a page reads as part of ADE without a stylesheet of its own.
 import { UI_BASE_CSS } from './ui-frame.js';
@@ -26,7 +27,7 @@ function runtime(bridgeVersion) {
   // nosemgrep: javascript.browser.security.wildcard-postmessage-configuration.wildcard-postmessage-configuration -- the frame is sandboxed (opaque origin), so "*" is the only possible target; the receiving parent checks the source window
   const post = message => parent.postMessage({ ade: 1, page: 1, ...message }, '*');
   const listeners = new Map(), last = new Map(), calls = new Map();
-  let files = new Map(), started = false, sequence = 0, panel = null, projectId = null, state = null;
+  let files = new Map(), started = false, sequence = 0, panel = null, projectId = null, state = null, card = null;
   const emit = (type, data) => { if (type !== 'message' && type !== 'changed') last.set(type, data); for (const fn of listeners.get(type) ?? []) { try { fn(data); } catch (error) { console.error(error); } } };
   const sched = (action, input = {}) => new Promise((resolve, reject) => {
     const id = ++sequence;
@@ -38,6 +39,7 @@ function runtime(bridgeVersion) {
     bridge: bridgeVersion,
     get panel() { return panel; },
     get projectId() { return projectId; },
+    get card() { return card; },
     get state() { return state; },
     setState(value) { state = value === undefined ? null : JSON.parse(JSON.stringify(value)); post({ type: 'state', value: state }); },
     read,
@@ -72,7 +74,12 @@ function runtime(bridgeVersion) {
       if (started || !Array.isArray(data.files) || typeof data.entry !== 'string') return;
       started = true;
       panel = typeof data.panel === 'string' ? data.panel : null; projectId = typeof data.projectId === 'string' ? data.projectId : null; state = data.state ?? null;
-      if (panel) document.documentElement.style.background = 'var(--surface)';
+      card = data.card && typeof data.card === 'object' ? data.card : null;
+      if (card) {
+        // The chat gives the card the height its content has: the body must not stretch to the frame, or it would never shrink again.
+        document.documentElement.style.cssText = 'min-height:0;background:transparent'; document.body.style.cssText = 'min-height:0;margin:0;padding:0;overflow:hidden';
+        new ResizeObserver(() => post({ type: 'height', height: Math.ceil(document.body.getBoundingClientRect().height) })).observe(document.body);
+      } else if (panel) document.documentElement.style.background = 'var(--surface)';
       files = new Map(data.files.filter(file => file && typeof file.path === 'string').map(file => [file.path, file]));
       applyTheme(data.theme);
       const fonts = document.createElement('style');
