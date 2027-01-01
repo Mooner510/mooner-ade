@@ -3,6 +3,7 @@
     "version": "0.7.0-beta49",
     "date": "2027-01-01",
     "time": "23:25",
+    "leftOut": [828],
     "hubOnly": [827],
     "hubNote": "mooner-ade-hub#66",
     "items": [
