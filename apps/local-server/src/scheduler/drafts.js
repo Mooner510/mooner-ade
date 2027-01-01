@@ -10,6 +10,7 @@
 //   - teams, jira-comment, jira-issue: a person runs it (after a confirm in the window) and the server calls the MCP tool. An AI may run a Jira one
 //     only on an issue whose person gave it leave (allowAi).
 //   - anything else: copied by the person, who marks it sent.
+import { DEVICE } from '../device-role.js';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
@@ -386,7 +387,7 @@ export function createDrafts({ issues, callTool = null, now = Date.now, newId = 
   };
   // `access`: a plugin of API v6 acting on a DB it declared (routes.js): the person's side, named plugin:<id>; its drafts run only `confirmed` by
   // MoonerADE's own dialog, which showed what it sends (`reviewed`).
-  const byOf = (plugin, access = null) => plugin === 'scheduler' ? 'agent' : plugin && plugin !== 'mooner-remote' ? access ? `plugin:${plugin}` : 'plugin' : 'user';
+  const byOf = (plugin, access = null) => plugin === 'scheduler' ? 'agent' : plugin && plugin !== DEVICE ? access ? `plugin:${plugin}` : 'plugin' : 'user';
   const isPerson = by => by === 'user' || by.startsWith('plugin:');
   const person = (plugin, access = null) => { if (!isPerson(byOf(plugin, access))) throw fault('NOT_FOUND', '지원하지 않는 작업입니다.', 404); };
   const idOf = (value, name) => { if (typeof value !== 'string' || !ID.test(value)) throw bad(`${name} ID가 필요합니다.`); return value; };

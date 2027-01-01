@@ -43,7 +43,7 @@ async function stageFrame() {
 // A point inside the stage frame, in the page's coordinates (for a real click through CDP Input).
 const framePoint = async (frame, selector) => {
   const inner = await frame.ev(`const el = document.querySelector(${JSON.stringify(selector)}); if (!el) return null; const r = el.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]`);
-  const outer = await c.ev(`const r = document.querySelector('.orch-stage iframe').getBoundingClientRect(); return [r.x, r.y]`);
+  const outer = await c.ev(`const r = document.querySelector('.plugin-stage iframe').getBoundingClientRect(); return [r.x, r.y]`);
   return inner && outer ? [outer[0] + inner[0], outer[1] + inner[1]] : null;
 };
 

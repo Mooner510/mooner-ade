@@ -540,8 +540,8 @@ test('update requests are answered by MoonerADE itself, never by the local serve
   assert.deepEqual(await answer(2), { type: 'workspace', session: 's1', op: 'api-result', id: 2, ok: false, error: { code: 'INCOMPATIBLE', message: 'nope' } });
   assert.equal((await answer(3)).error.code, 'SELF_UPDATE');
   assert.deepEqual(asked.map(item => [item.action, item.input, item.from]), [
-    ['app/update', { force: false }, { pluginId: 'example', apiVersion: 1 }],
-    ['app/update', { force: true }, { pluginId: 'example', apiVersion: 1 }]
+    ['app/update', { force: false }, { pluginId: 'example', device: false, apiVersion: 1 }],
+    ['app/update', { force: true }, { pluginId: 'example', device: false, apiVersion: 1 }]
   ], 'fields outside the contract are dropped; the asking plugin and its API version are named');
   assert.deepEqual(server, []);
 });
@@ -561,7 +561,7 @@ test('app/activity is answered by MoonerADE itself, naming the asking plugin, an
   child.emit('message', { type: 'workspace', op: 'api', session: 's1', id: 1, action: 'app/activity', input: { extra: 1 } });
   for (let i = 0; i < 50 && !child.sent.some(message => message.id === 1); i++) await new Promise(resolve => setTimeout(resolve, 5));
   assert.deepEqual(child.sent.find(message => message.id === 1), { type: 'workspace', session: 's1', op: 'api-result', id: 1, ok: true, value: { focused: false, idleMs: 5 } });
-  assert.deepEqual(asked, [{ action: 'app/activity', input: {}, from: { pluginId: 'example', apiVersion: 1 } }]);
+  assert.deepEqual(asked, [{ action: 'app/activity', input: {}, from: { pluginId: 'example', device: false, apiVersion: 1 } }]);
   assert.deepEqual(server, []);
 });
 

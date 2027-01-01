@@ -79,6 +79,8 @@ export type PluginInfo = {
   apiVersion?: number | null; apiStatus?: PluginApiStatus | null;
   // `ready`: a screen-only plugin (API v5 without a process), approved and on.
   state: 'invalid' | 'incompatible' | 'new' | 'changed' | 'off' | 'starting' | 'running' | 'ready' | 'error' | 'stopped';
+  // What it does for the app beyond a plugin's own reach (API v8 `host`), while it may run.
+  host?: string[];
   error: string | null; terminal: boolean; mcp: string | null; mcpChatOnly?: boolean; workspace?: boolean; view: PluginView | null; badge?: PluginBadge | null;
   // A plugin that ships with the app: no approval, no "plugins on" switch, only its own on/off (`builtinEnabled`).
   builtin?: boolean; builtinEnabled?: boolean;
@@ -138,9 +140,7 @@ export type ConsoleEvent = { plugin: string } & (({ op: 'link' } & ConsoleLink) 
 const pathForFile = () => (window as unknown as { adeDesktop?: { pathForFile?(file: File): string } }).adeDesktop?.pathForFile;
 let managedBridge: PluginsBridge | undefined;
 export const pluginsBridge = () => (window as unknown as { adeDesktop?: { plugins?: PluginsBridge } }).adeDesktop?.plugins ?? window.adeVerifyPlugins
-  ?? (canManagePlugins() ? managedBridge ??= createManagedBridge(REMOTE_PLUGIN) : undefined);
-// The remote-access plugin: over its own link it is only looked at, and updated from a phone.
-export const REMOTE_PLUGIN = 'mooner-remote';
+  ?? (canManagePlugins() ? managedBridge ??= createManagedBridge() : undefined);
 const errorText = (error: Error) => error.message.replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
 
 // The plugin state for components outside the settings page (status bar, notification clicks).

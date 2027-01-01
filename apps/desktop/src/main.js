@@ -570,19 +570,19 @@ ipcMain.handle('ade:set-update-prefs', (event, patch) => fromMainWindow(event) ?
 ipcMain.handle('ade:check-update', event => fromMainWindow(event) && checkForUpdate(updateTarget(true)));
 ipcMain.handle('ade:update-status', event => fromMainWindow(event) ? updateStatus() : null);
 // A remote device (through the remote-access plugin) checks and installs this app's update without a dialog here (updater.js remoteUpdate).
-const remoteAppAction = async (action, input, { apiVersion, pluginId }) => {
+const remoteAppAction = async (action, input, { apiVersion, pluginId, device }) => {
   if (action === 'app/update-status') return remoteUpdateStatus(updateTarget());
   // The same update settings as the PC's own settings page (detection, automatic update, beta, countdown position).
   if (action === 'app/update-prefs') return readUpdatePreferences();
   if (action === 'app/update-prefs/set') return setUpdatePreferences(input);
-  // Only the remote-access plugin: whether the person is at this PC is not for every plugin to know.
+  // Only for a person's own device: whether the person is at this PC is not for every plugin to know.
   if (action === 'app/activity') {
-    if (pluginId !== 'mooner-remote') throw Object.assign(new Error('이 플러그인에서는 쓸 수 없는 요청입니다.'), { code: 'UNSUPPORTED' });
+    if (!device) throw Object.assign(new Error('이 플러그인에서는 쓸 수 없는 요청입니다.'), { code: 'UNSUPPORTED' });
     return activity.snapshot();
   }
   if (action === 'app/update') {
     if (quitting) throw Object.assign(new Error('앱이 종료되는 중입니다.'), { code: 'UPDATING' });
-    if (process.platform === 'darwin' && pluginId !== 'mooner-remote') throw Object.assign(new Error('이 플러그인에서는 원격 재시작을 확인할 수 없습니다.'), { code: 'UNSUPPORTED' });
+    if (process.platform === 'darwin' && !device) throw Object.assign(new Error('이 플러그인에서는 원격 재시작을 확인할 수 없습니다.'), { code: 'UNSUPPORTED' });
     return remoteUpdate(updateTarget(), { apiVersion, force: input.force === true });
   }
   // Not in the plugin API's request list (apps/plugin-api/v1/workspace-requests.json is frozen, so no remote device can send it): the built-in ADE

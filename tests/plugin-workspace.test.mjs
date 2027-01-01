@@ -21,7 +21,7 @@ async function boot(t, extraEnv = {}, plugin = 'example') {
     await rm(data, removal); await rm(folder, removal);
   });
   await new Promise((resolve, reject) => { child.stdout.once('data', resolve); child.once('exit', () => reject(new Error('server exited'))); });
-  const send = (op, extra = {}) => child.send({ type: 'plugin/workspace', plugin, apiVersion: 1, generation: 'generation-one', op, ...extra });
+  const send = (op, extra = {}) => child.send({ type: 'plugin/workspace', plugin, ...(plugin === 'phone-link' && { device: true }), apiVersion: 1, generation: 'generation-one', op, ...extra });
   const until = async (predicate, ms = 20000) => {
     const end = Date.now() + ms;
     while (Date.now() < end) { const index = messages.findIndex(predicate); if (index >= 0) return messages.splice(index, 1)[0]; await new Promise(resolve => setTimeout(resolve, 25)); }
@@ -98,7 +98,7 @@ test('sessions are limited per plugin and close-all ends every session of that p
 });
 
 test('the remote plugin opens terminals up to the PC\'s own limits, not a plugin\'s 8', async t => {
-  const { folder, send, api } = await boot(t, {}, 'mooner-remote');
+  const { folder, send, api } = await boot(t, {}, 'phone-link');
   send('open', { session: 'main' });
   const { value: project } = await api('main', 'project/open', { path: folder });
   const readiness = await api('main', 'readiness', { projectId: project.id });
@@ -357,9 +357,9 @@ test('a plugin of API v6 that declared only the scheduler: its DBs, nothing else
 });
 
 test('the pages and panels of plugins, and the news about them, reach a device through the remote plugin and no other plugin', async t => {
-  const { child, folder, until, received, api } = await boot(t, {}, 'mooner-remote');
-  const say = (plugin, op, extra = {}) => child.send({ type: 'plugin/workspace', plugin, apiVersion: 1, generation: 'generation-one', op, ...extra });
-  say('mooner-remote', 'open', { session: 'phone' }); say('example', 'open', { session: 'other' });
+  const { child, folder, until, received, api } = await boot(t, {}, 'phone-link');
+  const say = (plugin, op, extra = {}) => child.send({ type: 'plugin/workspace', plugin, ...(plugin === 'phone-link' && { device: true }), apiVersion: 1, generation: 'generation-one', op, ...extra });
+  say('phone-link', 'open', { session: 'phone' }); say('example', 'open', { session: 'other' });
   await mkdir(join(folder, 'ui')); await writeFile(join(folder, 'ui', 'a.js'), 'export {}');
   const panel = { id: 'desk', panel: 'a', dir: folder, entry: 'ui/a.js', name: '작업판', hash: 'h1' };
   child.send({ type: 'plugins/terminal', config: { plugins: [], panels: [panel], grants: { desk: { dbs: [], workflows: [], read: ['projects'], apiVersion: 7 } } } });
@@ -387,4 +387,19 @@ test('the pages and panels of plugins, and the news about them, reach a device t
     assert.equal((await until(message => message.op === 'api-result' && message.id === mine)).error.code, 'FORBIDDEN', action);
   }
   await assert.rejects(until(message => message.plugin === 'example' && message.op === 'message' && /plugin/.test(JSON.parse(message.text).type), 300));
+});
+
+test('what a device is sent does not follow the API version of the plugin that carries it', async t => {
+  const { child, folder, until } = await boot(t);
+  let id = 0;
+  const session = (name, apiVersion, device) => {
+    const say = (op, extra = {}) => child.send({ type: 'plugin/workspace', plugin: 'phone-link', apiVersion, generation: 'generation-one', session: name, op, ...(device && { device: true }), ...extra });
+    say('open');
+    return async (action, input = {}) => { const mine = ++id; say('api', { id: mine, action, input }); const { ok, value, error } = await until(message => message.op === 'api-result' && message.session === name && message.id === mine); return ok ? { value } : { code: error.code }; };
+  };
+  const old = session('old', 1, true), now = session('now', 8, true), plain = session('plain', 8, false);
+  assert.ok((await now('project/open', { path: folder })).value, 'a device needs no grant list of its own');
+  for (const [action, input] of [['app/state'], ['recent'], ['sched/home'], ['sched/list'], ['sched/db/list'], ['sched/db/get', { id: 'none' }], ['task/list'], ['agent-settings/status'], ['plugins/panels'], ['github/accounts']])
+    assert.deepEqual(await now(action, input), await old(action, input), action);
+  for (const action of ['task/list', 'plugins/panels', 'agent-settings/status']) assert.ok((await plain(action)).code, `${action}: not for a plugin that is no device`);
 });

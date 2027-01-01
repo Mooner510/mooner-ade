@@ -1,5 +1,5 @@
 // The user's own PCs, brought together by their phone (docs/REMOTE_UI.md "내 PC끼리 자동 연결"): this app's half. The remote-access plugin
-// (mooner-remote) hears the phone; it tells this app that the PC is on the account (`link`) and which PCs the phone vouches for (`hosts`), and asks for
+// (the one with the `peers` grant) hears the phone; it tells this app that the PC is on the account (`link`) and which PCs the phone vouches for (`hosts`), and asks for
 // the card this app connects to other PCs with (`card`). Here the app signs in by itself through the plugin's sign-in (a PC signs in once) and takes
 // the PCs into its pairings. Free of Electron: `remote` is the client of remote-link.js, `ask` gets a sign-in from the PC's other role.
 //

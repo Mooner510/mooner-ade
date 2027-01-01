@@ -13,6 +13,7 @@ import { orchestrationSettings, orchConfig } from '../apps/local-server/src/orch
 import { callTool, toolsFor } from '../apps/local-server/src/orchestration/tools.js';
 import { chatPrompt, setStandingRules, ORCHESTRATOR_PROMPT } from '../apps/local-server/src/chat-prompt.js';
 import { orchNotice } from '../apps/web/src/orchestration/notify.ts';
+import { DEVICE } from '../apps/local-server/src/device-role.js';
 
 async function rig(t) {
   const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'ade-orch-rules-')));
@@ -184,7 +185,7 @@ test('the window reads, edits and takes back the rules; an agent\'s plugin sessi
   assert.equal(back.rules[0].text, '보고는 한 줄로');
   await assert.rejects(r.route('orch/rules/revert', { entry: 'none' }), { code: 'NOT_FOUND' });
   for (const action of ['orch/rules', 'orch/rules/set', 'orch/rules/revert']) await assert.rejects(r.route(action, { op: 'add', text: 'x' }, 'example'), { code: 'FORBIDDEN' }, action);
-  assert.ok((await r.route('orch/rules', {}, 'mooner-remote')).rules.length, 'the built-in remote plugin is the user\'s own');
+  assert.ok((await r.route('orch/rules', {}, DEVICE)).rules.length, 'a device is the user\'s own');
 });
 
 test('every orchestrator\'s prompt ends with the rules as they are when its chat starts; a runner\'s never does', async t => {

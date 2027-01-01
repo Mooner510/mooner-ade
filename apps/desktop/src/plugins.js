@@ -55,7 +55,7 @@ export function setupPlugins({ userData, nodeBinary, terminalNode = nodeBinary, 
   // The status-bar clipboard menu's auto-detect (clipboard-sync.js) follows whether the remote plugin runs and has a device connected (an older plugin that does not say keeps it on); `sync` is made once the manager exists.
   let sync = null, remoteRunning = false;
   const publish = snapshot => {
-    const remote = snapshot.plugins.find(plugin => plugin.id === 'mooner-remote');
+    const remote = snapshot.plugins.find(plugin => plugin.host?.includes('clipboard'));
     remoteRunning = remote?.state === 'running';
     // The clipboard watcher never keeps the window and the remote health from hearing about the change.
     try { sync?.refresh(); } catch (failure) { console.warn(`클립보드 자동 감지를 갱신하지 못했습니다: ${failure.message}`); }
@@ -293,8 +293,8 @@ export function setupPlugins({ userData, nodeBinary, terminalNode = nodeBinary, 
     // A feedback submission from the server: { meta, images:[{path, mime}] } -> { ok, issueNumber?, error? }.
     submitFeedback: ({ meta, images }) => manager.submitFeedback({ meta, images }),
     queryFeedbackStatus: ({ keys, have }) => manager.queryFeedbackStatus({ keys, have }),
-    // The Hub id this PC's remote-access plugin is registered under (null when it was never set up here), read from its sealed data.
-    remoteHostId: () => { try { const id = JSON.parse(store.state.data['mooner-remote'] ?? 'null')?.hostId; return typeof id === 'string' && /^[\w-]{1,64}$/.test(id) ? id : null; } catch { return null; } },
+    // The id this PC is registered under at the plugin that connects the user's PCs (`peers`; docs/PLUGINS.md: `hostId` in its storage), null when there is none.
+    remoteHostId: () => { try { const id = JSON.parse(store.state.data[manager.holderId('peers')] ?? 'null')?.hostId; return typeof id === 'string' && /^[\w-]{1,64}$/.test(id) ? id : null; } catch { return null; } },
     // Right after the one-time Keychain approval, so the saved plugins come back without waiting for the next 30 s round.
     retryStorage,
     close: () => { clearTimeout(retryTimer); sync.close(); devWatchers.close(); builtinUpdates?.stop(); manager.close(); }

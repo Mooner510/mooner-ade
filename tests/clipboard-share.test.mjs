@@ -71,12 +71,12 @@ test('the menu shortens the preview and lists the phones that are connected', ()
   assert.equal(picture.kind, 'image');
   assert.match(picture.text, /PNG/);
   assert.ok(picture.image.startsWith('data:image/png;base64,'));
-  const plugin = { id: 'mooner-remote', badge: { text: '폰 2대 접속 중' }, view: { lists: [{ id: 'phones', items: [
+  const plugin = { id: 'phone-link', host: ['devices', 'clipboard'], badge: { text: '폰 2대 접속 중' }, view: { lists: [{ id: 'phones', items: [
     { id: 'phone-1', label: 'Pixel', tag: { text: '접속 중' } },
     { id: 'phone-2', label: '태블릿', tag: { text: '제어' } },
   ] }] } };
   assert.deepEqual(clipTargets(plugin), [{ id: 'phone-1', name: 'Pixel' }]);
-  assert.deepEqual(clipTargets({ id: 'mooner-remote', badge: { text: '폰 1대 접속 중' } }), [{ id: '', name: '연결된 기기' }]);
+  assert.deepEqual(clipTargets({ id: 'phone-link', host: ['devices', 'clipboard'], badge: { text: '폰 1대 접속 중' } }), [{ id: '', name: '연결된 기기' }]);
   assert.deepEqual(clipTargets({ id: 'other', badge: { text: '접속 중' } }), []);
 });
 

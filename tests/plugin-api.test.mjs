@@ -391,7 +391,7 @@ test('v8 adds cards: ui.cards [{ id, tool, name, entry }] for the plugin\'s own 
   assert.throws(() => v8.host.validManifest({ main: 'host.js', ui: { cards: [card] } }, id), /mcp/, 'only for a tool of its own');
   assert.throws(() => v8.host.validManifest({ ...base, ui: { cards: [card], panels: [{ id: 'run', name: 'A', entry: 'ui/a.js' }] } }, id), /겹칩니다/);
   assert.throws(() => v7.host.validManifest({ ...base, ui: { cards: [card] } }, { ...id, apiVersion: 7 }), 'v7 has none');
-  assert.equal(v8.host.encode({ type: 'init' }, { apiVersions: [8] }).features.at(-1), 'ui.cards');
+  assert.equal(v8.host.encode({ type: 'init' }, { apiVersions: [8] }).features.includes('ui.cards'), true);
   const sent = [], context = { relayPage: (_, data, panel) => sent.push([data, panel]) }, host = { item: { manifest: { ui: { cards: [card] } } } };
   for (const message of [{ data: 1, panel: 'run' }, { data: 2, panel: 'gone' }]) v8.host.onMessage(host, { type: 'page', ...message }, context);
   assert.deepEqual(sent, [[1, 'run']]);

@@ -8,12 +8,14 @@ import path from 'node:path';
 
 const root = path.resolve(import.meta.dirname, '..');
 const NAMES = [
+  ['a plugin id', /['"`](?:mooner-remote|server-shell|admin-shell|cli-gate|orch-stage|plugin-maker|map-factory|feedback-manager|dischrome|mooner-assistant|ade-assistant)['"`]|\bmooner-remote\b/],
+  ['the MCP server of another plugin', /\b(?:cli_gate|map_factory|plugin_maker)\b/],
   ['a tool of the server shell plugin', /\bhandoff_(?:wait|write|read|list|remove)\b/],
   ['the MCP server of the server shell plugin', /\bmooner_server\b/],
   ['what a plugin\'s tool answers', /실행이 시작되지 않았습니다|실행 출력의 끝/]
 ];
-// The notes of past releases tell what was, by name.
-const SKIP = new Set(['apps/web/src/changelog.json']);
+// The notes of past releases tell what was, by name. legacy-grants.js is the one exception, for the versions from before API v8 that are still installed.
+const SKIP = new Set(['apps/web/src/changelog.json', 'apps/desktop/src/legacy-grants.js']);
 const SOURCE = /\.(?:m?[jt]sx?|cjs|json|css|html)$/;
 function* sources(folder) {
   for (const item of readdirSync(path.join(root, folder), { withFileTypes: true })) {

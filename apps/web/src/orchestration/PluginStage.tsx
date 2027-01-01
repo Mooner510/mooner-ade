@@ -155,7 +155,7 @@ export const PluginStage = memo(function PluginStage(props: Props) {
     return () => observer.disconnect();
   }, [ready, post]);
   // sandbox without allow-same-origin: the frame cannot reach the app's cookies, storage or DOM.
-  return <div className="orch-stage" data-ready={ready || undefined}>
+  return <div className="plugin-stage" data-ready={ready || undefined}>
     <iframe ref={frame} title={screen.name} sandbox="allow-scripts" src="/orch-stage-frame.html" onLoad={() => init(filesRef.current)} />
   </div>;
 });

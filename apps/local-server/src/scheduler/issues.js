@@ -13,6 +13,7 @@
 //     of the moves not acknowledged yet, and an AI (an agent's tool or a workflow node) may not change the status of such an issue until it does.
 //   - What a workflow changes does not start that same workflow again (no loop), and one issue runs one workflow at a time (executor.js).
 //   - Only a person answers an issue's question and gives an AI leave to write to Jira (allowAi).
+import { DEVICE } from '../device-role.js';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -868,7 +869,7 @@ export function createIssues({ root, store, executor = null, host = {}, now = Da
   // ---- requests (routes.js hands sched/db/* and sched/issue/* here) ----
   const idOf = (value, name) => { if (typeof value !== 'string' || !ID.test(value)) throw bad(`${name} ID가 필요합니다.`); return value; };
   // `access`: a plugin of API v6 (routes.js checked its grants): it acts as the person, named plugin:<id>.
-  const byOf = (plugin, access = null) => plugin === 'scheduler' ? 'agent' : plugin && plugin !== 'mooner-remote' ? access ? `plugin:${plugin}` : 'plugin' : 'user';
+  const byOf = (plugin, access = null) => plugin === 'scheduler' ? 'agent' : plugin && plugin !== DEVICE ? access ? `plugin:${plugin}` : 'plugin' : 'user';
   const person = (plugin, access = null) => { if (!isPerson(byOf(plugin, access))) throw fault('NOT_FOUND', '지원하지 않는 작업입니다.', 404); };
   let draftRoute = null;
 
