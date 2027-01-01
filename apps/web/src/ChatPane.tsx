@@ -17,7 +17,8 @@ import type { ChatMediaSpec } from './chat-media';
 import { parseRoleResult, roleBrief, roleMedia, roleResultPreview, type RoleResult } from './role-result';
 import { Icon, type IconName, IconButton, SettingGlyph, SplitButton } from './Icon';
 import { QuestionCard, QuestionList, usePlayedEntrance } from './QuestionCard';
-import { HandoffLineContext, HandoffWaitCard } from './HandoffWaitCard';
+import { PluginChatCard } from './PluginChatCard';
+import { useToolMarks } from './plugin-screens';
 import { ImageGenCard } from './ImageGenCard';
 import { ChatStatusLine, type OrchStatusParts } from './ChatStatus';
 import { hudSaid, lastSaid, type OrchLast } from './chat-last';
@@ -46,7 +47,7 @@ import { ShellCard } from './ShellCard';
 import { isShellDraft, parseShellInput, shellBang, shownDraft } from './chat-shell';
 import { FileIcon } from './FileIcon';
 import { caretEdges } from './caret-lines';
-import { modeIcons as MODE_ICONS, type BlockedAction, agentsOf, keepAgents, isAgentTool, roleTool, planSections, type AgentStatus, type SubAgent, autoDenial, chatKey, processGroups, toolRuns, isStub, prependPage, type ProcessGroup, type ToolRun, ro, withSettingChange, hasStarted, pickGreeting, comboOf, showCombo, compact, contextEnds, contextGauge, contextPendingText, contextPercent, contextReported, contextWindow, acpSettingName, effortLabel, effortLevel, effortStyle, efforts, emptyView, enqueueSendNow, fromReplay, acpModelGroups, displayCost, displayModel, isChatSlashCommand, isAcpEffort, isAcpMax, isAcpSwitch, lastIndexWhere, maxOffValue, maxOnValue, maxSelected, modelProvider, modelAppearance, modelQuickDefaults, modelQuickRows, modelRows, modelOnMenu, modelValue, parseChatSlashCommand, permissionLabel, permissionModeColor, reduce, shortModel, dollars, duration, briefDuration,toolLabel, toolSummary, toolInputFields, awaitingTools, webSearchResult, lineChanges, relativePath, mcpTool, artifactsOf, turnsOf, turnAllowsMessageActions, turnDoneParts, turnTokenRows, type TurnDone, type Tokens, type Approval, type AssistantItem, type ToolResultValue, type Block, type CatalogModel, type ChatState, type ChatView, type Item, type SettingsChange, type Tone, type UsageSnap, planFile, planVerdict, approvalAgents, isHandoffWait, isRoleWork, roleWorkSide, handoffArgs, isImageMaker, type ChatSide, shownModes, planApprovals, baseCatalog, type PlanHandoff } from './chat-model';
+import { modeIcons as MODE_ICONS, type BlockedAction, agentsOf, keepAgents, isAgentTool, roleTool, planSections, type AgentStatus, type SubAgent, autoDenial, chatKey, processGroups, toolRuns, isStub, prependPage, type ProcessGroup, type ToolRun, ro, withSettingChange, hasStarted, pickGreeting, comboOf, showCombo, compact, contextEnds, contextGauge, contextPendingText, contextPercent, contextReported, contextWindow, acpSettingName, effortLabel, effortLevel, effortStyle, efforts, emptyView, enqueueSendNow, fromReplay, acpModelGroups, displayCost, displayModel, isChatSlashCommand, isAcpEffort, isAcpMax, isAcpSwitch, lastIndexWhere, maxOffValue, maxOnValue, maxSelected, modelProvider, modelAppearance, modelQuickDefaults, modelQuickRows, modelRows, modelOnMenu, modelValue, parseChatSlashCommand, permissionLabel, permissionModeColor, reduce, shortModel, dollars, duration, briefDuration,toolLabel, toolSummary, toolInputFields, awaitingTools, webSearchResult, lineChanges, relativePath, mcpTool, artifactsOf, turnsOf, turnAllowsMessageActions, turnDoneParts, turnTokenRows, type TurnDone, type Tokens, type Approval, type AssistantItem, type ToolResultValue, type Block, type CatalogModel, type ChatState, type ChatView, type Item, type SettingsChange, type Tone, type UsageSnap, planFile, planVerdict, approvalAgents, waitTool, isRoleWork, roleWorkSide, toolArgs, isImageMaker, type ChatSide, shownModes, planApprovals, baseCatalog, type PlanHandoff } from './chat-model';
 import { ChatArtifacts, useTurnArtifacts } from './ChatArtifacts';
 import { dropMarks, hasMarks } from './chat-artifact-marks';
 import { dropOptimistic, mergeOptimistic, optimisticKeys, optimisticPatch, optimisticSettled, withOptimistic, type Optimistic } from './chat-optimistic';
@@ -73,7 +74,7 @@ import { LAZY_HEAD, LazyMore, useLazyOutput, type LazyFetch, type LazyOutput } f
 import { createLazyAhead, whenSeen, type LazyAhead } from './lazy-ahead';
 import { setupActivity, useChatWorktree, WorktreeSetupCard, type SetupChoice, type StartWorktreeMerge, type WorktreeMergeRequest } from './ChatWorktree';
 import { clearWorktreeQuestion, worktreeOf } from './chat-worktree';
-import { askedAnswers, handoffVerifiedLine, handoffWaits, type HandoffWait, isAcpAgent, isTodoTool, todoLine, workLine, compactLabel, idleCompactNote, type IdleCompactInfo } from './chat-model';
+import { askedAnswers, userWaits, type UserWait, isAcpAgent, isTodoTool, todoLine, workLine, compactLabel, idleCompactNote, type IdleCompactInfo } from './chat-model';
 import { costPart, costSplit, type CostKind } from './cost-split';
 import { CardKey, GuideTextView, useCardBinding, useCardLabels, useKeyName, usePaneKeys, type CardActions, type CardKeyBinding, type CardKeyLabels } from './ChatKeys';
 import { ChatFind } from './ChatFind';
@@ -479,7 +480,7 @@ function lazyNeeds(block: Extract<Block, { type: 'tool_use' }>, result?: ToolRes
   const paged = Boolean(result?.lazy) && !result!.isError && TEXT_RESULT.has(block.name) && !quiet;
   return { quiet, paged, wanted: Boolean(block.lazyInput) || Boolean(result?.lazy && !quiet), limit: !result?.lazy || quiet ? 0 : paged ? LAZY_HEAD : undefined, withInput: Boolean(block.lazyInput) };
 }
-// `ended`: a call that did not fail but asks nothing any more (a handoff_wait that ran out): a grey word instead of the error mark.
+// `ended`: a call that did not fail but asks nothing any more (a wait for the user that ran out): a grey word instead of the error mark.
 const ToolCard = memo(function ToolCard({ block, result: given, settings, running, ended }: { block: Extract<Block, { type: 'tool_use' }>; result?: ToolResultValue; settings: Settings; running: boolean; ended?: string }) {
   const result = useMemo(() => ended && given?.isError ? { ...given, isError: false } : given, [ended, given]);
   const [open, setOpen] = useState(settings.chatToolsOpen), input = block.input ?? {}, cwd = useContext(CwdContext);
@@ -583,7 +584,7 @@ const RevealText = memo(function RevealText({ text, live, markdown, smooth, assi
   return streamed ? <LiveMarkdown text={part} live={flowing} assistantReply={assistantReply} /> : <Markdown text={part} assistantReply={assistantReply} />;
 });
 
-function BlockView({ block, result, settings, running, plainThinking, enter, messageId, listed, wait }: { wait?: HandoffWait; block: Block; result?: ToolResultValue; settings: Settings; running: boolean; plainThinking?: boolean; enter?: boolean; messageId?: string; listed?: ReadonlySet<string> }) {
+function BlockView({ block, result, settings, running, plainThinking, enter, messageId, listed, wait }: { wait?: UserWait; block: Block; result?: ToolResultValue; settings: Settings; running: boolean; plainThinking?: boolean; enter?: boolean; messageId?: string; listed?: ReadonlySet<string> }) {
   const live = Boolean(block.partial);
   // A thought a device that saves data knows only by size: opening it fetches it (an opened process already did).
   if (block.type === 'thinking' && isStub(block)) return <LazyThinking messageId={messageId} />;
@@ -593,7 +594,7 @@ function BlockView({ block, result, settings, running, plainThinking, enter, mes
   </details>;
   if (block.type === 'text' || (plainThinking && block.type === 'thinking')) return <RevealText text={block.type === 'text' && listed ? dropMarks(block.text, listed) : block.text} live={live && Boolean(enter)} markdown smooth={settings.chatSmoothStream} assistantReply={block.type === 'text'} />;
   if (block.type === 'thinking') return <details className="chat-thinking" open={settings.chatThinkingOpen === 'always' ? true : settings.chatThinkingOpen === 'never' ? false : live}><summary>생각</summary><p><RevealText text={block.text} live={live && Boolean(enter)} markdown={false} smooth={settings.chatSmoothStream} /></p></details>;
-  if (block.type === 'tool_use') { const card = <ToolCard block={block} result={result} settings={settings} running={running} ended={wait?.ended} />; return isAgentTool(block.name) ? <AgentCard id={block.id} fallback={card} /> : isRoleWork(block.name) ? <RoleWorkCard input={block.input ?? {}} result={result} running={running} fallback={card} /> : isHandoffWait(block.name) ? <HandoffWaitCard input={block.input ?? {}} wait={wait} fallback={card} /> : isImageMaker(block.name) ? <ImageGenCard name={block.name} result={result} running={running} header={card} /> : card; }
+  if (block.type === 'tool_use') { const card = <ToolCard block={block} result={result} settings={settings} running={running} ended={wait?.ended} />; return isAgentTool(block.name) ? <AgentCard id={block.id} fallback={card} /> : isRoleWork(block.name) ? <RoleWorkCard input={block.input ?? {}} result={result} running={running} fallback={card} /> : isImageMaker(block.name) ? <ImageGenCard name={block.name} result={result} running={running} header={card} /> : <PluginChatCard tool={block.name} input={block.input ?? {}} live={wait ? wait.show === 'card' : running && !result && !block.partial} fallback={card} />; }
   return null;
 }
 
@@ -656,7 +657,7 @@ function AgentCard({ id, fallback }: { id: string; fallback: ReactNode }) {
 // What the chat waits for while such a call runs: the kind of work, not the tool's name. Null for any other tool.
 const roleWaiting = (block: Extract<Block, { type: 'tool_use' }>) => {
   if (!roleTool(block.name)) return null;
-  const { role } = handoffArgs(block.input ?? {});
+  const { role } = toolArgs(block.input ?? {});
   return typeof role === 'string' && role.trim() ? `${role.trim()}에 맡긴 일을 기다리는 중…` : '맡긴 일을 기다리는 중…';
 };
 // Work this chat handed to an account that has a role (여러 계정, server account-roles.js): who does it and how it stands. A press opens the helper beside the chat.
@@ -664,7 +665,7 @@ const roleWaiting = (block: Extract<Block, { type: 'tool_use' }>) => {
 const NO_SIDES: ChatSide[] = [];
 const RoleWorkContext = createContext<{ sides: ChatSide[]; open: ((id: string) => void) | null }>({ sides: NO_SIDES, open: null });
 function RoleWorkCard({ input, result, running, fallback }: { input: Record<string, unknown>; result?: ToolResultValue; running: boolean; fallback: ReactNode }) {
-  const { sides, open } = useContext(RoleWorkContext), side = roleWorkSide(input, result, sides), args = handoffArgs(input);
+  const { sides, open } = useContext(RoleWorkContext), side = roleWorkSide(input, result, sides), args = toolArgs(input);
   const status: AgentStatus = running ? 'running' : result?.isError ? 'error' : side?.owed ? 'running' : 'done', now = useTick(status === 'running' && Boolean(side?.owed));
   const content = result && !result.isError ? result.content : '', media = useMemo(() => roleMedia(content), [content]), made = media.length > 0 && <RoleMedia media={media} />;
   // One that was never started, or whose chat was thrown away, has nothing to open: the call and its answer are the record.
@@ -916,7 +917,8 @@ const Turn = memo(function Turn({ items, agentIds, settled, working, results, se
   const artifactByTool = new Map(artifacts.map(artifact => [artifact.toolUseId, artifact]));
   const parts: Part[] = [];
   const flat: BlockPart[] = [];
-  const waits = handoffWaits(body.flatMap(item => item.kind === 'assistant' && !(item.parent && agentIds.has(item.parent)) ? item.blocks : []), results, working && !settled);
+  useToolMarks();
+  const waits = userWaits(body.flatMap(item => item.kind === 'assistant' && !(item.parent && agentIds.has(item.parent)) ? item.blocks : []), results, working && !settled);
   const waitOf = (block: Block) => block.type === 'tool_use' ? waits.get(block.id) : undefined;
   for (const item of body) {
     if (item.kind !== 'assistant') { parts.push({ kind: 'item', key: item.key, item }); continue; }
@@ -997,7 +999,7 @@ const Turn = memo(function Turn({ items, agentIds, settled, working, results, se
       continue;
     }
     // The newest wait for a script keeps one row as the agent waits again: it moves down instead of leaving and popping up anew.
-    const wait = waitOf(part.block), waitRow = wait?.last ? `handoff:${wait.name}` : undefined;
+    const wait = waitOf(part.block), waitRow = wait?.last ? `wait:${wait.name}` : undefined;
     rows.push(<div key={waitRow ?? part.key} className={`chat-row${group ? ' in-process' : ''}${group && part.key === flat[group.end - 1].key ? ' process-last' : ''}${part.item.sub ? ' sub' : ''}`} data-tool={(part.block.type === 'tool_use' && !(isAgentTool(part.block.name) && agentIds.has(part.block.id))) || undefined} data-enter={(part.item.fresh && !waitRow) || undefined} data-boxed={closed || undefined} data-folded={folded || undefined} inert={folded || undefined}>
       {!lazy && <div><BlockView block={part.block} result={part.block.type === 'tool_use' ? results[part.block.id] : undefined} settings={settings} running={working && !settled} plainThinking={plainThinking} enter={part.item.fresh} messageId={part.item.id} wait={wait} listed={part.item.sub ? undefined : named?.found} /></div>}
     </div>);
@@ -2478,7 +2480,6 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
 
   const complete = (name: string) => { setText(`/${name} `); box.current?.focus(); };
 
-  const handoffLine = useCallback((name: unknown) => handoffVerifiedLine(viewRef.current, name), []);
   const agentState = view.approvals.length || (state.handoff && state.status === 'working') ? 'attention' : state.status === 'working' ? 'working' : 'idle';
   // After /clear the earlier history stays in `items` but is hidden: the pane shows the start screen again.
   const awaiting = useMemo(() => awaitingTools(view.items, view.approvals, view.results), [view.items, view.approvals, view.results]);
@@ -2658,6 +2659,7 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
     if (had && !hasCard && focused && visible && (!document.activeElement || document.activeElement === document.body)) { autoFocus.current = true; box.current?.focus({ preventScroll: true }); autoFocus.current = false; }
   }, [hasCard]);
   // What the running turn is doing right now, for the status row under it ('' = thinking).
+  const toolMarks = useToolMarks();
   const activityLabel = useMemo(() => {
     if (!busy || !lastTurn) return '';
     if (view.approvals.length) return view.approvals.every(item => item.questions?.length) ? '답변을 기다리는 중' : view.approvals.some(item => item.tool === 'ExitPlanMode' || item.tool === '계획 승인') ? '계획 검토를 기다리는 중' : '승인을 기다리는 중';
@@ -2668,7 +2670,7 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
         const block = item.blocks[lastIndexWhere(item.blocks, shownBlock)];
         if (!block) continue;
         if (block.type === 'tool_use' && isAgentTool(block.name) && runningAgents) return runningLabel;
-        if (block.type === 'tool_use') return view.results[block.id] ? (runningAgents ? runningLabel : '') : roleWaiting(block) ? roleWaiting(block)! : isHandoffWait(block.name) ? '실행을 기다리는 중…' : `${toolLabel(block.name)} ${block.partial ? '준비 중' : '실행 중'}…`;
+        if (block.type === 'tool_use') return view.results[block.id] ? (runningAgents ? runningLabel : '') : roleWaiting(block) ? roleWaiting(block)! : waitTool(block.name) ? `${waitTool(block.name)!.label}…` : `${toolLabel(block.name)} ${block.partial ? '준비 중' : '실행 중'}…`;
         if (block.type === 'text' && !block.partial && runningAgents) return runningLabel;
         if (block.type === 'thinking') return '';
         return block.partial ? '응답을 작성하는 중…' : '';
@@ -2676,7 +2678,7 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
       if (item.kind === 'user') { const slash = parseChatSlashCommand(item.text); return slash?.name ? `/${slash.name} 실행 중…` : ''; }
     }
     return '';
-  }, [busy, lastTurn, view.approvals.length, view.results, runningAgents, runningLabel]);
+  }, [busy, lastTurn, view.approvals.length, view.results, runningAgents, runningLabel, toolMarks]);
   const hiddenAgents = useHiddenAgents(ctx.settings.agentsOff);
   // The switcher lists the current provider plus every visible one; with nobody to switch to, it is not shown at all.
   const providers = (['claude', 'codex', 'grok'] as const).filter(item => item === agent || !hiddenAgents.includes(item));
@@ -2753,7 +2755,7 @@ export function ChatPane({ leaf, focused, zoomed, visible, ctx, onFocus, onZoom,
         {openError && <div className="chat-msg error" role="alert"><Icon name="alert" size={14} /><span>{openError}</span></div>}
         {hiddenTurns > 0 && <button type="button" className="chat-earlier" onClick={showEarlier}>이전 대화 {hiddenTurns}개 더 보기</button>}
         {hiddenTurns === 0 && history.more && <button type="button" className="chat-earlier" onClick={loadOlder}>이전 대화 더 보기</button>}
-        <HandoffLineContext.Provider value={handoffLine}><RoleWorkContext.Provider value={roleWork}><TurnFilesContext.Provider value={turnFiles}>{renderedTurns.map(items => <Turn key={items[0].key} items={items} agentIds={agentIds} settled={items !== workingTurn} working={items === workingTurn} results={view.results} settings={ctx.settings} plainThinking={agent === 'claude' || agent === 'codex'} quiet={embed === 'side'} onBranch={embed || caps?.branch === false ? undefined : branch} onRewind={caps?.rewind === false ? undefined : rewind} onRecover={state.recoverable ? recoverSession : undefined} recovering={recovering} />)}</TurnFilesContext.Provider></RoleWorkContext.Provider></HandoffLineContext.Provider>
+        <RoleWorkContext.Provider value={roleWork}><TurnFilesContext.Provider value={turnFiles}>{renderedTurns.map(items => <Turn key={items[0].key} items={items} agentIds={agentIds} settled={items !== workingTurn} working={items === workingTurn} results={view.results} settings={ctx.settings} plainThinking={agent === 'claude' || agent === 'codex'} quiet={embed === 'side'} onBranch={embed || caps?.branch === false ? undefined : branch} onRewind={caps?.rewind === false ? undefined : rewind} onRecover={state.recoverable ? recoverSession : undefined} recovering={recovering} />)}</TurnFilesContext.Provider></RoleWorkContext.Provider>
         {rewindAsk && <FilePlanDialog mode={{ kind: 'rewind', uuid: rewindAsk, changes: rewindChanges(view.items, rewindAsk) }} ctx={turnFiles} onClose={() => setRewindAsk('')} />}
         {!empty && <ChatStatusRow active={busy} visible={visible} turnStartedAt={state.turnStartedAt} effort={state.effort} tokens={view.thinkingTokens} label={view.compacting ? '컨텍스트를 압축하는 중… 대화가 길수록 오래 걸립니다' : activityLabel || (state.configuring ? '설정을 적용하는 중' : busy ? setupActivity(view.items) : '')} />}
         {view.steers.map(item => { const bus = parseBusMessages(item.text), notice = bus ? null : parseAdeNotice(item.text), back = bus || notice ? null : parseRoleResult(item.text); return back ? <div className="chat-msg user" key={item.uuid}><UserMessageBubble text={item.text} className="bus"><RoleResultCard result={back} /></UserMessageBubble></div> : notice ? <div className="chat-msg user" key={item.uuid}><UserMessageBubble text={item.text} className="bus"><NoticeCard notice={notice} /></UserMessageBubble></div> : bus ? <div className="chat-msg user" key={item.uuid}><UserMessageBubble text={item.text} className="bus"><BusCards messages={bus} /></UserMessageBubble></div> : <div className="chat-msg user" key={item.uuid}><UserImages previews={item.previews} count={item.images} /><SteerRow cancel={!item.pending && (caps?.cancelSteer !== false || item.held) ? () => cancelSteer(item.uuid) : undefined}><UserMessageBubble text={item.text} className="steer" markdown={false}><small className="chat-steer">{noKeyboard() || isMobile() ? touchSteerLabel(item.held, embed === 'orchestrator') : item.held ? heldSteerLabel(item.held) : agent === 'codex' ? '스티어링, 반영 대기 중, 회수 불가' : steerLabel(caps?.cancelSteer !== false, embed === 'orchestrator')}</small><span className="chat-bubble-plain">{item.text}</span></UserMessageBubble></SteerRow></div>; })}

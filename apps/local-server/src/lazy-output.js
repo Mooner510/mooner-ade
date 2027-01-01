@@ -15,17 +15,17 @@
 // - `chat/state` goes out as the keys that changed since the last one (`patch: true`).
 import { isRoleTool, roleTail } from './account-roles.js';
 import { artifactToolName } from './artifact-account.js';
-import { isHandoffWait } from './mcp-call.js';
+import { besideWait, waitTool } from './wait-tools.js';
 
 export const HEAD = 1000;      // what the first step of a text card shows
 export const MAX_REPLY = 1_000_000; // the most one reply carries, so a huge file does not fill the link
 const KEEP_NAMES = 4000, KEEP_SLOTS = 256, SUMMARY_TEXT = 300, KEPT_RESULT = 2000, BATCH_MS = 100, TERMINAL_MS = 300;
 // Results the page reads for what is drawn without opening the card: the turn's artifact links, the plan's verdict, a question's answer, an agent's report,
-// the run line of a server script and how its wait ended (HandoffWaitCard).
-const keptResult = name => name === 'ExitPlanMode' || name === 'AskUserQuestion' || artifactToolName(name) === 'Artifact' || /(?:^|__)handoff_(?:write|read|wait)$/.test(name) || /^mcp__.+__(batch|create|update|publish)$/.test(name);
+// how a wait for the user ended and what its server said about it (wait-tools.js).
+const keptResult = name => name === 'ExitPlanMode' || name === 'AskUserQuestion' || artifactToolName(name) === 'Artifact' || Boolean(waitTool(name)) || besideWait(name) || /^mcp__.+__(batch|create|update|publish)$/.test(name);
 const shortResult = name => name === 'Agent' || name === 'Task';
 // Tool cards that are never under a folded process (chat-model.ts processGroups, isJobTool): they keep their summary in a finished turn too.
-const alwaysShown = (name, input) => isRoleTool(name) || isHandoffWait(name) || name === 'Agent' || name === 'Task' || name === 'Monitor' || name === 'SendMessage' || name === 'mcp__agent_bus__send_message' || input?.run_in_background === true;
+const alwaysShown = (name, input) => isRoleTool(name) || Boolean(waitTool(name)) || name === 'Agent' || name === 'Task' || name === 'Monitor' || name === 'SendMessage' || name === 'mcp__agent_bus__send_message' || input?.run_in_background === true;
 // What the status of a chat not on screen is made of (the sidebar dot, attention, the prompt-cache timer, the tab title): Workspace.tsx onChatState.
 export const STATUS_KEYS = ['status', 'pending', 'liveTasks', 'chatTitle', 'cache', 'error', 'recoverable', 'handoff'];
 // Same count the cards show: lines of the text without its trailing newlines.

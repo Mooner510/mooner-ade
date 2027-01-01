@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { execFile, spawn } from 'node:child_process';
 import { agentExitBenign, chatFolder, openChatSession, seedChat, probeAgentModels } from '../apps/local-server/src/chat.js';
+import { setWaitTools } from '../apps/local-server/src/wait-tools.js';
 import { createAcpModelCache, acpSurface } from '../apps/local-server/src/acp-model-cache.js';
 import { createApiSpend } from '../apps/local-server/src/api-spend.js';
 import { CODEX_KEY_ENV } from '../apps/local-server/src/agent-accounts.js';
@@ -2190,6 +2191,7 @@ test('a tool result carries how long the call took, measured from its tool use',
   for (const event of timed) assert.ok(Number.isInteger(event.ms) && event.ms >= 0, JSON.stringify(event).slice(0, 200));
 });
 
+setWaitTools([{ server: 'mooner_server', tool: 'handoff_wait', by: 'name', label: '실행을 기다리는 중', done: '--- 실행 출력의 끝 ---', expired: ['실행이 시작되지 않았습니다'] }]); // as the server shell plugin declares it
 test('a handoff_wait that runs out and is called again keeps one mark, so it alerts once', async t => {
   const directory = await mkdtemp(path.join(os.tmpdir(), 'ade-chat-handoff-again-')), flags = [];
   const session = await openChatSession({ directory, id: 'hr', cwd: directory, agent: 'codex', executable: process.execPath, executableArgs: [fixture, 'codex'],

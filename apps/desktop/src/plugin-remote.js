@@ -174,6 +174,8 @@ export function createPluginRemote({ ops, snapshot, ask, openExternal, tell, sta
     outside: step => calls.run(null, step),
     // What a plugin asks because of a device's action goes to that device, for a while.
     asking(from, at, step) { return calls.run(from && sessions.has(from.session) && Date.now() - at < CONFIRM_MS ? from : null, step); },
+    // A device whose message reached a plugin outside `manage` (a plugin's own screen): what `asking` takes as `from`.
+    device(session) { sessions.add(session); return { session, opened: null }; },
     guard(id) { if (current() && id === REMOTE_PLUGIN) throw fail('원격 접속 플러그인은 PC에서만 바꿀 수 있습니다. 여기서 바꾸면 이 연결이 끊길 수 있습니다.', 'REMOTE_SELF'); }
   };
 }

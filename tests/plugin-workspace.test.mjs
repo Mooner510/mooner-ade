@@ -373,7 +373,8 @@ test('the pages and panels of plugins, and the news about them, reach a device t
   assert.equal((await api('phone', 'plugins/panel-read', { ...at, kind: 'chats' })).error.code, 'FORBIDDEN');
   // What the panel sends goes to its plugin; what the plugin sends its panel, and that the plugins page changed, comes to the device.
   assert.equal((await api('phone', 'plugins/page-post', { ...at, data: { hi: 1 } })).ok, true);
-  assert.deepEqual((await until(message => message.type === 'plugin/page')).data, { hi: 1 });
+  const posted = await until(message => message.type === 'plugin/page');
+  assert.deepEqual([posted.data, posted.device], [{ hi: 1 }, 'phone'], 'with the device, for what the plugin asks next');
   child.send({ type: 'plugin/page', plugin: 'desk', panel: 'a', data: { yo: 2 } });
   assert.deepEqual((await received('phone', message => message.type === 'plugin/page')).op, 'message');
   child.send({ type: 'plugins/changed' });

@@ -26,8 +26,9 @@ ADE 0.6.3의 플러그인 계약을 API v1로 정의합니다. `plugin.json`의 
 | v5 | 지원 | v4에 [오케스트레이션 화면](#오케스트레이션-화면-uiorchestration-api-v5)(`ui.orchestration`)을 더하고 `main`을 선택으로 바꿈(화면만 있는 플러그인). `init.features`의 `ui.orchestration`. 작업공간은 v4와 같음 ([스키마](../apps/plugin-api/v5/manifest.schema.json), [IPC](../apps/plugin-api/v5/ipc.schema.json)) |
 | v6 | 지원 | v5에 [플러그인 페이지와 스케줄러 데이터](#플러그인-페이지와-스케줄러-데이터-uipage-scheduler-api-v6)(`ui.page`, `scheduler`)를 더함. `commands`·`page` 메시지, `notify`의 `push`. `init.features`의 `ui.page`·`scheduler.data`·`palette`·`notify.push` ([스키마](../apps/plugin-api/v6/manifest.schema.json), [IPC](../apps/plugin-api/v6/ipc.schema.json)) |
 | v7 | 지원 | v6에 [플러그인 패널](#플러그인-패널-uipanels-api-v7)(`ui.panels`, `read`)을 더함. `page` 메시지의 `panel`·`projectId`, `init.features`의 `ui.panels`·`panel.read`. 작업공간은 v6과 같음 ([스키마](../apps/plugin-api/v7/manifest.schema.json), [IPC](../apps/plugin-api/v7/ipc.schema.json)) |
+| v8 | 지원 | v7에 [플러그인 카드](#플러그인-카드-uicards-api-v8)(`ui.cards`)와 [사용자를 기다리는 도구](#사용자를-기다리는-도구-mcpwaits-api-v8)(`mcp.waits`)를 더함. `init.features`의 `ui.cards`, `mcp.waits`. 작업공간은 v7과 같음 ([스키마](../apps/plugin-api/v8/manifest.schema.json), [IPC](../apps/plugin-api/v8/ipc.schema.json)) |
 
-v2는 v1의 모듈을, v3는 v1·v2의 모듈을, v4는 v3의 모듈을, v5는 v4의 모듈을, v6은 v4·v5의 모듈을, v7은 v6의 모듈을 다시 씁니다(`apps/plugin-api/v2/host.js`, `v3/host.js`, `v3/workspace.js`, `v4/host.js`, `v4/workspace.js`, `v5/host.js`, `v5/workspace.js`). 앞 버전을 종료하려면 뒤 버전이 쓰는 부분을 그 폴더로 먼저 옮깁니다.
+v2는 v1의 모듈을, v3는 v1·v2의 모듈을, v4는 v3의 모듈을, v5는 v4의 모듈을, v6은 v4·v5의 모듈을, v7은 v6의 모듈을, v8은 v7의 모듈을 다시 씁니다(`apps/plugin-api/v2/host.js`, `v3/host.js`, `v3/workspace.js`, `v4/host.js`, `v4/workspace.js`, `v5/host.js`, `v5/workspace.js`). 앞 버전을 종료하려면 뒤 버전이 쓰는 부분을 그 폴더로 먼저 옮깁니다.
 
 ## 내장 플러그인
 
@@ -661,6 +662,40 @@ xterm 터미널을 그립니다. 글꼴, 색, 커서 같은 설정은 앱의 터
 - 플러그인 프로세스와의 메시지: 패널의 `ade.send(data)`는 `{ type: 'page', op: 'message', panel, projectId, data }`로 옵니다. 프로세스가 `{ type: 'page', panel, data }`를 보내면 그 패널만, `panel`이 없으면 열린 페이지와 패널이 모두 받습니다. 여러 프로젝트에 같은 패널이 열려 있으면 모두 받으므로, 가려야 하면 `data`에 프로젝트 id를 넣습니다.
 - 패널 안에서도 탭과 칸 이동, 프로젝트 이동, 명령 팔레트 단축키는 동작합니다. 닫기와 분할 같은 나머지 앱 단축키는 넘기지 않습니다(플러그인 코드가 키를 흉내 낼 수 있기 때문입니다).
 - 플러그인을 끄거나 지워도 칸은 남아 안내를 보여 주고, 다시 켜면 돌아옵니다. 원격 창과 폰에서도 같은 패널이 열립니다([원격에서](#원격에서-플러그인-쓰기)).
+
+### 플러그인 카드 (`ui.cards`, API v8)
+
+에이전트가 **이 플러그인의 MCP 도구**를 실행하는 동안, 채팅에 도구 한 줄 대신 플러그인이 그린 카드를 보여 줍니다. 사람의 확인을 기다리는 도구에 씁니다.
+
+```json
+{ "apiVersion": 8, "main": "host.js", "mcp": { "name": "my_server", "script": "mcp.js" },
+  "ui": { "cards": [{ "id": "run", "tool": "handoff_wait", "name": "서버에서 실행", "entry": "ui/run.js" }] } }
+```
+
+- 카드는 8개까지, 도구 하나에 하나입니다. `mcp`와 `main`이 있어야 하고 `id`는 패널과 겹칠 수 없습니다. 나머지 규칙과 격리 창은 [패널](#플러그인-패널-uipanels-api-v7)과 같습니다.
+- `ade.card.input`이 도구의 입력입니다. 높이는 내용에 맞춰집니다(900px까지). 도구가 끝나거나 플러그인이 꺼져 있으면 보통의 도구 줄이 나옵니다.
+- `ade.send(data)`는 `{ type: 'page', op: 'message', panel: <카드 id>, projectId, data }`로 오고, 프로세스는 `{ type: 'page', panel: <카드 id>, data }`로 답합니다. 같은 카드가 여러 곳에 떠 있으면 모두 받으므로 `data`에 대상을 넣습니다.
+- **누른 것만으로 위험한 일을 하지 마세요.** 프로세스가 `confirm`으로 한 번 더 물으면 누른 기기(이 PC 또는 폰)에 확인 창이 뜨고, 카드의 코드는 거기에 답할 수 없습니다.
+
+### 사용자를 기다리는 도구 (`mcp.waits`, API v8)
+
+플러그인의 MCP 도구가 **사람이 무언가 할 때까지 기다린다면** 선언합니다. 그 도구가 도는 동안 채팅은 질문이 있을 때처럼 "응답 필요"로 표시되고 알림이 갑니다. MoonerADE는 어떤 도구도 이름으로 알지 못하며, 선언한 것만 이렇게 다룹니다.
+
+```json
+"mcp": { "name": "my_server", "script": "mcp.js",
+  "waits": [{ "tool": "run_wait", "label": "실행을 기다리는 중", "by": "name", "done": "--- 출력의 끝 ---", "expired": ["시작되지 않았습니다"] }] }
+```
+
+| 항목 | 뜻 |
+| --- | --- |
+| `tool` | 이 플러그인의 MCP 도구. 8개까지 |
+| `label` | 기다리는 동안 채팅 아래에 보일 말(30자까지, 줄임표는 붙여 줍니다) |
+| `by` | 무엇을 기다리는지 담은 입력 이름. 값이 같은 호출은 하나의 요청으로 묶입니다. 없으면 도구의 모든 호출이 하나입니다 |
+| `done` | 기다리던 일이 끝났을 때(성공이든 실패든) 답에 들어가는 글. `expired`보다 먼저 봅니다 |
+| `expired` | 끝나지 않은 채 시간이 다 됐을 때 답에 들어가는 글. 8개까지. `done` 없이 실패한 호출도 시간이 다 된 것으로 봅니다 |
+
+- `done`과 `expired`는 정규식이 아니라 그대로 찾는 글입니다. 시간이 다 된 뒤 에이전트가 다시 기다리거나 같은 서버의 다른 도구만 쓰면 표시가 이어지고, 다른 일을 시작하면 사라집니다.
+- 카드(`ui.cards`)와 따로 쓸 수 있습니다. 카드가 없으면 보통의 도구 줄이 과정에 접히지 않고 보입니다.
 
 ### 원격에서 플러그인 쓰기
 

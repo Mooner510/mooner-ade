@@ -107,7 +107,7 @@ test('the packaging stage excludes an inactive API directory and checks bundled 
 test('v2 adds the console tab: manifest, init features, events to the window and requests to the plugin', async t => {
   const real = pluginApi.get(2);
   assert.ok(real, 'v2 is supported');
-  assert.deepEqual(pluginApi.versions, [1, 2, 3, 4, 5, 6, 7]);
+  assert.deepEqual(pluginApi.versions, [1, 2, 3, 4, 5, 6, 7, 8]);
   assert.equal(validManifest({ ...manifest(2), console: true }).console, true);
   assert.equal(validManifest({ ...manifest(1), console: true }).console, undefined, 'v1 never had a console');
   assert.throws(() => validManifest({ ...manifest(2), console: 'yes' }), { code: 'PLUGIN_INVALID' });
@@ -369,4 +369,30 @@ test('v7 adds panels: ui.panels [{ id, name, entry }], messages to and from one 
   // A device that saves the tabs keeps which panel a pane shows.
   const pane = { id: 'a', kind: 'panel', plugin: 'desk', panel: 'chats' };
   assert.deepEqual(v1.workspace.request('ui/layout', { paneTabs: [{ id: 't', pane }] }).paneTabs[0].pane, pane);
+});
+
+test('v8 adds tools that wait for the user: mcp.waits [{ tool, label, by, done, expired }]', () => {
+  const v8 = pluginApi.get(8), id = { id: 'shell', name: '셸', version: '1.0.0', apiVersion: 8 }, rule = { tool: 'run_wait', label: '실행을 기다리는 중', by: 'name', done: '끝', expired: ['시작되지 않았습니다'] };
+  const check = waits => v8.host.validManifest({ main: 'host.js', mcp: { name: 'my_shell', script: 'mcp.js', waits } }, id);
+  assert.deepEqual(check([rule]).mcp, { name: 'my_shell', script: 'mcp.js', args: [], waits: [rule] });
+  assert.deepEqual(check([{ tool: 'a', label: 'b' }]).mcp.waits, [{ tool: 'a', label: 'b' }], 'only the tool and the words are needed');
+  for (const bad of [[], {}, [{ tool: 'a' }], [{ ...rule, tool: 'a b' }], [rule, rule], [{ ...rule, label: '' }], [{ ...rule, label: 'x'.repeat(31) }], [{ ...rule, by: 'a b' }], [{ ...rule, done: '' }], [{ ...rule, expired: [] }], [{ ...rule, expired: ['a\nb'] }], [{ ...rule, more: 1 }]])
+    assert.throws(() => check(bad), undefined, JSON.stringify(bad));
+  assert.ok(v8.host.encode({ type: 'init' }, { apiVersions: [8] }).features.includes('mcp.waits'));
+});
+
+test('v8 adds cards: ui.cards [{ id, tool, name, entry }] for the plugin\'s own tools, messages by the card\'s id, everything else as v7', () => {
+  const v8 = pluginApi.get(8), v7 = pluginApi.get(7), id = { id: 'shell', name: '서버 셸', version: '0.1.0', apiVersion: 8 };
+  const card = { id: 'run', tool: 'handoff_wait', name: '실행', entry: 'ui/run.js' }, base = { main: 'host.js', mcp: { name: 'shell', script: 'mcp.js' } };
+  assert.deepEqual(v8.host.validManifest({ ...base, ui: { cards: [card] } }, id).ui, { cards: [card] });
+  assert.deepEqual(v8.host.validManifest({ ui: { panels: [{ id: 'a', name: 'A', entry: 'ui/a.js' }] } }, id), v7.host.validManifest({ ui: { panels: [{ id: 'a', name: 'A', entry: 'ui/a.js' }] } }, id));
+  for (const bad of [[], {}, [card, card], [{ ...card, tool: 'a b' }], [{ ...card, tool: undefined }], [card, { ...card, id: 'other' }], [{ ...card, entry: 'x.js' }], [{ ...card, name: ' ' }], [{ ...card, extra: 1 }], [null]])
+    assert.throws(() => v8.host.validManifest({ ...base, ui: { cards: bad } }, id), undefined, JSON.stringify(bad));
+  assert.throws(() => v8.host.validManifest({ main: 'host.js', ui: { cards: [card] } }, id), /mcp/, 'only for a tool of its own');
+  assert.throws(() => v8.host.validManifest({ ...base, ui: { cards: [card], panels: [{ id: 'run', name: 'A', entry: 'ui/a.js' }] } }, id), /겹칩니다/);
+  assert.throws(() => v7.host.validManifest({ ...base, ui: { cards: [card] } }, { ...id, apiVersion: 7 }), 'v7 has none');
+  assert.equal(v8.host.encode({ type: 'init' }, { apiVersions: [8] }).features.at(-1), 'ui.cards');
+  const sent = [], context = { relayPage: (_, data, panel) => sent.push([data, panel]) }, host = { item: { manifest: { ui: { cards: [card] } } } };
+  for (const message of [{ data: 1, panel: 'run' }, { data: 2, panel: 'gone' }]) v8.host.onMessage(host, { type: 'page', ...message }, context);
+  assert.deepEqual(sent, [[1, 'run']]);
 });
