@@ -1514,7 +1514,7 @@ function closeProject(project, { force = false, detach = false, keepChats = deta
     project.terminals.clear();
     // Chats keep their transcript and Claude session id on disk; closing only ends the child, and the next message resumes it.
     // Detaching leaves a child that runs in the pty-host to the next server, with what it was doing.
-    await Promise.all([...project.chats.values()].map(chat => keepChats ? chat.detach() : chat.close()));
+    await Promise.all([...project.chats.values()].map(chat => keepChats ? chat.detach() : chat.close({ waits: detach }))); // `detach`: the app goes away, and what a chat waits for goes on when it is back
     project.chats.clear();
     await project.save();
     await fs.unlink(project.lockFile).catch(error => { if (error.code !== 'ENOENT') throw error; });

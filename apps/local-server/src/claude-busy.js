@@ -19,7 +19,9 @@ const WAKEUP_GRACE = 2 * 60_000;
 // snapshot-<shell>-<time>-<id>.sh ... && eval <command> && pwd -P >| <tmp>/claude-<id>-cwd`; the snapshot part is missing when no
 // snapshot could be made, the cwd file never is. The PowerShell tool (Windows) has no such mark, so there any PowerShell directly under the CLI counts
 // (an MCP server through `cmd /c` is common and does not). Read from CLI internals of 2.1.337 and checked on macOS only.
-const BASH_TOOL_SHELL = /shell-snapshots|claude-[0-9a-z]{2,}-cwd/;
+// A shell the CLI started ahead (2.1.358, seen on Windows) has neither mark: the command reaches it through stdin and its command line holds only the waiting script, with
+// `__claude_bytes` in it. Unused, such a shell is gone within a minute, so one that is there is taken for work.
+const BASH_TOOL_SHELL = /shell-snapshots|claude-[0-9a-z]{2,}-cwd|__claude_bytes|__CLAUDE_MARK_PATH/;
 const POWERSHELL = /^(?:powershell|pwsh)(?:\.exe)?$/;
 const programOf = command => (command.match(/^"[^"]*"|^\S+/)?.[0] ?? '').replace(/^"|"$/g, '').split(/[\\/]/).pop().toLowerCase();
 export const backgroundShells = (table, pid, platform = process.platform) => table.filter(item => item.ppid === pid && (BASH_TOOL_SHELL.test(item.command) || (platform === 'win32' && POWERSHELL.test(programOf(item.command)))));

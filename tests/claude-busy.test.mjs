@@ -125,3 +125,11 @@ test('only commands count under a plain shell, not console helpers', () => {
   assert.deepEqual(runningCommands(inspect(200).descendants), []);
   assert.deepEqual(inspect(999).descendants, []);
 });
+
+// What 2.1.358 starts ahead on Windows: the command comes in through stdin, so neither mark of the Bash tool is on its command line.
+test('a shell the CLI started ahead counts as a background task too', async () => {
+  const dir = await config({ pid: 42, status: 'idle' });
+  const ahead = { pid: 55, ppid: 42, command: `"C:\\Program Files\\Git\\bin\\bash.exe" -c "(( BASH_VERSINFO[0] * 100 + BASH_VERSINFO[1] >= 403 )) || exit 1; IFS= read -r -N 8 __claude_bytes; export PATH=$__CLAUDE_MARK_PATH"` };
+  assert.deepEqual(await claudeBusy(dir, 42, Date.now(), { platform: 'win32', table: [ahead, cmdMcp] }), { busy: true, kind: 'background', detail: '백그라운드 셸이 실행 중입니다' });
+  assert.equal(backgroundShells([{ ...ahead, ppid: 7 }], 42, 'win32').length, 0);
+});

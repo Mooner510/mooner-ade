@@ -205,6 +205,16 @@ const compactEvent = (meta, at) => ({
   ...(at && { at }),
 });
 
+// What ScheduleWakeup, CronCreate and CronDelete answered, as data (chat-waits.js); told apart by its fields, for the row does not name the tool.
+function scheduleResult(raw, content) {
+  const result = raw.tool_use_result;
+  if (!result || typeof result !== "object" || Array.isArray(result)) return [];
+  const made = typeof result.id === "string" && (typeof result.humanSchedule === "string" || Object.keys(result).length === 1);
+  if (typeof result.scheduledFor !== "number" && !made) return [];
+  const toolUseId = blocks(content).find(block => block.type === "tool_result" && !block.is_error)?.tool_use_id;
+  return typeof toolUseId === "string" ? [{ kind: "schedule", toolUseId, result }] : [];
+}
+
 const TASK_PHASES = { task_started: "start", task_progress: "progress", task_notification: "end" };
 function taskEvent(raw) {
   const phase = TASK_PHASES[raw.subtype], usage = raw.usage ?? {};
@@ -510,8 +520,11 @@ export function normalizeClaude(raw, mainModel = null) {
                 )
                 .join("\n"),
       }))
-      .concat(localCommandOutput(textOf(content)));
+      .concat(localCommandOutput(textOf(content)), scheduleResult(raw, content));
   }
+  // A turn the CLI's own scheduler starts (ScheduleWakeup, CronCreate): 2.1.358 says so, but not which one fired.
+  if (raw.type === "command_lifecycle" && raw.state === "started" && (raw.wakeup_source === "loop_wakeup" || raw.wakeup_source === "schedule_wakeup"))
+    return [{ kind: "schedule", fired: raw.wakeup_source }];
   if (raw.type === "result") {
     return [
       {
